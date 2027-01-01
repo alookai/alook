@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { isPresenceOnline } from "@alook/shared"
 import { getClientPlatform } from "@alook/shared/mode"
 import { useOnboardingAccountEligibility } from "@/hooks/community/use-onboarding-account-eligibility"
+import { useVisibleDwellReached } from "@/hooks/community/use-feature-spotlight"
 import { useDownloadCatalog } from "@/hooks/use-download-catalog"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
 import type { Breakpoint } from "@/hooks/use-mobile"
@@ -24,60 +25,6 @@ export const WEB_DESKTOP_DIALOG_MARKER = "web-desktop-download-dialog"
 export const WEB_MOBILE_DIALOG_MARKER = "web-mobile-welcome-dialog"
 export const WEB_DESKTOP_PROMPT_DWELL_MS = 10_000
 const WEB_DIALOG_MARKERS = [WEB_DESKTOP_DIALOG_MARKER, WEB_MOBILE_DIALOG_MARKER] as const
-
-function useVisibleDwellReached(active: boolean, dwellMs: number): boolean {
-  const [reached, setReached] = useState(false)
-  const elapsedRef = useRef(0)
-
-  useEffect(() => {
-    if (!active || reached) return
-
-    let timer: ReturnType<typeof setTimeout> | null = null
-    let startedAt: number | null = null
-
-    const pause = () => {
-      if (startedAt !== null) {
-        elapsedRef.current += Math.max(0, Date.now() - startedAt)
-        startedAt = null
-      }
-      if (timer !== null) {
-        clearTimeout(timer)
-        timer = null
-      }
-    }
-
-    const resume = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return
-      if (startedAt !== null) return
-      const remaining = Math.max(0, dwellMs - elapsedRef.current)
-      startedAt = Date.now()
-      timer = setTimeout(() => {
-        startedAt = null
-        timer = null
-        elapsedRef.current = dwellMs
-        setReached(true)
-      }, remaining)
-    }
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") pause()
-      else resume()
-    }
-
-    resume()
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", handleVisibilityChange)
-    }
-    return () => {
-      pause()
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", handleVisibilityChange)
-      }
-    }
-  }, [active, dwellMs, reached])
-
-  return reached
-}
 
 export function useWebDesktopDownloadPrompt({
   accountId,
@@ -127,7 +74,7 @@ export function useWebDesktopDownloadPrompt({
   const dwellReached = useVisibleDwellReached(
     eligible && !pairOpen && !hasActiveShellOverlay,
     WEB_DESKTOP_PROMPT_DWELL_MS,
-  )
+  ) !== null
   const open =
     eligible
     && dwellReached

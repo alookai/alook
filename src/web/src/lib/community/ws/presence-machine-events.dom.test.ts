@@ -1,7 +1,12 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import { applyLiveBotRuntimeToProfile, deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
 import { getCapturedRuntime } from "../../../test/community-ws/test-harness"
 import { loadAndSeedProfiles, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
-import { serverMembershipKey } from "@/lib/community-db/schema"
+import {
+  canonicalChannelMembershipRow,
+  serverMembershipKey,
+  serverMembershipSchema,
+} from "@/lib/community-db/schema"
 import { currentCommunityEventFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
@@ -42,10 +47,14 @@ afterEach(cleanupCommunityWsHarness)
 
 const wsState = () => getCapturedRuntime().ws.get()
 const wsActions = () => getCapturedRuntime().ws.actions
+const registryOf = () => getCommunityDbRegistry(capturedQueryClient)!
 const presenceOf = (userId: string) => wsState().presenceByUserId.get(userId)
 const botActivityOf = (userId: string) => wsState().botActivityById.get(userId)
-const profileOf = (id: string) => getCommunityDbRegistry(capturedQueryClient)!.collections.profiles.get(id)
+const profileOf = (id: string) => registryOf().collections.profiles.get(id)
 const botRuntimeOf = (userId: string) => deriveBotRuntimeState(profileOf(userId), presenceOf(userId))
+const typingOf = (scope: string) => getCapturedRuntime().ui.get().typingByScope.get(scope)
+const liveProfileOf = (id: string) =>
+  applyLiveBotRuntimeToProfile(profileOf(id), id, presenceOf(id), botActivityOf(id))
 
 const WORKING_ACTIVITY = { statusEmoji: "⚡", statusText: "Working on it" }
 const RUNTIME_OFFLINE = { state: "offline", isWorking: false, canStop: false }
@@ -58,6 +67,10 @@ const emitPresenceUpdate = (userId: string, online: boolean) =>
 const emitStatusUpdate = (userId: string, statusEmoji: string | null, statusText: string | null) =>
   emitEvent({ type: "community:status.update", userId, statusEmoji, statusText } satisfies CommunityStatusUpdate)
 const workingStatus = (userId: string) => ({ userId, ...WORKING_ACTIVITY })
+const setBotOnlineWorking = (id: string) => {
+  wsActions().setPresence(id, "online")
+  wsActions().setBotActivity(id, "⚡", "Working on it")
+}
 
 function emitScopedSnapshot(
   scope: "server" | "direct",
@@ -80,9 +93,41 @@ function seedProfiles(
   profiles: Array<Parameters<typeof profileResourceFixture>[0] & { id: string }>,
   options?: Parameters<typeof writeCommunityProfilePatches>[2],
 ) {
-  const registry = getCommunityDbRegistry(capturedQueryClient)!
+  const registry = registryOf()
   const patches = profiles.map((p) => communityUserProfilePatch(p.id, profileResourceFixture(p)))
   return writeCommunityProfilePatches(patches, registry, options)
+}
+
+async function seedRawProfiles(
+  profiles: Array<Parameters<typeof profileResourceFixture>[0] & { id: string; presence?: "online" | "offline" }>,
+) {
+  await writeCommunityCollectionChanges(
+    registryOf(),
+    "profiles",
+    profiles.map(({ presence, ...p }) => ({
+      ...profileResourceFixture(p),
+      ...(presence !== undefined ? { presence } : {}),
+    })),
+  )
+}
+
+async function seedServerMemberships(
+  rows: Array<{ serverId: string; memberId: string; userId: string }>,
+) {
+  await writeCommunityCollectionChanges(
+    registryOf(),
+    "serverMemberships",
+    rows.map(({ serverId, memberId, userId }) =>
+      serverMembershipSchema.parse({
+        id: serverMembershipKey(serverId, userId),
+        serverId,
+        memberId,
+        userId,
+        role: "member",
+        viewer: false,
+      }),
+    ),
+  )
 }
 
 const statusProfile = (
@@ -93,9 +138,138 @@ const statusProfile = (
   extra?: Parameters<typeof profileResourceFixture>[0],
 ) => ({ id, name, statusEmoji, statusText, ...extra })
 
+function observeQuery<T>(
+  queryKey: readonly unknown[],
+  dataOrFn: T | ((call: number, ctx: { signal: AbortSignal }) => T | Promise<T>),
+  options: { staleTime?: number; retry?: boolean } = {},
+) {
+  let calls = 0
+  const observer = new QueryObserver(capturedQueryClient, {
+    queryKey,
+    queryFn: async ({ signal }) => {
+      calls += 1
+      return typeof dataOrFn === "function"
+        ? (dataOrFn as (call: number, ctx: { signal: AbortSignal }) => T | Promise<T>)(calls, { signal })
+        : dataOrFn
+    },
+    staleTime: options.staleTime ?? Infinity,
+    ...(options.retry !== undefined ? { retry: options.retry } : {}),
+  })
+  const unsubscribe = observer.subscribe(() => undefined)
+  return {
+    observer,
+    unsubscribe,
+    get calls() {
+      return calls
+    },
+    isSuccess: () => observer.getCurrentResult().isSuccess,
+  }
+}
+
+function makeHumanProfileCard(id: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    name: "HiddenBot",
+    discriminator: "1234",
+    image: null,
+    avatarVersion: 1,
+    aboutMe: "",
+    bannerColor: "#112233",
+    statusEmoji: null,
+    statusText: null,
+    mutualServers: 2,
+    kind: "human" as const,
+    ...overrides,
+  }
+}
+
+function makeBotProfileCard(id: string, overrides: Record<string, unknown> = {}) {
+  return {
+    ...makeHumanProfileCard(id, {
+      aboutMe: "Secret bot bio",
+      statusEmoji: "⚡",
+      statusText: "Working",
+      kind: "bot" as const,
+    }),
+    runtime: "codex-cli",
+    ownerProfile: { id: "u_owner", handle: "Owner#0001" },
+    ...overrides,
+  }
+}
+
+function makeBotRuntimeEntry(
+  botId: string,
+  overrides: {
+    machineId?: string
+    online?: boolean
+    state?: "working" | "idle" | "offline"
+    clones?: Array<{ id: string; purpose: string; status: "working" | "idle"; createdAt: string }>
+  } = {},
+) {
+  return {
+    botId,
+    machineId: "m_1",
+    online: true,
+    state: "idle" as const,
+    clones: [],
+    ...overrides,
+  }
+}
+
+function projectProfileUpdate(
+  userId: string,
+  name: string,
+  kind: "human" | "bot",
+  overrides: Record<string, unknown> = {},
+) {
+  projectCommunityWsEventToDb(capturedQueryClient, {
+    type: "community:profile.update",
+    userId,
+    name,
+    discriminator: "0001",
+    aboutMe: "",
+    bannerColor: null,
+    kind,
+    ownerUserId: null,
+    ...overrides,
+  })
+}
+
+function setMembersPage(serverId: string, members: Array<Record<string, unknown>>, liveRevision?: number) {
+  capturedQueryClient.setQueryData(communityKeys.members(serverId), {
+    pages: [{
+      members,
+      hasMore: false,
+      limit: 50,
+      ...(liveRevision !== undefined ? { liveRevision } : {}),
+    }],
+    pageParams: [null],
+  })
+}
+
+function setAddableMembers(channelId: string, serverId: string, members: Array<Record<string, unknown>>) {
+  capturedQueryClient.setQueryData(communityKeys.channelAddableMembers(channelId), {
+    serverId,
+    relation: "access",
+    members,
+  })
+}
+
+function readInvalidatedKeys(spy: { mock: { calls: ReadonlyArray<ReadonlyArray<unknown>> } }) {
+  return spy.mock.calls.map(([arg]) => JSON.stringify((arg as { queryKey?: unknown }).queryKey))
+}
+
+function readAddableMember(channelId: string, indexOrUserId: number | string) {
+  const data = capturedQueryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(
+    communityKeys.channelAddableMembers(channelId),
+  )
+  return typeof indexOrUserId === "number"
+    ? data?.members[indexOrUserId]
+    : data?.members.find((m) => m.userId === indexOrUserId)
+}
+
 describe("useCommunityWs — presence", () => {
   it("refreshes only active owner bot lists, including a first read racing confirmation", async () => {
-    const { QueryClient, QueryObserver } = await import("@tanstack/react-query")
     const { handleBotModelChanged } = await import("./presence-machine-events")
     const queryKey = communityKeys.bots()
     const createView = (initial: boolean) => {
@@ -184,10 +358,8 @@ describe("useCommunityWs — presence", () => {
       statusProfile("bot_srv_b_stale", "BetaStale", "⚡", "Working on it", { kind: "bot" }),
       statusProfile("bot_srv_b_custom", "BetaCustom", "🎨", "Designing", { kind: "bot" }),
     ])
-    wsActions().setPresence("bot_srv_a", "online")
-    wsActions().setBotActivity("bot_srv_a", "⚡", "Working on it")
-    wsActions().setPresence("bot_srv_b_stale", "online")
-    wsActions().setBotActivity("bot_srv_b_stale", "⚡", "Working on it")
+    setBotOnlineWorking("bot_srv_a")
+    setBotOnlineWorking("bot_srv_b_stale")
     wsActions().setPresence("bot_srv_b_custom", "online")
 
     const makeFollowingBot = (id: string, name: string, discriminator: string) => ({
@@ -264,11 +436,12 @@ describe("useCommunityWs — presence", () => {
 
   it("clears IDB-restored ProfileRow presence='online' when PRESENCE_SNAPSHOT omits bot with empty presenceByUserId", async () => {
     await mountHook()
-    const registry = getCommunityDbRegistry(capturedQueryClient)!
-    const restored = profileResourceFixture(
-      statusProfile("bot_idb_stale", "RestoredBot", "⚡", "Working on it", { discriminator: "1234", kind: "bot" }),
-    )
-    await writeCommunityCollectionChanges(registry, "profiles", [{ ...restored, presence: "online" }])
+    await seedRawProfiles([
+      {
+        ...statusProfile("bot_idb_stale", "RestoredBot", "⚡", "Working on it", { discriminator: "1234", kind: "bot" }),
+        presence: "online",
+      },
+    ])
     // Simulate cold reload where IDB restored ProfileRow.presence="online" but live presenceByUserId is empty.
     expect(presenceOf("bot_idb_stale")).toBeUndefined()
 
@@ -299,7 +472,6 @@ describe("useCommunityWs — presence", () => {
 
   it("never touches human profiles in collections.profiles during PRESENCE_SNAPSHOT cleanup while clearing live botActivityById", async () => {
     await mountHook()
-    const registry = getCommunityDbRegistry(capturedQueryClient)!
     seedProfiles([
       statusProfile("human_zone", "Gus", "🔥", "In the zone", { discriminator: "1813", kind: undefined }),
       statusProfile("human_cook", "Lin", "🛠️", "Cooking", { discriminator: "0901", kind: undefined }),
@@ -310,9 +482,9 @@ describe("useCommunityWs — presence", () => {
     )
     expect(botActivityOf("bot_cold_known")).toEqual(WORKING_ACTIVITY)
 
-    await writeCommunityCollectionChanges(registry, "serverMemberships", [
-      { id: "srv_human_safe:human_zone", serverId: "srv_human_safe", memberId: "m_hz", userId: "human_zone", role: "member", viewer: false },
-      { id: "srv_human_safe:human_cook", serverId: "srv_human_safe", memberId: "m_hc", userId: "human_cook", role: "member", viewer: false },
+    await seedServerMemberships([
+      { serverId: "srv_human_safe", memberId: "m_hz", userId: "human_zone" },
+      { serverId: "srv_human_safe", memberId: "m_hc", userId: "human_cook" },
     ])
 
     emitScopedSnapshot(
@@ -356,10 +528,11 @@ describe("useCommunityWs — presence", () => {
 
     const row = profileOf("bot_midflight")
     expect(row).toMatchObject({ id: "bot_midflight", name: "MidflightBot", discriminator: "4242", kind: "bot" })
-    const liveProfile = applyLiveBotRuntimeToProfile(
-      row, "bot_midflight", presenceOf("bot_midflight"), botActivityOf("bot_midflight"),
-    )
-    expect(liveProfile).toMatchObject({ name: "MidflightBot", presence: "online", ...WORKING_ACTIVITY })
+    expect(liveProfileOf("bot_midflight")).toMatchObject({
+      name: "MidflightBot",
+      presence: "online",
+      ...WORKING_ACTIVITY,
+    })
   })
 
   it("clears direct-scope botActivityById cleanly without touching human profiles and advances presence revisions", async () => {
@@ -423,15 +596,12 @@ describe("useCommunityWs — presence", () => {
       statusProfile("bot_fr_on", "FriendOnBot", "⚡", "Working on it", { kind: "bot" }),
       statusProfile("bot_own_on", "OwnOnBot", "⚡", "Working on it", { kind: "bot", ownerUserId: "u_me" }),
     ])
-    const mkMem = (serverId: string, memberId: string, userId: string) => ({
-      id: `${serverId}:${userId}`, serverId, memberId, userId, role: "member" as const, viewer: false,
-    })
-    await writeCommunityCollectionChanges(registry, "serverMemberships", [
-      mkMem("srv_a", "m1", "bot_hid_on"),
-      mkMem("srv_a", "m2", "bot_cross_on"),
-      mkMem("srv_b", "m3", "bot_cross_on"),
-      mkMem("srv_a", "m4", "bot_fr_on"),
-      mkMem("srv_a", "m5", "bot_own_on"),
+    await seedServerMemberships([
+      { serverId: "srv_a", memberId: "m1", userId: "bot_hid_on" },
+      { serverId: "srv_a", memberId: "m2", userId: "bot_cross_on" },
+      { serverId: "srv_b", memberId: "m3", userId: "bot_cross_on" },
+      { serverId: "srv_a", memberId: "m4", userId: "bot_fr_on" },
+      { serverId: "srv_a", memberId: "m5", userId: "bot_own_on" },
     ])
     await writeCommunityCollectionChanges(registry, "friendships", [
       { id: "fr_bot", userId: "bot_fr_on", kind: "accepted" },
@@ -651,33 +821,49 @@ describe("useCommunityWs — machines", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch")
     const capacity = { plan: { id: "pro", displayName: "Pro" }, isFounder: false, limit: 5, ownedCount: 1, onlineCount: 1 }
     const history = [{ day: "2026-12-18", planName: "Max", observedAt: "2026-12-18T00:00:00.000Z", limits: [] }]
-
-    const quotaEvent: CommunityMachineQuotaUpdated = {
-      type: "community:machine.quota_updated",
-      machineId: "m_1",
-      observedAt: "2026-12-18T10:00:00.000Z",
-      quota: {
-        agentBackendId: "claude",
-        observation: {
-          status: "available",
-          sourceEpoch: "A".repeat(22),
-          planName: "Max",
-          freshForSeconds: 300,
-          limits: [{
-            bucket: {
-              limitId: "five-hour",
-              product: { kind: "reported", id: "claude", displayName: "Claude" },
-              model: { kind: "not_applicable" },
-              window: { kind: "rolling", durationSeconds: 18_000, displayName: "5h limit" },
-            },
-            usedPercent: 97,
-            resetsAt: "2026-12-18T12:00:00.000Z",
-          }],
-        },
-      },
+    type ObsData = {
+      machineCapacity: typeof capacity
+      quotas: Array<{
+        machineId: string
+        quota: Array<{
+          scope: { agentBackendId: string }
+          snapshot: { status: string; limits?: Array<{ usedPercent: number }> }
+          dailyHistory?: typeof history
+        }>
+      }>
     }
-    await dispatchMachine(quotaEvent)
-    expect(capturedQueryClient.getQueryData(obsKey)).toBeUndefined()
+    const readObs = () => capturedQueryClient.getQueryData<ObsData>(obsKey)
+    const dispatchQuota = (
+      machineId: string,
+      observedAt: string,
+      agentBackendId: CommunityMachineQuotaUpdated["quota"]["agentBackendId"],
+      observation: CommunityMachineQuotaUpdated["quota"]["observation"],
+    ) =>
+      dispatchMachine({
+        type: "community:machine.quota_updated",
+        machineId,
+        observedAt,
+        quota: { agentBackendId, observation },
+      } satisfies CommunityMachineQuotaUpdated)
+
+    const availableObs: CommunityMachineQuotaUpdated["quota"]["observation"] = {
+      status: "available",
+      sourceEpoch: "A".repeat(22),
+      planName: "Max",
+      freshForSeconds: 300,
+      limits: [{
+        bucket: {
+          limitId: "five-hour",
+          product: { kind: "reported", id: "claude", displayName: "Claude" },
+          model: { kind: "not_applicable" },
+          window: { kind: "rolling", durationSeconds: 18_000, displayName: "5h limit" },
+        },
+        usedPercent: 97,
+        resetsAt: "2026-12-18T12:00:00.000Z",
+      }],
+    }
+    await dispatchQuota("m_1", "2026-12-18T10:00:00.000Z", "claude", availableObs)
+    expect(readObs()).toBeUndefined()
 
     capturedQueryClient.setQueryData(obsKey, {
       machineCapacity: capacity,
@@ -693,11 +879,8 @@ describe("useCommunityWs — machines", () => {
       }],
     })
 
-    await dispatchMachine(quotaEvent)
-    const updated = capturedQueryClient.getQueryData<{
-      machineCapacity: typeof capacity
-      quotas: Array<{ machineId: string; quota: Array<{ scope: { agentBackendId: string }; snapshot: { status: string; limits?: Array<{ usedPercent: number }> }; dailyHistory?: typeof history }> }>
-    }>(obsKey)
+    await dispatchQuota("m_1", "2026-12-18T10:00:00.000Z", "claude", availableObs)
+    const updated = readObs()
     expect(updated?.machineCapacity).toEqual(capacity)
     expect(updated?.quotas[0]?.quota[0]?.dailyHistory).toEqual(history)
     expect(updated?.quotas[0]?.quota[0]?.snapshot).toMatchObject({
@@ -706,42 +889,31 @@ describe("useCommunityWs — machines", () => {
       limits: [expect.objectContaining({ usedPercent: 97 })],
     })
 
-    await dispatchMachine({
-      type: "community:machine.quota_updated",
-      machineId: "m_1",
-      observedAt: "2026-12-18T10:05:00.000Z",
-      quota: {
-        agentBackendId: "claude",
-        observation: { status: "error", sourceEpoch: "A".repeat(22), code: "network", retryable: true },
-      },
-    } satisfies CommunityMachineQuotaUpdated)
-    const stale = capturedQueryClient.getQueryData<typeof updated>(obsKey)
-    expect(stale?.quotas[0]?.quota[0]?.snapshot).toMatchObject({
+    await dispatchQuota("m_1", "2026-12-18T10:05:00.000Z", "claude", {
+      status: "error",
+      sourceEpoch: "A".repeat(22),
+      code: "network",
+      retryable: true,
+    })
+    expect(readObs()?.quotas[0]?.quota[0]?.snapshot).toMatchObject({
       status: "stale",
       limits: [expect.objectContaining({ usedPercent: 97 })],
     })
 
     // Appending a 2nd backend to an existing machine with an error (no prior snapshot) records status: "error"
-    await dispatchMachine({
-      type: "community:machine.quota_updated",
-      machineId: "m_1",
-      observedAt: "2026-12-18T10:06:00.000Z",
-      quota: {
-        agentBackendId: "codex-cli",
-        observation: { status: "error", sourceEpoch: "B".repeat(22), code: "unavailable", retryable: false },
-      },
-    } satisfies CommunityMachineQuotaUpdated)
-    const withSecondBackend = capturedQueryClient.getQueryData<typeof updated>(obsKey)
+    await dispatchQuota("m_1", "2026-12-18T10:06:00.000Z", "codex-cli", {
+      status: "error",
+      sourceEpoch: "B".repeat(22),
+      code: "unavailable",
+      retryable: false,
+    })
+    const withSecondBackend = readObs()
     expect(withSecondBackend?.quotas[0]?.quota).toHaveLength(2)
     expect(withSecondBackend?.quotas[0]?.quota[1]?.snapshot).toEqual({ status: "error", code: "unavailable" })
 
     // Appending a brand-new machine row preserves existing machine rows
-    await dispatchMachine({
-      ...quotaEvent,
-      machineId: "m_2",
-    })
-    const withSecondMachine = capturedQueryClient.getQueryData<typeof updated>(obsKey)
-    expect(withSecondMachine?.quotas.map((row) => row.machineId)).toEqual(["m_1", "m_2"])
+    await dispatchQuota("m_2", "2026-12-18T10:00:00.000Z", "claude", availableObs)
+    expect(readObs()?.quotas.map((row) => row.machineId)).toEqual(["m_1", "m_2"])
 
     expect(fetchSpy).not.toHaveBeenCalled()
     fetchSpy.mockRestore()
@@ -812,126 +984,57 @@ describe("useCommunityWs — machines", () => {
   })
 
   it("clears presence/activity and invalidates active bots on cross-tab removedBotIds and machine.removed", async () => {
-    const { QueryObserver } = await import("@tanstack/react-query")
     await mountHook({ viewerUserId: "u_me" })
 
-    let botsFetches = 0
-    const botsObserver = new QueryObserver(capturedQueryClient, {
-      queryKey: communityKeys.bots(),
-      queryFn: async () => {
-        botsFetches += 1
-        return { bots: [] }
-      },
-      staleTime: Infinity,
-    })
-    const unsubBots = botsObserver.subscribe(() => undefined)
-    let tasksFetches = 0
-    const tasksObserver = new QueryObserver(capturedQueryClient, {
-      queryKey: communityKeys.botTasks(),
-      queryFn: async () => {
-        tasksFetches += 1
-        return { tasks: [] }
-      },
-      staleTime: Infinity,
-    })
-    let friendsFetches = 0
-    const friendsObserver = new QueryObserver(capturedQueryClient, {
-      queryKey: communityKeys.friends(),
-      queryFn: async () => {
-        friendsFetches += 1
-        return { friends: [] }
-      },
-      staleTime: Infinity,
-    })
-    let dmsFetches = 0
-    const dmsObserver = new QueryObserver(capturedQueryClient, {
-      queryKey: communityKeys.dms(),
-      queryFn: async () => {
-        dmsFetches += 1
-        return { ids: [] }
-      },
-      staleTime: Infinity,
-    })
-    let profileFetches = 0
-    const profileObserver = new QueryObserver(capturedQueryClient, {
-      queryKey: communityKeys.profile("bot_del"),
-      queryFn: async () => {
-        profileFetches += 1
-        return { id: "bot_del" }
-      },
-      staleTime: Infinity,
-    })
-    const unsubTasks = tasksObserver.subscribe(() => undefined)
-    const unsubFriends = friendsObserver.subscribe(() => undefined)
-    const unsubDms = dmsObserver.subscribe(() => undefined)
-    const unsubProfile = profileObserver.subscribe(() => undefined)
+    const botsObs = observeQuery(communityKeys.bots(), { bots: [] })
+    const tasksObs = observeQuery(communityKeys.botTasks(), { tasks: [] })
+    const friendsObs = observeQuery(communityKeys.friends(), { friends: [] })
+    const dmsObs = observeQuery(communityKeys.dms(), { ids: [] })
+    const profileObs = observeQuery(communityKeys.profile("bot_del"), { id: "bot_del" })
+    const observers = [botsObs, tasksObs, friendsObs, dmsObs, profileObs]
     try {
       await vi.waitFor(() => {
-        expect(botsObserver.getCurrentResult().isSuccess).toBe(true)
-        expect(tasksObserver.getCurrentResult().isSuccess).toBe(true)
-        expect(friendsObserver.getCurrentResult().isSuccess).toBe(true)
-        expect(dmsObserver.getCurrentResult().isSuccess).toBe(true)
-        expect(profileObserver.getCurrentResult().isSuccess).toBe(true)
+        for (const obs of observers) expect(obs.isSuccess()).toBe(true)
       })
-      expect(botsFetches).toBe(1)
-      expect(tasksFetches).toBe(1)
+      expect(botsObs.calls).toBe(1)
+      expect(tasksObs.calls).toBe(1)
 
-      const registry = getCommunityDbRegistry(capturedQueryClient)!
-      const staleProfile = profileResourceFixture(
-        statusProfile("bot_del", "DeletedBot", "⚡", "Working on it", { discriminator: "9999", kind: "bot" }),
-      )
-      await writeCommunityCollectionChanges(registry, "profiles", [{ ...staleProfile, presence: "online" }])
-      wsActions().setPresence("bot_del", "online")
-      wsActions().setBotActivity("bot_del", "⚡", "Working on it")
-      wsActions().applyBotRuntimeSnapshot([
-        { botId: "bot_del", machineId: "m_1", online: true, state: "working", clones: [] },
+      await seedRawProfiles([
+        {
+          ...statusProfile("bot_del", "DeletedBot", "⚡", "Working on it", { discriminator: "9999", kind: "bot" }),
+          presence: "online",
+        },
       ])
+      setBotOnlineWorking("bot_del")
+      wsActions().applyBotRuntimeSnapshot([makeBotRuntimeEntry("bot_del", { state: "working" })])
       wsActions().applyBotContextUsage([{ botId: "bot_del", contextUsage: { used: 1000, limit: 10_000 } }])
       applyTypingIndicator(capturedQueryClient, "dm:dm_bot_del", "bot_del", "DeletedBot")
-      expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_bot_del")?.has("bot_del")).toBe(true)
+      expect(typingOf("dm:dm_bot_del")?.has("bot_del")).toBe(true)
 
-      await dispatchMachine({
-        type: "community:bot.runtime_update",
-        bots: [],
-        removedBotIds: ["bot_del"],
-      })
+      await dispatchMachine({ type: "community:bot.runtime_update", bots: [], removedBotIds: ["bot_del"] })
 
       // P0-2: writes explicit offline/idle tombstone instead of forgetting presence (so stale IDB profile is masked).
       expect(presenceOf("bot_del")).toBe("offline")
       expect(botActivityOf("bot_del")).toBeNull()
       expect(wsState().botRuntimeById.has("bot_del")).toBe(false)
       expect(wsState().botContextUsageById.has("bot_del")).toBe(false)
-      expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_bot_del")?.has("bot_del")).toBeFalsy()
-      const projectedAfterRemove = applyLiveBotRuntimeToProfile(
-        profileOf("bot_del"),
-        "bot_del",
-        presenceOf("bot_del"),
-        botActivityOf("bot_del"),
-      )
-      expect(projectedAfterRemove).toMatchObject({
+      expect(typingOf("dm:dm_bot_del")?.has("bot_del")).toBeFalsy()
+      expect(liveProfileOf("bot_del")).toMatchObject({
         presence: "offline",
         statusEmoji: null,
         statusText: null,
       })
       await vi.waitFor(() => {
-        expect(botsFetches).toBe(2)
-        expect(tasksFetches).toBe(2)
-        expect(friendsFetches).toBe(2)
-        expect(dmsFetches).toBe(2)
-        expect(profileFetches).toBe(2)
+        for (const obs of observers) expect(obs.calls).toBe(2)
       })
 
       capturedQueryClient.setQueryData(communityKeys.machines(), {
         machines: [machine("m_del", "online")],
       })
       await dispatchMachine({ type: "community:machine.removed", machineId: "m_del" } satisfies CommunityMachineRemoved)
-      await vi.waitFor(() => expect(botsFetches).toBe(3))
+      await vi.waitFor(() => expect(botsObs.calls).toBe(3))
     } finally {
-      unsubBots()
-      unsubTasks()
-      unsubFriends()
-      unsubDms()
-      unsubProfile()
+      for (const obs of observers) obs.unsubscribe()
     }
   })
 
@@ -939,45 +1042,34 @@ describe("useCommunityWs — machines", () => {
     "P1-6 & P1-7: syncs presence/activity/typing from bot.runtime events and invalidates bots() on drift",
     async () => {
     await mountHook({ viewerUserId: "u_me" })
-    const { QueryObserver } = await import("@tanstack/react-query")
-    let botsFetches = 0
-    const botsObserver = new QueryObserver(capturedQueryClient, {
-      queryKey: communityKeys.bots(),
-      queryFn: async () => {
-        botsFetches += 1
-        return {
-          bots: [
-            { id: "bot_known", isActive: true, lastRefreshContextAt: null },
-            { id: "bot_paused", isActive: false, lastRefreshContextAt: null },
-          ],
-        }
-      },
-      staleTime: Infinity,
+    const botsObs = observeQuery(communityKeys.bots(), {
+      bots: [
+        { id: "bot_known", isActive: true, lastRefreshContextAt: null },
+        { id: "bot_paused", isActive: false, lastRefreshContextAt: null },
+      ],
     })
-    const unsubBots = botsObserver.subscribe(() => undefined)
     try {
-      await vi.waitFor(() => expect(botsObserver.getCurrentResult().isSuccess).toBe(true))
-      expect(botsFetches).toBe(1)
+      await vi.waitFor(() => expect(botsObs.isSuccess()).toBe(true))
+      expect(botsObs.calls).toBe(1)
 
       // Known active bot transitions online -> offline -> clears typing, presence, and activity without refetching.
-      wsActions().setPresence("bot_known", "online")
-      wsActions().setBotActivity("bot_known", "⚡", "Working on it")
+      setBotOnlineWorking("bot_known")
       applyTypingIndicator(capturedQueryClient, "dm:dm_known", "bot_known", "KnownBot")
 
       await dispatchMachine({
         type: "community:bot.runtime_update",
-        bots: [{ botId: "bot_known", machineId: "m_1", online: false, state: "offline", clones: [] }],
+        bots: [makeBotRuntimeEntry("bot_known", { online: false, state: "offline" })],
       })
       expect(presenceOf("bot_known")).toBe("offline")
       expect(botActivityOf("bot_known")).toBeNull()
-      expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_known")?.has("bot_known")).toBeFalsy()
-      expect(botsFetches).toBe(1)
+      expect(typingOf("dm:dm_known")?.has("bot_known")).toBeFalsy()
+      expect(botsObs.calls).toBe(1)
 
       // Known bot transitions online + idle with no working clones -> writes online + clears stale active status.
       wsActions().setBotActivity("bot_known", "⚡", "Working on it")
       await dispatchMachine({
         type: "community:bot.runtime_update",
-        bots: [{ botId: "bot_known", machineId: "m_1", online: true, state: "idle", clones: [] }],
+        bots: [makeBotRuntimeEntry("bot_known")],
       })
       expect(presenceOf("bot_known")).toBe("online")
       expect(botActivityOf("bot_known")).toBeNull()
@@ -992,136 +1084,69 @@ describe("useCommunityWs — machines", () => {
       }
       await dispatchMachine({
         type: "community:bot.runtime_update",
-        bots: [
-          {
-            botId: "bot_known",
-            machineId: "m_1",
-            online: true,
-            state: "working",
-            clones: [workingClone],
-          },
-        ],
+        bots: [makeBotRuntimeEntry("bot_known", { state: "working", clones: [workingClone] })],
       })
       applyTypingIndicator(capturedQueryClient, "dm:dm_known", "bot_known", "KnownBot", 30_000)
       await dispatchMachine({
         type: "community:bot.runtime_update",
-        bots: [
-          {
-            botId: "bot_known",
-            machineId: "m_1",
-            online: true,
-            state: "idle",
-            clones: [workingClone],
-          },
-        ],
+        bots: [makeBotRuntimeEntry("bot_known", { clones: [workingClone] })],
       })
-      expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_known")?.has("bot_known")).toBe(true)
+      expect(typingOf("dm:dm_known")?.has("bot_known")).toBe(true)
 
       await dispatchMachine({
         type: "community:bot.runtime_update",
-        bots: [
-          {
-            botId: "bot_known",
-            machineId: "m_1",
-            online: true,
-            state: "idle",
-            clones: [{ ...workingClone, status: "idle" }],
-          },
-        ],
+        bots: [makeBotRuntimeEntry("bot_known", { clones: [{ ...workingClone, status: "idle" }] })],
       })
-      expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_known")?.has("bot_known")).toBeFalsy()
+      expect(typingOf("dm:dm_known")?.has("bot_known")).toBeFalsy()
 
       // Already-idle bot receiving an idle metadata update does not wipe a freshly arrived wake typing indicator.
       applyTypingIndicator(capturedQueryClient, "dm:dm_known", "bot_known", "KnownBot", 30_000)
       await dispatchMachine({
         type: "community:bot.runtime_update",
-        bots: [{ botId: "bot_known", machineId: "m_1", online: true, state: "idle", clones: [] }],
+        bots: [makeBotRuntimeEntry("bot_known")],
       })
-      expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_known")?.has("bot_known")).toBe(true)
+      expect(typingOf("dm:dm_known")?.has("bot_known")).toBe(true)
 
       // Subsequent snapshot dropping bot_known marks it offline + clears typing/activity
       // AND invalidates botTasks/friends/dms/profile(bot_known) (P2-1).
-      let droppedTasks = 0
-      let droppedFriends = 0
-      let droppedDms = 0
-      let droppedProfile = 0
-      const tasksObs = new QueryObserver(capturedQueryClient, {
-        queryKey: communityKeys.botTasks(),
-        queryFn: async () => {
-          droppedTasks += 1
-          return { tasks: [] }
-        },
-        staleTime: Infinity,
-      })
-      const friendsObs = new QueryObserver(capturedQueryClient, {
-        queryKey: communityKeys.friends(),
-        queryFn: async () => {
-          droppedFriends += 1
-          return { friends: [] }
-        },
-        staleTime: Infinity,
-      })
-      const dmsObs = new QueryObserver(capturedQueryClient, {
-        queryKey: communityKeys.dms(),
-        queryFn: async () => {
-          droppedDms += 1
-          return { ids: [] }
-        },
-        staleTime: Infinity,
-      })
-      const profObs = new QueryObserver(capturedQueryClient, {
-        queryKey: communityKeys.profile("bot_known"),
-        queryFn: async () => {
-          droppedProfile += 1
-          return { id: "bot_known" }
-        },
-        staleTime: Infinity,
-      })
-      const unsubDropped = [
-        tasksObs.subscribe(() => undefined),
-        friendsObs.subscribe(() => undefined),
-        dmsObs.subscribe(() => undefined),
-        profObs.subscribe(() => undefined),
+      const droppedObservers = [
+        observeQuery(communityKeys.botTasks(), { tasks: [] }),
+        observeQuery(communityKeys.friends(), { friends: [] }),
+        observeQuery(communityKeys.dms(), { ids: [] }),
+        observeQuery(communityKeys.profile("bot_known"), { id: "bot_known" }),
       ]
       try {
         await vi.waitFor(() => {
-          expect(tasksObs.getCurrentResult().isSuccess).toBe(true)
-          expect(friendsObs.getCurrentResult().isSuccess).toBe(true)
-          expect(dmsObs.getCurrentResult().isSuccess).toBe(true)
-          expect(profObs.getCurrentResult().isSuccess).toBe(true)
-          expect(droppedTasks).toBe(1)
-          expect(droppedFriends).toBe(1)
-          expect(droppedDms).toBe(1)
-          expect(droppedProfile).toBe(1)
+          for (const obs of droppedObservers) {
+            expect(obs.isSuccess()).toBe(true)
+            expect(obs.calls).toBe(1)
+          }
         })
         applyTypingIndicator(capturedQueryClient, "dm:dm_known", "bot_known", "KnownBot")
         await dispatchMachine({
           type: "community:bot.runtime_snapshot",
-          bots: [{ botId: "bot_cross_tab_new", machineId: "m_1", online: true, state: "idle", clones: [] }],
+          bots: [makeBotRuntimeEntry("bot_cross_tab_new")],
         })
         expect(presenceOf("bot_known")).toBe("offline")
         expect(botActivityOf("bot_known")).toBeNull()
-        expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_known")?.has("bot_known")).toBeFalsy()
+        expect(typingOf("dm:dm_known")?.has("bot_known")).toBeFalsy()
         // P1-7 & P2-1: unknown bot + dropped bot invalidate bots(), botTasks(), friends(), dms(), profile().
         await vi.waitFor(() => {
-          expect(botsFetches).toBe(2)
-          expect(droppedTasks).toBe(2)
-          expect(droppedFriends).toBe(2)
-          expect(droppedDms).toBe(2)
-          expect(droppedProfile).toBe(2)
+          expect(botsObs.calls).toBe(2)
+          for (const obs of droppedObservers) expect(obs.calls).toBe(2)
         })
       } finally {
-        for (const unsub of unsubDropped) unsub()
+        for (const obs of droppedObservers) obs.unsubscribe()
       }
 
       // P1-7: cached isActive === false bot coming online invalidates communityKeys.bots().
       await dispatchMachine({
         type: "community:bot.runtime_update",
-        bots: [{ botId: "bot_paused", machineId: "m_1", online: true, state: "idle", clones: [] }],
+        bots: [makeBotRuntimeEntry("bot_paused")],
       })
-      await vi.waitFor(() => expect(botsFetches).toBe(3))
+      await vi.waitFor(() => expect(botsObs.calls).toBe(3))
     } finally {
-      unsubBots()
+      botsObs.unsubscribe()
     }
   })
 
@@ -1133,44 +1158,35 @@ describe("useCommunityWs — machines", () => {
         { id: "bot_other", machineId: "m_1", lastRefreshContextAt: "2026-09-01T08:00:00.000Z" },
       ],
     })
-
-    await dispatchMachine({
-      type: "community:bot.audit_event",
-      botId: "bot_awake",
-      id: "audit_reset_1",
-      kind: "session_reset",
-      payload: { trigger: "owner_reset" },
-      createdAt: "2026-09-01T15:00:00.000Z",
-    } satisfies CommunityBotAuditEvent)
-
+    const emitAudit = (
+      id: string,
+      kind: "session_reset" | "nap",
+      trigger: string,
+      createdAt: string,
+    ) =>
+      dispatchMachine({
+        type: "community:bot.audit_event",
+        botId: "bot_awake",
+        id,
+        kind,
+        payload: { trigger },
+        createdAt,
+      } satisfies CommunityBotAuditEvent)
     const readAwake = (id: string) =>
       capturedQueryClient.getQueryData<{ bots: Array<{ id: string; lastRefreshContextAt?: string | null }> }>(
         communityKeys.bots(),
       )?.bots.find((b) => b.id === id)?.lastRefreshContextAt
 
+    await emitAudit("audit_reset_1", "session_reset", "owner_reset", "2026-09-01T15:00:00.000Z")
     expect(readAwake("bot_awake")).toBe("2026-09-01T15:00:00.000Z")
     expect(readAwake("bot_other")).toBe("2026-09-01T08:00:00.000Z")
 
     // Older out-of-order session_reset must not regress lastRefreshContextAt.
-    await dispatchMachine({
-      type: "community:bot.audit_event",
-      botId: "bot_awake",
-      id: "audit_reset_old",
-      kind: "session_reset",
-      payload: { trigger: "idle_timeout" },
-      createdAt: "2026-09-01T12:00:00.000Z",
-    } satisfies CommunityBotAuditEvent)
+    await emitAudit("audit_reset_old", "session_reset", "idle_timeout", "2026-09-01T12:00:00.000Z")
     expect(readAwake("bot_awake")).toBe("2026-09-01T15:00:00.000Z")
 
     // Newer nap audit event also advances lastRefreshContextAt.
-    await dispatchMachine({
-      type: "community:bot.audit_event",
-      botId: "bot_awake",
-      id: "audit_nap_2",
-      kind: "nap",
-      payload: { trigger: "nap" },
-      createdAt: "2026-09-01T18:00:00.000Z",
-    } satisfies CommunityBotAuditEvent)
+    await emitAudit("audit_nap_2", "nap", "nap", "2026-09-01T18:00:00.000Z")
     expect(readAwake("bot_awake")).toBe("2026-09-01T18:00:00.000Z")
   })
 
@@ -1178,76 +1194,41 @@ describe("useCommunityWs — machines", () => {
     "P1-5: Hide My Bots empty member.update evicts inactive server ProfileCard and masks + refetches active card",
     async () => {
     await mountHook({ viewerUserId: "u_viewer" })
-    const { QueryObserver } = await import("@tanstack/react-query")
-
-    const botCard = (id: string, ownedByViewer: boolean) => ({
-      id,
-      name: "HiddenBot",
-      discriminator: "1234",
-      image: null,
-      avatarVersion: 1,
-      aboutMe: "Secret bot bio",
-      bannerColor: "#112233",
-      statusEmoji: "⚡",
-      statusText: "Working",
-      mutualServers: 2,
-      kind: "bot" as const,
-      runtime: "codex-cli",
-      ownedByViewer,
-      ownerProfile: { id: "u_owner", handle: "Owner#0001" },
-    })
+    const dispatchEmptyMemberUpdate = (memberId: string, userId: string) =>
+      dispatchMachine({ type: "community:member.update", serverId: "srv_hide", memberId, userId, changes: {} })
 
     // 1. Inactive cached ProfileCard (closed within 5m stale window) is removed immediately.
     const inactiveKey = communityKeys.profile("bot_inactive", "srv_hide")
-    capturedQueryClient.setQueryData(inactiveKey, botCard("bot_inactive", false))
-    await dispatchMachine({
-      type: "community:member.update",
-      serverId: "srv_hide",
-      memberId: "mem_1",
-      userId: "bot_inactive",
-      changes: {},
-    })
+    capturedQueryClient.setQueryData(inactiveKey, makeBotProfileCard("bot_inactive", { ownedByViewer: false }))
+    await dispatchEmptyMemberUpdate("mem_1", "bot_inactive")
     expect(capturedQueryClient.getQueryData(inactiveKey)).toBeUndefined()
 
     // 2. Active non-owner ProfileCard is masked to human in-place AND triggers active refetch.
-    let activeFetches = 0
     const activeKey = communityKeys.profile("bot_open", "srv_hide")
     let resolveRefetch!: (value: unknown) => void
-    const activeObserver = new QueryObserver(capturedQueryClient, {
-      queryKey: activeKey,
-      queryFn: async () => {
-        activeFetches += 1
-        if (activeFetches === 1) return botCard("bot_open", false)
-        return new Promise((resolve) => { resolveRefetch = resolve })
-      },
-      staleTime: 5 * 60 * 1000,
-    })
-    let ownedFetches = 0
+    const activeObs = observeQuery(
+      activeKey,
+      (call) => (
+        call === 1
+          ? makeBotProfileCard("bot_open", { ownedByViewer: false })
+          : new Promise((resolve) => { resolveRefetch = resolve })
+      ),
+      { staleTime: 5 * 60 * 1000 },
+    )
     const ownedKey = communityKeys.profile("bot_own", "srv_hide")
-    const ownedObserver = new QueryObserver(capturedQueryClient, {
-      queryKey: ownedKey,
-      queryFn: async () => {
-        ownedFetches += 1
-        return botCard("bot_own", true)
-      },
-      staleTime: 5 * 60 * 1000,
-    })
-    const unsubActive = activeObserver.subscribe(() => undefined)
-    const unsubOwned = ownedObserver.subscribe(() => undefined)
+    const ownedObs = observeQuery(
+      ownedKey,
+      () => makeBotProfileCard("bot_own", { ownedByViewer: true }),
+      { staleTime: 5 * 60 * 1000 },
+    )
     try {
       await vi.waitFor(() => {
-        expect(activeObserver.getCurrentResult().isSuccess).toBe(true)
-        expect(ownedObserver.getCurrentResult().isSuccess).toBe(true)
+        expect(activeObs.isSuccess()).toBe(true)
+        expect(ownedObs.isSuccess()).toBe(true)
       })
-      expect(activeFetches).toBe(1)
+      expect(activeObs.calls).toBe(1)
 
-      await dispatchMachine({
-        type: "community:member.update",
-        serverId: "srv_hide",
-        memberId: "mem_2",
-        userId: "bot_open",
-        changes: {},
-      })
+      await dispatchEmptyMemberUpdate("mem_2", "bot_open")
       // Immediately masked before HTTP refetch settles — zero bot identity/owner/activity leak!
       const maskedNow = capturedQueryClient.getQueryData<Record<string, unknown>>(activeKey)
       expect(maskedNow).toMatchObject({
@@ -1259,75 +1240,48 @@ describe("useCommunityWs — machines", () => {
       })
       expect(maskedNow).not.toHaveProperty("ownerProfile")
       expect(maskedNow).not.toHaveProperty("runtime")
-      await vi.waitFor(() => expect(activeFetches).toBe(2))
+      await vi.waitFor(() => expect(activeObs.calls).toBe(2))
       resolveRefetch({ ...maskedNow, statusEmoji: "🎧", statusText: "Listening" })
 
       // Owner's own bot stays kind: "bot" while still invalidating active card.
-      await dispatchMachine({
-        type: "community:member.update",
-        serverId: "srv_hide",
-        memberId: "mem_3",
-        userId: "bot_own",
-        changes: {},
-      })
+      await dispatchEmptyMemberUpdate("mem_3", "bot_own")
       expect(capturedQueryClient.getQueryData<{ kind: string }>(ownedKey)?.kind).toBe("bot")
-      await vi.waitFor(() => expect(ownedFetches).toBe(2))
+      await vi.waitFor(() => expect(ownedObs.calls).toBe(2))
 
       // 3. P1-1: Deferred in-flight pre-hide profile fetch resolving AFTER member.update
       // is cancelled and MUST NOT overwrite the masked human profile.
       const raceKey = communityKeys.profile("bot_inflight", "srv_hide")
-      capturedQueryClient.setQueryData(raceKey, botCard("bot_inflight", false))
+      capturedQueryClient.setQueryData(raceKey, makeBotProfileCard("bot_inflight", { ownedByViewer: false }))
       let resolvePreHide!: (value: unknown) => void
       let preHideSignal: AbortSignal | undefined
-      let raceCalls = 0
-      const raceObserver = new QueryObserver(capturedQueryClient, {
-        queryKey: raceKey,
-        queryFn: ({ signal }) => {
-          raceCalls += 1
-          if (raceCalls === 1) {
+      const raceObs = observeQuery(
+        raceKey,
+        (call, { signal }) => {
+          if (call === 1) {
             preHideSignal = signal
             return new Promise((resolve) => { resolvePreHide = resolve })
           }
-          return Promise.resolve({
-            id: "bot_inflight",
-            name: "HiddenBot",
-            discriminator: "1234",
-            image: null,
-            avatarVersion: 1,
-            aboutMe: "",
-            bannerColor: "#112233",
-            statusEmoji: "☕",
-            statusText: "Away",
-            mutualServers: 2,
-            kind: "human" as const,
-          })
+          return makeHumanProfileCard("bot_inflight", { statusEmoji: "☕", statusText: "Away" })
         },
-        staleTime: 0,
-      })
-      const unsubRace = raceObserver.subscribe(() => undefined)
+        { staleTime: 0 },
+      )
       try {
-        await vi.waitFor(() => expect(raceCalls).toBe(1))
-        await dispatchMachine({
-          type: "community:member.update",
-          serverId: "srv_hide",
-          memberId: "mem_4",
-          userId: "bot_inflight",
-          changes: {},
-        })
+        await vi.waitFor(() => expect(raceObs.calls).toBe(1))
+        await dispatchEmptyMemberUpdate("mem_4", "bot_inflight")
         expect(preHideSignal?.aborted).toBe(true)
-        await vi.waitFor(() => expect(raceCalls).toBe(2))
+        await vi.waitFor(() => expect(raceObs.calls).toBe(2))
         // Stale pre-hide bot payload resolves AFTER member.update — must NOT overwrite human card.
-        resolvePreHide(botCard("bot_inflight", false))
+        resolvePreHide(makeBotProfileCard("bot_inflight", { ownedByViewer: false }))
         await Promise.resolve()
         const finalCard = capturedQueryClient.getQueryData<Record<string, unknown>>(raceKey)
         expect(finalCard).toMatchObject({ id: "bot_inflight", kind: "human", aboutMe: "" })
         expect(finalCard).not.toHaveProperty("ownerProfile")
       } finally {
-        unsubRace()
+        raceObs.unsubscribe()
       }
     } finally {
-      unsubActive()
-      unsubOwned()
+      activeObs.unsubscribe()
+      ownedObs.unsubscribe()
     }
   })
 
@@ -1335,84 +1289,55 @@ describe("useCommunityWs — machines", () => {
     "R2-P1-16 & #13: unhide refreshes masked members/cards, hide clears surfaces, and member.join propagates kind",
     async () => {
     await mountHook({ viewerUserId: "u_viewer" })
-    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    const registry = registryOf()
 
     // Seed channels for srv_hidden and srv_visible so server-scoped cleanup knows channel ownership.
-    getCapturedRuntime().ws.actions.observeChannelScope("srv_hidden", "ch_hidden")
-    getCapturedRuntime().ws.actions.observeChannelScope("srv_visible", "ch_visible")
+    wsActions().observeChannelScope("srv_hidden", "ch_hidden")
+    wsActions().observeChannelScope("srv_visible", "ch_visible")
+
+    const joinBot = (serverId: string, id: string, kind: "bot" | "human", joinedAt: string) =>
+      projectCommunityWsEventToDb(capturedQueryClient, {
+        type: "community:member.join",
+        serverId,
+        member: {
+          id,
+          userId: "bot_x",
+          name: "CrossBot",
+          discriminator: "4321",
+          avatar: null,
+          avatarVersion: 1,
+          role: "member",
+          joinedAt,
+          kind,
+        },
+      })
 
     // Seed global bot profile (already kind: "bot" because visible in srv_visible).
-    projectCommunityWsEventToDb(capturedQueryClient, {
-      type: "community:member.join",
-      serverId: "srv_visible",
-      member: {
-        id: "mem_vis_bot",
-        userId: "bot_x",
-        name: "CrossBot",
-        discriminator: "4321",
-        avatar: null,
-        avatarVersion: 1,
-        role: "member",
-        joinedAt: "2026-12-28T00:00:00.000Z",
-        kind: "bot",
-      },
-    })
+    joinBot("srv_visible", "mem_vis_bot", "bot", "2026-12-28T00:00:00.000Z")
     expect(registry.collections.profiles.get("bot_x")?.kind).toBe("bot")
 
     // Hidden bot joining srv_hidden with kind: "human" must preserve global kind: "bot".
     const srvVisibleMembersKey = communityKeys.members("srv_visible")
     const srvHiddenMembersKey = communityKeys.members("srv_hidden")
-    capturedQueryClient.setQueryData(srvVisibleMembersKey, {
-      pages: [{
-        members: [{ id: "mem_vis_bot", userId: "bot_x", isBot: true }],
-        hasMore: false,
-        limit: 50,
-        liveRevision: 1,
-      }],
-      pageParams: [null],
-    })
-    capturedQueryClient.setQueryData(srvHiddenMembersKey, {
-      pages: [{ members: [{ id: "mem_hid_bot", userId: "bot_x" }], hasMore: false, limit: 50, liveRevision: 1 }],
-      pageParams: [null],
-    })
-    capturedQueryClient.setQueryData(communityKeys.profile("bot_x", "srv_hidden"), {
-      id: "bot_x", name: "CrossBot", discriminator: "4321", image: null, avatarVersion: 1,
-      aboutMe: "", bannerColor: null, statusEmoji: null, statusText: null, mutualServers: 2, kind: "human",
-    })
-    projectCommunityWsEventToDb(capturedQueryClient, {
-      type: "community:member.join",
-      serverId: "srv_hidden",
-      member: {
-        id: "mem_hid_bot",
-        userId: "bot_x",
-        name: "CrossBot",
-        discriminator: "4321",
-        avatar: null,
-        avatarVersion: 1,
-        role: "member",
-        joinedAt: "2026-12-28T00:00:01.000Z",
-        kind: "human",
-      },
-    })
+    setMembersPage("srv_visible", [{ id: "mem_vis_bot", userId: "bot_x", isBot: true }], 1)
+    setMembersPage("srv_hidden", [{ id: "mem_hid_bot", userId: "bot_x" }], 1)
+    capturedQueryClient.setQueryData(
+      communityKeys.profile("bot_x", "srv_hidden"),
+      makeHumanProfileCard("bot_x", { name: "CrossBot", discriminator: "4321", bannerColor: null }),
+    )
+    joinBot("srv_hidden", "mem_hid_bot", "human", "2026-12-28T00:00:01.000Z")
     expect(registry.collections.profiles.get("bot_x")?.kind).toBe("bot")
 
     // 1. Unhide (true -> false): profile.update { kind: "bot" } arrives when prevKind is ALREADY "bot".
     // Must invalidate masked srv_hidden members + profile(bot_x), without needlessly invalidating srv_visible!
     const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
     try {
-      projectCommunityWsEventToDb(capturedQueryClient, {
-        type: "community:profile.update",
-        userId: "bot_x",
-        name: "CrossBot",
+      projectProfileUpdate("bot_x", "CrossBot", "bot", {
         discriminator: "4321",
         aboutMe: "Helper",
-        bannerColor: null,
-        kind: "bot",
         ownerUserId: "u_owner",
       })
-      const readInvalidatedKeys = () =>
-        invalidateSpy.mock.calls.map(([arg]) => JSON.stringify((arg as { queryKey?: unknown }).queryKey))
-      const invalidatedKeys = readInvalidatedKeys()
+      const invalidatedKeys = readInvalidatedKeys(invalidateSpy)
       expect(invalidatedKeys).toContain(JSON.stringify(srvHiddenMembersKey))
       expect(invalidatedKeys).toContain(JSON.stringify(["community", "profile", "bot_x"]))
       expect(invalidatedKeys).not.toContain(JSON.stringify(srvVisibleMembersKey))
@@ -1435,9 +1360,9 @@ describe("useCommunityWs — machines", () => {
         userId: "bot_x",
         changes: {},
       })
-      expect(getCapturedRuntime().ui.get().typingByScope.get("ch:ch_hidden")).toBeUndefined()
-      expect(getCapturedRuntime().ui.get().typingByScope.get("ch:ch_visible")?.has("bot_x")).toBe(true)
-      const hideKeys = readInvalidatedKeys()
+      expect(typingOf("ch:ch_hidden")).toBeUndefined()
+      expect(typingOf("ch:ch_visible")?.has("bot_x")).toBe(true)
+      const hideKeys = readInvalidatedKeys(invalidateSpy)
       expect(hideKeys).toContain(JSON.stringify(communityKeys.bans("srv_hidden")))
       expect(hideKeys).toContain(JSON.stringify(communityKeys.channelPermissions("ch_hidden")))
       expect(hideKeys).toContain(JSON.stringify(communityKeys.channelPosters("ch_hidden")))
@@ -1446,18 +1371,9 @@ describe("useCommunityWs — machines", () => {
 
       // 3. Global hide via profile.update { kind: "human" } clears remaining typing & server surfaces.
       invalidateSpy.mockClear()
-      projectCommunityWsEventToDb(capturedQueryClient, {
-        type: "community:profile.update",
-        userId: "bot_x",
-        name: "CrossBot",
-        discriminator: "4321",
-        aboutMe: "",
-        bannerColor: null,
-        kind: "human",
-        ownerUserId: null,
-      })
-      expect(getCapturedRuntime().ui.get().typingByScope.get("ch:ch_visible")).toBeUndefined()
-      const globalHideKeys = readInvalidatedKeys()
+      projectProfileUpdate("bot_x", "CrossBot", "human", { discriminator: "4321" })
+      expect(typingOf("ch:ch_visible")).toBeUndefined()
+      const globalHideKeys = readInvalidatedKeys(invalidateSpy)
       expect(globalHideKeys).toContain(JSON.stringify(communityKeys.bans("srv_visible")))
       expect(globalHideKeys).toContain(JSON.stringify(communityKeys.channelPosters("ch_visible")))
     } finally {
@@ -1470,27 +1386,13 @@ describe("useCommunityWs — machines", () => {
     async () => {
       await mountHook({ viewerUserId: "u_me" })
       const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
-      const readInvalidatedKeys = () =>
-        invalidateSpy.mock.calls.map(([arg]) => JSON.stringify((arg as { queryKey?: unknown }).queryKey))
       try {
         // 1. Cold profiles (prevKind === undefined) with cached serverMembers bot + bans/posters -> runs cleanup.
         const srvMembersKey = communityKeys.members("srv_cold")
-        capturedQueryClient.setQueryData(srvMembersKey, {
-          pages: [{ members: [{ id: "m_cold", userId: "bot_cold_1", isBot: true }], hasMore: false, limit: 50 }],
-          pageParams: [null],
-        })
+        setMembersPage("srv_cold", [{ id: "m_cold", userId: "bot_cold_1", isBot: true }])
         capturedQueryClient.setQueryData(communityKeys.bans("srv_cold"), { bans: [] })
-        projectCommunityWsEventToDb(capturedQueryClient, {
-          type: "community:profile.update",
-          userId: "bot_cold_1",
-          name: "ColdBot1",
-          discriminator: "0001",
-          aboutMe: "",
-          bannerColor: null,
-          kind: "human",
-          ownerUserId: null,
-        })
-        const cold1Keys = readInvalidatedKeys()
+        projectProfileUpdate("bot_cold_1", "ColdBot1", "human", { discriminator: "0001" })
+        const cold1Keys = readInvalidatedKeys(invalidateSpy)
         expect(cold1Keys).toContain(JSON.stringify(srvMembersKey))
         expect(cold1Keys).toContain(JSON.stringify(communityKeys.bans("srv_cold")))
         expect(cold1Keys).toContain(JSON.stringify(["community", "profile", "bot_cold_1"]))
@@ -1501,30 +1403,20 @@ describe("useCommunityWs — machines", () => {
 
         // 2. Cold profiles with ONLY a cached bot ProfileCard -> invalidates card & server surfaces.
         invalidateSpy.mockClear()
-        capturedQueryClient.setQueryData(communityKeys.profile("bot_cold_2", "srv_cold"), {
-          id: "bot_cold_2",
-          name: "ColdBot2",
-          discriminator: "0002",
-          image: null,
-          avatarVersion: 1,
-          aboutMe: "",
-          bannerColor: null,
-          statusEmoji: null,
-          statusText: null,
-          mutualServers: 1,
-          kind: "bot",
-        })
-        projectCommunityWsEventToDb(capturedQueryClient, {
-          type: "community:profile.update",
-          userId: "bot_cold_2",
-          name: "ColdBot2",
-          discriminator: "0002",
-          aboutMe: "",
-          bannerColor: null,
-          kind: "human",
-          ownerUserId: null,
-        })
-        expect(readInvalidatedKeys()).toContain(JSON.stringify(["community", "profile", "bot_cold_2"]))
+        capturedQueryClient.setQueryData(
+          communityKeys.profile("bot_cold_2", "srv_cold"),
+          makeBotProfileCard("bot_cold_2", {
+            name: "ColdBot2",
+            discriminator: "0002",
+            aboutMe: "",
+            bannerColor: null,
+            statusEmoji: null,
+            statusText: null,
+            mutualServers: 1,
+          }),
+        )
+        projectProfileUpdate("bot_cold_2", "ColdBot2", "human", { discriminator: "0002" })
+        expect(readInvalidatedKeys(invalidateSpy)).toContain(JSON.stringify(["community", "profile", "bot_cold_2"]))
 
         // 3. Cold profiles with ONLY cached channelMembers bot -> masks & invalidates.
         invalidateSpy.mockClear()
@@ -1534,56 +1426,23 @@ describe("useCommunityWs — machines", () => {
           relation: "access",
           members: [{ id: "m_ch", userId: "bot_cold_3", isBot: true }],
         })
-        projectCommunityWsEventToDb(capturedQueryClient, {
-          type: "community:profile.update",
-          userId: "bot_cold_3",
-          name: "ColdBot3",
-          discriminator: "0003",
-          aboutMe: "",
-          bannerColor: null,
-          kind: "human",
-          ownerUserId: null,
-        })
-        expect(readInvalidatedKeys()).toContain(JSON.stringify(chMembersKey))
+        projectProfileUpdate("bot_cold_3", "ColdBot3", "human", { discriminator: "0003" })
+        expect(readInvalidatedKeys(invalidateSpy)).toContain(JSON.stringify(chMembersKey))
 
         // 4. Cold profiles with ONLY typingByScope -> clears typing & invalidates profile.
         invalidateSpy.mockClear()
         applyTypingIndicator(capturedQueryClient, "dm:dm_cold", "bot_cold_4", "ColdBot4", 30_000)
-        projectCommunityWsEventToDb(capturedQueryClient, {
-          type: "community:profile.update",
-          userId: "bot_cold_4",
-          name: "ColdBot4",
-          discriminator: "0004",
-          aboutMe: "",
-          bannerColor: null,
-          kind: "human",
-          ownerUserId: null,
-        })
-        expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_cold")).toBeUndefined()
-        expect(readInvalidatedKeys()).toContain(JSON.stringify(["community", "profile", "bot_cold_4"]))
+        projectProfileUpdate("bot_cold_4", "ColdBot4", "human", { discriminator: "0004" })
+        expect(typingOf("dm:dm_cold")).toBeUndefined()
+        expect(readInvalidatedKeys(invalidateSpy)).toContain(JSON.stringify(["community", "profile", "bot_cold_4"]))
 
         // 5. Ordinary cold human (no cached bot state) and warm human->human trigger ZERO invalidations.
         invalidateSpy.mockClear()
-        projectCommunityWsEventToDb(capturedQueryClient, {
-          type: "community:profile.update",
-          userId: "u_ordinary_human",
-          name: "Alice",
-          discriminator: "0005",
-          aboutMe: "hi",
-          bannerColor: null,
-          kind: "human",
-          ownerUserId: null,
-        })
+        projectProfileUpdate("u_ordinary_human", "Alice", "human", { discriminator: "0005", aboutMe: "hi" })
         expect(invalidateSpy).not.toHaveBeenCalled()
-        projectCommunityWsEventToDb(capturedQueryClient, {
-          type: "community:profile.update",
-          userId: "u_ordinary_human",
-          name: "Alice Updated",
+        projectProfileUpdate("u_ordinary_human", "Alice Updated", "human", {
           discriminator: "0005",
           aboutMe: "hi again",
-          bannerColor: null,
-          kind: "human",
-          ownerUserId: null,
         })
         expect(invalidateSpy).not.toHaveBeenCalled()
       } finally {
@@ -1596,27 +1455,14 @@ describe("useCommunityWs — machines", () => {
     "R3-P0-1 & R3-P0-2: profile.update scrubs/evicts cards, strips addRestrictedReason, and retires IDB",
     async () => {
       await mountHook({ viewerUserId: "u_me" })
-      const { QueryObserver } = await import("@tanstack/react-query")
       const { projectDirectoryWindow } = await import("@/lib/community/directory-window-persistence")
-      const { canonicalChannelMembershipRow, serverMembershipSchema } = await import("@/lib/community-db/schema")
-      const registry = getCommunityDbRegistry(capturedQueryClient)!
+      const registry = registryOf()
 
       // Seed bot_p0 in canonical profiles + serverMemberships + Group DM channelMemberships.
-      await writeCommunityCollectionChanges(registry, "profiles", [
-        profileResourceFixture(
-          statusProfile("bot_p0", "HiddenBot", "⚡", "Working", { discriminator: "7777", kind: "bot" }),
-        ),
+      await seedRawProfiles([
+        statusProfile("bot_p0", "HiddenBot", "⚡", "Working", { discriminator: "7777", kind: "bot" }),
       ])
-      await writeCommunityCollectionChanges(registry, "serverMemberships", [
-        serverMembershipSchema.parse({
-          id: "srv_p0:bot_p0",
-          serverId: "srv_p0",
-          userId: "bot_p0",
-          memberId: "mem_p0",
-          role: "member",
-          viewer: false,
-        }),
-      ])
+      await seedServerMemberships([{ serverId: "srv_p0", memberId: "mem_p0", userId: "bot_p0" }])
       await writeCommunityCollectionChanges(registry, "channelMemberships", [
         canonicalChannelMembershipRow("gdm_p0", "bot_p0", "access", { source: "explicit" }),
       ])
@@ -1636,96 +1482,49 @@ describe("useCommunityWs — machines", () => {
       // Seed an inactive profile card + an active profile card whose refetch fails (offline).
       const inactiveCardKey = communityKeys.profile("bot_p0", "srv_inactive")
       const activeCardKey = communityKeys.profile("bot_p0", "srv_p0")
-      const botCard = {
-        id: "bot_p0",
-        name: "HiddenBot",
+      const botCard = makeBotProfileCard("bot_p0", {
         discriminator: "7777",
-        image: null,
-        avatarVersion: 1,
-        aboutMe: "Secret bot bio",
-        bannerColor: "#112233",
-        statusEmoji: "⚡",
-        statusText: "Working",
-        mutualServers: 2,
-        kind: "bot" as const,
         ownerProfile: { id: "u_bob", name: "Bob", discriminator: "0001", image: null, avatarVersion: 1 },
         runtime: { state: "working" as const, machineName: "Bob-Mac" },
-      }
+      })
       capturedQueryClient.setQueryData(inactiveCardKey, botCard)
-      let activeCardCalls = 0
-      const activeObs = new QueryObserver(capturedQueryClient, {
-        queryKey: activeCardKey,
-        queryFn: async () => {
-          activeCardCalls += 1
-          if (activeCardCalls === 1) return botCard
+      const activeObs = observeQuery(
+        activeCardKey,
+        (call) => {
+          if (call === 1) return botCard
           throw new Error("offline")
         },
-        retry: false,
-        staleTime: Infinity,
-      })
-      const unsubActive = activeObs.subscribe(() => undefined)
+        { retry: false },
+      )
 
       // Seed addable-members cache with addRestrictedReason.
-      const addableKey = communityKeys.channelAddableMembers("ch_priv_p0")
-      capturedQueryClient.setQueryData(addableKey, {
-        serverId: "srv_p0",
-        relation: "access",
-        members: [
-          {
-            id: "mem_p0",
-            userId: "bot_p0",
-            isBot: true,
-            statusEmoji: "⚡",
-            statusText: "Working",
-            addRestrictedReason: "owner_not_in_channel",
-          },
-          { id: "mem_other", userId: "u_other" },
-        ],
-      })
+      const workStatus = { statusEmoji: "⚡", statusText: "Working" }
+      const clearedStatus = { statusEmoji: undefined, statusText: undefined }
+      const restricted = "owner_not_in_channel"
+      setAddableMembers("ch_priv_p0", "srv_p0", [
+        { id: "mem_p0", userId: "bot_p0", isBot: true, ...workStatus, addRestrictedReason: restricted },
+        { id: "mem_other", userId: "u_other" },
+      ])
 
       try {
-        await vi.waitFor(() => expect(activeObs.getCurrentResult().isSuccess).toBe(true))
+        await vi.waitFor(() => expect(activeObs.isSuccess()).toBe(true))
 
         // 1. P0-1 & P0-2 via community:profile.update { kind: "human" }.
-        projectCommunityWsEventToDb(capturedQueryClient, {
-          type: "community:profile.update",
-          userId: "bot_p0",
-          name: "HiddenBot",
-          discriminator: "7777",
-          aboutMe: "",
-          bannerColor: "#112233",
-          kind: "human",
-          ownerUserId: null,
-        })
+        projectProfileUpdate("bot_p0", "HiddenBot", "human", { discriminator: "7777", bannerColor: "#112233" })
 
         // Inactive card evicted immediately.
         expect(capturedQueryClient.getQueryState(inactiveCardKey)).toBeUndefined()
         // Active card synchronously scrubbed to fail-closed human (no runtime/ownerProfile/aboutMe/status).
         const scrubbed = capturedQueryClient.getQueryData<Record<string, unknown>>(activeCardKey)
-        expect(scrubbed).toEqual({
-          id: "bot_p0",
-          name: "HiddenBot",
-          discriminator: "7777",
-          image: null,
-          avatarVersion: 1,
-          aboutMe: "",
-          bannerColor: "#112233",
-          statusEmoji: null,
-          statusText: null,
-          mutualServers: 2,
-          kind: "human",
-        })
+        expect(scrubbed).toEqual(makeHumanProfileCard("bot_p0", { discriminator: "7777" }))
         expect(scrubbed?.runtime).toBeUndefined()
         expect(scrubbed?.ownerProfile).toBeUndefined()
         // Even after offline refetch fails, active card stays scrubbed as human.
-        await vi.waitFor(() => expect(activeCardCalls).toBe(2))
+        await vi.waitFor(() => expect(activeObs.calls).toBe(2))
         expect(capturedQueryClient.getQueryData<Record<string, unknown>>(activeCardKey)?.kind).toBe("human")
 
         // addRestrictedReason stripped from cached addable-members + IDB auxiliary scope retired.
-        const maskedAddable = capturedQueryClient.getQueryData<{
-          members: Array<Record<string, unknown>>
-        }>(addableKey)
-        const maskedBotEntry = maskedAddable?.members.find((m) => m.userId === "bot_p0")
+        const maskedBotEntry = readAddableMember("ch_priv_p0", "bot_p0")
         expect(maskedBotEntry).toMatchObject({ userId: "bot_p0", isBot: false })
         expect("addRestrictedReason" in (maskedBotEntry ?? {})).toBe(false)
         expect(retireAuxiliaryDisk).toHaveBeenCalledWith([
@@ -1752,9 +1551,9 @@ describe("useCommunityWs — machines", () => {
               serverId: "srv_p0",
               relation: "access",
               members: [
-                { id: "m_h", userId: "bot_human_prof", isBot: true, addRestrictedReason: "owner_not_in_channel" },
-                { id: "m_f", userId: "bot_flag_false", isBot: false, addRestrictedReason: "owner_not_in_channel" },
-                { id: "m_v", userId: "bot_visible", isBot: true, addRestrictedReason: "owner_not_in_channel" },
+                { id: "m_h", userId: "bot_human_prof", isBot: true, addRestrictedReason: restricted },
+                { id: "m_f", userId: "bot_flag_false", isBot: false, addRestrictedReason: restricted },
+                { id: "m_v", userId: "bot_visible", isBot: true, addRestrictedReason: restricted },
               ],
             },
           },
@@ -1763,21 +1562,13 @@ describe("useCommunityWs — machines", () => {
         expect(projected.kind).toBe("addable")
         if (projected.kind === "addable") {
           expect(projected.data.members.find((m) => m.userId === "bot_human_prof")).toEqual({
-            id: "m_h",
-            userId: "bot_human_prof",
-            isBot: false,
-            statusEmoji: undefined,
-            statusText: undefined,
+            id: "m_h", userId: "bot_human_prof", isBot: false, ...clearedStatus,
           })
           expect(projected.data.members.find((m) => m.userId === "bot_flag_false")).toEqual({
-            id: "m_f",
-            userId: "bot_flag_false",
-            isBot: false,
+            id: "m_f", userId: "bot_flag_false", isBot: false,
           })
           expect(projected.data.members.find((m) => m.userId === "bot_visible")).toMatchObject({
-            userId: "bot_visible",
-            isBot: true,
-            addRestrictedReason: "owner_not_in_channel",
+            userId: "bot_visible", isBot: true, addRestrictedReason: restricted,
           })
         }
 
@@ -1790,13 +1581,7 @@ describe("useCommunityWs — machines", () => {
               relation: "access",
               creatorIds: ["u_human"],
               members: [
-                {
-                  id: "bot_human_prof",
-                  userId: "bot_human_prof",
-                  isBot: true,
-                  statusEmoji: "⚡",
-                  statusText: "Working",
-                },
+                { id: "bot_human_prof", userId: "bot_human_prof", isBot: true, ...workStatus },
                 { id: "u_human", userId: "u_human", statusEmoji: "🚀", statusText: "Shipping" },
               ],
             },
@@ -1806,13 +1591,7 @@ describe("useCommunityWs — machines", () => {
         expect(projectedGdm.kind).toBe("channel-members")
         if (projectedGdm.kind === "channel-members") {
           expect(projectedGdm.data.members).toEqual([
-            {
-              id: "bot_human_prof",
-              userId: "bot_human_prof",
-              isBot: false,
-              statusEmoji: undefined,
-              statusText: undefined,
-            },
+            { id: "bot_human_prof", userId: "bot_human_prof", isBot: false, ...clearedStatus },
             { id: "u_human", userId: "u_human", statusEmoji: "🚀", statusText: "Shipping" },
           ])
         }
@@ -1824,8 +1603,8 @@ describe("useCommunityWs — machines", () => {
             data: {
               pages: [{
                 members: [
-                  { id: "m_h", userId: "bot_human_prof", isBot: true, statusEmoji: "⚡", statusText: "Working" },
-                  { id: "m_v", userId: "bot_visible", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+                  { id: "m_h", userId: "bot_human_prof", isBot: true, ...workStatus },
+                  { id: "m_v", userId: "bot_visible", isBot: true, ...workStatus },
                 ],
                 hasMore: false,
                 limit: 50,
@@ -1839,48 +1618,33 @@ describe("useCommunityWs — machines", () => {
         expect(projectedMembers.kind).toBe("members")
         if (projectedMembers.kind === "members") {
           expect(projectedMembers.data.pages[0]?.members).toEqual([
-            { id: "m_h", userId: "bot_human_prof", isBot: false, statusEmoji: undefined, statusText: undefined },
-            { id: "m_v", userId: "bot_visible", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+            { id: "m_h", userId: "bot_human_prof", isBot: false, ...clearedStatus },
+            { id: "m_v", userId: "bot_visible", isBot: true, ...workStatus },
           ])
         }
 
         // 3. P0-1: Cross-server cold member.update masks addable-members using data.serverId even when channel
         // is absent from collections.channels, cancels pre-hide in-flight fetch, and leaves srv_s2 untouched.
         const coldS1Key = communityKeys.channelAddableMembers("ch_cold_s1")
-        const coldS2Key = communityKeys.channelAddableMembers("ch_cold_s2")
         const s1Entry = {
-          id: "m_s1",
-          userId: "bot_cross_s1",
-          isBot: true,
-          statusEmoji: "⚡",
-          statusText: "Working",
-          addRestrictedReason: "owner_not_in_channel",
+          id: "m_s1", userId: "bot_cross_s1", isBot: true, ...workStatus, addRestrictedReason: restricted,
         }
-        const s2Entry = { ...s1Entry, id: "m_s2" }
-        capturedQueryClient.setQueryData(coldS1Key, { serverId: "srv_s1", relation: "access", members: [s1Entry] })
-        capturedQueryClient.setQueryData(coldS2Key, { serverId: "srv_s2", relation: "access", members: [s2Entry] })
+        setAddableMembers("ch_cold_s1", "srv_s1", [s1Entry])
+        setAddableMembers("ch_cold_s2", "srv_s2", [{ ...s1Entry, id: "m_s2" }])
         let preHideSignal: AbortSignal | undefined
-        let coldFetchCount = 0
-        const coldObs = new QueryObserver(capturedQueryClient, {
-          queryKey: coldS1Key,
-          queryFn: ({ signal }) => {
-            coldFetchCount += 1
-            if (coldFetchCount === 1) {
+        const coldObs = observeQuery(
+          coldS1Key,
+          (call, { signal }) => {
+            if (call === 1) {
               preHideSignal = signal
               return new Promise((_resolve, reject) => {
                 signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")))
               })
             }
-            return Promise.resolve({
-              serverId: "srv_s1",
-              relation: "access",
-              members: [{ id: "m_s1", userId: "bot_cross_s1" }],
-            })
+            return { serverId: "srv_s1", relation: "access", members: [{ id: "m_s1", userId: "bot_cross_s1" }] }
           },
-          retry: false,
-          staleTime: 0,
-        })
-        const unsubCold = coldObs.subscribe(() => undefined)
+          { retry: false, staleTime: 0 },
+        )
         try {
           await vi.waitFor(() => expect(preHideSignal).toBeDefined())
           expect(preHideSignal?.aborted).toBe(false)
@@ -1893,57 +1657,33 @@ describe("useCommunityWs — machines", () => {
           })
           // Pre-hide fetch aborted via { cancelRefetch: true }.
           expect(preHideSignal?.aborted).toBe(true)
-          const nextS1 = capturedQueryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(coldS1Key)
-          expect(nextS1?.members[0]).toMatchObject({ userId: "bot_cross_s1", isBot: false })
-          expect("addRestrictedReason" in (nextS1?.members[0] ?? {})).toBe(false)
+          const nextS1 = readAddableMember("ch_cold_s1", 0)
+          expect(nextS1).toMatchObject({ userId: "bot_cross_s1", isBot: false })
+          expect("addRestrictedReason" in (nextS1 ?? {})).toBe(false)
           // Unrelated srv_s2 remains untouched.
-          const nextS2 = capturedQueryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(coldS2Key)
-          expect(nextS2?.members[0]).toMatchObject({
-            userId: "bot_cross_s1",
-            isBot: true,
-            addRestrictedReason: "owner_not_in_channel",
+          expect(readAddableMember("ch_cold_s2", 0)).toMatchObject({
+            userId: "bot_cross_s1", isBot: true, addRestrictedReason: restricted,
           })
         } finally {
-          unsubCold()
+          coldObs.unsubscribe()
         }
 
         // 4. P1-2: Warm prevKind === "human" race (global GET flipped profiles first) still scrubs cached
         // server-scoped bot card and addable-members when community:profile.update { kind: "human" } arrives.
-        await writeCommunityCollectionChanges(registry, "profiles", [
-          profileResourceFixture(statusProfile("bot_warm_race", "RaceBot", null, null, { kind: "human" })),
-        ])
+        await seedRawProfiles([statusProfile("bot_warm_race", "RaceBot", null, null, { kind: "human" })])
         const raceCardKey = communityKeys.profile("bot_warm_race", "srv_race")
-        const raceAddableKey = communityKeys.channelAddableMembers("ch_race")
         capturedQueryClient.setQueryData(raceCardKey, { ...botCard, id: "bot_warm_race", name: "RaceBot" })
-        capturedQueryClient.setQueryData(raceAddableKey, {
-          serverId: "srv_race",
-          relation: "access",
-          members: [{
-            id: "m_race",
-            userId: "bot_warm_race",
-            isBot: true,
-            addRestrictedReason: "owner_not_in_channel",
-          }],
-        })
-        projectCommunityWsEventToDb(capturedQueryClient, {
-          type: "community:profile.update",
-          userId: "bot_warm_race",
-          name: "RaceBot",
-          discriminator: "8888",
-          aboutMe: "",
-          bannerColor: null,
-          kind: "human",
-          ownerUserId: null,
-        })
+        setAddableMembers("ch_race", "srv_race", [
+          { id: "m_race", userId: "bot_warm_race", isBot: true, addRestrictedReason: restricted },
+        ])
+        projectProfileUpdate("bot_warm_race", "RaceBot", "human", { discriminator: "8888" })
         expect(capturedQueryClient.getQueryState(raceCardKey)).toBeUndefined()
-        const maskedRaceAddable = capturedQueryClient.getQueryData<{
-          members: Array<Record<string, unknown>>
-        }>(raceAddableKey)
-        expect(maskedRaceAddable?.members[0]).toMatchObject({ userId: "bot_warm_race", isBot: false })
-        expect("addRestrictedReason" in (maskedRaceAddable?.members[0] ?? {})).toBe(false)
+        const maskedRaceEntry = readAddableMember("ch_race", 0)
+        expect(maskedRaceEntry).toMatchObject({ userId: "bot_warm_race", isBot: false })
+        expect("addRestrictedReason" in (maskedRaceEntry ?? {})).toBe(false)
       } finally {
         consoleErrorSpy.mockRestore()
-        unsubActive()
+        activeObs.unsubscribe()
       }
     },
   )
@@ -1952,52 +1692,38 @@ describe("useCommunityWs — machines", () => {
     "R4-P1-1: prevents cold-cache HTTP seeds and D1-fallback presence snapshots from resurrecting ghost Working",
     async () => {
       await mountHook({ viewerUserId: "u_me" })
-      const registry = getCommunityDbRegistry(capturedQueryClient)!
+      const registry = registryOf()
+      const startPendingSeed = (id: string, name: string) => {
+        let resolve!: () => void
+        const promise = loadAndSeedProfiles(
+          () => new Promise<void>((r) => { resolve = r }),
+          () => [{
+            ...communityUserProfilePatch(
+              id,
+              profileResourceFixture(statusProfile(id, name, "⚡", "Working", { kind: "bot" })),
+            ),
+            presence: "online" as const,
+          }],
+          registry,
+        )
+        return { promise, resolve: () => resolve() }
+      }
 
       // Path A & B: Cold cache (bot_cold_a absent from profiles & botActivityById).
       // End-to-end loadAndSeedProfiles: while HTTP is in-flight, bot goes offline then reconnects idle;
       // stale HTTP resolves with Working -> writeCommunityProfilePatches writes stale Working to profiles,
       // but seedBotActivity writes null sentinel so applyLiveBotRuntimeToProfile NEVER resurrects Working!
-      let resolveColdHttp!: () => void
-      const coldHttp = loadAndSeedProfiles(
-        () => new Promise<void>((r) => { resolveColdHttp = r }),
-        () => [{
-          ...communityUserProfilePatch(
-            "bot_cold_a",
-            profileResourceFixture(statusProfile("bot_cold_a", "ColdBotA", "⚡", "Working", { kind: "bot" })),
-          ),
-          presence: "online" as const,
-        }],
-        registry,
-      )
+      const coldHttp = startPendingSeed("bot_cold_a", "ColdBotA")
       await Promise.resolve()
       emitPresenceUpdate("bot_cold_a", false)
       emitPresenceUpdate("bot_cold_a", true)
-      resolveColdHttp()
-      await coldHttp
+      coldHttp.resolve()
+      await coldHttp.promise
       expect(botActivityOf("bot_cold_a")).toBeNull()
-      expect(
-        applyLiveBotRuntimeToProfile(
-          profileOf("bot_cold_a"),
-          "bot_cold_a",
-          presenceOf("bot_cold_a"),
-          botActivityOf("bot_cold_a"),
-        ),
-      ).toMatchObject({ presence: "online", statusEmoji: null, statusText: null })
+      expect(liveProfileOf("bot_cold_a")).toMatchObject({ presence: "online", statusEmoji: null, statusText: null })
 
       // In-flight live status.update(Building, isBot: true) is NOT overwritten by an older rejected HTTP seed.
-      let resolveLiveHttp!: () => void
-      const liveHttp = loadAndSeedProfiles(
-        () => new Promise<void>((r) => { resolveLiveHttp = r }),
-        () => [{
-          ...communityUserProfilePatch(
-            "bot_live_b",
-            profileResourceFixture(statusProfile("bot_live_b", "LiveBotB", "⚡", "Working", { kind: "bot" })),
-          ),
-          presence: "online" as const,
-        }],
-        registry,
-      )
+      const liveHttp = startPendingSeed("bot_live_b", "LiveBotB")
       await Promise.resolve()
       emitPresenceUpdate("bot_live_b", true)
       emitEvent({
@@ -2007,16 +1733,13 @@ describe("useCommunityWs — machines", () => {
         statusText: "Building",
         isBot: true,
       } satisfies CommunityStatusUpdate)
-      resolveLiveHttp()
-      await liveHttp
-      expect(
-        applyLiveBotRuntimeToProfile(
-          profileOf("bot_live_b"),
-          "bot_live_b",
-          presenceOf("bot_live_b"),
-          botActivityOf("bot_live_b"),
-        ),
-      ).toMatchObject({ presence: "online", statusEmoji: "🚀", statusText: "Building" })
+      liveHttp.resolve()
+      await liveHttp.promise
+      expect(liveProfileOf("bot_live_b")).toMatchObject({
+        presence: "online",
+        statusEmoji: "🚀",
+        statusText: "Building",
+      })
 
       // Fresh post-offline seed with stale patch.presence === "online" respects live offline presence.
       emitPresenceUpdate("bot_cold_post", false)
@@ -2032,17 +1755,8 @@ describe("useCommunityWs — machines", () => {
       // Path C (1): IDB-restored profile carries stale Working; presence.snapshot arrives with
       // botStatuses === undefined (D1 fallback). Offline bot gets botActivityById = null so
       // subsequent idle reconnect does NOT resurrect IDB Working.
-      await writeCommunityCollectionChanges(registry, "profiles", [
-        profileResourceFixture(statusProfile("bot_idb_c1", "IdbBot1", "⚡", "Working", { kind: "bot" })),
-      ])
-      await writeCommunityCollectionChanges(registry, "serverMemberships", [{
-        id: serverMembershipKey("srv_c", "bot_idb_c1"),
-        serverId: "srv_c",
-        userId: "bot_idb_c1",
-        memberId: "mem_c1",
-        role: "member",
-        viewer: false,
-      }])
+      await seedRawProfiles([statusProfile("bot_idb_c1", "IdbBot1", "⚡", "Working", { kind: "bot" })])
+      await seedServerMemberships([{ serverId: "srv_c", memberId: "mem_c1", userId: "bot_idb_c1" }])
       emitEvent({
         type: "community:presence.snapshot",
         onlineUserIds: [],
@@ -2052,26 +1766,11 @@ describe("useCommunityWs — machines", () => {
       })
       expect(botActivityOf("bot_idb_c1")).toBeNull()
       emitPresenceUpdate("bot_idb_c1", true)
-      const projectedC1 = applyLiveBotRuntimeToProfile(
-        profileOf("bot_idb_c1"),
-        "bot_idb_c1",
-        presenceOf("bot_idb_c1"),
-        botActivityOf("bot_idb_c1"),
-      )
-      expect(projectedC1).toMatchObject({ presence: "online", statusEmoji: null, statusText: null })
+      expect(liveProfileOf("bot_idb_c1")).toMatchObject({ presence: "online", statusEmoji: null, statusText: null })
 
       // Path C (2): Offline bot covered via serverMemberships (omitted from scopeUserIds) with botStatuses: [].
-      await writeCommunityCollectionChanges(registry, "profiles", [
-        profileResourceFixture(statusProfile("bot_idb_c2", "IdbBot2", "⚡", "Working", { kind: "bot" })),
-      ])
-      await writeCommunityCollectionChanges(registry, "serverMemberships", [{
-        id: serverMembershipKey("srv_c2", "bot_idb_c2"),
-        serverId: "srv_c2",
-        userId: "bot_idb_c2",
-        memberId: "mem_c2",
-        role: "member",
-        viewer: false,
-      }])
+      await seedRawProfiles([statusProfile("bot_idb_c2", "IdbBot2", "⚡", "Working", { kind: "bot" })])
+      await seedServerMemberships([{ serverId: "srv_c2", memberId: "mem_c2", userId: "bot_idb_c2" }])
       emitScopedSnapshot("server", [], [], [], "srv_c2")
       expect(botActivityOf("bot_idb_c2")).toBeNull()
     },
@@ -2081,29 +1780,24 @@ describe("useCommunityWs — machines", () => {
     "R4-P2-1: late machine.created (offline, lastSeenAt: null) does not overwrite an already-online machine",
     async () => {
       await mountHook({ viewerUserId: "u_me" })
+      const seedMachines = (machines: CommunityMachineSummary[]) =>
+        capturedQueryClient.setQueryData<MachinesResponse>(communityKeys.machines(), {
+          machines, complete: true, observed: true,
+        })
+      const dispatchCreated = (tokenId: string, next: CommunityMachineSummary) =>
+        dispatchMachine({ type: "community:machine.created", tokenId, machine: next } satisfies CommunityMachineCreated)
+      const firstMachine = () => readCache()?.machines[0]
+
       const baseMachine = machine("mach_race", "online", {
         lastSeenAt: "2026-12-28T01:00:00.000Z",
         availableRuntimes: [{ id: "claude", status: "healthy" }],
       })
-      capturedQueryClient.setQueryData<MachinesResponse>(communityKeys.machines(), {
-        machines: [baseMachine],
-        complete: true,
-        observed: true,
+      seedMachines([baseMachine])
+
+      await dispatchCreated("tok_late", {
+        ...baseMachine, status: "offline", lastSeenAt: null, availableRuntimes: [],
       })
-
-      await dispatchMachine({
-        type: "community:machine.created",
-        tokenId: "tok_late",
-        machine: {
-          ...baseMachine,
-          status: "offline",
-          lastSeenAt: null,
-          availableRuntimes: [],
-        },
-      } satisfies CommunityMachineCreated)
-
-      const after = capturedQueryClient.getQueryData<MachinesResponse>(communityKeys.machines())?.machines[0]
-      expect(after).toMatchObject({
+      expect(firstMachine()).toMatchObject({
         id: "mach_race",
         status: "online",
         lastSeenAt: "2026-12-28T01:00:00.000Z",
@@ -2111,36 +1805,21 @@ describe("useCommunityWs — machines", () => {
       })
 
       // Also guard against older non-null lastSeenAt on both online and offline existing machines.
-      await dispatchMachine({
-        type: "community:machine.created",
-        tokenId: "tok_older_online",
-        machine: {
-          ...baseMachine,
-          status: "offline",
-          lastSeenAt: "2026-12-28T00:30:00.000Z",
-          availableRuntimes: [{ id: "codex", status: "healthy" }],
-        },
-      } satisfies CommunityMachineCreated)
-      expect(capturedQueryClient.getQueryData<MachinesResponse>(communityKeys.machines())?.machines[0]).toMatchObject({
+      await dispatchCreated("tok_older_online", {
+        ...baseMachine,
+        status: "offline",
+        lastSeenAt: "2026-12-28T00:30:00.000Z",
+        availableRuntimes: [{ id: "codex", status: "healthy" }],
+      })
+      expect(firstMachine()).toMatchObject({
         status: "online",
         lastSeenAt: "2026-12-28T01:00:00.000Z",
         availableRuntimes: [{ id: "codex", status: "healthy" }],
       })
 
-      capturedQueryClient.setQueryData<MachinesResponse>(communityKeys.machines(), {
-        machines: [machine("mach_off", "offline", { lastSeenAt: "2026-12-28T02:00:00.000Z" })],
-        complete: true,
-        observed: true,
-      })
-      await dispatchMachine({
-        type: "community:machine.created",
-        tokenId: "tok_older_off",
-        machine: machine("mach_off", "offline", { lastSeenAt: "2026-12-28T01:00:00.000Z" }),
-      } satisfies CommunityMachineCreated)
-      expect(capturedQueryClient.getQueryData<MachinesResponse>(communityKeys.machines())?.machines[0]).toMatchObject({
-        status: "offline",
-        lastSeenAt: "2026-12-28T02:00:00.000Z",
-      })
+      seedMachines([machine("mach_off", "offline", { lastSeenAt: "2026-12-28T02:00:00.000Z" })])
+      await dispatchCreated("tok_older_off", machine("mach_off", "offline", { lastSeenAt: "2026-12-28T01:00:00.000Z" }))
+      expect(firstMachine()).toMatchObject({ status: "offline", lastSeenAt: "2026-12-28T02:00:00.000Z" })
     },
   )
 
@@ -2149,31 +1828,26 @@ describe("useCommunityWs — machines", () => {
     async () => {
       await mountHook({ viewerUserId: "u_me" })
       const now = "2026-12-29T10:00:00.000Z"
+      const mainClones = [
+        { id: "ch_side_b", purpose: "Side channel task", status: "working" as const, createdAt: now },
+        { id: "ch_side_idle", purpose: "Finished side task", status: "idle" as const, createdAt: now },
+      ]
+      const synthClones = [
+        { id: "c_0123456789abcdef", purpose: "Local task", status: "working" as const, createdAt: now },
+      ]
+      const emitRuntime = (
+        type: "community:bot.runtime_snapshot" | "community:bot.runtime_update",
+        state: "working" | "idle",
+      ) =>
+        emitEvent({
+          type,
+          bots: [
+            makeBotRuntimeEntry("bot_main_and_clone", { machineId: "mach_1", state, clones: mainClones }),
+            makeBotRuntimeEntry("bot_synth_clone", { machineId: "mach_1", state, clones: synthClones }),
+          ],
+        })
 
-      emitEvent({
-        type: "community:bot.runtime_snapshot",
-        bots: [
-          {
-            botId: "bot_main_and_clone",
-            machineId: "mach_1",
-            online: true,
-            state: "working",
-            clones: [
-              { id: "ch_side_b", purpose: "Side channel task", status: "working", createdAt: now },
-              { id: "ch_side_idle", purpose: "Finished side task", status: "idle", createdAt: now },
-            ],
-          },
-          {
-            botId: "bot_synth_clone",
-            machineId: "mach_1",
-            online: true,
-            state: "working",
-            clones: [
-              { id: "c_0123456789abcdef", purpose: "Local task", status: "working", createdAt: now },
-            ],
-          },
-        ],
-      })
+      emitRuntime("community:bot.runtime_snapshot", "working")
 
       applyTypingIndicator(capturedQueryClient, "ch:ch_general", "bot_main_and_clone", "AlphaBot", 30_000)
       applyTypingIndicator(capturedQueryClient, "ch:ch_general", "u_other", "Bob", 30_000)
@@ -2182,38 +1856,14 @@ describe("useCommunityWs — machines", () => {
       applyTypingIndicator(capturedQueryClient, "ch:ch_side_idle", "bot_main_and_clone", "AlphaBot", 30_000)
       applyTypingIndicator(capturedQueryClient, "ch:ch_general", "bot_synth_clone", "BetaBot", 30_000)
 
-      emitEvent({
-        type: "community:bot.runtime_update",
-        bots: [
-          {
-            botId: "bot_main_and_clone",
-            machineId: "mach_1",
-            online: true,
-            state: "idle",
-            clones: [
-              { id: "ch_side_b", purpose: "Side channel task", status: "working", createdAt: now },
-              { id: "ch_side_idle", purpose: "Finished side task", status: "idle", createdAt: now },
-            ],
-          },
-          {
-            botId: "bot_synth_clone",
-            machineId: "mach_1",
-            online: true,
-            state: "idle",
-            clones: [
-              { id: "c_0123456789abcdef", purpose: "Local task", status: "working", createdAt: now },
-            ],
-          },
-        ],
-      })
+      emitRuntime("community:bot.runtime_update", "idle")
 
-      const typing = getCapturedRuntime().ui.get().typingByScope
-      expect(typing.get("ch:ch_general")?.has("bot_main_and_clone")).toBe(false)
-      expect(typing.get("ch:ch_general")?.has("bot_synth_clone")).toBe(false)
-      expect(typing.get("ch:ch_general")?.get("u_other")).toBe("Bob")
-      expect(typing.get("dm:dm_main")).toBeUndefined()
-      expect(typing.get("ch:ch_side_idle")).toBeUndefined()
-      expect(typing.get("ch:ch_side_b")?.get("bot_main_and_clone")).toBe("AlphaBot")
+      expect(typingOf("ch:ch_general")?.has("bot_main_and_clone")).toBe(false)
+      expect(typingOf("ch:ch_general")?.has("bot_synth_clone")).toBe(false)
+      expect(typingOf("ch:ch_general")?.get("u_other")).toBe("Bob")
+      expect(typingOf("dm:dm_main")).toBeUndefined()
+      expect(typingOf("ch:ch_side_idle")).toBeUndefined()
+      expect(typingOf("ch:ch_side_b")?.get("bot_main_and_clone")).toBe("AlphaBot")
     },
   )
 })

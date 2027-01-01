@@ -209,7 +209,7 @@ function hasPendingInviteRoute(): boolean {
     && document.querySelector('[data-slot="invite-accept-modal"]') !== null
 }
 
-function useVisibleDwellReached(active: boolean, dwellMs: number): number | null {
+export function useVisibleDwellReached(active: boolean, dwellMs: number): number | null {
   const [reachedAt, setReachedAt] = useState<number | null>(null)
   const elapsedRef = useRef(0)
 

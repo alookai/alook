@@ -31,46 +31,51 @@ export type ForwardMessagesResult = {
   deduped?: boolean
 }
 
-export function useForwardMessages() {
+type SignedTargetBaseArgs = {
+  targetChannelId: string
+  assertActive?: ActiveViewGuard
+}
+
+type SignedMessageRunOptions = {
+  options: Parameters<typeof withOwnerSign>[0]
+  signSpec: ReturnType<typeof resolveCanonicalMessageSignSpec>
+  nonce: string
+}
+
+export function useSignedTargetMessageMutation<TArgs extends SignedTargetBaseArgs, TResult>(
+  mutationKey: readonly unknown[],
+  execute: (
+    args: TArgs,
+    ctx: {
+      run: <T>(fn: (runCtx: SignedMessageRunOptions) => Promise<T>) => Promise<T>
+    },
+  ) => Promise<TResult>,
+) {
   const origin = useCommunityMutationOrigin()
   const queryClient = useQueryClient()
-  type Intent = ForwardMessagesArgs & {
+  type Intent = TArgs & {
     nonce: string
     original: ReturnType<typeof origin.begin>["token"]
   }
 
-  const native = useMutation<ForwardMessagesResult, Error, Intent>({
-    mutationKey: ["community", "forward-messages"],
-    mutationFn: async ({
-      sourceChannelId,
-      messageIds,
-      targetChannelId,
-      comment,
-      nonce,
-      original,
-      assertActive,
-    }) => {
+  const native = useMutation<TResult, Error, Intent>({
+    mutationKey,
+    mutationFn: async (intent) => {
+      const { targetChannelId, nonce, original, assertActive } = intent
       origin.assert(original)
       assertActive?.()
       await preloadCanonicalMessageSignContext(origin.registry)
       origin.assert(original)
       assertActive?.()
       const signSpec = resolveCanonicalMessageSignSpec(origin.registry, targetChannelId, original.viewerId)
-      const result = await origin.runWith(
-        original,
-        (options) =>
-          webSdk.messages.forward<ForwardMessagesResult>(
-            {
-              sourceChannelId,
-              messageIds,
-              targetChannelId,
-              ...(comment?.trim() ? { comment: comment.trim() } : {}),
-              nonce,
-            },
-            withOwnerSign(options, signSpec),
+      const result = await execute(intent, {
+        run: (fn) =>
+          origin.runWith(
+            original,
+            (options) => fn({ options, signSpec, nonce }),
+            { signal: assertActive?.signal, assertActive },
           ),
-        { signal: assertActive?.signal, assertActive },
-      )
+      })
       origin.assert(original)
       captureFirstHumanMessage(
         original.viewerId,
@@ -83,13 +88,9 @@ export function useForwardMessages() {
   })
 
   const capture = useCallback(
-    (input: ForwardMessagesArgs): Intent => {
+    (input: TArgs): Intent => {
       input.assertActive?.()
-      return {
-        ...input,
-        nonce: nanoid(),
-        original: origin.begin().token,
-      }
+      return { ...input, nonce: nanoid(), original: origin.begin().token }
     },
     [origin],
   )
@@ -103,4 +104,23 @@ export function useForwardMessages() {
   )
 
   return useNativeMutationFacade(native, capture, assertCurrent)
+}
+
+export function useForwardMessages() {
+  return useSignedTargetMessageMutation<ForwardMessagesArgs, ForwardMessagesResult>(
+    ["community", "forward-messages"],
+    ({ sourceChannelId, messageIds, targetChannelId, comment }, { run }) =>
+      run(({ options, signSpec, nonce }) =>
+        webSdk.messages.forward<ForwardMessagesResult>(
+          {
+            sourceChannelId,
+            messageIds,
+            targetChannelId,
+            ...(comment?.trim() ? { comment: comment.trim() } : {}),
+            nonce,
+          },
+          withOwnerSign(options, signSpec),
+        ),
+      ),
+  )
 }

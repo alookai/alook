@@ -4,9 +4,17 @@ import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, renderHook, waitFor } from "@testing-library/react"
-import { useContext, type ReactNode } from "react"
+import { useCallback, useContext, useState, type ReactNode } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
+import { BOT_STEER_ACK_EVENT } from "@alook/shared/analytics"
+import {
+  flushAnalyticsEvents,
+  isAnalyticsTimerFetchReady,
+  peekAnalyticsTimerToken,
+  resetAnalyticsFoundationForTests,
+} from "@/lib/analytics-foundation"
+import { startTaskDetailOpen } from "@/lib/community/analytics/overlay-open-spans"
+import { captureAnalyticsBeaconEvents, stubFakeRafQueue } from "@/test/analytics-test-helpers"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { DesktopPaneContext, DesktopPaneItemContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
 import { ConversationActivityContext } from "@/contexts/view-activity"
@@ -32,6 +40,7 @@ import {
   isTaskBlockedByViewer,
   taskChannelPillMeta,
   type BotTask,
+  type BotTaskDetailResponse,
   type BotTaskEvent,
 } from "@/lib/community/models/bot-task"
 import { EMPTY_ACTIVE_SESSIONS_SNAPSHOT, type ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
@@ -125,6 +134,25 @@ vi.mock("../shell/shell-overlays-bundle", async () => {
   return { TaskDetailSheet: mod.TaskDetailSheet }
 })
 
+const OWNER_USER = { id: "owner_1", email: "owner@example.com" }
+
+const slotOf = (root: { querySelector: ParentNode["querySelector"] }, slot: string) =>
+  root.querySelector<HTMLElement>(`[data-slot="${slot}"]`)
+const isFollowing = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+function makeParticipant(
+  botId: string,
+  botName: string,
+  overrides: Partial<BotTask["participants"][number]> = {},
+): BotTask["participants"][number] {
+  const createdAt = overrides.createdAt ?? "2026-12-22T01:00:00.000Z"
+  return { botId, botName, status: "running", createdAt, updatedAt: overrides.updatedAt ?? createdAt, ...overrides }
+}
+
+function makeEvent(id: string, kind: BotTaskEvent["kind"], overrides: Partial<BotTaskEvent> = {}): BotTaskEvent {
+  return { id, botId: "b1", botName: "Alli", kind, createdAt: "2026-12-22T01:00:00.000Z", ...overrides }
+}
+
 function makeTask(overrides: Partial<BotTask> & { id: string }): BotTask {
   const createdAt = overrides.createdAt ?? "2026-12-22T01:00:00.000Z"
   const updatedAt = overrides.updatedAt ?? createdAt
@@ -140,7 +168,7 @@ function makeTask(overrides: Partial<BotTask> & { id: string }): BotTask {
     latestNote: "Working",
     createdAt,
     updatedAt,
-    participants: [{ botId: "b3", botName: "Alex", status, latestNote: "Working", createdAt, updatedAt }],
+    participants: [makeParticipant("b3", "Alex", { status, latestNote: "Working", createdAt, updatedAt })],
     ...overrides,
   }
 }
@@ -153,10 +181,19 @@ const MULTI_BOT_TASKS: BotTask[] = [
     latestNote: "Pick 72% or 85% opacity for @gus#1813",
     updatedAt: "2026-12-22T01:10:00.000Z",
     participants: [
-      { botId: "b1", botName: "Alli", status: "blocked", latestNote: "Pick 72% or 85% opacity for @gus#1813", createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:10:00.000Z" },
-      { botId: "b2", botName: "Sam", status: "done", latestNote: "Verified 390px overflow", createdAt: "2026-12-22T01:02:00.000Z", updatedAt: "2026-12-22T01:08:00.000Z" },
-      { botId: "b3", botName: "Alex", status: "running", latestNote: "Checking perf", createdAt: "2026-12-22T01:03:00.000Z", updatedAt: "2026-12-22T01:09:00.000Z" },
-      { botId: "b4", botName: "Nova", status: "running", latestNote: "Audit", createdAt: "2026-12-22T01:04:00.000Z", updatedAt: "2026-12-22T01:09:30.000Z" },
+      makeParticipant("b1", "Alli", {
+        status: "blocked", latestNote: "Pick 72% or 85% opacity for @gus#1813", updatedAt: "2026-12-22T01:10:00.000Z",
+      }),
+      makeParticipant("b2", "Sam", {
+        status: "done", latestNote: "Verified 390px overflow",
+        createdAt: "2026-12-22T01:02:00.000Z", updatedAt: "2026-12-22T01:08:00.000Z",
+      }),
+      makeParticipant("b3", "Alex", {
+        latestNote: "Checking perf", createdAt: "2026-12-22T01:03:00.000Z", updatedAt: "2026-12-22T01:09:00.000Z",
+      }),
+      makeParticipant("b4", "Nova", {
+        latestNote: "Audit", createdAt: "2026-12-22T01:04:00.000Z", updatedAt: "2026-12-22T01:09:30.000Z",
+      }),
     ],
   }),
   ...Array.from({ length: 6 }, (_, i) => makeTask({
@@ -167,7 +204,10 @@ const MULTI_BOT_TASKS: BotTask[] = [
     id: "m3", channelId: "ch2", channelName: null, channelType: "group_dm", serverId: null, messageSeq: 39,
     title: "Simplify empty state", status: "done", latestNote: "Merged",
     createdAt: "2026-12-22T00:10:00.000Z", updatedAt: "2026-12-22T00:30:00.000Z",
-    participants: [{ botId: "b1", botName: "Alli", status: "done", latestNote: "Merged", createdAt: "2026-12-22T00:10:00.000Z", updatedAt: "2026-12-22T00:30:00.000Z" }],
+    participants: [makeParticipant("b1", "Alli", {
+      status: "done", latestNote: "Merged",
+      createdAt: "2026-12-22T00:10:00.000Z", updatedAt: "2026-12-22T00:30:00.000Z",
+    })],
   }),
 ]
 
@@ -193,74 +233,169 @@ function makeWrapper(client: QueryClient, registry: ReturnType<typeof createComm
   }
 }
 
-function createTaskEnv(staleTime?: number) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, ...(staleTime !== undefined ? { staleTime } : {}) } },
-  })
+function createTaskEnv(
+  staleTimeOrOptions?: number | { staleTime?: number; retry?: boolean | number; retryDelay?: number },
+) {
+  const queryOpts = typeof staleTimeOrOptions === "number" ? { staleTime: staleTimeOrOptions } : staleTimeOrOptions
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, ...queryOpts } } })
   const registry = createCommunityDbRegistry(client, "owner_1")
   registerCommunityDbRegistry(registry)
   return { client, registry, wrapper: makeWrapper(client, registry) }
 }
+
+const withOwner = (ui: ReactNode) => <CurrentUserProvider initialUser={OWNER_USER}>{ui}</CurrentUserProvider>
+
+function renderOverview(tasks: BotTask[], props: Partial<Parameters<typeof BotTasksOverview>[0]> = {}) {
+  const onSelectTask = props.onSelectTask ?? vi.fn()
+  const build = (nextTasks: BotTask[], nextProps = props) =>
+    withOwner(<BotTasksOverview tasks={nextTasks} onSelectTask={onSelectTask} {...nextProps} />)
+  const view = render(build(tasks))
+  return {
+    ...view,
+    onSelectTask,
+    rerenderTasks: (nextTasks: BotTask[], nextProps = props) => view.rerender(build(nextTasks, nextProps)),
+  }
+}
+
+function submitComposer(view: ReturnType<typeof render>, text: string, placeholder?: RegExp) {
+  const input = (
+    placeholder ? view.getByPlaceholderText(placeholder) : view.getByTestId("mock-composer").querySelector("input")
+  ) as HTMLInputElement
+  fireEvent.change(input, { target: { value: text } })
+  fireEvent.submit(view.getByTestId("mock-composer"))
+  return input
+}
+
+const readTaskCss = () =>
+  readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "message-task-pill.module.css"), "utf8")
+
+const flushDoubleRaf = () =>
+  act(async () => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+  })
 
 async function withMockSendBeacon(
   fn: (sendBeacon: ReturnType<typeof vi.fn<(url: string, data?: BodyInit | null) => boolean>>) => Promise<void>,
 ) {
   const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
   const prevSendBeacon = navigator.sendBeacon
-  Object.defineProperty(navigator, "sendBeacon", { value: sendBeacon, configurable: true })
+  Object.defineProperty(navigator, "sendBeacon", { value: sendBeacon, configurable: true, writable: true })
   resetAnalyticsFoundationForTests()
   try {
     await fn(sendBeacon)
   } finally {
     resetAnalyticsFoundationForTests()
-    Object.defineProperty(navigator, "sendBeacon", { value: prevSendBeacon, configurable: true })
+    Object.defineProperty(navigator, "sendBeacon", { value: prevSendBeacon, configurable: true, writable: true })
   }
+}
+
+async function readAllBeaconEvents(sendBeacon: ReturnType<typeof vi.fn>) {
+  flushAnalyticsEvents()
+  return (await Promise.all(sendBeacon.mock.calls.map(async ([, body]) => (
+    JSON.parse(await (body as Blob).text()) as { events: Array<Record<string, unknown>> }
+  ).events))).flat()
 }
 
 async function readBeaconEvents(sendBeacon: ReturnType<typeof vi.fn>) {
   flushAnalyticsEvents()
   expect(sendBeacon).toHaveBeenCalledTimes(1)
-  const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as {
+  return (JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as {
     events: Array<Record<string, unknown>>
-  }
-  return payload.events
+  }).events
 }
 
-function makeChatMsg(
-  id: string,
-  content: string,
-  overrides: Record<string, unknown> = {},
-) {
+function makeChatMsg(id: string, content: string, overrides: Record<string, unknown> = {}) {
   return {
-    id,
-    channelId: "ch1",
-    type: "chat" as const,
-    seq: 41,
-    authorId: "u1",
-    authorName: "Gus",
-    content,
-    createdAt: "2026-12-22T00:59:00.000Z",
-    ...overrides,
+    id, channelId: "ch1", type: "chat" as const, seq: 41,
+    authorId: "u1", authorName: "Gus", content, createdAt: "2026-12-22T00:59:00.000Z", ...overrides,
   }
 }
 
-function makeDetailPage(task: BotTask, overrides: Record<string, unknown> = {}) {
+function makeCanonicalMsg(id: string, content: string, overrides: Record<string, unknown> = {}) {
+  return {
+    ...makeChatMsg(id, content, { authorId: "owner_1", authorName: "Owner", seq: 42 }),
+    replyToId: "m1", clientNonce: `n_${id}`, attachments: [], ...overrides,
+  } as never
+}
+
+const makeEmptyDetail = (task: BotTask) => ({ task, sourceMessage: null, events: [], replies: [], canReply: false })
+
+function makeDetailPage(task: BotTask, overrides: Record<string, unknown> = {}): BotTaskDetailResponse {
   return {
     task,
     sourceMessage: makeChatMsg(task.id, "Root", {
-      channelId: task.channelId,
-      seq: task.messageSeq ?? 1,
-      createdAt: "2026-12-22T00:50:00.000Z",
+      channelId: task.channelId, seq: task.messageSeq ?? 1, createdAt: "2026-12-22T00:50:00.000Z",
     }),
-    replies: [],
-    events: [],
-    canReply: true,
-    replyChannelId: task.channelId,
-    threadChannelId: null,
-    hasMoreOlder: false,
-    nextBeforeCursor: null,
-    ...overrides,
+    replies: [], events: [], canReply: true, replyChannelId: task.channelId,
+    threadChannelId: null, hasMoreOlder: false, nextBeforeCursor: null, ...overrides,
+  } as BotTaskDetailResponse
+}
+
+function hoverTaskMessage(view: ReturnType<typeof render>, messageId: string) {
+  const row = view.container.querySelector(
+    `[data-task-message-id="${messageId}"] [data-page-swipe-reply-row]`,
+  ) as HTMLElement
+  fireEvent.pointerEnter(row, { pointerType: "mouse" })
+  return row
+}
+
+function withDeniedAnalyticsConsent(fn: () => void) {
+  document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+  try {
+    fn()
+  } finally {
+    document.cookie = "alook_analytics_consent=; max-age=0; Path=/"
   }
+}
+
+const hasAnalyticsEvent = (events: Array<Record<string, unknown>>, match: Record<string, unknown>) =>
+  events.some((ev) => Object.entries(match).every(([k, v]) => ev[k] === v))
+
+const hasTaskLoad = (events: Array<Record<string, unknown>>, match: Record<string, unknown>) =>
+  hasAnalyticsEvent(events, { name: "task_detail.load", ...match })
+
+const hasTaskSpan = (events: Array<Record<string, unknown>>, name: string) =>
+  hasAnalyticsEvent(events, { name, surface: "task_detail.load" })
+
+const hasApiCall = (fragment: string) =>
+  apiFetchMock.mock.calls.some(([u]) => typeof u === "string" && u.includes(fragment))
+
+const makeMemberWire = (id: string, name: string, discriminator: string) => ({
+  id, userId: id, name, discriminator, avatar: null, avatarVersion: 0, status: "online", role: "member", kind: "human",
+})
+
+const makeServerCategoriesWire = (id: string, name: string, catName: string, channelId: string) => ({
+  id,
+  name,
+  categories: [{
+    id: "cat1", name: catName, private: false, channels: [{ id: channelId, name: "general", type: "text" }],
+  }],
+})
+
+function seedServerRow(
+  registry: ReturnType<typeof createCommunityDbRegistry>,
+  id: string,
+  name: string,
+  discriminator: string,
+) {
+  registry.collections.servers.utils.writeInsert({
+    id, name, icon: null, description: "", ownerId: "owner_1",
+    discriminator, official: false, isOwner: true, position: 0,
+  } as never)
+}
+
+function createAbortablePromise(
+  signal: AbortSignal | undefined,
+  onAbort: () => void,
+  onResolve?: (resolve: () => void) => void,
+) {
+  return new Promise<void>((resolve, reject) => {
+    signal?.addEventListener("abort", () => {
+      onAbort()
+      reject(new DOMException("Aborted", "AbortError"))
+    })
+    onResolve?.(resolve)
+  })
 }
 
 describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation & GPU CSS contract", () => {
@@ -281,34 +416,18 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(formatTaskPreviewText("@Alli#6011", ["Alli"])).toBe("@Alli")
     expect(formatTaskPreviewText("# Heading\n> quote")).toBe("Heading > quote")
     expect(formatTaskPlainText("Fix `task_detail.load` and _italic_ **bold**", ["Alli"])).toBe("Fix task_detail.load and italic bold")
-    expect(
-      formatTaskPreviewText('@Alli#6011 Fix [[> #14560 "bottom shadow clips"]] now', ["Alli"]),
-    ).toBe("Fix “bottom shadow clips” now")
-    expect(
-      formatTaskPreviewText('[[> /team#0042/design#7 "first"]] and [[> "second"]]'),
-    ).toBe("“first” and “second”")
-    expect(
-      formatTaskPreviewText('关于[[> #12 "第一段内容"]]和[[> #13 "第二段！"]]'), // cjk-fixture
-    ).toBe("关于“第一段内容”和“第二段！”") // cjk-fixture
-    expect(
-      formatTaskPreviewText('[[> #1 "outer [[> #2 \\"inner\\"]]"]]'),
-    ).toBe('“outer [[> #2 "inner"]]”')
+    expect(formatTaskPreviewText('@Alli#6011 Fix [[> #14560 "bottom shadow clips"]] now', ["Alli"]))
+      .toBe("Fix “bottom shadow clips” now")
+    expect(formatTaskPreviewText('[[> /team#0042/design#7 "first"]] and [[> "second"]]')).toBe("“first” and “second”")
+    expect(formatTaskPreviewText('关于[[> #12 "第一段内容"]]和[[> #13 "第二段！"]]')) // cjk-fixture
+      .toBe("关于“第一段内容”和“第二段！”") // cjk-fixture
+    expect(formatTaskPreviewText('[[> #1 "outer [[> #2 \\"inner\\"]]"]]')).toBe('“outer [[> #2 "inner"]]”')
     expect(formatTaskPreviewText('Empty [[> ""]] stays literal')).toBe('Empty [[> ""]] stays literal')
-    expect(
-      formatTaskPlainText('@Alli#6011 [[> #14560 "Ship **bold** `pill`"]]', ["Alli"]),
-    ).toBe("“Ship bold pill”")
-    expect(
-      formatTaskPreviewText(
-        "@Alli#6011 <!-- note --> **Bold** ||secret|| [alook-ui](m1) [alook-html-preview](m2) $$x + y$$ `code`",
-        ["Alli"],
-      ),
-    ).toBe("**Bold** [Spoiler] Math: x + y `code`")
-    expect(
-      formatTaskPlainText(
-        "@Alli#6011 <!-- note --> **Bold** ||secret|| [alook-ui](m1) $$x + y$$ `code`",
-        ["Alli"],
-      ),
-    ).toBe("Bold [Spoiler] Math: x + y code")
+    expect(formatTaskPlainText('@Alli#6011 [[> #14560 "Ship **bold** `pill`"]]', ["Alli"])).toBe("“Ship bold pill”")
+    const richSample =
+      "@Alli#6011 <!-- note --> **Bold** ||secret|| [alook-ui](m1) [alook-html-preview](m2) $$x + y$$ `code`"
+    expect(formatTaskPreviewText(richSample, ["Alli"])).toBe("**Bold** [Spoiler] Math: x + y `code`")
+    expect(formatTaskPlainText(richSample, ["Alli"])).toBe("Bold [Spoiler] Math: x + y code")
     expect(formatTaskBlockerLabel([])).toBe("")
     expect(formatTaskBlockerLabel([{ name: "Gus" }])).toBe("Gus")
     expect(formatTaskBlockerLabel([{ name: "Gus" }, { name: "Jordan" }])).toBe("Gus +1")
@@ -316,40 +435,21 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(formatTaskBlockerTooltip([{ name: "Jordan" }, { name: "Maya" }])).toBe("Waiting on Jordan, Maya")
     expect(formatTaskBlockerTooltip([{ name: "Jordan" }], "Also waiting on")).toBe("Also waiting on Jordan")
 
-    const viewerBlockedSole = makeTask({
-      id: "p_you_1",
-      status: "blocked",
-      blockedBy: [{ id: "viewer_1", name: "Viewer" }],
-      updatedAt: "2026-12-22T01:02:00.000Z",
-    })
-    const viewerBlockedCo = makeTask({
-      id: "p_you_2",
-      status: "blocked",
-      blockedBy: [{ id: "other_1", name: "Jordan" }, { id: "viewer_1", name: "Viewer" }],
-      updatedAt: "2026-12-22T01:05:00.000Z",
-    })
-    const otherBlocked = makeTask({
-      id: "p_other",
-      status: "blocked",
-      blockedBy: [{ id: "other_1", name: "Jordan" }],
-      updatedAt: "2026-12-22T01:06:00.000Z",
-    })
-    const runningTask = makeTask({
-      id: "p_run",
-      status: "running",
-      updatedAt: "2026-12-22T01:07:00.000Z",
-    })
-    const holdTask = makeTask({
-      id: "p_hold",
-      status: "hold",
-      updatedAt: "2026-12-22T01:04:00.000Z",
-    })
-    const doneTask = makeTask({
-      id: "p_done",
-      status: "done",
-      blockedBy: [{ id: "viewer_1", name: "Viewer" }],
-      updatedAt: "2026-12-22T01:08:00.000Z",
-    })
+    const pTask = (
+      id: string,
+      status: BotTask["status"],
+      minute: string,
+      blockedBy?: BotTask["blockedBy"],
+    ) => makeTask({ id, status, updatedAt: `2026-12-22T01:${minute}:00.000Z`, ...(blockedBy ? { blockedBy } : {}) })
+    const viewerBlockedSole = pTask("p_you_1", "blocked", "02", [{ id: "viewer_1", name: "Viewer" }])
+    const viewerBlockedCo = pTask("p_you_2", "blocked", "05", [
+      { id: "other_1", name: "Jordan" },
+      { id: "viewer_1", name: "Viewer" },
+    ])
+    const otherBlocked = pTask("p_other", "blocked", "06", [{ id: "other_1", name: "Jordan" }])
+    const runningTask = pTask("p_run", "running", "07")
+    const holdTask = pTask("p_hold", "hold", "04")
+    const doneTask = pTask("p_done", "done", "08", [{ id: "viewer_1", name: "Viewer" }])
     expect(isTaskBlockedByViewer(viewerBlockedSole, "viewer_1")).toBe(true)
     expect(isTaskBlockedByViewer(viewerBlockedCo, "viewer_1")).toBe(true)
     expect(isTaskBlockedByViewer(otherBlocked, "viewer_1")).toBe(false)
@@ -406,42 +506,26 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const onClose = vi.fn()
     await withMockSendBeacon(async (sendBeacon) => {
       const blockedByMeSole = makeTask({
-        id: "m_you_sole",
-        status: "blocked",
-        title: "@Mira#1003 Fix mobile card swipe",
-        latestNote: "Waiting for sign-off",
-        blockedBy: [{ id: "owner_1", name: "Owner" }],
-        participants: [
-          { botId: "b1", botName: "Mira", status: "blocked", latestNote: "Waiting for sign-off", blockedBy: [{ id: "owner_1", name: "Owner" }], updatedAt: "2026-12-22T01:09:00.000Z", createdAt: "2026-12-22T01:00:00.000Z" },
-        ],
+        id: "m_you_sole", status: "blocked", title: "@Mira#1003 Fix mobile card swipe",
+        latestNote: "Waiting for sign-off", blockedBy: [{ id: "owner_1", name: "Owner" }],
+        participants: [makeParticipant("b1", "Mira", {
+          status: "blocked", latestNote: "Waiting for sign-off",
+          blockedBy: [{ id: "owner_1", name: "Owner" }], updatedAt: "2026-12-22T01:09:00.000Z",
+        })],
         updatedAt: "2026-12-22T01:09:00.000Z",
       })
       const blockedByMeCo = makeTask({
-        id: "m_you_co",
-        status: "blocked",
-        title: "Sync desktop release notes",
-        latestNote: "Need signing review",
+        id: "m_you_co", status: "blocked", title: "Sync desktop release notes", latestNote: "Need signing review",
         blockedBy: [{ id: "owner_1", name: "Owner" }, { id: "u_jordan", name: "Jordan" }],
         updatedAt: "2026-12-22T01:08:00.000Z",
       })
       const blockedByOther = makeTask({
-        id: "m_other_blk",
-        status: "blocked",
-        title: "Audit database read budget",
-        latestNote: "Waiting on credentials",
-        blockedBy: [{ id: "u_jordan", name: "Jordan" }],
-        updatedAt: "2026-12-22T01:07:00.000Z",
+        id: "m_other_blk", status: "blocked", title: "Audit database read budget", latestNote: "Waiting on credentials",
+        blockedBy: [{ id: "u_jordan", name: "Jordan" }], updatedAt: "2026-12-22T01:07:00.000Z",
       })
-      const allPriorityTasks = [
-        blockedByMeSole,
-        blockedByMeCo,
-        blockedByOther,
-        ...MULTI_BOT_TASKS.slice(1),
-      ]
-      const view = render(
-        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <BotTasksOverview tasks={allPriorityTasks} onSelectTask={onSelect} showClose onClose={onClose} />
-        </CurrentUserProvider>,
+      const view = renderOverview(
+        [blockedByMeSole, blockedByMeCo, blockedByOther, ...MULTI_BOT_TASKS.slice(1)],
+        { onSelectTask: onSelect, showClose: true, onClose },
       )
 
       expect(view.getByLabelText("Close tasks")).toBeTruthy()
@@ -524,14 +608,11 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       // Opt-out privacy cookie suppresses interaction telemetry cleanly
       fireEvent.click(needsYouTab)
       sendBeacon.mockClear()
-      document.cookie = "alook_analytics_consent=v1.denied; Path=/"
-      try {
+      withDeniedAnalyticsConsent(() => {
         fireEvent.click(view.getByTestId("overview-task-row-m_you_sole"))
         flushAnalyticsEvents()
         expect(sendBeacon).not.toHaveBeenCalled()
-      } finally {
-        document.cookie = "alook_analytics_consent=; max-age=0; Path=/"
-      }
+      })
 
       // Only active (running/other-blocked) tasks -> keeps Switch Group visible and stays on Needs you
       const runningOnly = [makeTask({ id: "solo", title: "Solo bot task", latestNote: null, channelType: "group_dm", channelName: "Release Ops", serverId: null })]
@@ -559,37 +640,20 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     async () => {
     await withMockSendBeacon(async (sendBeacon) => {
       const blockedByMe = makeTask({
-        id: "h_by_you",
-        status: "blocked",
-        blockedBy: [{ id: "owner_1", name: "Owner" }],
+        id: "h_by_you", status: "blocked", blockedBy: [{ id: "owner_1", name: "Owner" }],
         updatedAt: "2026-12-24T10:10:00.000Z",
       })
-      const running = makeTask({
-        id: "h_run",
-        status: "running",
-        updatedAt: "2026-12-24T10:09:00.000Z",
-      })
+      const running = makeTask({ id: "h_run", status: "running", updatedAt: "2026-12-24T10:09:00.000Z" })
       const hold1 = makeTask({
-        id: "h_hold_1",
-        status: "hold",
-        title: "Rewrite enterprise invoice export",
-        latestNote: "Deferred until Q2",
-        holdBy: [{ id: "owner_1", name: "Lin" }],
-        updatedAt: "2026-12-24T10:05:00.000Z",
+        id: "h_hold_1", status: "hold", title: "Rewrite enterprise invoice export", latestNote: "Deferred until Q2",
+        holdBy: [{ id: "owner_1", name: "Lin" }], updatedAt: "2026-12-24T10:05:00.000Z",
       })
       const hold2 = makeTask({
-        id: "h_hold_2",
-        status: "hold",
-        title: "Seasonal soundpack",
-        latestNote: null,
+        id: "h_hold_2", status: "hold", title: "Seasonal soundpack", latestNote: null,
         updatedAt: "2026-12-24T10:01:00.000Z",
       })
 
-      const view = render(
-        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <BotTasksOverview tasks={[blockedByMe, running, hold1, hold2]} onSelectTask={vi.fn()} />
-        </CurrentUserProvider>,
-      )
+      const view = renderOverview([blockedByMe, running, hold1, hold2])
 
       // Defaults to Needs you when blocked_by_you > 0
       const needsYouTab = view.getByTestId("overview-tab-needs_you")
@@ -626,22 +690,15 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
       // Opt-out privacy cookie suppresses switch_tab telemetry cleanly
       sendBeacon.mockClear()
-      document.cookie = "alook_analytics_consent=v1.denied; Path=/"
-      try {
+      withDeniedAnalyticsConsent(() => {
         fireEvent.click(needsYouTab)
         flushAnalyticsEvents()
         expect(sendBeacon).not.toHaveBeenCalled()
-      } finally {
-        document.cookie = "alook_analytics_consent=; max-age=0; Path=/"
-      }
+      })
       view.unmount()
 
       // Active + Hold (0 blocked_by_you) still defaults to Needs you; clicking Active reveals h_run
-      const activeAndHold = render(
-        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <BotTasksOverview tasks={[running, hold1]} onSelectTask={vi.fn()} />
-        </CurrentUserProvider>,
-      )
+      const activeAndHold = renderOverview([running, hold1])
       expect(activeAndHold.getByTestId("overview-tab-needs_you").getAttribute("aria-selected")).toBe("true")
       expect(activeAndHold.getByText("Nothing is waiting on you right now.")).toBeTruthy()
       fireEvent.click(activeAndHold.getByTestId("overview-tab-active"))
@@ -650,37 +707,21 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       activeAndHold.unmount()
 
       // Stale selectedTab resets cleanly when openCount hits 0 and tasks later reappear
-      const transitionView = render(
-        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <BotTasksOverview tasks={[blockedByMe, running, hold1]} onSelectTask={vi.fn()} />
-        </CurrentUserProvider>,
-      )
+      const transitionView = renderOverview([blockedByMe, running, hold1])
       fireEvent.click(transitionView.getByTestId("overview-tab-hold"))
       expect(transitionView.getByTestId("overview-tab-hold").getAttribute("aria-selected")).toBe("true")
       // Clear all open tasks -> whole-card empty state resets selectedTab back to Needs you
-      transitionView.rerender(
-        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <BotTasksOverview tasks={[]} onSelectTask={vi.fn()} />
-        </CurrentUserProvider>,
-      )
+      transitionView.rerenderTasks([])
       expect(transitionView.queryByTestId("overview-status-tabs")).toBeNull()
       // Tasks return -> lands on Needs you, not stale Hold
-      transitionView.rerender(
-        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <BotTasksOverview tasks={[blockedByMe, running]} onSelectTask={vi.fn()} />
-        </CurrentUserProvider>,
-      )
+      transitionView.rerenderTasks([blockedByMe, running])
       expect(transitionView.getByTestId("overview-tab-needs_you").getAttribute("aria-selected")).toBe("true")
       expect(transitionView.getByTestId("overview-task-row-h_by_you")).toBeTruthy()
       expect(transitionView.queryByText("No tasks on hold.")).toBeNull()
       transitionView.unmount()
 
       // Hold-only tasks also default to Needs you without auto-jumping; Hold reveals h_hold_1, Active shows empty
-      const holdOnly = render(
-        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <BotTasksOverview tasks={[hold1, hold2]} onSelectTask={vi.fn()} />
-        </CurrentUserProvider>,
-      )
+      const holdOnly = renderOverview([hold1, hold2])
       expect(holdOnly.getByTestId("overview-tab-needs_you").getAttribute("aria-selected")).toBe("true")
       expect(holdOnly.getByText("Nothing is waiting on you right now.")).toBeTruthy()
       fireEvent.click(holdOnly.getByTestId("overview-tab-hold"))
@@ -702,9 +743,16 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
       // TaskDetailView renders On hold badge + Held by header + green ✓ for finished past steps & pause for hold
       const holdEvents: BotTaskEvent[] = [
-        { id: "ev_h1", botId: "b3", botName: "Alex", kind: "marked", note: "Started", createdAt: "2026-12-24T10:00:00.000Z" },
-        { id: "ev_h2", botId: "b3", botName: "Alex", kind: "progress", note: "Drafted", createdAt: "2026-12-24T10:02:00.000Z" },
-        { id: "ev_h3", botId: "b3", botName: "Alex", kind: "hold", note: "Deferred until Q2", holdBy: [{ id: "owner_1", name: "Lin" }], createdAt: "2026-12-24T10:05:00.000Z" },
+        makeEvent("ev_h1", "marked", {
+          botId: "b3", botName: "Alex", note: "Started", createdAt: "2026-12-24T10:00:00.000Z",
+        }),
+        makeEvent("ev_h2", "progress", {
+          botId: "b3", botName: "Alex", note: "Drafted", createdAt: "2026-12-24T10:02:00.000Z",
+        }),
+        makeEvent("ev_h3", "hold", {
+          botId: "b3", botName: "Alex", note: "Deferred until Q2",
+          holdBy: [{ id: "owner_1", name: "Lin" }], createdAt: "2026-12-24T10:05:00.000Z",
+        }),
       ]
       const detailView = render(
         <TaskDetailView
@@ -736,10 +784,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
   it("renders MessageTaskPill and redesigned TaskDetailView (real accepted Composer, replyTo selection/cancel, newest-first Load older & scroll anchor)", () => {
     const { registry, wrapper } = createTaskEnv()
-    registry.collections.servers.utils.writeInsert({
-      id: "srv1", name: "Alook", icon: null, description: "", ownerId: "owner_1",
-      discriminator: "5620", official: false, isOwner: true, position: 0,
-    } as never)
+    seedServerRow(registry, "srv1", "Alook", "5620")
 
     // BotTasksOverview resolves serverName O(1) from community-db servers collection (0 extra HTTP requests)
     const overviewWithServer = render(<BotTasksOverview tasks={MULTI_BOT_TASKS} onSelectTask={vi.fn()} />, { wrapper })
@@ -783,30 +828,32 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     quotedPill.unmount()
 
     const events: BotTaskEvent[] = [
-      { id: "e0", botId: "b1", botName: "Alli", kind: "marked", note: "Started", createdAt: "2026-12-22T01:00:00.000Z" },
-      { id: "e4", botId: "b2", botName: "Sam", kind: "done", note: "Verified 390px", createdAt: "2026-12-22T01:08:00.000Z" },
+      makeEvent("e0", "marked", { note: "Started" }),
+      makeEvent("e4", "done", {
+        botId: "b2", botName: "Sam", note: "Verified 390px", createdAt: "2026-12-22T01:08:00.000Z",
+      }),
     ]
     const onJump = vi.fn()
     const onAcceptSend = vi.fn(() => true)
     const onLoadOlder = vi.fn()
     const sourceMsg = makeChatMsg("m1", "Original ask")
     const replyMsg = makeChatMsg("r1", "Go with 85%", { seq: 42, createdAt: "2026-12-22T01:05:00.000Z" })
+    const renderDetail = (props: Partial<Parameters<typeof TaskDetailView>[0]> = {}) =>
+      render(
+        <TaskDetailView
+          task={MULTI_BOT_TASKS[0]!}
+          sourceMessage={sourceMsg}
+          replies={[replyMsg]}
+          canReply
+          onAcceptSend={onAcceptSend}
+          {...props}
+        />,
+        { wrapper },
+      )
 
     // While hasMoreOlder=true, sourceMessage is NOT shown at top yet; Load older button is shown
-    const detail = render(
-      <TaskDetailView
-        task={MULTI_BOT_TASKS[0]!}
-        sourceMessage={sourceMsg}
-        replies={[replyMsg]}
-        events={events}
-        canReply
-        hasMoreOlder
-        onLoadOlder={onLoadOlder}
-        onJumpToMessage={onJump}
-        onAcceptSend={onAcceptSend}
-      />,
-      { wrapper },
-    )
+    const detailProps = { events, hasMoreOlder: true, onLoadOlder, onJumpToMessage: onJump }
+    const detail = renderDetail(detailProps)
     expect(detail.getByTestId("mock-composer").getAttribute("data-hide-attach")).toBe("false")
     expect(detail.getByTestId("mock-composer").getAttribute("data-send-contract")).toBe("accepted")
     expect(detail.queryByText("Original ask")).toBeNull()
@@ -826,12 +873,10 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         task={MULTI_BOT_TASKS[0]!}
         sourceMessage={sourceMsg}
         replies={[replyMsg]}
-        events={events}
         canReply
-        hasMoreOlder={false}
-        onLoadOlder={onLoadOlder}
-        onJumpToMessage={onJump}
         onAcceptSend={onAcceptSend}
+        {...detailProps}
+        hasMoreOlder={false}
       />,
     )
     expect(detail.getByText("Original ask")).toBeTruthy()
@@ -841,15 +886,21 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     fireEvent.click(detail.getByTestId("task-detail-jump"))
     expect(onJump).toHaveBeenCalledWith(MULTI_BOT_TASKS[0])
 
+    const expectLastSend = (
+      content: string,
+      replyToId: string | null,
+      targetChannelId?: string,
+    ) => {
+      expect(onAcceptSend).toHaveBeenLastCalledWith(expect.objectContaining({
+        content,
+        replyTo: replyToId ? expect.objectContaining({ id: replyToId }) : null,
+        ...(targetChannelId !== undefined ? { targetChannelId } : {}),
+      }))
+    }
+
     // Default send replies to latest confirmed reply (r1) in task.channelId (ensures continuity in the reply chain)
-    const input = detail.getByPlaceholderText(/Reply to Alli/i) as HTMLInputElement
-    fireEvent.change(input, { target: { value: "Go with 85%" } })
-    fireEvent.submit(detail.getByTestId("mock-composer"))
-    expect(onAcceptSend).toHaveBeenLastCalledWith(expect.objectContaining({
-      content: "Go with 85%",
-      replyTo: expect.objectContaining({ id: "r1" }),
-      targetChannelId: "ch1",
-    }))
+    const input = submitComposer(detail, "Go with 85%", /Reply to Alli/i)
+    expectLastSend("Go with 85%", "r1", "ch1")
     expect(input.value).toBe("")
     detail.unmount()
 
@@ -857,145 +908,82 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     // (a) Non-forum with [r1, r2, temp_optimistic] -> defaults to r2 (newest confirmed, skips temp_optimistic)
     onAcceptSend.mockClear()
     const r2Msg = makeChatMsg("r2", "Updated spacing", {
-      seq: 43,
-      authorId: "b1",
-      authorName: "Alli",
-      createdAt: "2026-12-22T01:06:00.000Z",
+      seq: 43, authorId: "b1", authorName: "Alli", createdAt: "2026-12-22T01:06:00.000Z",
     })
-    const tempOptimisticMsg = makeChatMsg("temp_12345", "In-flight msg", { seq: undefined, createdAt: "2026-12-22T01:07:00.000Z" })
-    const multiReplyView = render(
-      <TaskDetailView
-        task={MULTI_BOT_TASKS[0]!}
-        sourceMessage={sourceMsg}
-        replies={[replyMsg, r2Msg, tempOptimisticMsg]}
-        canReply
-        onAcceptSend={onAcceptSend}
-      />,
-      { wrapper },
-    )
-    const multiInput = multiReplyView.getByPlaceholderText(/Reply to Alli/i) as HTMLInputElement
-    fireEvent.change(multiInput, { target: { value: "Follow-up on latest" } })
-    fireEvent.submit(multiReplyView.getByTestId("mock-composer"))
-    expect(onAcceptSend).toHaveBeenLastCalledWith(expect.objectContaining({
-      content: "Follow-up on latest",
-      replyTo: expect.objectContaining({ id: "r2" }),
-      targetChannelId: "ch1",
-    }))
+    const tempOptimisticMsg = makeChatMsg("temp_12345", "In-flight msg", {
+      seq: undefined, createdAt: "2026-12-22T01:07:00.000Z",
+    })
+    const multiReplyView = renderDetail({ replies: [replyMsg, r2Msg, tempOptimisticMsg] })
+    submitComposer(multiReplyView, "Follow-up on latest", /Reply to Alli/i)
+    expectLastSend("Follow-up on latest", "r2", "ch1")
     multiReplyView.unmount()
 
     // (b) Non-forum with 0 replies -> falls back to sourceMessage.id (m1)
     onAcceptSend.mockClear()
-    const noReplyView = render(
-      <TaskDetailView task={MULTI_BOT_TASKS[0]!} sourceMessage={sourceMsg} replies={[]} canReply onAcceptSend={onAcceptSend} />,
-      { wrapper },
-    )
-    const noReplyInput = noReplyView.getByPlaceholderText(/Reply to Alli/i) as HTMLInputElement
-    fireEvent.change(noReplyInput, { target: { value: "First reply" } })
-    fireEvent.submit(noReplyView.getByTestId("mock-composer"))
-    expect(onAcceptSend).toHaveBeenLastCalledWith(expect.objectContaining({
-      content: "First reply",
-      replyTo: expect.objectContaining({ id: "m1" }),
-      targetChannelId: "ch1",
-    }))
+    const noReplyView = renderDetail({ replies: [] })
+    submitComposer(noReplyView, "First reply", /Reply to Alli/i)
+    expectLastSend("First reply", "m1", "ch1")
     noReplyView.unmount()
 
     // (c) Explicit initialReplyTarget on r1 -> sends with r1.id; cancel resets to latest confirmed reply
     onAcceptSend.mockClear()
-    const withReply = render(
-      <TaskDetailView
-        task={MULTI_BOT_TASKS[0]!}
-        sourceMessage={sourceMsg}
-        replies={[replyMsg, r2Msg]}
-        canReply
-        initialReplyTarget={{ id: "r1", authorName: "Gus", text: "Go with 85%" }}
-        onAcceptSend={onAcceptSend}
-      />,
-      { wrapper },
-    )
+    const withReply = renderDetail({
+      replies: [replyMsg, r2Msg],
+      initialReplyTarget: { id: "r1", authorName: "Gus", text: "Go with 85%" },
+    })
     expect(withReply.getByTestId("mock-reply-banner").textContent).toContain("Replying to Gus")
-    const explicitInput = withReply.getByPlaceholderText(/Reply to Alli/i) as HTMLInputElement
-    fireEvent.change(explicitInput, { target: { value: "Targeting r1" } })
-    fireEvent.submit(withReply.getByTestId("mock-composer"))
-    expect(onAcceptSend).toHaveBeenLastCalledWith(expect.objectContaining({
-      content: "Targeting r1",
-      replyTo: expect.objectContaining({ id: "r1" }),
-    }))
+    submitComposer(withReply, "Targeting r1", /Reply to Alli/i)
+    expectLastSend("Targeting r1", "r1")
     withReply.unmount()
 
     // (d) Forum Post with existing replies [fr1, fr2] in threadChannelId -> defaults to fr2.id in threadChannelId
     onAcceptSend.mockClear()
-    const forumTaskUnified = makeTask({ id: "f_uni", channelId: "ch_forum", channelName: "roadmap", channelType: "forum", serverId: "srv1", messageSeq: 10 })
-    const forumOpenerMsg = makeChatMsg("f_uni", "Forum post", { channelId: "ch_forum", seq: 10, createdAt: "2026-12-22T00:50:00.000Z" })
-    const forumReply1 = makeChatMsg("fr1", "First post comment", {
-      channelId: "th_post",
-      seq: 1,
-      authorId: "b3",
-      authorName: "Alex",
-      createdAt: "2026-12-22T00:55:00.000Z",
+    const forumTaskUnified = makeTask({
+      id: "f_uni", channelId: "ch_forum", channelName: "roadmap",
+      channelType: "forum", serverId: "srv1", messageSeq: 10,
     })
-    const forumReply2 = makeChatMsg("fr2", "Second post comment", { channelId: "th_post", seq: 2, createdAt: "2026-12-22T01:00:00.000Z" })
-    const forumWithReplies = render(
-      <TaskDetailView
-        task={forumTaskUnified}
-        sourceMessage={forumOpenerMsg}
-        replies={[forumReply1, forumReply2]}
-        canReply
-        replyChannelId="th_post"
-        onAcceptSend={onAcceptSend}
-      />,
-      { wrapper },
-    )
-    const forumWithRepliesInput = forumWithReplies.getByPlaceholderText(/Reply to Alex/i) as HTMLInputElement
-    fireEvent.change(forumWithRepliesInput, { target: { value: "Continuing forum thread" } })
-    fireEvent.submit(forumWithReplies.getByTestId("mock-composer"))
-    expect(onAcceptSend).toHaveBeenLastCalledWith(expect.objectContaining({
-      content: "Continuing forum thread",
-      replyTo: expect.objectContaining({ id: "fr2" }),
-      targetChannelId: "th_post",
-    }))
+    const forumOpenerMsg = makeChatMsg("f_uni", "Forum post", {
+      channelId: "ch_forum", seq: 10, createdAt: "2026-12-22T00:50:00.000Z",
+    })
+    const forumReply1 = makeChatMsg("fr1", "First post comment", {
+      channelId: "th_post", seq: 1, authorId: "b3", authorName: "Alex", createdAt: "2026-12-22T00:55:00.000Z",
+    })
+    const forumReply2 = makeChatMsg("fr2", "Second post comment", {
+      channelId: "th_post", seq: 2, createdAt: "2026-12-22T01:00:00.000Z",
+    })
+    const forumWithReplies = renderDetail({
+      task: forumTaskUnified,
+      sourceMessage: forumOpenerMsg,
+      replies: [forumReply1, forumReply2],
+      replyChannelId: "th_post",
+    })
+    submitComposer(forumWithReplies, "Continuing forum thread", /Reply to Alex/i)
+    expectLastSend("Continuing forum thread", "fr2", "th_post")
     forumWithReplies.unmount()
 
     // (e) Brand-new empty Forum Post (0 replies in threadChannelId) -> sends to threadChannelId with replyTo: null (never cross-channel opener)
     onAcceptSend.mockClear()
-    const emptyForumView = render(
-      <TaskDetailView
-        task={forumTaskUnified}
-        sourceMessage={forumOpenerMsg}
-        replies={[]}
-        canReply
-        replyChannelId="th_post"
-        onAcceptSend={onAcceptSend}
-      />,
-      { wrapper },
-    )
-    const emptyForumInput = emptyForumView.getByPlaceholderText(/Reply to Alex/i) as HTMLInputElement
-    fireEvent.change(emptyForumInput, { target: { value: "First comment in forum post" } })
-    fireEvent.submit(emptyForumView.getByTestId("mock-composer"))
-    expect(onAcceptSend).toHaveBeenLastCalledWith(expect.objectContaining({
-      content: "First comment in forum post",
-      replyTo: null,
-      targetChannelId: "th_post",
-    }))
+    const emptyForumView = renderDetail({
+      task: forumTaskUnified, sourceMessage: forumOpenerMsg, replies: [], replyChannelId: "th_post",
+    })
+    submitComposer(emptyForumView, "First comment in forum post", /Reply to Alex/i)
+    expectLastSend("First comment in forum post", null, "th_post")
     emptyForumView.unmount()
 
     // Cancel explicit reply banner resets cleanly
-    const withCancel = render(
-      <TaskDetailView
-        task={MULTI_BOT_TASKS[0]!}
-        sourceMessage={sourceMsg}
-        replies={[replyMsg]}
-        canReply
-        initialReplyTarget={{ id: "r1", authorName: "Gus", text: "Go with 85%" }}
-        onAcceptSend={onAcceptSend}
-      />,
-      { wrapper },
-    )
+    const withCancel = renderDetail({
+      initialReplyTarget: { id: "r1", authorName: "Gus", text: "Go with 85%" },
+    })
     fireEvent.click(withCancel.getByTestId("mock-cancel-reply"))
     expect(withCancel.queryByTestId("mock-reply-banner")).toBeNull()
     withCancel.unmount()
 
     // Group DM / DM / Work thread pill labels + canReply=false hides composer
-    const groupView = render(<TaskDetailView task={MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!} canReply={false} onAcceptSend={onAcceptSend} />, { wrapper })
+    const doneTask = MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!
+    const groupView = render(
+      <TaskDetailView task={doneTask} canReply={false} onAcceptSend={onAcceptSend} />,
+      { wrapper },
+    )
     expect(groupView.getByTestId("task-detail-jump").textContent).toContain("Group Chat")
     expect(groupView.queryByTestId("mock-composer")).toBeNull()
   })
@@ -1099,28 +1087,37 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     apiFetchMock.mockClear()
     apiFetchMock.mockImplementation(async (url: string) => {
       if (url === "/api/community/bots/tasks/m1") {
-        return {
-          task: MULTI_BOT_TASKS[0],
-          sourceMessage: { id: "m1", type: "default", seq: 41, authorId: "u1", content: "Root", createdAt: "2026-12-22T00:50:00.000Z" },
+        return makeDetailPage(MULTI_BOT_TASKS[0]!, {
+          sourceMessage: makeChatMsg("m1", "Root", { type: "default", createdAt: "2026-12-22T00:50:00.000Z" }),
           replies: [
-            { id: "r_new", type: "default", seq: 43, authorId: "b1", content: "Newest", createdAt: "2026-12-22T01:05:00.000Z" },
+            makeChatMsg("r_new", "Newest", {
+              type: "default", seq: 43, authorId: "b1", createdAt: "2026-12-22T01:05:00.000Z",
+            }),
             {
-              id: "reply_thread_live", type: "default", seq: 44, authorId: "b1", content: "Forum thread reply",
+              ...makeChatMsg("reply_thread_live", "Forum thread reply", {
+                type: "default",
+                seq: 44,
+                authorId: "b1",
+                createdAt: "2026-12-22T01:13:00.000Z",
+              }),
               embeds: [{
-                kind: "bot_memory_updated", version: 1, botId: "b1", eventId: "ev_mem_1", occurredAt: "2026-12-22T01:13:00.000Z",
-                memoryChanged: true, addedLines: 1, removedLines: 0,
+                kind: "bot_memory_updated",
+                version: 1,
+                botId: "b1",
+                eventId: "ev_mem_1",
+                occurredAt: "2026-12-22T01:13:00.000Z",
+                memoryChanged: true,
+                addedLines: 1,
+                removedLines: 0,
                 sections: [{ section: "Facts", changes: [{ op: "added", text: "Verified pagination" }] }],
               }],
-              createdAt: "2026-12-22T01:13:00.000Z",
             },
           ],
-          events: [],
-          canReply: true,
           replyChannelId: "th_post",
           threadChannelId: "th_post",
           hasMoreOlder: true,
           nextBeforeCursor: "2026-12-22T01:05:00.000Z|r_new",
-        }
+        })
       }
       return { tasks: MULTI_BOT_TASKS }
     })
@@ -1133,18 +1130,14 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           channelId: "th_post",
           serverId: "srv1",
           profiles: [{ id: "b1", name: "Alli", discriminator: "6011", avatar: null, avatarVersion: 0, kind: "bot" }],
-          message: {
-            id: "reply_thread_live",
+          message: makeCanonicalMsg("reply_thread_live", "Forum thread reply", {
             channelId: "th_post",
             authorId: "b1",
-            content: "Forum thread reply",
-            type: "chat",
             seq: 44,
             replyToId: null,
             clientNonce: "n_live",
-            attachments: [],
             createdAt: "2026-12-22T01:13:00.000Z",
-          },
+          }),
         } as never,
         {
           queryClient: client,
@@ -1212,9 +1205,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(sheet.queryByText("Unrelated ch1 message")).toBeNull()
 
     // Send inside TaskDetailSheet -> appears at 0ms optimistically while HTTP is still in-flight!
-    const input = sheet.getByPlaceholderText(/Reply to Alli/i) as HTMLInputElement
-    fireEvent.change(input, { target: { value: "Optimistic ship it" } })
-    fireEvent.submit(sheet.getByTestId("mock-composer"))
+    const input = submitComposer(sheet, "Optimistic ship it", /Reply to Alli/i)
     expect(input.value).toBe("")
     expect(sheet.getByText("Optimistic ship it")).toBeTruthy()
     await waitFor(() => expect(sendMessageAsyncMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -1228,19 +1219,28 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     // Invariant #2 (Bug #3): Forum Post task routes sends to replyChannelId (th_post) with replyToId=undefined AND jumps straight to th_post!
     sendMessageAsyncMock.mockReset()
     sendMessageAsyncMock.mockResolvedValue({ message: { id: "m_forum_reply" } })
-    const forumTask = makeTask({ id: "f1", channelId: "ch_forum", channelName: "roadmap", channelType: "forum", serverId: "srv1", messageSeq: 10 })
+    const forumTask = makeTask({
+      id: "f1",
+      channelId: "ch_forum",
+      channelName: "roadmap",
+      channelType: "forum",
+      serverId: "srv1",
+      messageSeq: 10,
+    })
     apiFetchMock.mockResolvedValueOnce(
       makeDetailPage(forumTask, {
-        sourceMessage: makeChatMsg("f1", "Forum post", { channelId: "ch_forum", seq: 10, createdAt: "2026-12-22T00:50:00.000Z" }),
+        sourceMessage: makeChatMsg("f1", "Forum post", {
+          channelId: "ch_forum",
+          seq: 10,
+          createdAt: "2026-12-22T00:50:00.000Z",
+        }),
         replyChannelId: "th_post",
         threadChannelId: "th_post",
       }),
     )
     const forumSheet = render(<TaskDetailSheet messageId="f1" open onOpenChange={onOpenChange} />, { wrapper })
     await waitFor(() => expect(forumSheet.getByTestId("task-detail-f1")).toBeTruthy())
-    const forumInput = forumSheet.getByPlaceholderText(/Reply to Alex/i) as HTMLInputElement
-    fireEvent.change(forumInput, { target: { value: "Reply inside forum post" } })
-    fireEvent.submit(forumSheet.getByTestId("mock-composer"))
+    submitComposer(forumSheet, "Reply inside forum post", /Reply to Alex/i)
     await waitFor(() => expect(sendMessageAsyncMock).toHaveBeenCalledWith(expect.objectContaining({
       channelId: "th_post",
       forumParentChannelId: "ch_forum",
@@ -1252,7 +1252,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     forumSheet.unmount()
 
     // LazyTaskDetailSheet cleans title for DesktopChatPane tab (zero raw #NNNN/markdown)
-    apiFetchMock.mockResolvedValue({ task: MULTI_BOT_TASKS[0], sourceMessage: null, replies: [], events: [], canReply: false })
+    apiFetchMock.mockResolvedValue(makeEmptyDetail(MULTI_BOT_TASKS[0]!))
     const paneHost: { active: DesktopPaneContent | null; rerender?: (ui: ReactNode) => void } = { active: null }
     const openPane = (content: DesktopPaneContent) => {
       paneHost.active = content
@@ -1277,8 +1277,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   })
 
   it("keeps task pill CSS free of deck keyframes, folds task-annotated replies, and preserves task cache keys on reveal", () => {
-    const dir = dirname(fileURLToPath(import.meta.url))
-    const pillCss = readFileSync(resolve(dir, "message-task-pill.module.css"), "utf8")
+    const pillCss = readTaskCss()
     expect(pillCss).not.toContain("comboDeck")
     expect(pillCss).not.toContain("@keyframes")
 
@@ -1322,20 +1321,25 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const onJump = vi.fn()
     const onAcceptSend = vi.fn(() => true)
     const onLoadOlder = vi.fn()
-    const sourceMsg = { id: "m1", channelId: "ch1", type: "chat" as const, seq: 41, authorId: "u1", authorName: "Gus", content: "Original ask", createdAt: "2026-12-22T00:59:00.000Z" }
-    const replyInDom = {
-      id: "r1", channelId: "ch1", type: "chat" as const, seq: 42, authorId: "u2", authorName: "Maya", content: "Reply to root",
+    const sourceMsg = makeChatMsg("m1", "Original ask")
+    const replyInDom = makeChatMsg("r1", "Reply to root", {
+      seq: 42,
+      authorId: "u2",
+      authorName: "Maya",
       replyTo: { id: "m1", authorName: "Gus", text: "Original ask" },
       createdAt: "2026-12-22T01:02:00.000Z",
-    }
-    const replyMissingTarget = {
-      id: "r2", channelId: "ch1", type: "chat" as const, seq: 43, authorId: "b1", authorName: "Alli", content: "Reply to older",
+    })
+    const replyMissingTarget = makeChatMsg("r2", "Reply to older", {
+      seq: 43,
+      authorId: "b1",
+      authorName: "Alli",
       replyTo: { id: "m_older_unloaded", authorName: "Gus", text: "Earlier" },
       createdAt: "2026-12-22T01:03:00.000Z",
-    }
-    const progressEvent: BotTaskEvent = {
-      id: "ev_prog", botId: "b1", botName: "Alli", kind: "progress", note: "Finished **CSS** check", createdAt: "2026-12-22T01:04:00.000Z",
-    }
+    })
+    const progressEvent = makeEvent("ev_prog", "progress", {
+      note: "Finished **CSS** check",
+      createdAt: "2026-12-22T01:04:00.000Z",
+    })
 
     const view = render(
       <TaskDetailView
@@ -1354,8 +1358,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(view.getByTestId("task-event-ev_prog").textContent).toContain("Finished CSS check")
 
     // Hovering a reply message mounts its action toolbar; clicking Reply opens reply banner targeting r1
-    const replyRow = view.container.querySelector('[data-task-message-id="r1"] [data-page-swipe-reply-row]') as HTMLElement
-    fireEvent.pointerEnter(replyRow, { pointerType: "mouse" })
+    hoverTaskMessage(view, "r1")
     fireEvent.click(view.getByRole("button", { name: "Reply" }))
     expect(view.getByTestId("mock-reply-banner").textContent).toContain("Maya")
 
@@ -1399,8 +1402,12 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     view.unmount()
 
     // P1-3: Forum opener (cross-channel ch_forum vs replyChannelId th_post) hides Reply button cleanly
-    const forumTask = makeTask({ id: "f1", channelId: "ch_forum", channelName: "roadmap", channelType: "forum", serverId: "srv1", messageSeq: 10 })
-    const forumOpener = { id: "f1", channelId: "ch_forum", type: "chat" as const, seq: 10, authorId: "u1", authorName: "Gus", content: "Forum opener", createdAt: "2026-12-22T00:50:00.000Z" }
+    const forumTask = makeTask({
+      id: "f1", channelId: "ch_forum", channelName: "roadmap", channelType: "forum", serverId: "srv1", messageSeq: 10,
+    })
+    const forumOpener = makeChatMsg("f1", "Forum opener", {
+      channelId: "ch_forum", seq: 10, createdAt: "2026-12-22T00:50:00.000Z",
+    })
     const forumView = render(
       <TaskDetailView
         task={forumTask}
@@ -1413,17 +1420,15 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       />,
       { wrapper },
     )
-    const forumRow = forumView.container.querySelector('[data-task-message-id="f1"] [data-page-swipe-reply-row]') as HTMLElement
-    fireEvent.pointerEnter(forumRow, { pointerType: "mouse" })
+    hoverTaskMessage(forumView, "f1")
     expect(forumView.queryByRole("button", { name: "Reply" })).toBeNull()
     forumView.unmount()
 
     // P1-3: Text-channel task with child side thread allows clicking Reply on side-thread message and routes send to th_side
     onAcceptSend.mockClear()
-    const sideMsg = {
-      id: "r_side", channelId: "th_side", type: "chat" as const, seq: 1, authorId: "b1", authorName: "Alli",
-      content: "Side thread update", createdAt: "2026-12-22T01:05:00.000Z",
-    }
+    const sideMsg = makeChatMsg("r_side", "Side thread update", {
+      channelId: "th_side", seq: 1, authorId: "b1", authorName: "Alli", createdAt: "2026-12-22T01:05:00.000Z",
+    })
     const sideView = render(
       <TaskDetailView
         task={MULTI_BOT_TASKS[0]!}
@@ -1436,13 +1441,10 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       />,
       { wrapper },
     )
-    const sideRow = sideView.container.querySelector('[data-task-message-id="r_side"] [data-page-swipe-reply-row]') as HTMLElement
-    fireEvent.pointerEnter(sideRow, { pointerType: "mouse" })
+    hoverTaskMessage(sideView, "r_side")
     fireEvent.click(sideView.getByRole("button", { name: "Reply" }))
     expect(sideView.getByTestId("mock-reply-banner").textContent).toContain("Alli")
-    const sideInput = sideView.getByPlaceholderText(/Reply to Alli/i) as HTMLInputElement
-    fireEvent.change(sideInput, { target: { value: "Reply inside side thread" } })
-    fireEvent.submit(sideView.getByTestId("mock-composer"))
+    submitComposer(sideView, "Reply inside side thread", /Reply to Alli/i)
     expect(onAcceptSend).toHaveBeenCalledWith(expect.objectContaining({
       content: "Reply inside side thread",
       targetChannelId: "th_side",
@@ -1458,39 +1460,37 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const navigatePath = vi.fn()
     registry.runtime.ui.actions.registerUiHandlers({ jumpToSeq, navigate, navigatePath })
     registry.runtime.ui.actions.setCurrentChannelId("ch1")
+    const renderPreviewSheet = (
+      previewData: Parameters<typeof TaskDetailSheet>[0]["previewData"],
+      onPreviewSend: Parameters<typeof TaskDetailSheet>[0]["onPreviewSend"],
+    ) =>
+      render(
+        <TaskDetailSheet
+          messageId="m1"
+          open
+          previewData={previewData}
+          previewViewer={{ id: "owner_1", name: "Owner", avatar: "O" }}
+          previewMembers={[]}
+          onPreviewSend={onPreviewSend}
+          onOpenChange={vi.fn()}
+        />,
+        { wrapper },
+      )
 
     // 1. Preview mode delegates to optional onPreviewSend callback (production bundle stays slim)
     const onPreviewSend = vi.fn(() => true)
-    const previewSheet = render(
-      <TaskDetailSheet
-        messageId="m1"
-        open
-        previewData={{
-          task: MULTI_BOT_TASKS[0]!,
-          sourceMessage: { id: "m1", channelId: "ch1", type: "chat", seq: 41, authorId: "u1", authorName: "Gus", content: "Preview root", createdAt: "2026-12-22T00:59:00.000Z" },
-          replies: [],
-          events: [],
-          canReply: true,
-          replyChannelId: "ch1",
-        }}
-        previewViewer={{ id: "owner_1", name: "Owner", avatar: "O" }}
-        previewMembers={[]}
-        onPreviewSend={onPreviewSend}
-        onOpenChange={vi.fn()}
-      />,
-      { wrapper },
+    const previewSheet = renderPreviewSheet(
+      makeDetailPage(MULTI_BOT_TASKS[0]!, { sourceMessage: makeChatMsg("m1", "Preview root") }),
+      onPreviewSend,
     )
-    const previewInput = previewSheet.getByPlaceholderText(/Reply to Alli/i) as HTMLInputElement
-    fireEvent.change(previewInput, { target: { value: "Preview local reply" } })
-    fireEvent.submit(previewSheet.getByTestId("mock-composer"))
+    submitComposer(previewSheet, "Preview local reply", /Reply to Alli/i)
     expect(onPreviewSend).toHaveBeenCalledWith(expect.objectContaining({
       content: "Preview local reply",
       targetChannelId: "ch1",
       replyTo: expect.objectContaining({ id: "m1", seq: 41 }),
     }))
     // Empty submit returns false cleanly
-    fireEvent.change(previewInput, { target: { value: "   " } })
-    fireEvent.submit(previewSheet.getByTestId("mock-composer"))
+    submitComposer(previewSheet, "   ", /Reply to Alli/i)
     expect(onPreviewSend).toHaveBeenCalledTimes(1)
     // Same-channel jump uses jumpToSeq
     fireEvent.click(previewSheet.getByTestId("task-detail-jump"))
@@ -1499,28 +1499,11 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
     // 1b. Missing sourceMessage falls back to task.messageSeq on default reply target
     const onFallbackSend = vi.fn(() => true)
-    const fallbackSheet = render(
-      <TaskDetailSheet
-        messageId="m1"
-        open
-        previewData={{
-          task: { ...MULTI_BOT_TASKS[0]!, messageSeq: 77 },
-          sourceMessage: null as never,
-          replies: [],
-          events: [],
-          canReply: true,
-          replyChannelId: "ch1",
-        }}
-        previewViewer={{ id: "owner_1", name: "Owner", avatar: "O" }}
-        previewMembers={[]}
-        onPreviewSend={onFallbackSend}
-        onOpenChange={vi.fn()}
-      />,
-      { wrapper },
+    const fallbackSheet = renderPreviewSheet(
+      makeDetailPage({ ...MULTI_BOT_TASKS[0]!, messageSeq: 77 }, { sourceMessage: null as never }),
+      onFallbackSend,
     )
-    const fallbackInput = fallbackSheet.getByPlaceholderText(/Reply to Alli/i) as HTMLInputElement
-    fireEvent.change(fallbackInput, { target: { value: "Fallback task seq reply" } })
-    fireEvent.submit(fallbackSheet.getByTestId("mock-composer"))
+    submitComposer(fallbackSheet, "Fallback task seq reply", /Reply to Alli/i)
     expect(onFallbackSend).toHaveBeenCalledWith(expect.objectContaining({
       content: "Fallback task seq reply",
       replyTo: expect.objectContaining({ id: "m1", seq: 77 }),
@@ -1545,7 +1528,9 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       if (url === "/api/community/bots/tasks/dm1") {
         return makeDetailPage(dmTask, {
           sourceMessage: {
-            ...makeChatMsg("dm1", "DM ask", { channelId: "dm_ch", type: "default", seq: 9, createdAt: "2026-12-22T00:50:00.000Z" }),
+            ...makeChatMsg("dm1", "DM ask", {
+              channelId: "dm_ch", type: "default", seq: 9, createdAt: "2026-12-22T00:50:00.000Z",
+            }),
             attachments: [{
               id: "att_dm1", name: "shot.png", url: "https://cdn.alook.ai/shot.png", thumbnailUrl: null,
               contentType: "image/png", sizeBytes: 1024, width: 320, height: 200,
@@ -1553,7 +1538,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           },
         })
       }
-      if (url.includes("/members")) return { members: [{ id: "u2", userId: "u2", name: "Maya", discriminator: "1001", avatar: null, avatarVersion: 0, status: "online", role: "member", kind: "human" }] }
+      if (url.includes("/members")) return { members: [makeMemberWire("u2", "Maya", "1001")] }
       return {}
     })
     const dmScope = { kind: "dm" as const, id: "dm_ch" }
@@ -1569,17 +1554,14 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(navigatePath).toHaveBeenCalledWith("/c/me/dm_ch?seq=9")
 
     // Send fails -> outbox transitions to failed -> click Retry
-    const dmInput = dmSheet.getByPlaceholderText(/Reply to Alex/i) as HTMLInputElement
-    fireEvent.change(dmInput, { target: { value: "Will fail first" } })
-    fireEvent.submit(dmSheet.getByTestId("mock-composer"))
+    submitComposer(dmSheet, "Will fail first", /Reply to Alex/i)
     await waitFor(() => expect(dmSheet.getByRole("button", { name: /retry/i })).toBeTruthy())
 
     // Retry succeeds: write canonical row and clear outbox -> bridges confirmed canonical message cleanly
     sendMessageAsyncMock.mockImplementationOnce(async ({ nonce }: { nonce: string }) => {
-      const bridgedRow = {
-        id: "m_bridged", channelId: "dm_ch", authorId: "owner_1", content: "Will fail first",
-        type: "chat", seq: 10, replyToId: "dm1", clientNonce: nonce, attachments: [], createdAt: "2026-12-22T01:20:00.000Z",
-      } as never
+      const bridgedRow = makeCanonicalMsg("m_bridged", "Will fail first", {
+        channelId: "dm_ch", seq: 10, replyToId: "dm1", clientNonce: nonce, createdAt: "2026-12-22T01:20:00.000Z",
+      })
       registry.collections.messages.utils.writeInsert(bridgedRow)
       registry.runtime.messageStream.actions.dispatch(dmScope, { type: "postAck", nonce, message: bridgedRow })
       return { message: { id: "m_bridged" } }
@@ -1592,8 +1574,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       registry.runtime.messageStream.actions.dispatch(dmScope, { type: "postFail", nonce })
       throw new Error("still offline")
     })
-    fireEvent.change(dmInput, { target: { value: "Will dismiss" } })
-    fireEvent.submit(dmSheet.getByTestId("mock-composer"))
+    submitComposer(dmSheet, "Will dismiss", /Reply to Alex/i)
     await waitFor(() => expect(dmSheet.getByRole("button", { name: /Dismiss/i })).toBeTruthy())
     fireEvent.click(dmSheet.getByRole("button", { name: /Dismiss/i }))
     await waitFor(() => expect(dmSheet.queryByText("Will dismiss")).toBeNull())
@@ -1602,42 +1583,48 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     // 5. P0-3 Fail-closed mention roster: category cache miss MUST NOT fetch /servers/:id/members!
     apiFetchMock.mockReset()
     registry.runtime.ui.actions.setCurrentChannelId("other_ch")
-    const missingCatTask = makeTask({ id: "srv_priv_miss", channelId: "ch_new_private", channelName: "secret-ops", channelType: "text", serverId: "srv_priv", messageSeq: 3 })
+    const missingCatTask = makeTask({
+      id: "srv_priv_miss", channelId: "ch_new_private", channelName: "secret-ops",
+      channelType: "text", serverId: "srv_priv", messageSeq: 3,
+    })
     apiFetchMock.mockImplementation(async (url: string) => {
       if (url === "/api/community/bots/tasks/srv_priv_miss") {
         return makeDetailPage(missingCatTask, {
           sourceMessage: makeChatMsg("srv_priv_miss", "Private ask", {
-            channelId: "ch_new_private",
-            seq: 3,
-            createdAt: "2026-12-22T00:50:00.000Z",
+            channelId: "ch_new_private", seq: 3, createdAt: "2026-12-22T00:50:00.000Z",
           }),
         })
       }
       if (url === "/api/community/servers/srv_priv") {
         // Server categories do NOT include ch_new_private yet (cache miss) -> MUST fail closed!
-        return { id: "srv_priv", name: "PrivSrv", categories: [{ id: "cat1", name: "Public", private: false, channels: [{ id: "ch_other", name: "general", type: "text" }] }] }
+        return makeServerCategoriesWire("srv_priv", "PrivSrv", "Public", "ch_other")
       }
       return {}
     })
     const privMissSheet = render(<TaskDetailSheet messageId="srv_priv_miss" open onOpenChange={vi.fn()} />, { wrapper })
     await waitFor(() => expect(privMissSheet.getByTestId("task-detail-srv_priv_miss")).toBeTruthy())
-    await waitFor(() => expect(apiFetchMock.mock.calls.some(([u]) => typeof u === "string" && u.includes("/servers/srv_priv/categories"))).toBe(true))
-    expect(apiFetchMock.mock.calls.some(([u]) => typeof u === "string" && u.includes("/servers/srv_priv/members"))).toBe(false)
+    await waitFor(() => expect(hasApiCall("/servers/srv_priv/categories")).toBe(true))
+    expect(hasApiCall("/servers/srv_priv/members")).toBe(false)
     privMissSheet.unmount()
 
     // 6. Server channel mention roster (public category hit) + server jump (different channel)
-    const serverTask = makeTask({ id: "srv_m1", channelId: "ch_pub", channelName: "general", channelType: "text", serverId: "srv_pub", messageSeq: 5 })
+    const serverTask = makeTask({
+      id: "srv_m1", channelId: "ch_pub", channelName: "general",
+      channelType: "text", serverId: "srv_pub", messageSeq: 5,
+    })
     apiFetchMock.mockImplementation(async (url: string) => {
       if (url === "/api/community/bots/tasks/srv_m1") {
         return makeDetailPage(serverTask, {
-          sourceMessage: makeChatMsg("srv_m1", "Server ask", { channelId: "ch_pub", seq: 5, createdAt: "2026-12-22T00:50:00.000Z" }),
+          sourceMessage: makeChatMsg("srv_m1", "Server ask", {
+            channelId: "ch_pub", seq: 5, createdAt: "2026-12-22T00:50:00.000Z",
+          }),
         })
       }
       if (url === "/api/community/servers/srv_pub") {
-        return { id: "srv_pub", name: "PublicSrv", categories: [{ id: "cat1", name: "Text", private: false, channels: [{ id: "ch_pub", name: "general", type: "text" }] }] }
+        return makeServerCategoriesWire("srv_pub", "PublicSrv", "Text", "ch_pub")
       }
       if (url.includes("/servers/srv_pub/members")) {
-        return { members: [{ id: "u3", userId: "u3", name: "Sam", discriminator: "1002", avatar: null, avatarVersion: 0, status: "online", role: "member", kind: "human" }], hasMore: false, nextCursor: null }
+        return { members: [makeMemberWire("u3", "Sam", "1002")], hasMore: false, nextCursor: null }
       }
       return {}
     })
@@ -1768,26 +1755,15 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       const slice = eligible.slice(-PAGE_LIMIT)
       const hasMoreOlder = eligible.length > PAGE_LIMIT
       const oldest = slice[0]
-      return {
-        task: MULTI_BOT_TASKS[0],
-        sourceMessage: {
-          id: "m_fixed",
-          channelId: "ch1",
-          type: "chat",
+      return makeDetailPage(MULTI_BOT_TASKS[0]!, {
+        sourceMessage: makeChatMsg("m_fixed", "Pinned root source message", {
           seq: 1,
-          authorId: "u1",
-          authorName: "Gus",
-          content: "Pinned root source message",
           createdAt: "2026-12-22T00:50:00.000Z",
-        },
+        }),
         replies: slice,
-        events: [],
-        canReply: true,
-        replyChannelId: "ch1",
-        threadChannelId: null,
         hasMoreOlder,
         nextBeforeCursor: hasMoreOlder && oldest ? `${oldest.createdAt}|${oldest.id}` : null,
-      }
+      })
     }
 
     apiFetchMock.mockImplementation(async (url: string, opts?: { signal?: AbortSignal }) => {
@@ -1795,11 +1771,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       const match = url.match(/\?before=(.+)$/)
       const before = match ? decodeURIComponent(match[1]!) : null
       if (before && holdOlderFetch === null) {
-        await new Promise<void>((resolve, reject) => {
-          opts?.signal?.addEventListener("abort", () => {
-            olderAborted = true
-            reject(new DOMException("Aborted", "AbortError"))
-          })
+        await createAbortablePromise(opts?.signal, () => { olderAborted = true }, (resolve) => {
           holdOlderFetch = resolve
         })
       }
@@ -1855,17 +1827,13 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     let refresh1Aborted = false
     apiFetchMock.mockImplementationOnce(async (url: string, opts?: { signal?: AbortSignal }) => {
       if (!url.startsWith("/api/community/bots/tasks/m_fixed")) return {}
-      await new Promise<void>((resolve, reject) => {
-        opts?.signal?.addEventListener("abort", () => {
-          refresh1Aborted = true
-          reject(new DOMException("Aborted", "AbortError"))
-        })
+      await createAbortablePromise(opts?.signal, () => { refresh1Aborted = true }, (resolve) => {
         releaseRefresh1 = resolve
       })
       return {
         ...serveFixedPage(null),
         nextBeforeCursor: null,
-        events: [{ id: "ev_live_1", botId: "b1", botName: "Alli", kind: "progress", note: "Step", createdAt: "2026-12-22T01:08:30.000Z" }],
+        events: [makeEvent("ev_live_1", "progress", { note: "Step", createdAt: "2026-12-22T01:08:30.000Z" })],
       }
     })
     serverTimeline.push({ ...makeReply(8), id: "r8b", createdAt: "2026-12-22T01:08:10.000Z" })
@@ -1913,12 +1881,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     })
     apiFetchMock.mockImplementationOnce((_url: string, opts?: { signal?: AbortSignal }) => {
       startedAbortable = true
-      return new Promise((_, reject) => {
-        opts?.signal?.addEventListener("abort", () => {
-          abortedInFlight = true
-          reject(new DOMException("Aborted", "AbortError"))
-        })
-      })
+      return createAbortablePromise(opts?.signal, () => { abortedInFlight = true })
     })
     scheduleBotTaskDetailNewestRefresh(client, "m_fixed")
     await waitFor(() => expect(startedAbortable).toBe(true))
@@ -2003,27 +1966,16 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     await waitFor(() => expect(sheet.getByTestId("task-detail-m1")).toBeTruthy())
 
     // Race A: Send from TaskDetailSheet, then WS community:message.create arrives BEFORE HTTP POST ack clears outboxByNonce
-    const input = sheet.getByPlaceholderText(/Reply to Alli/i) as HTMLInputElement
-    fireEvent.change(input, { target: { value: "Race A seamless reply" } })
-    fireEvent.submit(sheet.getByTestId("mock-composer"))
+    submitComposer(sheet, "Race A seamless reply", /Reply to Alli/i)
     expect(sheet.getByText("Race A seamless reply")).toBeTruthy()
     await waitFor(() => expect(sendMessageAsyncMock).toHaveBeenCalledTimes(1))
     const sentNonce = (sendMessageAsyncMock.mock.calls[0]?.[0] as { nonce: string }).nonce
 
     act(() => {
-      const wsCanonical = {
-        id: "m_race_a",
-        channelId: "ch1",
-        authorId: "owner_1",
-        authorName: "Owner",
-        content: "Race A seamless reply",
-        type: "chat",
-        seq: 42,
-        replyToId: "m1",
+      const wsCanonical = makeCanonicalMsg("m_race_a", "Race A seamless reply", {
         clientNonce: sentNonce,
-        attachments: [],
         createdAt: "2026-12-22T01:10:00.000Z",
-      } as never
+      })
       registry.collections.messages.utils.writeInsert(wsCanonical)
       registry.runtime.messageStream.actions.dispatch(chScope, { type: "wsMessage", message: wsCanonical })
     })
@@ -2035,32 +1987,19 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     // Race B: Reply sent in main channel composer (outbox cleared into liveIds before 250ms refresh) stays visible,
     // while unrelated liveIds message in same channel stays strictly isolated!
     act(() => {
-      const mainChannelReply = {
-        id: "m_race_b",
-        channelId: "ch1",
-        authorId: "owner_1",
-        authorName: "Owner",
-        content: "Race B main composer reply",
-        type: "chat",
+      const mainChannelReply = makeCanonicalMsg("m_race_b", "Race B main composer reply", {
         seq: 43,
-        replyToId: "m1",
         clientNonce: "n_main_b",
-        attachments: [],
         createdAt: "2026-12-22T01:11:00.000Z",
-      } as never
-      const unrelatedLive = {
-        id: "m_unrelated_live",
-        channelId: "ch1",
+      })
+      const unrelatedLive = makeCanonicalMsg("m_unrelated_live", "Unrelated ch1 live chatter", {
         authorId: "u2",
         authorName: "Maya",
-        content: "Unrelated ch1 live chatter",
-        type: "chat",
         seq: 44,
         replyToId: null,
         clientNonce: "srv:m_unrelated_live",
-        attachments: [],
         createdAt: "2026-12-22T01:12:00.000Z",
-      } as never
+      })
       registry.collections.messages.utils.writeInsert(mainChannelReply)
       registry.collections.messages.utils.writeInsert(unrelatedLive)
       registry.runtime.messageStream.actions.dispatch(chScope, { type: "wsMessage", message: mainChannelReply })
@@ -2073,31 +2012,18 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     // P2-6: group_dm side thread (!serverId && channelType === "thread" && parentChannelId) resolves parent group_dm roster
     apiFetchMock.mockReset()
     const groupThreadTask = makeTask({
-      id: "g_th_1",
-      channelId: "th_group_1",
-      parentChannelId: "gdm_parent",
-      channelName: "Release thread",
-      channelType: "thread",
-      serverId: null,
-      messageSeq: 2,
+      id: "g_th_1", channelId: "th_group_1", parentChannelId: "gdm_parent",
+      channelName: "Release thread", channelType: "thread", serverId: null, messageSeq: 2,
     })
     apiFetchMock.mockImplementation(async (url: string) => {
       if (url === "/api/community/bots/tasks/g_th_1") {
-        return {
-          task: groupThreadTask,
-          sourceMessage: { id: "g_th_1", channelId: "th_group_1", type: "chat", seq: 2, authorId: "u1", authorName: "Gus", content: "Group thread ask", createdAt: "2026-12-22T00:50:00.000Z" },
-          replies: [],
-          events: [],
-          canReply: true,
-          replyChannelId: "th_group_1",
-          threadChannelId: null,
-          hasMoreOlder: false,
-          nextBeforeCursor: null,
-        }
+        return makeDetailPage(groupThreadTask, {
+          sourceMessage: makeChatMsg("g_th_1", "Group thread ask", {
+            channelId: "th_group_1", seq: 2, createdAt: "2026-12-22T00:50:00.000Z",
+          }),
+        })
       }
-      if (url.includes("/channels/gdm_parent/members")) {
-        return { members: [{ id: "u2", userId: "u2", name: "Maya", discriminator: "1001", avatar: null, avatarVersion: 0, status: "online", role: "member", kind: "human" }] }
-      }
+      if (url.includes("/channels/gdm_parent/members")) return { members: [makeMemberWire("u2", "Maya", "1001")] }
       return {}
     })
     const groupSheet = render(<TaskDetailSheet messageId="g_th_1" open onOpenChange={vi.fn()} />, { wrapper })
@@ -2112,11 +2038,20 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const onAcceptSend = vi.fn(() => true)
     const view = render(
       <TaskDetailView
-        task={makeTask({ id: "m_arch", channelId: "ch_parent", channelName: "design-review", channelType: "text", serverId: "s1", messageSeq: 12 })}
-        sourceMessage={{ id: "m_arch", channelId: "ch_parent", type: "chat", seq: 12, authorId: "u1", authorName: "Gus", content: "Parent message", createdAt: "2026-12-22T01:00:00.000Z" }}
+        task={makeTask({
+          id: "m_arch", channelId: "ch_parent", channelName: "design-review",
+          channelType: "text", serverId: "s1", messageSeq: 12,
+        })}
+        sourceMessage={makeChatMsg("m_arch", "Parent message", {
+          channelId: "ch_parent", seq: 12, createdAt: "2026-12-22T01:00:00.000Z",
+        })}
         replies={[
-          { id: "r_parent", channelId: "ch_parent", type: "chat", seq: 13, authorId: "b1", authorName: "Alli", content: "Parent reply", createdAt: "2026-12-22T01:02:00.000Z" },
-          { id: "r_archived_th", channelId: "th_archived", type: "chat", seq: 1, authorId: "b1", authorName: "Alli", content: "Archived side-thread reply", createdAt: "2026-12-22T01:03:00.000Z" },
+          makeChatMsg("r_parent", "Parent reply", {
+            channelId: "ch_parent", seq: 13, authorId: "b1", authorName: "Alli", createdAt: "2026-12-22T01:02:00.000Z",
+          }),
+          makeChatMsg("r_archived_th", "Archived side-thread reply", {
+            channelId: "th_archived", seq: 1, authorId: "b1", authorName: "Alli", createdAt: "2026-12-22T01:03:00.000Z",
+          }),
         ]}
         events={[]}
         canReply
@@ -2126,12 +2061,10 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         onAcceptSend={onAcceptSend}
       />,
     )
-    const archivedThreadRow = view.container.querySelector('[data-task-message-id="r_archived_th"] [data-page-swipe-reply-row]') as HTMLElement
-    fireEvent.pointerEnter(archivedThreadRow, { pointerType: "mouse" })
+    hoverTaskMessage(view, "r_archived_th")
     expect(view.queryByRole("button", { name: "Reply" })).toBeNull()
 
-    const parentRow = view.container.querySelector('[data-task-message-id="r_parent"] [data-page-swipe-reply-row]') as HTMLElement
-    fireEvent.pointerEnter(parentRow, { pointerType: "mouse" })
+    hoverTaskMessage(view, "r_parent")
     expect(view.queryByRole("button", { name: "Reply" })).not.toBeNull()
     view.unmount()
   })
@@ -2147,12 +2080,13 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       status: "blocked",
       blockedBy: blockers,
       latestNote: "Waiting on design approval",
-      participants: [
-        { botId: "b1", botName: "Alli", status: "blocked", latestNote: "Waiting on design approval", blockedBy: blockers, updatedAt: "2026-12-22T01:05:00.000Z", createdAt: "2026-12-22T01:00:00.000Z" },
-      ],
+      participants: [makeParticipant("b1", "Alli", {
+        status: "blocked", latestNote: "Waiting on design approval", blockedBy: blockers,
+        updatedAt: "2026-12-22T01:05:00.000Z",
+      })],
     })
     const pill = render(<MessageTaskPill task={longTask} />)
-    const blockedChip = pill.container.querySelector('[data-slot="message-task-blocked-pill"]') as HTMLElement
+    const blockedChip = slotOf(pill.container, "message-task-blocked-pill")!
     expect(blockedChip).not.toBeNull()
     expect(blockedChip.getAttribute("title")).toBe("Waiting on Alexandria Montgomery-Smythe, Jordan, Maya")
     const truncatedLabel = blockedChip.querySelector("span.truncate") as HTMLElement
@@ -2168,7 +2102,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         suffix="to reply"
       />,
     )
-    const waitingNode = suffixed.container.querySelector('[data-slot="task-waiting-suffix"]')!
+    const waitingNode = slotOf(suffixed.container, "task-waiting-suffix")!
     expect(waitingNode).toHaveAttribute("title", "Waiting on Alice to reply")
     expect(waitingNode.textContent).toContain("to reply")
     suffixed.unmount()
@@ -2176,12 +2110,16 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const detail = render(
       <TaskDetailView
         task={longTask}
-        sourceMessage={{ id: "m_long_block", channelId: "ch1", type: "chat", seq: 5, authorId: "u_1", authorName: "Alex", content: "Review", createdAt: "2026-12-22T01:00:00.000Z" }}
-        events={[{ id: "ev_b", botId: "b1", botName: "Alli", kind: "blocked", note: "Need decision", blockedBy: blockers, createdAt: "2026-12-22T01:05:00.000Z" }]}
+        sourceMessage={makeChatMsg("m_long_block", "Review", {
+          seq: 5, authorId: "u_1", authorName: "Alex", createdAt: "2026-12-22T01:00:00.000Z",
+        })}
+        events={[makeEvent("ev_b", "blocked", {
+          note: "Need decision", blockedBy: blockers, createdAt: "2026-12-22T01:05:00.000Z",
+        })]}
       />,
     )
-    const headerWaiting = detail.container.querySelector('[data-slot="task-detail-waiting-on"]') as HTMLElement
-    const eventWaiting = detail.container.querySelector('[data-slot="task-event-waiting-on"]') as HTMLElement
+    const headerWaiting = slotOf(detail.container, "task-detail-waiting-on")!
+    const eventWaiting = slotOf(detail.container, "task-event-waiting-on")!
     expect(headerWaiting.getAttribute("title")).toBe("Waiting on Alexandria Montgomery-Smythe, Jordan, Maya")
     expect(eventWaiting.getAttribute("title")).toBe("Waiting on Alexandria Montgomery-Smythe, Jordan, Maya")
     expect(eventWaiting.querySelector("span.truncate")?.textContent).toBe("Alexandria Montgomery-Smythe +2")
@@ -2196,7 +2134,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const viewerView = render(<BotTasksOverview tasks={[coBlocked]} viewerUserId="u_1" onSelectTask={vi.fn()} />)
     expect(viewerView.container.querySelectorAll('[data-slot="overview-task-row"]')).toHaveLength(1)
     expect(viewerView.getByTestId("overview-task-row-m_co_block").getAttribute("data-blocked-by-you")).toBe("true")
-    expect(viewerView.container.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Also waiting on")
+    expect(slotOf(viewerView.container, "overview-task-waiting-on")?.textContent).toContain("Also waiting on")
     viewerView.unmount()
 
     // Without viewerUserId, blocked tasks fail closed into Active while Switch Group stays on Needs you
@@ -2206,7 +2144,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     fireEvent.click(anonView.getByTestId("overview-tab-active"))
     const anonRow = anonView.getByTestId("overview-task-row-m_co_block")
     expect(anonRow.getAttribute("data-blocked-by-you")).toBeNull()
-    expect(anonRow.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Waiting on")
+    expect(slotOf(anonRow, "overview-task-waiting-on")?.textContent).toContain("Waiting on")
     anonView.unmount()
   })
 
@@ -2216,20 +2154,34 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       status: "blocked",
       blockedBy: [{ id: "u_1", name: "Lin" }],
       participants: [
-        { botId: "b_mira", botName: "Mira", status: "blocked", latestNote: "Waiting on visual sign-off", blockedBy: [{ id: "u_1", name: "Lin" }], createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:20:00.000Z" },
-        { botId: "b_sam", botName: "Sam", status: "done", latestNote: "Verified", createdAt: "2026-12-22T01:02:00.000Z", updatedAt: "2026-12-22T01:15:00.000Z" },
-        { botId: "b_alex", botName: "Alex", status: "running", latestNote: "Profiling", createdAt: "2026-12-22T01:04:00.000Z", updatedAt: "2026-12-22T01:18:00.000Z" },
+        makeParticipant("b_mira", "Mira", {
+          status: "blocked", latestNote: "Waiting on visual sign-off",
+          blockedBy: [{ id: "u_1", name: "Lin" }], updatedAt: "2026-12-22T01:20:00.000Z",
+        }),
+        makeParticipant("b_sam", "Sam", {
+          status: "done", latestNote: "Verified",
+          createdAt: "2026-12-22T01:02:00.000Z", updatedAt: "2026-12-22T01:15:00.000Z",
+        }),
+        makeParticipant("b_alex", "Alex", {
+          latestNote: "Profiling", createdAt: "2026-12-22T01:04:00.000Z", updatedAt: "2026-12-22T01:18:00.000Z",
+        }),
       ],
     })
+    const ev = (
+      id: string, botId: string, botName: string, kind: BotTaskEvent["kind"],
+      note: string, minute: string, extra?: Partial<BotTaskEvent>,
+    ) => makeEvent(id, kind, { botId, botName, note, createdAt: `2026-12-22T01:${minute}:00.000Z`, ...extra })
     const events: BotTaskEvent[] = [
-      { id: "ev_m1", botId: "b_mira", botName: "Mira", kind: "marked", note: "Started work", createdAt: "2026-12-22T01:00:00.000Z" },
-      { id: "ev_s1", botId: "b_sam", botName: "Sam", kind: "marked", note: "Started checks", createdAt: "2026-12-22T01:02:00.000Z" },
-      { id: "ev_a1", botId: "b_alex", botName: "Alex", kind: "marked", note: "Started profiling", createdAt: "2026-12-22T01:04:00.000Z" },
-      { id: "ev_m2", botId: "b_mira", botName: "Mira", kind: "progress", note: "Halfway through", createdAt: "2026-12-22T01:10:00.000Z" },
-      { id: "ev_m3", botId: "b_mira", botName: "Mira", kind: "resumed", note: "Resumed after rebase", createdAt: "2026-12-22T01:12:00.000Z" },
-      { id: "ev_s2", botId: "b_sam", botName: "Sam", kind: "done", note: "Checks green", createdAt: "2026-12-22T01:15:00.000Z" },
-      { id: "ev_a2", botId: "b_alex", botName: "Alex", kind: "progress", note: "Still profiling", createdAt: "2026-12-22T01:18:00.000Z" },
-      { id: "ev_m4", botId: "b_mira", botName: "Mira", kind: "blocked", note: "Waiting on visual sign-off", blockedBy: [{ id: "u_1", name: "Lin" }], createdAt: "2026-12-22T01:20:00.000Z" },
+      ev("ev_m1", "b_mira", "Mira", "marked", "Started work", "00"),
+      ev("ev_s1", "b_sam", "Sam", "marked", "Started checks", "02"),
+      ev("ev_a1", "b_alex", "Alex", "marked", "Started profiling", "04"),
+      ev("ev_m2", "b_mira", "Mira", "progress", "Halfway through", "10"),
+      ev("ev_m3", "b_mira", "Mira", "resumed", "Resumed after rebase", "12"),
+      ev("ev_s2", "b_sam", "Sam", "done", "Checks green", "15"),
+      ev("ev_a2", "b_alex", "Alex", "progress", "Still profiling", "18"),
+      ev("ev_m4", "b_mira", "Mira", "blocked", "Waiting on visual sign-off", "20", {
+        blockedBy: [{ id: "u_1", name: "Lin" }],
+      }),
     ]
     const view = render(<TaskDetailView task={task} events={events} />)
 
@@ -2238,28 +2190,23 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         ?.getAttribute("data-task-status-glyph") ?? null
 
     // Completed/superseded running/marked/progress/resumed steps render green done check (never spinner, never bot avatar in status slot)
-    expect(glyphFor("ev_m1")).toBe("done")
-    expect(glyphFor("ev_m2")).toBe("done")
-    expect(glyphFor("ev_m3")).toBe("done")
-    expect(glyphFor("ev_s1")).toBe("done")
-    expect(glyphFor("ev_a1")).toBe("done")
-
-    // Live / terminal events render their exact status glyph
-    expect(glyphFor("ev_s2")).toBe("done")
+    for (const id of ["ev_m1", "ev_m2", "ev_m3", "ev_s1", "ev_a1", "ev_s2"]) {
+      expect(glyphFor(id)).toBe("done")
+    }
     expect(glyphFor("ev_a2")).toBe("running")
     expect(glyphFor("ev_m4")).toBe("blocked")
 
     // Every event keeps status slot free of bot avatar AND renders bot avatar inline right before botName
     for (const ev of events) {
       const row = view.getByTestId(`task-event-${ev.id}`)
-      const statusSlot = row.querySelector('[data-slot="task-event-status"]')!
-      const headerRow = row.querySelector('[data-slot="task-event-header"]')!
-      const botAvatar = headerRow.querySelector('[data-slot="task-event-bot-avatar"]')!
+      const statusSlot = slotOf(row, "task-event-status")!
+      const headerRow = slotOf(row, "task-event-header")!
+      const botAvatar = slotOf(headerRow, "task-event-bot-avatar")!
       const botNameEl = headerRow.querySelector("span.font-semibold")!
-      expect(statusSlot.querySelector('[data-slot="task-event-bot-avatar"]')).toBeNull()
+      expect(slotOf(statusSlot, "task-event-bot-avatar")).toBeNull()
       expect(botAvatar).not.toBeNull()
-      expect(botAvatar.compareDocumentPosition(botNameEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      const noteEl = row.querySelector('[data-slot="task-event-note"]')!
+      expect(isFollowing(botAvatar, botNameEl)).toBe(true)
+      const noteEl = slotOf(row, "task-event-note")!
       expect(noteEl.className).not.toContain("ml-10")
       expect(noteEl.className).not.toContain("bg-muted")
       const timeEl = headerRow.querySelector("time")!
@@ -2272,12 +2219,12 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const staleTask = makeTask({
       id: "m_stale_running",
       status: "blocked",
-      participants: [{ botId: "b_mira", botName: "Mira", status: "blocked", createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:05:00.000Z" }],
+      participants: [makeParticipant("b_mira", "Mira", { status: "blocked", updatedAt: "2026-12-22T01:05:00.000Z" })],
     })
     const staleView = render(
       <TaskDetailView
         task={staleTask}
-        events={[{ id: "ev_stale", botId: "b_mira", botName: "Mira", kind: "progress", note: "Old progress", createdAt: "2026-12-22T01:05:00.000Z" }]}
+        events={[ev("ev_stale", "b_mira", "Mira", "progress", "Old progress", "05")]}
       />,
     )
     expect(staleView.getByTestId("task-event-ev_stale").querySelector('[data-task-status-glyph="done"]')).not.toBeNull()
@@ -2287,14 +2234,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
   it("trims and filters blank blocker names in formatTaskBlockerLabel and formatTaskBlockerTooltip", () => {
     const blankOnly = [{ id: "u_ws", name: "   " }]
-    const blankPair = [
-      { id: "u_e1", name: "" },
-      { id: "u_e2", name: "  " },
-    ]
-    const mixedBlockers = [
-      { id: "u_e1", name: "" },
-      { id: "u_gus", name: " Gus " },
-    ]
+    const blankPair = [{ id: "u_e1", name: "" }, { id: "u_e2", name: "  " }]
+    const mixedBlockers = [{ id: "u_e1", name: "" }, { id: "u_gus", name: " Gus " }]
     expect(formatTaskBlockerLabel(blankOnly)).toBe("")
     expect(formatTaskBlockerTooltip(blankOnly)).toBeUndefined()
     expect(formatTaskBlockerLabel(blankPair)).toBe("")
@@ -2305,99 +2246,53 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
   it("renders compact 2-line TaskRow avatars, tooltips, aria-labels, fallback markers, and filtered waiting blockers", () => {
     const mixedRowTask = makeTask({
-      id: "r4_mixed_blk",
-      status: "blocked",
-      title: "Check edge cache invalidation",
-      latestNote: null,
-      channelName: "ops-alerts",
-      serverName: "Studio",
-      blockedBy: [
-        { id: "u_e1", name: "" },
-        { id: "u_gus", name: " Gus " },
-      ],
+      id: "r4_mixed_blk", status: "blocked", title: "Check edge cache invalidation", latestNote: null,
+      channelName: "ops-alerts", serverName: "Studio",
+      blockedBy: [{ id: "u_e1", name: "" }, { id: "u_gus", name: " Gus " }],
     })
     const fallbackCases = [
       {
         task: makeTask({
-          id: "r4_you_no_note",
-          status: "blocked",
-          title: "Approve **release** checklist",
-          latestNote: null,
-          channelName: "release-ops",
-          serverName: "Studio",
-          blockedBy: [{ id: "owner_1", name: "Owner" }],
+          id: "r4_you_no_note", status: "blocked", title: "Approve **release** checklist", latestNote: null,
+          channelName: "release-ops", serverName: "Studio", blockedBy: [{ id: "owner_1", name: "Owner" }],
           participants: [
-            {
-              botId: "b1",
-              botName: "Mira",
-              botAvatar: "avatar:beam:Mira",
-              status: "blocked",
-              updatedAt: "2026-12-24T10:08:00.000Z",
-              createdAt: "2026-12-24T10:00:00.000Z",
-            },
-            {
-              botId: "b2",
-              botName: "Sam",
-              status: "running",
-              updatedAt: "2026-12-24T10:08:00.000Z",
-              createdAt: "2026-12-24T10:00:00.000Z",
-            },
+            makeParticipant("b1", "Mira", {
+              botAvatar: "avatar:beam:Mira", status: "blocked",
+              createdAt: "2026-12-24T10:00:00.000Z", updatedAt: "2026-12-24T10:08:00.000Z",
+            }),
+            makeParticipant("b2", "Sam", {
+              createdAt: "2026-12-24T10:00:00.000Z", updatedAt: "2026-12-24T10:08:00.000Z",
+            }),
           ],
         }),
         title: "Approve release checklist · Mira +1 · Studio / release-ops",
         aria: "Mira +1, Approve release checklist, Waiting on you, Studio / release-ops",
         snippets: ["Waiting on you", "Studio / release-ops"],
-        avatars: 1,
-        botAvatars: 2,
-        fallbackGlyph: false,
-        fallbackStatus: true,
+        avatars: 1, botAvatars: 2, fallbackGlyph: false, fallbackStatus: true,
       },
       {
         task: makeTask({
-          id: "r4_blk_blank",
-          status: "blocked",
-          title: "Verify staging webhook secret",
-          latestNote: null,
-          channelName: "ops-alerts",
-          serverName: "Studio",
-          blockedBy: [{ id: "u_ws", name: "   " }],
-          participants: [],
+          id: "r4_blk_blank", status: "blocked", title: "Verify staging webhook secret", latestNote: null,
+          channelName: "ops-alerts", serverName: "Studio", blockedBy: [{ id: "u_ws", name: "   " }], participants: [],
         }),
         title: "Verify staging webhook secret · Studio / ops-alerts",
         aria: "Verify staging webhook secret, Blocked, Studio / ops-alerts",
         snippets: ["Blocked", "Studio / ops-alerts"],
-        avatars: 0,
-        botAvatars: 0,
-        fallbackGlyph: true,
-        fallbackStatus: true,
+        avatars: 0, botAvatars: 0, fallbackGlyph: true, fallbackStatus: true,
       },
       {
         task: makeTask({
-          id: "r4_run_note",
-          status: "running",
-          title: "Refresh cache headers",
-          latestNote: "Benchmarking **edge** latency",
-          channelName: "media-perf",
-          serverName: "Studio",
+          id: "r4_run_note", status: "running", title: "Refresh cache headers",
+          latestNote: "Benchmarking **edge** latency", channelName: "media-perf", serverName: "Studio",
         }),
         title: "Refresh cache headers · Alex · Studio / media-perf · Benchmarking edge latency",
         aria: "Alex, Refresh cache headers, Running, Benchmarking edge latency, Studio / media-perf",
         snippets: ["Benchmarking edge latency", "Studio / media-perf"],
-        avatars: 1,
-        botAvatars: 1,
-        fallbackGlyph: false,
-        fallbackStatus: false,
+        avatars: 1, botAvatars: 1, fallbackGlyph: false, fallbackStatus: false,
       },
     ]
 
-    const view = render(
-      <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-        <BotTasksOverview
-          tasks={[...fallbackCases.map((c) => c.task), mixedRowTask]}
-          onSelectTask={vi.fn()}
-        />
-      </CurrentUserProvider>,
-    )
+    const view = renderOverview([...fallbackCases.map((c) => c.task), mixedRowTask])
 
     for (const c of fallbackCases) {
       const targetTab = c.task.blockedBy?.some((b) => b.id === "owner_1") ? "needs_you" : "active"
@@ -2405,23 +2300,19 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       const row = view.getByTestId(`overview-task-row-${c.task.id}`)
       expect(row.getAttribute("title")).toBe(c.title)
       expect(row.getAttribute("aria-label")).toBe(c.aria)
-      for (const snippet of c.snippets) {
-        expect(row.textContent).toContain(snippet)
-      }
-      expect(row.querySelector('[data-slot="overview-task-waiting-on"]')).toBeNull()
-      const statusFallback = row.querySelector(
-        '[data-fallback="true"]:not([data-slot="overview-task-avatar"])',
-      )
+      for (const snippet of c.snippets) expect(row.textContent).toContain(snippet)
+      expect(slotOf(row, "overview-task-waiting-on")).toBeNull()
+      const statusFallback = row.querySelector('[data-fallback="true"]:not([data-slot="overview-task-avatar"])')
       expect(Boolean(statusFallback)).toBe(c.fallbackStatus)
-      const av = row.querySelector('[data-slot="overview-task-avatar"]')!
+      const av = slotOf(row, "overview-task-avatar")!
       expect(av.querySelectorAll('[data-slot="avatar"]')).toHaveLength(c.avatars)
       expect(Boolean(av.querySelector('[data-task-status-glyph="blocked"]'))).toBe(c.fallbackGlyph)
-      const botsSlot = row.querySelector('[data-slot="overview-task-bots"]')
+      const botsSlot = slotOf(row, "overview-task-bots")
       expect(botsSlot ? botsSlot.querySelectorAll('[data-slot="avatar"]').length : 0).toBe(c.botAvatars)
     }
 
     const mixedRow = view.getByTestId("overview-task-row-r4_mixed_blk")
-    const mixedWaiting = mixedRow.querySelector('[data-slot="overview-task-waiting-on"]')!
+    const mixedWaiting = slotOf(mixedRow, "overview-task-waiting-on")!
     expect(mixedWaiting.textContent).toContain("Waiting on")
     expect(mixedWaiting.textContent).toContain("Gus")
     expect(mixedWaiting.textContent).not.toContain("+1")
@@ -2440,116 +2331,61 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       author: { id: "u_gus", name: "Gus", avatar: "/landing/people/lin.webp" },
       status: "blocked",
       latestNote: "Release notes drafted; waiting on signing check",
-      blockedBy: [
-        { id: "owner_1", name: "Gus" },
-        { id: "u_jordan", name: "Jordan", avatar: "avatar:beam:Jordan" },
-      ],
+      blockedBy: [{ id: "owner_1", name: "Gus" }, { id: "u_jordan", name: "Jordan", avatar: "avatar:beam:Jordan" }],
       channelName: "release-ops",
       serverName: "Alook",
       updatedAt: recentIso,
       participants: [
-        {
-          botId: "b1",
-          botName: "Claudette",
-          botAvatar: "avatar:beam:Claudette",
-          status: "blocked",
-          latestNote: "Release notes drafted; waiting on signing check",
-          updatedAt: recentIso,
-          createdAt: recentIso,
-        },
-        {
-          botId: "b2",
-          botName: "Maia",
-          botAvatar: "avatar:beam:Maia",
-          status: "running",
-          latestNote: null,
-          updatedAt: recentIso,
-          createdAt: recentIso,
-        },
-        {
-          botId: "b3",
-          botName: "Evan",
-          botAvatar: "avatar:beam:Evan",
-          status: "running",
-          latestNote: null,
-          updatedAt: recentIso,
-          createdAt: recentIso,
-        },
-        {
-          botId: "b4",
-          botName: "Elwira",
-          botAvatar: "avatar:beam:Elwira",
-          status: "running",
-          latestNote: null,
-          updatedAt: recentIso,
-          createdAt: recentIso,
-        },
+        makeParticipant("b1", "Claudette", {
+          botAvatar: "avatar:beam:Claudette", status: "blocked",
+          latestNote: "Release notes drafted; waiting on signing check", createdAt: recentIso,
+        }),
+        makeParticipant("b2", "Maia", { botAvatar: "avatar:beam:Maia", latestNote: null, createdAt: recentIso }),
+        makeParticipant("b3", "Evan", { botAvatar: "avatar:beam:Evan", latestNote: null, createdAt: recentIso }),
+        makeParticipant("b4", "Elwira", { botAvatar: "avatar:beam:Elwira", latestNote: null, createdAt: recentIso }),
       ],
     })
     const holdWithNote = makeTask({
-      id: "v4_hold_note",
-      title: "Rewrite enterprise invoice PDF export",
-      author: { id: "u_nina", name: "Nina" },
-      status: "hold",
-      latestNote: "Drafted VAT pagination spec",
-      holdBy: [{ id: "u_gus", name: "Gus" }],
-      channelName: "billing",
-      serverName: "Alook",
-      updatedAt: recentIso,
+      id: "v4_hold_note", title: "Rewrite enterprise invoice PDF export", author: { id: "u_nina", name: "Nina" },
+      status: "hold", latestNote: "Drafted VAT pagination spec", holdBy: [{ id: "u_gus", name: "Gus" }],
+      channelName: "billing", serverName: "Alook", updatedAt: recentIso,
     })
     const legacyNoAuthor = makeTask({
-      id: "v4_legacy_no_author",
-      title: "Legacy cached task without author field",
-      status: "running",
-      latestNote: "Checking metrics",
-      channelName: "ops-alerts",
-      serverName: "Alook",
-      updatedAt: recentIso,
+      id: "v4_legacy_no_author", title: "Legacy cached task without author field", status: "running",
+      latestNote: "Checking metrics", channelName: "ops-alerts", serverName: "Alook", updatedAt: recentIso,
     })
 
-    const view = render(
-      <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-        <BotTasksOverview
-          tasks={[multiBotTask, legacyNoAuthor, holdWithNote]}
-          onSelectTask={vi.fn()}
-        />
-      </CurrentUserProvider>,
-    )
+    const view = renderOverview([multiBotTask, legacyNoAuthor, holdWithNote])
 
     const multiRow = view.getByTestId("overview-task-row-v4_multi_bot")
     // Leading 32px avatar renders the sender cleanly with no corner badge
-    const senderSlot = multiRow.querySelector('[data-slot="overview-task-avatar"]')!
+    const senderSlot = slotOf(multiRow, "overview-task-avatar")!
     expect(senderSlot.querySelectorAll('[data-slot="avatar"]')).toHaveLength(1)
     expect(senderSlot.querySelector("img")?.getAttribute("src")).toBe("/landing/people/lin.webp")
 
     // Channel kicker sits before title in DOM order; compact time strips NBSP "ago"
-    const locEl = multiRow.querySelector('[data-slot="overview-task-location"]')!
-    const titleEl = multiRow.querySelector('[data-slot="overview-task-title"]')!
-    expect(
-      locEl.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
+    const locEl = slotOf(multiRow, "overview-task-location")!
+    const titleEl = slotOf(multiRow, "overview-task-title")!
+    expect(isFollowing(locEl, titleEl)).toBe(true)
     expect(locEl.textContent).toBe("Alook / release-ops")
     const timeEl = multiRow.querySelector("time")!
     expect(timeEl.textContent).toBe("3m")
     expect(timeEl.textContent).not.toContain("ago")
 
     // Progress note stays visible even when "Also waiting on" is also rendered in Line 4
-    const progressEl = multiRow.querySelector('[data-slot="overview-task-progress"]')!
-    expect(progressEl.textContent).toContain("Release notes drafted; waiting on signing check")
-    const waitingEl = multiRow.querySelector('[data-slot="overview-task-waiting-on"]')!
+    expect(slotOf(multiRow, "overview-task-progress")!.textContent).toContain(
+      "Release notes drafted; waiting on signing check",
+    )
+    const waitingEl = slotOf(multiRow, "overview-task-waiting-on")!
     expect(waitingEl.textContent).toContain("Also waiting on")
     expect(waitingEl.textContent).toContain("Jordan")
 
     // Participating bots cluster sits right after channel in kicker (before title) with max 3 avatars + "+1" overflow
-    const botsEl = multiRow.querySelector('[data-slot="overview-task-bots"]')!
-    expect(
-      locEl.compareDocumentPosition(botsEl) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-    expect(
-      botsEl.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
+    const botsEl = slotOf(multiRow, "overview-task-bots")!
+    expect(isFollowing(locEl, botsEl)).toBe(true)
+    expect(isFollowing(botsEl, titleEl)).toBe(true)
     expect(botsEl.querySelectorAll('[data-slot="avatar"]')).toHaveLength(3)
-    expect(multiRow.querySelector('[data-slot="overview-task-bots-extra"]')?.textContent).toBe("+1")
+    expect(slotOf(multiRow, "overview-task-bots-extra")?.textContent).toBe("+1")
     expect(botsEl.getAttribute("title")).toBe("Claudette, Maia, Evan, Elwira")
 
     // Accessible aria-label and tooltip include sender, note, waiting actor, bots, and channel
@@ -2595,57 +2431,30 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         blockedBy: [{ id: "u_maya", name: "Maya" }],
       })
       const events: BotTaskEvent[] = [
-        {
-          id: "ev_rich_1",
+        makeEvent("ev_rich_1", "blocked", {
           botId: "b1",
           botName: "Mira",
           botAvatar: "avatar:beam:Mira",
-          kind: "blocked",
           note: noteWithHandleAndRef,
           blockedBy: [{ id: "u_maya", name: "Maya" }],
           createdAt: "2026-12-24T10:05:00.000Z",
-        },
-        {
-          id: "ev_plain_1",
+        }),
+        makeEvent("ev_plain_1", "progress", {
           botId: "b1",
           botName: "Mira",
           botAvatar: "avatar:beam:Mira",
-          kind: "progress",
           note: "Simple plain progress update",
           createdAt: "2026-12-24T10:02:00.000Z",
-        },
+        }),
       ]
 
       const { registry, wrapper } = createTaskEnv()
-      registry.collections.servers.utils.writeInsert({
-        id: "srv_studio",
-        name: "Studio",
-        icon: null,
-        description: "",
-        ownerId: "owner_1",
-        discriminator: "1001",
-        official: false,
-        isOwner: true,
-        position: 0,
-      } as never)
+      seedServerRow(registry, "srv_studio", "Studio", "1001")
       registry.collections.channels.utils.writeInsert({
-        id: "ch_design",
-        serverId: "srv_studio",
-        name: "design-review",
-        type: "text",
-        topic: "",
-        position: 0,
-        parentChannelId: null,
-        parentMessageId: null,
-        categoryId: null,
-        creatorId: "owner_1",
-        createdAt: "2026-12-24T09:00:00.000Z",
-        lastMessageAt: "2026-12-24T10:00:00.000Z",
-        messageCount: 41,
-        archived: false,
-        muted: false,
-        tags: [],
-        pending: false,
+        id: "ch_design", serverId: "srv_studio", name: "design-review", type: "text", topic: "", position: 0,
+        parentChannelId: null, parentMessageId: null, categoryId: null, creatorId: "owner_1",
+        createdAt: "2026-12-24T09:00:00.000Z", lastMessageAt: "2026-12-24T10:00:00.000Z",
+        messageCount: 41, archived: false, muted: false, tags: [], pending: false,
       } as never)
 
       const detail = render(
@@ -2685,22 +2494,28 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(plainNoteBody.className).not.toContain("text-base")
       detail.unmount()
 
+      const clickEventMention = (
+        targetTask: BotTask,
+        propHandler?: Parameters<typeof TaskDetailView>[0]["onOpenProfile"],
+      ) => {
+        const view = render(
+          <TaskDetailView task={targetTask} events={events} canReply={false} onOpenProfile={propHandler} />,
+          { wrapper },
+        )
+        fireEvent.click(
+          view.getByTestId("task-event-ev_rich_1").querySelector<HTMLElement>('[data-slot="mention-pill"]')!,
+        )
+        view.unmount()
+      }
+
       // Registry uiHandlers.openProfile fallback works when onOpenProfile prop is omitted
       const registryOpenProfile = vi.fn()
       registry.runtime.ui.setState((prev) => ({
         ...prev,
         uiHandlers: { ...prev.uiHandlers, openProfile: registryOpenProfile },
       }))
-      const detailViaRegistry = render(
-        <TaskDetailView task={task} events={events} canReply={false} />,
-        { wrapper },
-      )
-      const regMention = detailViaRegistry
-        .getByTestId("task-event-ev_rich_1")
-        .querySelector<HTMLElement>('[data-slot="mention-pill"]')!
-      fireEvent.click(regMention)
+      clickEventMention(task)
       expect(registryOpenProfile).toHaveBeenCalledWith("Maya", expect.anything(), "1001", undefined, "srv1")
-      detailViaRegistry.unmount()
 
       // R7 B-P1-3: DM / Group DM task (serverId: null) and cross-server task (serverId: "srv_task")
       // always pass task.serverId ?? null even when background currentServerId is another server ("srv_bg").
@@ -2723,29 +2538,15 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           status: "blocked",
           latestNote: noteWithHandleAndRef,
         })
-        const propView = render(
-          <TaskDetailView task={scopedTask} events={events} canReply={false} onOpenProfile={scopedPropSpy} />,
-          { wrapper },
-        )
-        fireEvent.click(
-          propView.getByTestId("task-event-ev_rich_1").querySelector<HTMLElement>('[data-slot="mention-pill"]')!,
-        )
+        clickEventMention(scopedTask, scopedPropSpy)
         expect(scopedPropSpy).toHaveBeenCalledWith(
           "Maya", expect.anything(), "1001", undefined, scopeCase.expectedScope,
         )
-        propView.unmount()
 
-        const regView = render(
-          <TaskDetailView task={scopedTask} events={events} canReply={false} />,
-          { wrapper },
-        )
-        fireEvent.click(
-          regView.getByTestId("task-event-ev_rich_1").querySelector<HTMLElement>('[data-slot="mention-pill"]')!,
-        )
+        clickEventMention(scopedTask)
         expect(scopedRegSpy).toHaveBeenCalledWith(
           "Maya", expect.anything(), "1001", undefined, scopeCase.expectedScope,
         )
-        regView.unmount()
 
         // useUiHandlers().openProfile also forwards the 5th scopeServerId argument intact.
         scopedRegSpy.mockClear()
@@ -2787,27 +2588,24 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       status: "blocked",
       blockedBy: [{ id: "u1", name: "Alex", avatar: "A" }],
       participants: [
-        {
-          botId: "b1",
-          botName: "Planner",
+        makeParticipant("b1", "Planner", {
           status: "blocked",
           latestNote: "Waiting",
-          createdAt: "2026-12-22T01:00:00.000Z",
           updatedAt: "2026-12-22T01:10:00.000Z",
-        },
+        }),
       ],
     })
     const sourceMsg = makeChatMsg("task-header-chunks", "Refine card spacing")
 
     // Without sourceMessage -> keeps h2 title for context, zero border-b, zero font-mono
     const view = render(<TaskDetailView task={blockedTask} reserveHeaderClose />)
-    const header = view.container.querySelector('[data-slot="task-detail-header"]')!
-    const source = header.querySelector('[data-slot="task-detail-source"]')!
-    const execution = header.querySelector('[data-slot="task-detail-execution"]')!
+    const header = slotOf(view.container, "task-detail-header")!
+    const source = slotOf(header, "task-detail-source")!
+    const execution = slotOf(header, "task-detail-execution")!
     expect(header.className).not.toContain("border-b")
     expect(source).not.toBeNull()
     expect(execution).not.toBeNull()
-    expect(source.compareDocumentPosition(execution) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(isFollowing(source, execution)).toBe(true)
     expect(source.querySelector("h2")).toHaveTextContent("Refine card spacing")
     expect(source.textContent).toContain("design-review")
     expect(source.textContent).toContain("Blocked")
@@ -2816,9 +2614,9 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const headerTime = execution.querySelector("time")!
     expect(headerTime.className).not.toContain("font-mono")
     expect(headerTime.className).toContain("tabular-nums")
-    expect(execution.querySelector('[data-slot="task-detail-waiting-on"]')).not.toBeNull()
-    expect(execution.querySelector('[data-slot="task-detail-participants"]')).toHaveTextContent("Planner")
-    expect(source.querySelector('[data-slot="task-detail-participants"]')).toBeNull()
+    expect(slotOf(execution, "task-detail-waiting-on")).not.toBeNull()
+    expect(slotOf(execution, "task-detail-participants")).toHaveTextContent("Planner")
+    expect(slotOf(source, "task-detail-participants")).toBeNull()
 
     // With sourceMessage visible at top (!hasMoreOlder) -> omits duplicate h2 title
     view.rerender(<TaskDetailView task={blockedTask} sourceMessage={sourceMsg} hasMoreOlder={false} />)
@@ -2830,49 +2628,31 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
     // Hold task with zero participants omits participant container cleanly and keeps Held by + time
     const heldNoParticipants = makeTask({
-      id: "task-header-hold",
-      title: "Paused release",
-      status: "hold",
-      holdBy: [{ id: "u2", name: "Sam", avatar: "S" }],
-      participants: [],
+      id: "task-header-hold", title: "Paused release", status: "hold",
+      holdBy: [{ id: "u2", name: "Sam", avatar: "S" }], participants: [],
     })
     view.rerender(<TaskDetailView task={heldNoParticipants} />)
-    const updatedExecution = view.container.querySelector('[data-slot="task-detail-execution"]')!
-    expect(updatedExecution.querySelector('[data-slot="task-detail-held-by"]')).not.toBeNull()
-    expect(updatedExecution.querySelector('[data-slot="task-detail-participants"]')).toBeNull()
+    const updatedExecution = slotOf(view.container, "task-detail-execution")!
+    expect(slotOf(updatedExecution, "task-detail-held-by")).not.toBeNull()
+    expect(slotOf(updatedExecution, "task-detail-participants")).toBeNull()
     view.unmount()
   })
 
   it("virtualizes long TaskDetailView timelines, resets on task switch, and handles bottom anchor", () => {
     const { wrapper } = createTaskEnv()
     const onJump = vi.fn()
-    const sourceMsg = {
-      id: "m_source",
-      channelId: "ch1",
-      type: "chat" as const,
-      seq: 1,
-      authorId: "u1",
-      authorName: "Gus",
-      content: "Original task prompt",
-      createdAt: "2026-12-22T00:00:00.000Z",
-    }
-    const replies = Array.from({ length: 120 }, (_, i) => ({
-      id: `r_${i}`,
-      channelId: "ch1",
-      type: "chat" as const,
+    const sourceMsg = makeChatMsg("m_source", "Original task prompt", {
+      seq: 1, createdAt: "2026-12-22T00:00:00.000Z",
+    })
+    const replies = Array.from({ length: 120 }, (_, i) => makeChatMsg(`r_${i}`, `Update message #${i}`, {
       seq: i + 2,
       authorId: i % 2 === 0 ? "b1" : "u1",
       authorName: i % 2 === 0 ? "Alli" : "Gus",
-      content: `Update message #${i}`,
       ...(i === 119 ? { replyTo: { id: "m_source", authorName: "Gus", text: "Original task prompt" } } : {}),
       ...(i === 118 ? { attachments: [{ kind: "image" as const, name: "pic.png", url: "/pic.png" }] } : {}),
       createdAt: new Date(Date.UTC(2026, 11, 22, 0, 1 + i)).toISOString(),
     }))
-    const events: BotTaskEvent[] = Array.from({ length: 80 }, (_, i) => ({
-      id: `ev_${i}`,
-      botId: "b1",
-      botName: "Alli",
-      kind: "progress",
+    const events: BotTaskEvent[] = Array.from({ length: 80 }, (_, i) => makeEvent(`ev_${i}`, "progress", {
       note: i % 2 === 0 ? `Step ${i}` : null,
       createdAt: new Date(Date.UTC(2026, 11, 22, 0, 1 + i, 30)).toISOString(),
     }))
@@ -2881,37 +2661,26 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const shortTask = MULTI_BOT_TASKS[1]!
     const longTask = MULTI_BOT_TASKS[0]!
     const shortReply = { ...sourceMsg, id: "short_r_1", seq: 2, content: "Short task reply" }
-    const sheetView = render(
+    const makeSheetNode = (
+      t: BotTask,
+      src: typeof sourceMsg,
+      reps: typeof replies,
+      evs: BotTaskEvent[],
+    ) => (
       <TaskDetailSheet
         open
-        messageId={shortTask.messageId}
+        messageId={t.messageId}
         onOpenChange={vi.fn()}
-        previewData={{
-          task: shortTask,
-          sourceMessage: { ...sourceMsg, id: shortTask.messageId, content: "Short task root" },
-          replies: [shortReply],
-          events: [],
-          canReply: false,
-        }}
-      />,
+        previewData={makeDetailPage(t, { sourceMessage: src, replies: reps, events: evs, canReply: false })}
+      />
+    )
+    const sheetView = render(
+      makeSheetNode(shortTask, { ...sourceMsg, id: shortTask.messageId, content: "Short task root" }, [shortReply], []),
       { wrapper },
     )
     expect(sheetView.baseElement.querySelector('[data-task-message-id="short_r_1"]')).not.toBeNull()
 
-    sheetView.rerender(
-      <TaskDetailSheet
-        open
-        messageId={longTask.messageId}
-        onOpenChange={vi.fn()}
-        previewData={{
-          task: longTask,
-          sourceMessage: sourceMsg,
-          replies,
-          events,
-          canReply: false,
-        }}
-      />,
-    )
+    sheetView.rerender(makeSheetNode(longTask, sourceMsg, replies, events))
     const sheetList = sheetView.baseElement.querySelector('[data-slot="task-timeline-list"]')!
     expect(sheetList.querySelectorAll("[data-index]").length).toBeLessThan(35)
     // Switching from short task A to long task B mounts fresh virtualizer anchored at the newest item.
@@ -2949,96 +2718,65 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   })
 
   it("emits tasks_overview.open telemetry on open and cancels if dismissed or unmounted before paint", async () => {
-    resetAnalyticsFoundationForTests()
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    await withMockSendBeacon(async (sendBeacon) => {
+      const view = render(<TasksRailTriggerView tasks={[MULTI_BOT_TASKS[0]!]} onSelectTask={vi.fn()} />)
+      try {
+        const trigger = view.getByTestId("community-server-rail-tasks")
+        fireEvent.click(trigger)
+        await waitFor(() => expect(view.getByTestId("bot-tasks-overview")).toBeTruthy())
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        const events = await readAllBeaconEvents(sendBeacon)
+        expect(events).toContainEqual(expect.objectContaining({
+          kind: "operation",
+          name: "tasks_overview.open",
+          surface: "tasks_card",
+          outcome: "ok",
+        }))
+        const openEvent = events.find((e) => e.name === "tasks_overview.open")
+        expect(["cold", "warm"]).toContain(openEvent?.target)
 
-    const view = render(
-      <TasksRailTriggerView tasks={[MULTI_BOT_TASKS[0]!]} onSelectTask={vi.fn()} />,
-    )
-    try {
-      const trigger = view.getByTestId("community-server-rail-tasks")
-      fireEvent.click(trigger)
-      await waitFor(() => expect(view.getByTestId("bot-tasks-overview")).toBeTruthy())
-      await new Promise((resolve) => setTimeout(resolve, 30))
-      flushAnalyticsEvents()
-      const events = (
-        await Promise.all(
-          sendBeacon.mock.calls.map(async ([, body]) => {
-            const parsed = JSON.parse(await (body as Blob).text()) as {
-              events: Array<Record<string, unknown>>
-            }
-            return parsed.events
-          }),
+        // Dismissing via popoverSuppressed before paint cancels the in-flight timer cleanly.
+        sendBeacon.mockClear()
+        fireEvent.click(trigger)
+        view.rerender(
+          <TasksRailTriggerView tasks={[MULTI_BOT_TASKS[0]!]} onSelectTask={vi.fn()} popoverSuppressed />,
         )
-      ).flat()
-      expect(events).toContainEqual(expect.objectContaining({
-        kind: "operation",
-        name: "tasks_overview.open",
-        surface: "tasks_card",
-        outcome: "ok",
-      }))
-      const openEvent = events.find((e) => e.name === "tasks_overview.open")
-      expect(["cold", "warm"]).toContain(openEvent?.target)
-
-      // Dismissing via popoverSuppressed before paint cancels the in-flight timer cleanly.
-      sendBeacon.mockClear()
-      fireEvent.click(trigger)
-      view.rerender(
-        <TasksRailTriggerView tasks={[MULTI_BOT_TASKS[0]!]} onSelectTask={vi.fn()} popoverSuppressed />,
-      )
-      await new Promise((resolve) => setTimeout(resolve, 30))
-      flushAnalyticsEvents()
-      const suppressedEvents = (
-        await Promise.all(
-          sendBeacon.mock.calls.map(async ([, body]) => {
-            const parsed = JSON.parse(await (body as Blob).text()) as {
-              events: Array<Record<string, unknown>>
-            }
-            return parsed.events
-          }),
-        )
-      ).flat().filter((e) => e.name === "tasks_overview.open")
-      expect(suppressedEvents).toEqual([])
-    } finally {
-      view.unmount()
-      resetAnalyticsFoundationForTests()
-    }
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        const suppressedEvents = (await readAllBeaconEvents(sendBeacon)).filter((e) => e.name === "tasks_overview.open")
+        expect(suppressedEvents).toEqual([])
+      } finally {
+        view.unmount()
+      }
+    })
   })
 
   it("starts tasks_overview.open synchronously on desktop hover without duplicating when clicked to pin", async () => {
-    resetAnalyticsFoundationForTests()
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    await withMockSendBeacon(async (sendBeacon) => {
+      const view = render(<TasksRailTriggerView tasks={[MULTI_BOT_TASKS[0]!]} onSelectTask={vi.fn()} />)
+      try {
+        const trigger = view.getByTestId("community-server-rail-tasks")
+        fireEvent.pointerEnter(trigger, { pointerType: "mouse" })
+        await waitFor(() => expect(view.getByTestId("bot-tasks-overview")).toBeTruthy())
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        const hoverEvents = (await readBeaconEvents(sendBeacon)).filter((e) => e.name === "tasks_overview.open")
+        expect(hoverEvents).toHaveLength(1)
+        expect(hoverEvents[0]).toMatchObject({
+          kind: "operation",
+          name: "tasks_overview.open",
+          surface: "tasks_card",
+          outcome: "ok",
+        })
 
-    const view = render(
-      <TasksRailTriggerView tasks={[MULTI_BOT_TASKS[0]!]} onSelectTask={vi.fn()} />,
-    )
-    try {
-      const trigger = view.getByTestId("community-server-rail-tasks")
-      fireEvent.pointerEnter(trigger, { pointerType: "mouse" })
-      await waitFor(() => expect(view.getByTestId("bot-tasks-overview")).toBeTruthy())
-      await new Promise((resolve) => setTimeout(resolve, 30))
-      flushAnalyticsEvents()
-      const hoverEvents = (await readBeaconEvents(sendBeacon)).filter((e) => e.name === "tasks_overview.open")
-      expect(hoverEvents).toHaveLength(1)
-      expect(hoverEvents[0]).toMatchObject({
-        kind: "operation",
-        name: "tasks_overview.open",
-        surface: "tasks_card",
-        outcome: "ok",
-      })
-
-      // Clicking to pin an already-hovered popover must not emit a duplicate open event.
-      sendBeacon.mockClear()
-      fireEvent.click(trigger)
-      await new Promise((resolve) => setTimeout(resolve, 30))
-      flushAnalyticsEvents()
-      expect(sendBeacon).not.toHaveBeenCalled()
-    } finally {
-      view.unmount()
-      resetAnalyticsFoundationForTests()
-    }
+        // Clicking to pin an already-hovered popover must not emit a duplicate open event.
+        sendBeacon.mockClear()
+        fireEvent.click(trigger)
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        flushAnalyticsEvents()
+        expect(sendBeacon).not.toHaveBeenCalled()
+      } finally {
+        view.unmount()
+      }
+    })
   })
 
   it("auto-focuses TaskDetailView composer, inherits activity context, and shows read-only notice", async () => {
@@ -3052,20 +2790,14 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       serverId: "s1",
       messageSeq: 4,
     })
-    const sourceMessage = {
-      id: "m_focus",
+    const sourceMessage = makeChatMsg("m_focus", "Check caret focus in desktop sidepanel", {
       channelId: "ch_general",
-      type: "chat" as const,
       seq: 4,
-      authorId: "u1",
-      authorName: "Gus",
-      content: "Check caret focus in desktop sidepanel",
       createdAt: "2026-12-29T01:00:00.000Z",
-    }
-
-    const view = render(
-      <ConversationActivityContext value={true}>
-        <DesktopPaneItemContext value={paneItem}>
+    })
+    const renderActivePane = (active: boolean) => (
+      <ConversationActivityContext value={active}>
+        <DesktopPaneItemContext value={{ ...paneItem, active }}>
           <TaskDetailView
             task={task}
             sourceMessage={sourceMessage}
@@ -3076,8 +2808,21 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
             onAcceptSend={onAcceptSend}
           />
         </DesktopPaneItemContext>
-      </ConversationActivityContext>,
+      </ConversationActivityContext>
     )
+    const renderReadOnly = (replyStatusResolved: boolean) => (
+      <TaskDetailView
+        task={task}
+        sourceMessage={sourceMessage}
+        replies={[]}
+        events={[]}
+        canReply={false}
+        replyStatusResolved={replyStatusResolved}
+        onAcceptSend={onAcceptSend}
+      />
+    )
+
+    const view = render(renderActivePane(true))
 
     // 1. Auto-focuses and preserves focus on send inside DesktopPaneItemContext
     const composerEl = view.getByTestId("mock-composer")
@@ -3086,67 +2831,19 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(composerEl).toHaveAttribute("data-conversation-active", "true")
 
     // 2. Switching sidepanel tab to inactive propagates ConversationActivityContext=false (not hardcoded true)
-    view.rerender(
-      <ConversationActivityContext value={false}>
-        <DesktopPaneItemContext value={{ ...paneItem, active: false }}>
-          <TaskDetailView
-            task={task}
-            sourceMessage={sourceMessage}
-            replies={[]}
-            events={[]}
-            canReply
-            replyChannelId="ch_general"
-            onAcceptSend={onAcceptSend}
-          />
-        </DesktopPaneItemContext>
-      </ConversationActivityContext>,
-    )
+    view.rerender(renderActivePane(false))
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-conversation-active", "false")
 
     // 3. Switching back to active restores ConversationActivityContext=true with autoFocus enabled
-    view.rerender(
-      <ConversationActivityContext value={true}>
-        <DesktopPaneItemContext value={paneItem}>
-          <TaskDetailView
-            task={task}
-            sourceMessage={sourceMessage}
-            replies={[]}
-            events={[]}
-            canReply
-            replyChannelId="ch_general"
-            onAcceptSend={onAcceptSend}
-          />
-        </DesktopPaneItemContext>
-      </ConversationActivityContext>,
-    )
+    view.rerender(renderActivePane(true))
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-conversation-active", "true")
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-auto-focus", "true")
 
     // 4. When canReply is false and resolved, shows a quiet borderless notice; omits it while loading
-    view.rerender(
-      <TaskDetailView
-        task={task}
-        sourceMessage={sourceMessage}
-        replies={[]}
-        events={[]}
-        canReply={false}
-        replyStatusResolved={false}
-        onAcceptSend={onAcceptSend}
-      />,
-    )
+    view.rerender(renderReadOnly(false))
     expect(view.container.querySelector('[data-slot="task-detail-reply-disabled"]')).toBeNull()
 
-    view.rerender(
-      <TaskDetailView
-        task={task}
-        sourceMessage={sourceMessage}
-        replies={[]}
-        events={[]}
-        canReply={false}
-        replyStatusResolved
-        onAcceptSend={onAcceptSend}
-      />,
-    )
+    view.rerender(renderReadOnly(true))
     const disabledNotice = view.container.querySelector<HTMLElement>('[data-slot="task-detail-reply-disabled"]')
     expect(disabledNotice).not.toBeNull()
     expect(disabledNotice?.textContent).toBe("You can't reply in this conversation.")
@@ -3156,17 +2853,11 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
   it("locks Task Card fixed height, pure centered TabsList size='sm', canonical dot-grid EmptyState, and zero Needs-you tint or dividers", () => {
     const needsYou = makeTask({
-      id: "fh_you",
-      status: "blocked",
-      blockedBy: [{ id: "owner_1", name: "Owner" }],
+      id: "fh_you", status: "blocked", blockedBy: [{ id: "owner_1", name: "Owner" }],
       latestNote: "Need quick visual check",
     })
     const active = makeTask({ id: "fh_active", status: "running", latestNote: "Building bundle" })
-    const view = render(
-      <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-        <BotTasksOverview tasks={[needsYou, active]} onSelectTask={vi.fn()} />
-      </CurrentUserProvider>,
-    )
+    const view = renderOverview([needsYou, active])
 
     const root = view.getByTestId("bot-tasks-overview")
     expect(root.className).toContain(taskStyles.overviewFixedHeight)
@@ -3186,59 +2877,49 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
     // Empty tab reuses canonical compact dot-grid EmptyState
     fireEvent.click(view.getByTestId("overview-tab-hold"))
-    const tabEmpty = root.querySelector<HTMLElement>('[data-slot="bot-tasks-overview-tab-empty"]')
-    const emptyState = tabEmpty?.querySelector<HTMLElement>('[data-slot="empty-state"][data-compact]')
+    const emptyState = slotOf(root, "bot-tasks-overview-tab-empty")
+      ?.querySelector<HTMLElement>('[data-slot="empty-state"][data-compact]')
     expect(emptyState).not.toBeNull()
-    expect(emptyState?.querySelector('[data-slot="empty-state-icon"]')).not.toBeNull()
+    expect(slotOf(emptyState!, "empty-state-icon")).not.toBeNull()
     expect(emptyState?.textContent).toContain("No tasks on hold.")
 
     // Overall empty overview also reuses canonical compact EmptyState inside the fixed-height root
-    view.rerender(
-      <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-        <BotTasksOverview tasks={[]} onSelectTask={vi.fn()} />
-      </CurrentUserProvider>,
-    )
-    const allEmpty = view.getByTestId("bot-tasks-overview").querySelector<HTMLElement>(
-      '[data-slot="bot-tasks-overview-empty"] [data-slot="empty-state"][data-compact]',
-    )
+    view.rerenderTasks([])
+    const allEmpty = slotOf(view.getByTestId("bot-tasks-overview"), "bot-tasks-overview-empty")
+      ?.querySelector<HTMLElement>('[data-slot="empty-state"][data-compact]')
     expect(allEmpty).not.toBeNull()
-    expect(allEmpty?.querySelector('[data-slot="empty-state-icon"]')).not.toBeNull()
+    expect(slotOf(allEmpty!, "empty-state-icon")).not.toBeNull()
     view.unmount()
 
     // CSS module contract: fixed height, centered tabs wrap, zero stretched overrides or Needs-you focal bg
-    const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), "message-task-pill.module.css")
-    const css = readFileSync(cssPath, "utf8")
+    const css = readTaskCss()
     expect(css).toContain(".overviewFixedHeight")
     expect(css).toContain("min(26rem, calc(100dvh - 11rem))")
     expect(css).toContain("min(27.5rem, calc(100dvh - 10rem))")
     expect(css).toMatch(/\.overviewSwitchWrap\s*\{[^}]*justify-content:\s*center/)
-    expect(css).not.toContain(".overviewSwitchList")
-    expect(css).not.toContain(".overviewSwitchTrigger")
-    expect(css).not.toContain("--tb-focal-bg")
-    expect(css).not.toContain("--tb-focal-hover-bg")
-    expect(css).not.toContain("--tb-focal-avatar-ring")
+    for (const forbidden of [
+      ".overviewSwitchList",
+      ".overviewSwitchTrigger",
+      "--tb-focal-bg",
+      "--tb-focal-hover-bg",
+      "--tb-focal-avatar-ring",
+    ]) {
+      expect(css).not.toContain(forbidden)
+    }
     expect(css).not.toMatch(/\.overviewRow\[data-blocked-by-you="true"\]\s*\{/)
   })
 
   it("baseline-aligns switch tab counts with labels while keeping the urgent dot centered on the trigger", () => {
     const needsYou = makeTask({
-      id: "align_you",
-      status: "blocked",
-      blockedBy: [{ id: "owner_1", name: "Owner" }],
+      id: "align_you", status: "blocked", blockedBy: [{ id: "owner_1", name: "Owner" }],
       latestNote: "Waiting on visual check",
     })
     const active = makeTask({ id: "align_active", status: "running", latestNote: "Building bundle" })
     const hold = makeTask({
-      id: "align_hold",
-      status: "hold",
-      holdBy: [{ id: "owner_1", name: "Owner" }],
+      id: "align_hold", status: "hold", holdBy: [{ id: "owner_1", name: "Owner" }],
       latestNote: "Paused until next sprint",
     })
-    const view = render(
-      <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-        <BotTasksOverview tasks={[needsYou, active, hold]} onSelectTask={vi.fn()} />
-      </CurrentUserProvider>,
-    )
+    const view = renderOverview([needsYou, active, hold])
 
     const needsTab = view.getByTestId("overview-tab-needs_you")
     const urgentDot = needsTab.querySelector<HTMLElement>(`.${taskStyles.overviewSwitchDot}`)
@@ -3247,7 +2928,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
     for (const tabId of ["overview-tab-needs_you", "overview-tab-active", "overview-tab-hold"]) {
       const trigger = view.getByTestId(tabId)
-      const labelGroup = trigger.querySelector<HTMLElement>('[data-slot="overview-switch-label"]')
+      const labelGroup = slotOf(trigger, "overview-switch-label")
       expect(labelGroup).not.toBeNull()
       expect(labelGroup?.parentElement).toBe(trigger)
       expect(labelGroup?.className).toContain("inline-flex")
@@ -3260,11 +2941,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     }
 
     // Zero-urgent state omits the dot and marks Needs you count as zero inside the baseline group
-    view.rerender(
-      <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-        <BotTasksOverview tasks={[active, hold]} onSelectTask={vi.fn()} />
-      </CurrentUserProvider>,
-    )
+    view.rerenderTasks([active, hold])
     const zeroNeedsTab = view.getByTestId("overview-tab-needs_you")
     expect(zeroNeedsTab.querySelector(`.${taskStyles.overviewSwitchDot}`)).toBeNull()
     const zeroCount = zeroNeedsTab.querySelector<HTMLElement>(
@@ -3276,8 +2953,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(zeroCount?.className).not.toContain(taskStyles.overviewSwitchCountUrgent)
     view.unmount()
 
-    const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), "message-task-pill.module.css")
-    const css = readFileSync(cssPath, "utf8")
+    const css = readTaskCss()
     expect(css).not.toContain(".overviewSwitchLabel")
     const countBlock = css.match(/\.overviewSwitchCount\s*\{([^}]*)\}/)?.[1] ?? ""
     expect(countBlock).toMatch(/font-size:\s*0\.6875rem/)
@@ -3287,240 +2963,127 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   })
 
   it("emits task_detail.load spans across black-box LazyTaskDetailSheet warm, keyboard, retry, abort, and error paths", async () => {
-    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
-    const { LazyTaskDetailSheet } = await import("./lazy-task-detail-sheet")
-    const { startTaskDetailOpen } = await import("@/lib/community/analytics/overlay-open-spans")
     const analytics = captureAnalyticsBeaconEvents()
-
-    const flushDoubleRaf = () =>
-      act(async () => {
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
-      })
 
     try {
       const task1 = makeTask({ id: "msg_span_1", title: "Span breakdown check" })
-      apiFetchMock.mockResolvedValueOnce({
-        task: task1,
-        sourceMessage: null,
-        events: [],
-        replies: [],
-        canReply: false,
-      })
-      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      const registry = createCommunityDbRegistry(queryClient, "owner_1")
-      registerCommunityDbRegistry(registry)
-
-      const view = render(
-        <QueryClientProvider client={queryClient}>
-          <CommunityDbProvider registry={registry}>
-            <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-              <LazyTaskDetailSheet />
-            </CurrentUserProvider>
-          </CommunityDbProvider>
-        </QueryClientProvider>,
-      )
+      apiFetchMock.mockResolvedValueOnce(makeEmptyDetail(task1))
+      const { registry, wrapper } = createTaskEnv()
+      const view = render(<LazyTaskDetailSheet />, { wrapper })
+      const setActive = (id: string | null) => {
+        act(() => { registry.runtime.ui.actions.setActiveTaskMessageId(id) })
+      }
+      const waitAndRead = async (id: string, targetView = view) => {
+        await waitFor(() => expect(targetView.getByTestId(`task-detail-${id}`)).toBeInTheDocument())
+        await flushDoubleRaf()
+        return analytics.flushAndRead()
+      }
 
       // 1. Cold initial open via pointerdown + store action through black-box LazyTaskDetailSheet
       startTaskDetailOpen("msg_span_1", { surface: "tasks_card", pointerDown: true })
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId("msg_span_1") })
-      await waitFor(() => {
-        expect(view.getByTestId("task-detail-msg_span_1")).toBeInTheDocument()
-      })
-      await flushDoubleRaf()
-      const coldEvents = await analytics.flushAndRead()
-      expect(coldEvents.some((e) => (
-        e.name === "task_detail.load" && e.surface === "tasks_card" && e.outcome === "ok"
-      ))).toBe(true)
-      expect(coldEvents.some((e) => e.name === "ui.span.fetch" && e.surface === "task_detail.load")).toBe(true)
-      expect(coldEvents.some((e) => e.name === "ui.span.paint_gpu" && e.surface === "task_detail.load")).toBe(true)
+      setActive("msg_span_1")
+      const coldEvents = await waitAndRead("msg_span_1")
+      expect(hasTaskLoad(coldEvents, { surface: "tasks_card", outcome: "ok" })).toBe(true)
+      expect(hasTaskSpan(coldEvents, "ui.span.fetch")).toBe(true)
+      expect(hasTaskSpan(coldEvents, "ui.span.paint_gpu")).toBe(true)
       expect(JSON.stringify(coldEvents)).not.toContain("msg_span_1")
 
       // 2. P1-1(a): Warm cached reopen through black-box LazyTaskDetailSheet is never dropped by parent effects
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId(null) })
-      apiFetchMock.mockResolvedValueOnce({
-        task: task1,
-        sourceMessage: null,
-        events: [],
-        replies: [],
-        canReply: false,
-      })
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId("msg_span_1") })
-      await waitFor(() => {
-        expect(view.getByTestId("task-detail-msg_span_1")).toBeInTheDocument()
-      })
-      await flushDoubleRaf()
-      const warmEvents = await analytics.flushAndRead()
-      expect(warmEvents.some((e) => (
-        e.name === "task_detail.load" && e.target === "warm" && e.outcome === "ok"
-      ))).toBe(true)
-      expect(warmEvents.some((e) => e.name === "ui.span.render" && e.surface === "task_detail.load")).toBe(true)
-      expect(warmEvents.some((e) => e.name === "ui.span.paint_gpu" && e.surface === "task_detail.load")).toBe(true)
-      expect(warmEvents.some((e) => e.name === "ui.span.chunk" && e.surface === "task_detail.load")).toBe(false)
-      expect(warmEvents.some((e) => e.name === "ui.span.fetch" && e.surface === "task_detail.load")).toBe(false)
+      setActive(null)
+      apiFetchMock.mockResolvedValueOnce(makeEmptyDetail(task1))
+      setActive("msg_span_1")
+      const warmEvents = await waitAndRead("msg_span_1")
+      expect(hasTaskLoad(warmEvents, { target: "warm", outcome: "ok" })).toBe(true)
+      expect(hasTaskSpan(warmEvents, "ui.span.render")).toBe(true)
+      expect(hasTaskSpan(warmEvents, "ui.span.paint_gpu")).toBe(true)
+      expect(hasTaskSpan(warmEvents, "ui.span.chunk")).toBe(false)
+      expect(hasTaskSpan(warmEvents, "ui.span.fetch")).toBe(false)
 
       // 3. P1-4(a): Warm chunk + cold data emits fetch/render/paint_gpu with ZERO bogus ui.span.chunk
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId(null) })
+      setActive(null)
       const taskColdData = makeTask({ id: "msg_warm_chunk_1", title: "Warm chunk cold data" })
-      apiFetchMock.mockResolvedValueOnce({
-        task: taskColdData,
-        sourceMessage: null,
-        events: [],
-        replies: [],
-        canReply: false,
-      })
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId("msg_warm_chunk_1") })
-      await waitFor(() => {
-        expect(view.getByTestId("task-detail-msg_warm_chunk_1")).toBeInTheDocument()
-      })
-      await flushDoubleRaf()
-      const warmChunkColdData = await analytics.flushAndRead()
-      expect(warmChunkColdData.some((e) => (
-        e.name === "task_detail.load" && e.target === "cold" && e.outcome === "ok"
-      ))).toBe(true)
-      expect(warmChunkColdData.some((e) => e.name === "ui.span.fetch" && e.surface === "task_detail.load")).toBe(true)
-      expect(warmChunkColdData.some((e) => e.name === "ui.span.chunk" && e.surface === "task_detail.load")).toBe(false)
+      apiFetchMock.mockResolvedValueOnce(makeEmptyDetail(taskColdData))
+      setActive("msg_warm_chunk_1")
+      const warmChunkColdData = await waitAndRead("msg_warm_chunk_1")
+      expect(hasTaskLoad(warmChunkColdData, { target: "cold", outcome: "ok" })).toBe(true)
+      expect(hasTaskSpan(warmChunkColdData, "ui.span.fetch")).toBe(true)
+      expect(hasTaskSpan(warmChunkColdData, "ui.span.chunk")).toBe(false)
 
       // 4. P1-1(b): Keyboard/non-pointerdown click on overview row opens with tasks_card surface + spans
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId(null) })
+      setActive(null)
       const taskKb = makeTask({ id: "msg_kb_1", title: "Keyboard open task" })
-      apiFetchMock.mockResolvedValueOnce({
-        task: taskKb,
-        sourceMessage: null,
-        events: [],
-        replies: [],
-        canReply: false,
-      })
+      apiFetchMock.mockResolvedValueOnce(makeEmptyDetail(taskKb))
+      const onOpenTask = (t: BotTask) => registry.runtime.ui.actions.setActiveTaskMessageId(t.messageId)
       const triggersView = render(
-        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <MessageTaskPill
-            task={taskKb}
-            onOpen={(t) => registry.runtime.ui.actions.setActiveTaskMessageId(t.messageId)}
-          />
-          <BotTasksOverview
-            tasks={[taskKb]}
-            onSelectTask={(t) => registry.runtime.ui.actions.setActiveTaskMessageId(t.messageId)}
-          />
-        </CurrentUserProvider>,
+        withOwner(
+          <>
+            <MessageTaskPill task={taskKb} onOpen={onOpenTask} />
+            <BotTasksOverview tasks={[taskKb]} onSelectTask={onOpenTask} />
+          </>,
+        ),
       )
       fireEvent.click(triggersView.getByTestId("overview-tab-active"))
       fireEvent.click(triggersView.getByTestId("overview-task-row-msg_kb_1"))
-      await waitFor(() => {
-        expect(view.getByTestId("task-detail-msg_kb_1")).toBeInTheDocument()
-      })
-      await flushDoubleRaf()
-      const kbEvents = await analytics.flushAndRead()
-      expect(kbEvents.some((e) => (
-        e.name === "task_detail.load" && e.surface === "tasks_card" && e.outcome === "ok"
-      ))).toBe(true)
-      expect(kbEvents.some((e) => e.name === "ui.span.render" && e.surface === "task_detail.load")).toBe(true)
-      expect(kbEvents.some((e) => e.name === "ui.span.paint_gpu" && e.surface === "task_detail.load")).toBe(true)
+      const kbEvents = await waitAndRead("msg_kb_1")
+      expect(hasTaskLoad(kbEvents, { surface: "tasks_card", outcome: "ok" })).toBe(true)
+      expect(hasTaskSpan(kbEvents, "ui.span.render")).toBe(true)
+      expect(hasTaskSpan(kbEvents, "ui.span.paint_gpu")).toBe(true)
       fireEvent.pointerDown(triggersView.getByTestId("message-task-pill-msg_kb_1"))
       fireEvent.click(triggersView.getByTestId("message-task-pill-msg_kb_1"))
       triggersView.unmount()
 
       // 5. P1-2(a): Rapid Task A -> Task B switch — Task A abort never kills Task B's timer
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId(null) })
+      setActive(null)
       let rejectTaskA!: (err: unknown) => void
       const taskB = makeTask({ id: "msg_switch_b", title: "Task B" })
       apiFetchMock.mockImplementationOnce(() => new Promise((_, reject) => { rejectTaskA = reject }))
-      apiFetchMock.mockResolvedValueOnce({
-        task: taskB,
-        sourceMessage: null,
-        events: [],
-        replies: [],
-        canReply: false,
-      })
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId("msg_switch_a") })
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId("msg_switch_b") })
+      apiFetchMock.mockResolvedValueOnce(makeEmptyDetail(taskB))
+      setActive("msg_switch_a")
+      setActive("msg_switch_b")
       rejectTaskA(new DOMException("Aborted", "AbortError"))
-      await waitFor(() => {
-        expect(view.getByTestId("task-detail-msg_switch_b")).toBeInTheDocument()
-      })
-      await flushDoubleRaf()
-      const switchEvents = await analytics.flushAndRead()
-      expect(switchEvents.some((e) => e.name === "task_detail.load" && e.outcome === "ok")).toBe(true)
-      expect(switchEvents.some((e) => e.name === "task_detail.load" && e.outcome === "cancelled")).toBe(false)
+      const switchEvents = await waitAndRead("msg_switch_b")
+      expect(hasTaskLoad(switchEvents, { outcome: "ok" })).toBe(true)
+      expect(hasTaskLoad(switchEvents, { outcome: "cancelled" })).toBe(false)
 
       // 6. P1-2(c): Terminal 404 failure reports error outcome with http_404 code via TaskDetailSheet
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId(null) })
+      setActive(null)
       apiFetchMock.mockRejectedValueOnce(Object.assign(new Error("Not found"), { status: 404 }))
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId("msg_err_404") })
-      await waitFor(() => {
-        expect(view.getByText(/unavailable/i)).toBeInTheDocument()
-      })
+      setActive("msg_err_404")
+      await waitFor(() => expect(view.getByText(/unavailable/i)).toBeInTheDocument())
       await flushDoubleRaf()
       const err404Events = await analytics.flushAndRead()
-      expect(err404Events.some((e) => (
-        e.name === "task_detail.load" && e.outcome === "error" && e.errorCode === "http_404"
-      ))).toBe(true)
+      expect(hasTaskLoad(err404Events, { outcome: "error", errorCode: "http_404" })).toBe(true)
       view.unmount()
 
       // 7. P1-2(b): Retry=1 attempt-1 failure followed by attempt-2 success emits outcome: "ok" only
-      const retryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0 } } })
-      const retryRegistry = createCommunityDbRegistry(retryClient, "owner_1")
-      registerCommunityDbRegistry(retryRegistry)
+      const { registry: retryRegistry, wrapper: retryWrapper } = createTaskEnv({ retry: 1, retryDelay: 0 })
       const taskRetry = makeTask({ id: "msg_retry_ok", title: "Retry ok" })
       apiFetchMock
         .mockRejectedValueOnce(Object.assign(new Error("Temporary 503"), { status: 503 }))
-        .mockResolvedValueOnce({
-          task: taskRetry,
-          sourceMessage: null,
-          events: [],
-          replies: [],
-          canReply: false,
-        })
-      const retryView = render(
-        <QueryClientProvider client={retryClient}>
-          <CommunityDbProvider registry={retryRegistry}>
-            <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-              <LazyTaskDetailSheet />
-            </CurrentUserProvider>
-          </CommunityDbProvider>
-        </QueryClientProvider>,
-      )
+        .mockResolvedValueOnce(makeEmptyDetail(taskRetry))
+      const retryView = render(<LazyTaskDetailSheet />, { wrapper: retryWrapper })
       act(() => { retryRegistry.runtime.ui.actions.setActiveTaskMessageId("msg_retry_ok") })
-      await waitFor(() => {
-        expect(retryView.getByTestId("task-detail-msg_retry_ok")).toBeInTheDocument()
-      })
-      await flushDoubleRaf()
-      const retryEvents = await analytics.flushAndRead()
-      expect(retryEvents.some((e) => e.name === "task_detail.load" && e.outcome === "ok")).toBe(true)
-      expect(retryEvents.some((e) => e.name === "task_detail.load" && e.outcome === "error")).toBe(false)
+      const retryEvents = await waitAndRead("msg_retry_ok", retryView)
+      expect(hasTaskLoad(retryEvents, { outcome: "ok" })).toBe(true)
+      expect(hasTaskLoad(retryEvents, { outcome: "error" })).toBe(false)
       retryView.unmount()
 
       // 8. Standalone fetchBotTaskDetailPage outside open timer still reports errors via measureAnalyticsOperation
       apiFetchMock.mockRejectedValueOnce(Object.assign(new Error("timeout"), { status: 504 }))
       await expect(fetchBotTaskDetailPage("msg_span_1", null)).rejects.toThrow("timeout")
       const standaloneErrEvents = await analytics.flushAndRead()
-      expect(standaloneErrEvents.some((e) => e.name === "task_detail.load" && e.outcome === "error")).toBe(true)
+      expect(hasTaskLoad(standaloneErrEvents, { outcome: "error" })).toBe(true)
     } finally {
       analytics.restore()
     }
   })
 
   it("P1-1: preserves task_detail.load spans in Desktop side-pane mode and isolates pane unmounts", async () => {
-    type DesktopPaneContent = import("@/contexts/community/desktop-pane-context").DesktopPaneContent
-    const { useCallback, useState } = await import("react")
-    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
-    const { peekAnalyticsTimerToken } = await import("@/lib/analytics-foundation")
-    const {
-      DesktopPaneContext,
-      DesktopPaneItemContext,
-    } = await import("@/contexts/community/desktop-pane-context")
-    const { LazyTaskDetailSheet } = await import("./lazy-task-detail-sheet")
-    const { startTaskDetailOpen } = await import("@/lib/community/analytics/overlay-open-spans")
     const analytics = captureAnalyticsBeaconEvents()
-
-    const flushDoubleRaf = () =>
-      act(async () => {
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
-      })
 
     try {
       const taskPane1 = makeTask({ id: "msg_pane_1", title: "Desktop pane task" })
-      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      const registry = createCommunityDbRegistry(queryClient, "owner_1")
-      registerCommunityDbRegistry(registry)
+      const { registry, wrapper } = createTaskEnv()
       let setPaneState!: (next: DesktopPaneContent | null) => void
 
       function DesktopPaneHost() {
@@ -3540,65 +3103,30 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         )
       }
 
-      const view = render(
-        <QueryClientProvider client={queryClient}>
-          <CommunityDbProvider registry={registry}>
-            <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-              <DesktopPaneHost />
-            </CurrentUserProvider>
-          </CommunityDbProvider>
-        </QueryClientProvider>,
-      )
+      const view = render(<DesktopPaneHost />, { wrapper })
+      const openPaneAndRead = async () => {
+        apiFetchMock.mockResolvedValueOnce(makeEmptyDetail(taskPane1))
+        startTaskDetailOpen("msg_pane_1", { surface: "tasks_card", pointerDown: true })
+        act(() => { registry.runtime.ui.actions.setActiveTaskMessageId("msg_pane_1") })
+        expect(registry.runtime.ui.get().activeTaskMessageId).toBeNull()
+        await waitFor(() => expect(view.getByTestId("task-detail-msg_pane_1")).toBeInTheDocument())
+        await flushDoubleRaf()
+        return analytics.flushAndRead()
+      }
 
       // (a) Cold Desktop side-pane open: useDesktopPaneRequest resets activeTaskMessageId to null before paint
-      apiFetchMock.mockResolvedValueOnce({
-        task: taskPane1,
-        sourceMessage: null,
-        events: [],
-        replies: [],
-        canReply: false,
-      })
-      startTaskDetailOpen("msg_pane_1", { surface: "tasks_card", pointerDown: true })
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId("msg_pane_1") })
-      expect(registry.runtime.ui.get().activeTaskMessageId).toBeNull()
-      await waitFor(() => {
-        expect(view.getByTestId("task-detail-msg_pane_1")).toBeInTheDocument()
-      })
-      await flushDoubleRaf()
-      const coldPaneEvents = await analytics.flushAndRead()
-      expect(coldPaneEvents.some((e) => (
-        e.name === "task_detail.load"
-        && e.surface === "tasks_card"
-        && e.outcome === "ok"
-      ))).toBe(true)
-      expect(coldPaneEvents.some((e) => e.name === "ui.span.fetch" && e.surface === "task_detail.load")).toBe(true)
-      expect(coldPaneEvents.some((e) => e.name === "ui.span.render" && e.surface === "task_detail.load")).toBe(true)
-      expect(coldPaneEvents.some((e) => e.name === "ui.span.paint_gpu" && e.surface === "task_detail.load")).toBe(true)
+      const coldPaneEvents = await openPaneAndRead()
+      expect(hasTaskLoad(coldPaneEvents, { surface: "tasks_card", outcome: "ok" })).toBe(true)
+      expect(hasTaskSpan(coldPaneEvents, "ui.span.fetch")).toBe(true)
+      expect(hasTaskSpan(coldPaneEvents, "ui.span.render")).toBe(true)
+      expect(hasTaskSpan(coldPaneEvents, "ui.span.paint_gpu")).toBe(true)
 
       // (b) Warm Desktop side-pane reopen emits task_detail.load + render/paint_gpu spans
       act(() => { setPaneState(null) })
-      apiFetchMock.mockResolvedValueOnce({
-        task: taskPane1,
-        sourceMessage: null,
-        events: [],
-        replies: [],
-        canReply: false,
-      })
-      startTaskDetailOpen("msg_pane_1", { surface: "tasks_card", pointerDown: true })
-      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId("msg_pane_1") })
-      await waitFor(() => {
-        expect(view.getByTestId("task-detail-msg_pane_1")).toBeInTheDocument()
-      })
-      await flushDoubleRaf()
-      const warmPaneEvents = await analytics.flushAndRead()
-      expect(warmPaneEvents.some((e) => (
-        e.name === "task_detail.load"
-        && e.surface === "tasks_card"
-        && e.target === "warm"
-        && e.outcome === "ok"
-      ))).toBe(true)
-      expect(warmPaneEvents.some((e) => e.name === "ui.span.render" && e.surface === "task_detail.load")).toBe(true)
-      expect(warmPaneEvents.some((e) => e.name === "ui.span.paint_gpu" && e.surface === "task_detail.load")).toBe(true)
+      const warmPaneEvents = await openPaneAndRead()
+      expect(hasTaskLoad(warmPaneEvents, { surface: "tasks_card", target: "warm", outcome: "ok" })).toBe(true)
+      expect(hasTaskSpan(warmPaneEvents, "ui.span.render")).toBe(true)
+      expect(hasTaskSpan(warmPaneEvents, "ui.span.paint_gpu")).toBe(true)
 
       // (c) Unmounting Desktop Task Pane A does not cancel an active timer for Task Pane B
       const paneBToken = startTaskDetailOpen("msg_pane_2", { surface: "tasks_card" })
@@ -3613,11 +3141,9 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
   it("P1-2/P1-3: gates J24 bot.steer_ack on active TaskDetailSheet, excludes 250ms debounce+RTT from render, and cancels on close", async () => {
     vi.useFakeTimers()
-    const { captureAnalyticsBeaconEvents, stubFakeRafQueue } = await import("@/test/analytics-test-helpers")
-    const { BOT_STEER_ACK_EVENT } = await import("@alook/shared/analytics")
-    const { isAnalyticsTimerFetchReady, peekAnalyticsTimerToken } = await import("@/lib/analytics-foundation")
     const raf = stubFakeRafQueue()
     const analytics = captureAnalyticsBeaconEvents()
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
     try {
       const { client, registry, wrapper } = createTaskEnv()
 
@@ -3626,7 +3152,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       sendMessageAsyncMock.mockResolvedValueOnce({ message: { id: "m_done_reply" } })
       apiFetchMock.mockResolvedValue(makeDetailPage(doneTask, { sourceMessage: makeChatMsg("m_done", "Finished") }))
       const doneSheet = render(<TaskDetailSheet messageId="m_done" open onOpenChange={vi.fn()} />, { wrapper })
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await advance(0)
       expect(doneSheet.getByTestId("task-detail-m_done")).toBeTruthy()
       const doneInput = doneSheet.getByTestId("mock-composer").querySelector("input") as HTMLInputElement
       fireEvent.change(doneInput, { target: { value: "Thanks!" } })
@@ -3647,12 +3173,10 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           { kind: "channel", id: "ch1", serverId: "srv1" },
           {
             type: "wsMessage",
-            message: {
-              ...makeChatMsg("m_run_reply", "Please steer left", { authorId: "owner_1" }),
+            message: makeCanonicalMsg("m_run_reply", "Please steer left", {
               replyToId: "m_run",
               clientNonce: args.nonce,
-              attachments: [],
-            },
+            }),
           },
         )
         return { message: { id: "m_run_reply" } }
@@ -3672,7 +3196,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         return Promise.resolve({ members: [] })
       })
       const runSheet = render(<TaskDetailSheet messageId="m_run" open onOpenChange={vi.fn()} />, { wrapper })
-      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await advance(0)
       expect(runSheet.getByTestId("task-detail-m_run")).toBeTruthy()
 
       const runInput = runSheet.getByTestId("mock-composer").querySelector("input") as HTMLInputElement
@@ -3682,7 +3206,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         await vi.advanceTimersByTimeAsync(50)
       })
       // Let runTaskIntent's own 250ms refresh finish without falsely triggering steer ack
-      await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+      await advance(250)
       expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "m_run")).toBeGreaterThan(0)
       expect(isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, "m_run")).toBe(false)
 
@@ -3695,9 +3219,9 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         )
       })
       expect(isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, "m_run")).toBe(false)
-      await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+      await advance(250)
       expect(isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, "m_run")).toBe(false)
-      await act(async () => { await vi.advanceTimersByTimeAsync(120) })
+      await advance(120)
       expect(isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, "m_run")).toBe(false)
 
       // Refresh HTTP resolves at t=670ms -> stamps fetch_ready and commits -> paint!
@@ -3729,7 +3253,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "m_run")).toBeGreaterThan(0)
       runSheet.rerender(<TaskDetailSheet messageId="m_run" open={false} onOpenChange={vi.fn()} />)
       expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "m_run")).toBe(0)
-      await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+      await advance(15_000)
       const afterClose = await analytics.flushAndRead()
       expect(afterClose.filter((e) => e.name === BOT_STEER_ACK_EVENT)).toEqual([])
       runSheet.unmount()

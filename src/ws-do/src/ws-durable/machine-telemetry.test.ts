@@ -38,6 +38,7 @@ import { CLONE_FINGERPRINT_TTL_MS } from "./telemetry-cache"
 
 const BOT_BINDING = { machineId: "cm_1", runtime: "codex-cli" }
 const ACTIVE_BOT_BINDING = { ...BOT_BINDING, isActive: true }
+const CLAUDE_ACTIVE_BINDING = { ...ACTIVE_BOT_BINDING, runtime: "claude" }
 const OWNER_BINDING = {
   machineId: "cm_1",
   runtime: "codex-cli",
@@ -53,6 +54,7 @@ const HELPER_BOT_RESOURCE_PROFILE = {
   avatar: "https://cdn.example/bot.png",
   avatarVersion: 2,
 }
+const EMPTY_PROFILE = { statusEmoji: null, statusText: null }
 const IDLE_PROFILE = { statusEmoji: "💤", statusText: "Idle" }
 const WORKING_PROFILE = { statusEmoji: "⚡", statusText: "Working on it" }
 const THINKING_PROFILE = { statusEmoji: "⚡", statusText: "Thinking" }
@@ -62,24 +64,19 @@ const USAGE_DELETE_SQL = "DELETE FROM community_bot_daily_token_usage"
 const IDLE_EMPTY_CLONES = { state: "idle", clones: [] }
 const CLONES_EMPTY = { clones: [] }
 
-type Durable = ReturnType<typeof createConnectedMachineDO>["durable"]
+type ConnectedCtx = ReturnType<typeof createConnectedMachineDO>
+type Durable = ConnectedCtx["durable"]
+type ProfileStatus = { statusEmoji: string | null; statusText: string | null }
+type Obj = Record<string, unknown>
 
-function freezeTime(iso: string) {
+const freezeTime = (iso: string) => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date(iso))
 }
-
-function makeUsageCalendar(usageTimeZone = "Asia/Shanghai") {
-  return { usageTimeZone, usageDay: dayKeyInTimeZone(new Date(), usageTimeZone) }
-}
-
-function makeDailyUsage(
-  day: string,
-  metrics: Record<string, unknown> = { input: 3, output: 1, cache: 2 },
-  overrides: Record<string, unknown> = {},
-) {
-  return { botId: "bot_1", day, metrics, ...overrides }
-}
+const makeUsageCalendar = (usageTimeZone = "Asia/Shanghai") =>
+  ({ usageTimeZone, usageDay: dayKeyInTimeZone(new Date(), usageTimeZone) })
+const makeDailyUsage = (day: string, metrics: Obj = { input: 3, output: 1, cache: 2 }, overrides: Obj = {}) =>
+  ({ botId: "bot_1", day, metrics, ...overrides })
 
 function makeCodexQuota(usedPercent: number, freshForSeconds = 300, planName?: string) {
   return {
@@ -102,23 +99,14 @@ function makeCodexQuota(usedPercent: number, freshForSeconds = 300, planName?: s
   }
 }
 
-function getD1BatchStatements(callIndex = 0) {
-  return mockD1Batch.mock.calls[callIndex]![0] as Array<{ sql: string; values: unknown[] }>
-}
+const getD1BatchStatements = (callIndex = 0) =>
+  mockD1Batch.mock.calls[callIndex]![0] as Array<{ sql: string; values: unknown[] }>
+const hasBatchSql = (fragment: string, callIndex = 0) =>
+  getD1BatchStatements(callIndex).some((s) => s.sql.includes(fragment))
+const findBatchSql = (fragment: string, callIndex = 0) =>
+  getD1BatchStatements(callIndex).find((s) => s.sql.includes(fragment))
 
-function hasBatchSql(fragment: string, callIndex = 0) {
-  return getD1BatchStatements(callIndex).some((s) => s.sql.includes(fragment))
-}
-
-function findBatchSql(fragment: string, callIndex = 0) {
-  return getD1BatchStatements(callIndex).find((s) => s.sql.includes(fragment))
-}
-
-function expectProfileUpsert(
-  botId: string,
-  profile: { statusEmoji: string | null; statusText: string | null },
-  machineId = "cm_1",
-) {
+function expectProfileUpsert(botId: string, profile: ProfileStatus, machineId = "cm_1") {
   expect(mockD1Batch).toHaveBeenCalled()
   const statements = getD1BatchStatements(mockD1Batch.mock.calls.length - 1)
   expect(statements).toContainEqual(expect.objectContaining({
@@ -127,10 +115,7 @@ function expectProfileUpsert(
   }))
 }
 
-async function expectStatusBroadcast(
-  botId: string,
-  profile: { statusEmoji: string | null; statusText: string | null },
-) {
+async function expectStatusBroadcast(botId: string, profile: ProfileStatus) {
   const [body] = await readStubFetchBodies("/community-broadcast")
   expect(body).toEqual({
     schemaVersion: BUSINESS_SCHEMA_VERSION,
@@ -146,27 +131,20 @@ async function expectNoActivityWriteOrBroadcast() {
   expect(await readStubFetchCalls("/community-broadcast")).toHaveLength(0)
 }
 
-function setupActivity(opts: {
-  binding?: Record<string, unknown> | null
-  profile?: { statusEmoji: string | null; statusText: string | null } | null
-  friends?: string[]
-  socketOverrides?: Record<string, unknown>
-} = {}) {
+function setupActivity(
+  opts: { binding?: Obj | null; profile?: ProfileStatus | null; friends?: string[]; socketOverrides?: Obj } = {},
+) {
   const ctx = createConnectedMachineDO({}, opts.socketOverrides)
-  if ("binding" in opts) mockGetBotBinding.mockResolvedValue(opts.binding as any)
-  else mockGetBotBinding.mockResolvedValue(BOT_BINDING)
+  mockGetBotBinding.mockResolvedValue(("binding" in opts ? opts.binding : BOT_BINDING) as any)
   if ("profile" in opts) mockGetProfile.mockResolvedValue(opts.profile!)
   if (opts.friends) mockGetFriendUserIds.mockResolvedValue(opts.friends)
   return ctx
 }
 
-function setupAudit(opts: {
-  binding?: Record<string, unknown> | null
-  inserted?: { id: string; createdAt: string } | null
-  userId?: string
-} = {}) {
-  if ("binding" in opts) mockGetBotBindingWithOwner.mockResolvedValue(opts.binding as any)
-  else mockGetBotBindingWithOwner.mockResolvedValue(OWNER_BINDING)
+function setupAudit(
+  opts: { binding?: Obj | null; inserted?: { id: string; createdAt: string } | null; userId?: string } = {},
+) {
+  mockGetBotBindingWithOwner.mockResolvedValue(("binding" in opts ? opts.binding : OWNER_BINDING) as any)
   if ("inserted" in opts) mockInsertBotActivityEventAndPrune.mockResolvedValue(opts.inserted!)
   return createConnectedMachineDO(opts.userId ? { userId: opts.userId } : {})
 }
@@ -179,36 +157,23 @@ function mockSequentialAuditInserts(prefix = "audit", fixedCreatedAt?: string) {
   }))
 }
 
-function makeModelObservation(overrides: Record<string, unknown> = {}) {
-  return {
-    agentId: "bot_1",
-    backendId: "codex-cli",
-    runtimeConfigRevision: 1,
-    sessionInstanceId: "sess_1",
-    model: "gpt-5.4",
-    source: "response" as const,
-    ...overrides,
-  }
-}
+const makeModelObservation = (overrides: Obj = {}) => ({
+  agentId: "bot_1",
+  backendId: "codex-cli",
+  runtimeConfigRevision: 1,
+  sessionInstanceId: "sess_1",
+  model: "gpt-5.4",
+  source: "response" as const,
+  ...overrides,
+})
 
-function sendActivity(
-  durable: Durable,
-  ws: MockWebSocket,
-  overrides: Record<string, unknown> = {},
-  options?: { allowInvalid?: boolean },
-) {
-  return sendWsJson(
-    durable,
-    ws,
-    { type: "agent_activity", agentId: "bot_1", state: "running", ...overrides },
-    options,
-  )
-}
+const sendActivity = (durable: Durable, ws: MockWebSocket, overrides: Obj = {}, options?: { allowInvalid?: boolean }) =>
+  sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot_1", state: "running", ...overrides }, options)
 
 async function sendAndReadRuntimeCalls(
   durable: Durable,
   ws: MockWebSocket,
-  overrides: Record<string, unknown> = {},
+  overrides: Obj = {},
   opts?: { clear?: boolean; allowInvalid?: boolean },
 ) {
   if (opts?.clear !== false) mockStubFetch.mockClear()
@@ -216,17 +181,71 @@ async function sendAndReadRuntimeCalls(
   return readStubFetchCalls("/owned-bot-runtime")
 }
 
-function sendAudit(
-  durable: Durable,
-  ws: MockWebSocket,
-  event: Record<string, unknown>,
-  extra: Record<string, unknown> = {},
-) {
-  return sendWsJson(durable, ws, { type: "bot_audit_event", agentId: "bot_1", event, ...extra })
+const sendAudit = (durable: Durable, ws: MockWebSocket, event: Obj, extra: Obj = {}) =>
+  sendWsJson(durable, ws, { type: "bot_audit_event", agentId: "bot_1", event, ...extra })
+const sendErrorAudit = (durable: Durable, ws: MockWebSocket, payload: Obj, extra: Obj = {}) =>
+  sendAudit(durable, ws, { kind: "error", payload }, extra)
+const sendMemoryAudit = (durable: Durable, ws: MockWebSocket, payload: Obj, extra: Obj = {}) =>
+  sendAudit(durable, ws, { kind: "memory_updated", payload }, extra)
+const sendIdleResetAudit = (durable: Durable, ws: MockWebSocket, extra: Obj = {}) =>
+  sendAudit(durable, ws, { kind: "session_reset", payload: { trigger: "idle_timeout" } }, extra)
+const pushToDo = (durable: Durable, body: Obj, url = "https://do/push") =>
+  durable.fetch(new Request(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }))
+const targetedDoNames = (env: ConnectedCtx["env"]) =>
+  (env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
+
+async function expectAuditBroadcast(expected: Obj, exact = false) {
+  const bodies = await readStubFetchBodies("/community-broadcast")
+  expect(bodies).toHaveLength(1)
+  const full = {
+    schemaVersion: BUSINESS_SCHEMA_VERSION,
+    type: "community:bot.audit_event",
+    botId: "bot_1",
+    ...expected,
+  }
+  if (exact) expect(bodies[0]).toEqual(full)
+  else expect(bodies[0]).toMatchObject(full)
 }
 
-function sendIdleResetAudit(durable: Durable, ws: MockWebSocket, extra: Record<string, unknown> = {}) {
-  return sendAudit(durable, ws, { kind: "session_reset", payload: { trigger: "idle_timeout" } }, extra)
+function expectNoAuditInsertOrBroadcast() {
+  expect(mockInsertBotActivityEventAndPrune).not.toHaveBeenCalled()
+  expect(mockStubFetch).not.toHaveBeenCalled()
+}
+
+const expectWsFrameDropped = (frameType: string, phase: string) =>
+  expect(mockLogWarn).toHaveBeenCalledWith(
+    "ws_frame_dropped",
+    expect.objectContaining({ category: "ws_frame_dropped", frame_type: frameType, phase }),
+  )
+
+const expectDmMessageCreated = (fields: Obj) =>
+  expect(mockCreateMessage).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      authorId: "bot_1",
+      authorKind: "bot",
+      channelId: "dm_alert_1",
+      skipAuthorWatermark: true,
+      ...fields,
+    }),
+  )
+
+async function expectOwnerDmBroadcasts(
+  env: ConnectedCtx["env"],
+  expectedTypes: string[],
+  expectedMsgType?: "chat" | "system",
+) {
+  expect(targetedDoNames(env)).toEqual(expectedTypes.map(() => "user:owner_1"))
+  const payloads = await readStubFetchBodies<{ type: string; message?: { type?: string } }>()
+  expect(payloads.map((p) => p.type)).toEqual(expectedTypes)
+  if (expectedMsgType) {
+    expect(payloads.find((p) => p.type === "community:message.create")?.message?.type).toBe(expectedMsgType)
+  }
+  return payloads
 }
 
 function sendIdleUsage(
@@ -236,7 +255,7 @@ function sendIdleUsage(
     usageTimeZone?: string
     usageDay?: string
     dailyUsage?: unknown[] | ((day: string) => unknown[])
-    extra?: Record<string, unknown>
+    extra?: Obj
     allowInvalid?: boolean
   } = {},
 ) {
@@ -246,61 +265,26 @@ function sendIdleUsage(
   return sendActivity(
     durable,
     ws,
-    {
-      state: "idle",
-      usageTimeZone,
-      usageDay,
-      ...(dailyUsage !== undefined ? { dailyUsage } : {}),
-      ...opts.extra,
-    },
+    { state: "idle", usageTimeZone, usageDay, ...(dailyUsage !== undefined ? { dailyUsage } : {}), ...opts.extra },
     opts.allowInvalid ? { allowInvalid: true } : undefined,
   )
 }
 
-function expectAuditInsert(fields: Record<string, unknown>) {
+const expectAuditInsert = (fields: Obj) =>
   expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({ botId: "bot_1", ...fields }),
     [],
   )
-}
 
 function expectNoWriteOrStubFetch() {
   expect(mockD1Batch).not.toHaveBeenCalled()
   expect(mockStubFetch).not.toHaveBeenCalled()
 }
 
-async function expectRuntimeCount(
-  durable: Durable,
-  ws: MockWebSocket,
-  overrides: Record<string, unknown>,
-  count: number,
-  opts?: { clear?: boolean; allowInvalid?: boolean },
-) {
-  const calls = await sendAndReadRuntimeCalls(durable, ws, overrides, opts)
-  expect(calls).toHaveLength(count)
-  return calls
-}
-
 const auditAck = (eventId: string) => JSON.stringify({ type: "bot_audit_event_ack", eventId })
-
-function stubCodexMachineTransition(lastSeenAt = "2026-12-07T04:00:00.000Z") {
-  mockUpsertMachineByMachineId.mockResolvedValue(makeMachineTransition({
-    machine: {
-      userId: "u_1",
-      timeZone: null,
-      availableRuntimes: [{ id: "codex-cli" }],
-      daemonVersion: "0.1.80",
-      lastSeenAt,
-    },
-    priorLastSeenAt: null,
-    priorAvailableRuntimes: [{ id: "codex-cli" }],
-    priorDaemonVersion: "0.1.80",
-  }))
-}
-
-function makeCodexReady(providerQuotas: ReturnType<typeof makeCodexQuota>[]) {
-  return makeReadyFrame({
+const makeCodexReady = (providerQuotas: ReturnType<typeof makeCodexQuota>[]) =>
+  makeReadyFrame({
     hostname: "host-1",
     platform: "darwin",
     arch: "arm64",
@@ -308,31 +292,33 @@ function makeCodexReady(providerQuotas: ReturnType<typeof makeCodexQuota>[]) {
     runtimeReport: [{ id: "codex-cli" }],
     providerQuotas,
   })
-}
 
 function setupCodexQuotaTest() {
   freezeTime("2026-12-07T04:00:00.000Z")
   const ctx = setupActivity({ binding: ACTIVE_BOT_BINDING, profile: THINKING_PROFILE })
-  stubCodexMachineTransition()
+  mockUpsertMachineByMachineId.mockResolvedValue(makeMachineTransition({
+    machine: {
+      userId: "u_1",
+      timeZone: null,
+      availableRuntimes: [{ id: "codex-cli" }],
+      daemonVersion: "0.1.80",
+      lastSeenAt: "2026-12-07T04:00:00.000Z",
+    },
+    priorLastSeenAt: null,
+    priorAvailableRuntimes: [{ id: "codex-cli" }],
+    priorDaemonVersion: "0.1.80",
+  }))
   return ctx
 }
 
-function makeCloneEntry(overrides: Record<string, unknown> = {}) {
-  return {
-    handle: "Evan You#6524#2147",
-    purpose: "Task",
-    status: "working",
-    createdAt: "2026-12-13T10:00:00.000Z",
-    ...overrides,
-  }
-}
-
-async function expectOneShotCloneClear(durable: Durable, ws: MockWebSocket, payload: Record<string, unknown>) {
-  const clears = await expectRuntimeCount(durable, ws, payload, 1)
-  expect(clears[0]!.body.clones).toEqual([])
-  await expectRuntimeCount(durable, ws, payload, 0)
-  return clears[0]!
-}
+const makeCloneEntry = (overrides: Obj = {}) => ({
+  handle: "Evan You#6524#2147",
+  purpose: "Task",
+  status: "working",
+  createdAt: "2026-12-13T10:00:00.000Z",
+  ...overrides,
+})
+const clonesPayload = (...entries: Obj[]) => ({ clones: entries.map(makeCloneEntry) })
 
 describe("WebSocketDurableObject", () => {
   beforeEach(() => {
@@ -451,10 +437,7 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("persists backend and model token usage breakdowns when reported by the daemon", async () => {
-      const { durable, ws } = setupActivity({
-        binding: { machineId: "cm_1", runtime: "claude", isActive: true },
-        profile: IDLE_PROFILE,
-      })
+      const { durable, ws } = setupActivity({ binding: CLAUDE_ACTIVE_BINDING, profile: IDLE_PROFILE })
       const { usageDay } = makeUsageCalendar()
       const breakdowns = [
         { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 10, output: 5, cache: 2, activeMs: 45_000 } },
@@ -634,45 +617,35 @@ describe("WebSocketDurableObject", () => {
 
     it("coalesces identical multi-bot quota writes within TTL, bypasses on change or expiry, and never caches failed batches", async () => {
       const { durable, ws } = setupCodexQuotaTest()
+      const sendQuota = async (agentId: string, usedPercent: number, expectedCalls: number) => {
+        await sendActivity(durable, ws, { agentId, quota: makeCodexQuota(usedPercent, 90, "Plus") })
+        expect(mockD1Batch).toHaveBeenCalledTimes(expectedCalls)
+      }
 
-      // Failed DB.batch must NOT populate cache; next identical frame retries.
       mockD1Batch.mockRejectedValueOnce(new Error("transient D1 failure"))
-      await sendActivity(durable, ws, { agentId: "bot_1", quota: makeCodexQuota(20, 90, "Plus") })
-      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+      await sendQuota("bot_1", 20, 1)
+      await sendQuota("bot_2", 20, 2)
 
-      await sendActivity(durable, ws, { agentId: "bot_2", quota: makeCodexQuota(20, 90, "Plus") })
-      expect(mockD1Batch).toHaveBeenCalledTimes(2)
-
-      // Identical report from another bot within floor(90*1000/3) = 30s skips DB.batch entirely.
       vi.advanceTimersByTime(10_000)
-      await sendActivity(durable, ws, { agentId: "bot_3", quota: makeCodexQuota(20, 90, "Plus") })
-      expect(mockD1Batch).toHaveBeenCalledTimes(2)
+      await sendQuota("bot_3", 20, 2)
 
-      // Changed payload bypasses cache immediately.
       vi.advanceTimersByTime(5_000)
-      await sendActivity(durable, ws, { agentId: "bot_1", quota: makeCodexQuota(25, 90, "Plus") })
-      expect(mockD1Batch).toHaveBeenCalledTimes(3)
+      await sendQuota("bot_1", 25, 3)
 
-      // After 30s TTL expires (freshForSeconds=90 -> 30s < 60s), same payload persists again.
       vi.advanceTimersByTime(30_000)
-      await sendActivity(durable, ws, { agentId: "bot_2", quota: makeCodexQuota(25, 90, "Plus") })
-      expect(mockD1Batch).toHaveBeenCalledTimes(4)
+      await sendQuota("bot_2", 25, 4)
     })
 
     it("primes the DO quota cache from ready frames so immediate duplicate activity frames are coalesced", async () => {
       const { durable, ws } = setupCodexQuotaTest()
-
       const quotaSnapshot = makeCodexQuota(40, 300, "Plus")
       const ready = makeCodexReady([quotaSnapshot])
 
       await sendWsJson(durable, ws, ready)
       expect(mockD1Batch).toHaveBeenCalledTimes(1)
-
       vi.advanceTimersByTime(15_000)
       await sendActivity(durable, ws, { quota: quotaSnapshot })
       expect(mockD1Batch).toHaveBeenCalledTimes(1)
-
-      // A second ready frame always persists immediately on reconnect.
       await sendWsJson(durable, ws, ready)
       expect(mockD1Batch).toHaveBeenCalledTimes(2)
     })
@@ -680,14 +653,15 @@ describe("WebSocketDurableObject", () => {
     it("notifies only the owner with community:machine.quota_updated when quota changes in activity or ready frames", async () => {
       const { durable, env, ws } = setupCodexQuotaTest()
       mockStubFetch.mockClear()
-
       const initialQuota = makeCodexQuota(96, 300, "Plus")
       const ready = makeCodexReady([initialQuota])
+      const readQuotaBroadcasts = async () =>
+        (await readStubFetchBodies("/community-broadcast")).filter(
+          (b) => (b as { type?: string }).type === "community:machine.quota_updated",
+        )
 
       await sendWsJson(durable, ws, ready)
       expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:u_1")
-      const readQuotaBroadcasts = async () => (await readStubFetchBodies("/community-broadcast"))
-        .filter((b) => (b as { type?: string }).type === "community:machine.quota_updated")
       expect(await readQuotaBroadcasts()).toEqual([
         expect.objectContaining({
           type: "community:machine.quota_updated",
@@ -706,11 +680,9 @@ describe("WebSocketDurableObject", () => {
       await sendActivity(durable, ws, { quota: lowerQuota })
       const quotaBroadcasts = await readQuotaBroadcasts()
       expect(quotaBroadcasts).toHaveLength(2)
-      expect(quotaBroadcasts[1]).toEqual(expect.objectContaining({
-        type: "community:machine.quota_updated",
-        machineId: "cm_1",
-        quota: lowerQuota,
-      }))
+      expect(quotaBroadcasts[1]).toEqual(
+        expect.objectContaining({ type: "community:machine.quota_updated", machineId: "cm_1", quota: lowerQuota }),
+      )
     })
 
     it("notifies only the owner when the stored model changes, without sending model or session data", async () => {
@@ -749,48 +721,35 @@ describe("WebSocketDurableObject", () => {
     it("deduplicates model_observation writes in DO memory, retries after error, and invalidates on bot:updated", async () => {
       mockRecordBotModelObservation.mockReset().mockResolvedValue(true)
       const { durable, ws } = setupActivity({ binding: ACTIVE_BOT_BINDING, profile: THINKING_PROFILE })
-
-      const sendObservation = (observedAt: string, model = "gpt-5.4") => sendActivity(durable, ws, {
-        modelObservation: makeModelObservation({ model, observedAt }),
-      })
+      const sendObs = async (observedAt: string, expectedCalls: number, model = "gpt-5.4") => {
+        await sendActivity(durable, ws, { modelObservation: makeModelObservation({ model, observedAt }) })
+        expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(expectedCalls)
+      }
       const nowIso = new Date().toISOString()
       const olderIso = new Date(Date.now() - 10_000).toISOString()
       const newerIso = new Date(Date.now() + 1_000).toISOString()
 
       mockRecordBotModelObservation.mockRejectedValueOnce(new Error("transient D1 error"))
-      await sendObservation(nowIso)
-      expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(1)
+      await sendObs(nowIso, 1)
+      await sendObs(nowIso, 2)
+      await sendObs(nowIso, 2)
+      await sendObs(olderIso, 2)
+      await sendObs(newerIso, 3, "gpt-5.4-pro")
 
-      await sendObservation(nowIso)
-      expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(2)
-
-      await sendObservation(nowIso)
-      await sendObservation(olderIso)
-      expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(2)
-
-      await sendObservation(newerIso, "gpt-5.4-pro")
-      expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(3)
-
-      await durable.fetch(new Request("https://do/push", {
-        method: "POST",
-        body: JSON.stringify({ type: "bot:updated", agentId: "bot_1" }),
-      }))
-      await sendObservation(newerIso, "gpt-5.4-pro")
-      expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(4)
+      await pushToDo(durable, { type: "bot:updated", agentId: "bot_1" })
+      await sendObs(newerIso, 4, "gpt-5.4-pro")
     })
 
     it("coalesces unchanged usage, usage prune, and time_zone writes and caches bot_binding/profile for 30s", async () => {
       freezeTime("2026-12-07T04:00:00.000Z")
       const { durable, ws } = setupActivity({
         binding: { ...ACTIVE_BOT_BINDING, machineTimeZone: "UTC" },
-        profile: { statusEmoji: null, statusText: null },
+        profile: EMPTY_PROFILE,
       })
-
-      const sendIdle = (inputTokens: number, timeZone = "Asia/Shanghai") => sendActivity(durable, ws, {
-        state: "idle",
-        usageTimeZone: timeZone,
+      const sendIdle = (input: number, usageTimeZone = "Asia/Shanghai") => sendIdleUsage(durable, ws, {
+        usageTimeZone,
         usageDay: "2026-12-07",
-        dailyUsage: [makeDailyUsage("2026-12-07", { input: inputTokens, output: 5, cache: 0 })],
+        dailyUsage: [makeDailyUsage("2026-12-07", { input, output: 5, cache: 0 })],
       })
 
       await sendIdle(100)
@@ -822,83 +781,54 @@ describe("WebSocketDurableObject", () => {
       freezeTime("2026-12-07T04:00:00.000Z")
       const { durable, ws } = setupActivity({
         binding: { ...ACTIVE_BOT_BINDING, machineTimeZone: "Asia/Shanghai" },
-        profile: { statusEmoji: null, statusText: null },
+        profile: EMPTY_PROFILE,
       })
+      const day = "2026-12-07"
+      const baseMetrics = { input: null, output: null, cache: null, activeMs: 45_000 }
+      const sendTurnEnds = (reasons: Record<string, number>, metrics: Obj = baseMetrics, allowInvalid?: boolean) =>
+        sendIdleUsage(durable, ws, {
+          usageDay: day,
+          dailyUsage: [makeDailyUsage(day, metrics)],
+          extra: { dailyTurnEnds: [{ botId: "bot_1", day, reasons }] },
+          allowInvalid,
+        })
 
-      // 1. Overlapping day: folded into the single USAGE_UPSERT_SQL statement (no extra SQL).
-      await sendActivity(durable, ws, {
-        state: "idle",
-        usageTimeZone: "Asia/Shanghai",
-        usageDay: "2026-12-07",
-        dailyUsage: [makeDailyUsage("2026-12-07", { input: null, output: null, cache: null, activeMs: 45_000 })],
-        dailyTurnEnds: [{ botId: "bot_1", day: "2026-12-07", reasons: { completed_no_usage: 1 } }],
-      })
+      await sendTurnEnds({ completed_no_usage: 1 })
       expect(mockD1Batch).toHaveBeenCalledTimes(1)
       const firstBatch = getD1BatchStatements(0)
       expect(firstBatch.filter((s) => s.sql.includes(USAGE_INSERT_SQL))).toHaveLength(1)
       expect(firstBatch.some((s) => s.values.includes(JSON.stringify({ completed_no_usage: 1 })))).toBe(true)
 
-      // 2. Identical replay is deduplicated in MachineTelemetryCache (0 new D1 batches).
-      await sendActivity(durable, ws, {
-        state: "idle",
-        usageTimeZone: "Asia/Shanghai",
-        usageDay: "2026-12-07",
-        dailyUsage: [makeDailyUsage("2026-12-07", { input: null, output: null, cache: null, activeMs: 45_000 })],
-        dailyTurnEnds: [{ botId: "bot_1", day: "2026-12-07", reasons: { completed_no_usage: 1 } }],
-      })
+      await sendTurnEnds({ completed_no_usage: 1 })
       expect(mockD1Batch).toHaveBeenCalledTimes(1)
 
-      // 3. Only dailyTurnEnds changes (usage unchanged) -> runs standalone TURN_END_REASONS_UPSERT_SQL.
-      await sendActivity(durable, ws, {
-        state: "idle",
-        usageTimeZone: "Asia/Shanghai",
-        usageDay: "2026-12-07",
-        dailyUsage: [makeDailyUsage("2026-12-07", { input: null, output: null, cache: null, activeMs: 45_000 })],
-        dailyTurnEnds: [{ botId: "bot_1", day: "2026-12-07", reasons: { completed_no_usage: 1, day_split: 1 } }],
-      })
+      await sendTurnEnds({ completed_no_usage: 1, day_split: 1 })
       expect(mockD1Batch).toHaveBeenCalledTimes(2)
       const secondBatch = getD1BatchStatements(1)
       expect(secondBatch).toHaveLength(1)
       expect(secondBatch[0]!.sql).toContain(USAGE_INSERT_SQL)
       expect(secondBatch[0]!.values).toContain(JSON.stringify({ completed_no_usage: 1, day_split: 1 }))
 
-      // 4. Malformed dailyTurnEnds (PII/unknown reason) is ignored WITHOUT dropping dailyUsage!
-      await sendWsJson(durable, ws, {
-        type: "agent_activity",
-        agentId: "bot_1",
-        state: "idle",
-        usageTimeZone: "Asia/Shanghai",
-        usageDay: "2026-12-07",
-        dailyUsage: [makeDailyUsage("2026-12-07", { input: 200, output: 50, cache: 0, activeMs: 60_000 })],
-        dailyTurnEnds: [{ botId: "bot_1", day: "2026-12-07", reasons: { leaked_secret_reason: 1 } }],
-      }, { allowInvalid: true })
+      await sendTurnEnds({ leaked_secret_reason: 1 }, { input: 200, output: 50, cache: 0, activeMs: 60_000 }, true)
       expect(mockD1Batch).toHaveBeenCalledTimes(3)
       const thirdBatch = getD1BatchStatements(2)
       expect(thirdBatch).toHaveLength(1)
       expect(thirdBatch[0]!.values).toContain(200)
       expect(thirdBatch[0]!.values).not.toContain(JSON.stringify({ leaked_secret_reason: 1 }))
 
-      // 5. Simulated N-1 WS-DO (AgentActivityBaseSchema.loose() without dailyTurnEnds) still parses N+1 frame cleanly.
       const nMinusOneBase = AgentActivityMessageSchema.omit({
-        usageTimeZone: true,
-        usageDay: true,
-        dailyUsage: true,
-        dailyTurnEnds: true,
-        quota: true,
-        modelObservation: true,
-        clones: true,
-        contextUsage: true,
+        usageTimeZone: true, usageDay: true, dailyUsage: true, dailyTurnEnds: true,
+        quota: true, modelObservation: true, clones: true, contextUsage: true,
       }).loose()
-      const nPlusOneWireFrame = {
+      expect(nMinusOneBase.safeParse({
         type: "agent_activity",
         agentId: "bot_1",
         state: "idle",
         usageTimeZone: "Asia/Shanghai",
-        usageDay: "2026-12-07",
-        dailyUsage: [makeDailyUsage("2026-12-07", { input: 200, output: 50, cache: 0 })],
-        dailyTurnEnds: [{ botId: "bot_1", day: "2026-12-07", reasons: { completed: 2 } }],
-      }
-      expect(nMinusOneBase.safeParse(nPlusOneWireFrame).success).toBe(true)
+        usageDay: day,
+        dailyUsage: [makeDailyUsage(day, { input: 200, output: 50, cache: 0 })],
+        dailyTurnEnds: [{ botId: "bot_1", day, reasons: { completed: 2 } }],
+      }).success).toBe(true)
     })
   })
 
@@ -914,15 +844,7 @@ describe("WebSocketDurableObject", () => {
 
       expectAuditInsert({ sessionId: "native", launchId: "launch", kind: "text", payload: JSON.stringify(payload) })
       expect(env.WS_DO.idFromName).toHaveBeenCalledExactlyOnceWith("user:owner_1")
-      const notified = await readStubFetchBodies("/community-broadcast")
-      expect(notified).toHaveLength(1)
-      expect(notified[0]).toMatchObject({
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-        type: "community:bot.audit_event",
-        botId: "bot_1",
-        kind: "text",
-        payload,
-      })
+      await expectAuditBroadcast({ kind: "text", payload })
     })
 
     it("persists a daemon-accepted turn interrupt", async () => {
@@ -970,11 +892,7 @@ describe("WebSocketDurableObject", () => {
         insertData.createdAt,
       )
       expect(extraStatements).toEqual([{ __stmt: "touch-awake" }])
-      const [body] = await readStubFetchBodies("/community-broadcast")
-      expect(body).toMatchObject({
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-        type: "community:bot.audit_event",
-        botId: "bot_1",
+      await expectAuditBroadcast({
         id: "bae_idle_reset",
         kind: "session_reset",
         payload: { trigger: "idle_timeout" },
@@ -1008,18 +926,14 @@ describe("WebSocketDurableObject", () => {
         kind: "tool_call",
         payload: JSON.stringify({ name: "Read" }),
       })
-      const [body] = await readStubFetchBodies("/community-broadcast")
-      expect(body).toEqual({
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-        type: "community:bot.audit_event",
-        botId: "bot_1",
+      await expectAuditBroadcast({
         id: "bae_abc",
         kind: "tool_call",
         payload: { name: "Read" },
         sessionId: "s_1",
         launchId: "l_1",
         createdAt: "2025-01-01T00:00:00.000Z",
-      })
+      }, true)
     })
 
     it("drops a frame naming a bot bound to a different machine — no insert, no fan-out", async () => {
@@ -1027,9 +941,8 @@ describe("WebSocketDurableObject", () => {
 
       await sendAudit(durable, ws, { kind: "cli_invocation", payload: { subcommand: "send" } })
 
-      expect(mockInsertBotActivityEventAndPrune).not.toHaveBeenCalled()
+      expectNoAuditInsertOrBroadcast()
       expect(mockTouchBotRefreshContext).not.toHaveBeenCalled()
-      expect(mockStubFetch).not.toHaveBeenCalled()
     })
 
     it("drops a frame for a soft-deleted/unknown bot — no insert, no fan-out", async () => {
@@ -1042,8 +955,7 @@ describe("WebSocketDurableObject", () => {
         { agentId: "ghost_bot" },
       )
 
-      expect(mockInsertBotActivityEventAndPrune).not.toHaveBeenCalled()
-      expect(mockStubFetch).not.toHaveBeenCalled()
+      expectNoAuditInsertOrBroadcast()
     })
 
     it("does not fan out when the INSERT returns null (empty batch result)", async () => {
@@ -1094,10 +1006,7 @@ describe("WebSocketDurableObject", () => {
 
       await sendActivity(durable, ws)
 
-      expect(mockLogWarn).toHaveBeenCalledWith(
-        "ws_frame_dropped",
-        expect.objectContaining({ category: "ws_frame_dropped", frame_type: "agent_activity", phase: "write" }),
-      )
+      expectWsFrameDropped("agent_activity", "write")
     })
 
     it("keeps audit binding failures outside the audit-write SLO category", async () => {
@@ -1106,14 +1015,7 @@ describe("WebSocketDurableObject", () => {
 
       await sendAudit(durable, ws, TOOL_READ_EVENT)
 
-      expect(mockLogWarn).toHaveBeenCalledWith(
-        "ws_frame_dropped",
-        expect.objectContaining({
-          category: "ws_frame_dropped",
-          frame_type: "bot_audit_event",
-          phase: "binding_check",
-        }),
-      )
+      expectWsFrameDropped("bot_audit_event", "binding_check")
     })
 
     it("preserves an in-flight audit completion after the bot becomes inactive", async () => {
@@ -1142,63 +1044,36 @@ describe("WebSocketDurableObject", () => {
   describe("bot_error DM alert cards", () => {
     const setup = (inserted?: { id: string; createdAt: string }) =>
       setupAudit({ binding: HELPER_BOT_BINDING, userId: "owner_1", ...(inserted ? { inserted } : {}) })
-    const sendErrorAudit = (
-      durable: Durable,
-      ws: MockWebSocket,
-      payload: Record<string, unknown>,
-      extra: Record<string, unknown> = {},
-    ) => sendAudit(durable, ws, { kind: "error", payload }, extra)
 
     it("emits a bot_error DM card to owner only (never wakes bot) and sends ack on kind: error audit events", async () => {
       const { durable, env, ws } = setup({ id: "audit_err_1", createdAt: "2026-09-09T06:00:00.000Z" })
       mockGetResourceProfiles.mockResolvedValue([HELPER_BOT_RESOURCE_PROFILE])
-
-      await sendErrorAudit(
-        durable,
-        ws,
-        {
-          scope: "runtime",
-          code: "model_not_found",
-          message: "The model `claude-opus-99` does not exist.",
-          model: "claude-opus-99",
-        },
-        { eventId: "ev_err_1", sessionId: "sess_1", launchId: "launch_1" },
-      )
+      const errPayload = {
+        scope: "runtime",
+        code: "model_not_found",
+        message: "The model `claude-opus-99` does not exist.",
+        model: "claude-opus-99",
+      }
+      await sendErrorAudit(durable, ws, errPayload, { eventId: "ev_err_1", sessionId: "sess_1", launchId: "launch_1" })
 
       expect(mockCreateOrGetDM).toHaveBeenCalledWith(expect.anything(), { userId1: "owner_1", userId2: "bot_1" })
-      expect(mockCreateMessage).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({
-          authorId: "bot_1",
-          authorKind: "bot",
-          channelId: "dm_alert_1",
-          content: "Model not found: The model `claude-opus-99` does not exist.",
-          skipAuthorWatermark: true,
-        }),
-      )
+      expectDmMessageCreated({ content: `Model not found: ${errPayload.message}` })
       const insertedEmbeds = JSON.parse(mockCreateMessage.mock.calls[0]![1].embeds)
       expect(insertedEmbeds).toEqual([{
         kind: "bot_error",
         version: 1,
         botId: "bot_1",
         eventId: "audit_err_1",
-        scope: "runtime",
-        code: "model_not_found",
-        message: "The model `claude-opus-99` does not exist.",
-        model: "claude-opus-99",
         occurredAt: "2026-09-09T06:00:00.000Z",
+        ...errPayload,
       }])
 
-      const targetedDoNames = (env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
-      expect(targetedDoNames).toEqual(["user:owner_1", "user:owner_1", "user:owner_1"])
-      expect(targetedDoNames).not.toContain("user:bot_1")
-
-      const payloads = await readStubFetchBodies<{ type: string }>()
-      expect(payloads.map((p) => p.type)).toEqual([
-        "community:bot.audit_event",
-        "community:message.create",
-        "community:unread.bump",
-      ])
+      expect(targetedDoNames(env)).not.toContain("user:bot_1")
+      const payloads = await expectOwnerDmBroadcasts(
+        env,
+        ["community:bot.audit_event", "community:message.create", "community:unread.bump"],
+        "chat",
+      )
       expect(payloads[1]).toMatchObject({
         type: "community:message.create",
         channelId: "dm_alert_1",
@@ -1227,7 +1102,6 @@ describe("WebSocketDurableObject", () => {
       freezeTime("2026-09-09T06:00:00.000Z")
       const { durable, ws } = setup()
       mockSequentialAuditInserts("audit")
-
       const sendError = (code: string, message = `failed ${code}`, scope: "runtime" | "spawn" = "runtime") =>
         sendErrorAudit(durable, ws, { scope, code, message, model: null })
 
@@ -1278,12 +1152,8 @@ describe("WebSocketDurableObject", () => {
         "session_closed",
         "runtime_exit",
       ]) {
-        await sendErrorAudit(
-          durable,
-          ws,
-          { scope: "runtime", code, message: code, model: null },
-          { eventId: `ev_${code}` },
-        )
+        const errPayload = { scope: "runtime", code, message: code, model: null }
+        await sendErrorAudit(durable, ws, errPayload, { eventId: `ev_${code}` })
         expect(ws.send).toHaveBeenCalledWith(auditAck(`ev_${code}`))
       }
       expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(4)
@@ -1295,7 +1165,6 @@ describe("WebSocketDurableObject", () => {
         message: "execution error: generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.",
         model: "gemini-4-neon-high",
       })
-
       await sendTransient404()
       expect(mockCreateMessage).not.toHaveBeenCalled()
 
@@ -1303,7 +1172,6 @@ describe("WebSocketDurableObject", () => {
         kind: "text",
         payload: { text: "⚠ NOT_FOUND (code 404)", truncated: false, chars: 22 },
       })
-
       await sendAudit(durable, ws, { kind: "cli_invocation", payload: { subcommand: "send" } })
       await sendTransient404()
       expect(mockCreateMessage).not.toHaveBeenCalled()
@@ -1317,33 +1185,30 @@ describe("WebSocketDurableObject", () => {
       freezeTime("2026-12-27T04:00:00.000Z")
       const { durable, ws } = setup()
       mockSequentialAuditInserts("audit_stall")
-
       const stallPayload = {
         scope: "runtime" as const,
         code: "stall_timeout",
         message: "No response before timeout. Check your AI agent sign-in or network connection, then try again.",
         model: "claude-sonnet-4-6",
       }
+      const sendStall = async (eventId: string, inserts: number, messages: number, checkAck = true) => {
+        await sendErrorAudit(durable, ws, stallPayload, { eventId })
+        expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(inserts)
+        expect(mockCreateMessage).toHaveBeenCalledTimes(messages)
+        if (checkAck) expect(ws.send).toHaveBeenCalledWith(auditAck(eventId))
+      }
 
-      await sendErrorAudit(durable, ws, stallPayload, { eventId: "ev_stall_1" })
-      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(1)
-      expect(mockCreateMessage).toHaveBeenCalledTimes(1)
+      await sendStall("ev_stall_1", 1, 1)
       expect(mockCreateMessage.mock.calls[0]![1]).toMatchObject({
         content: `Response timed out: ${stallPayload.message}`,
       })
-      expect(ws.send).toHaveBeenCalledWith(auditAck("ev_stall_1"))
 
       vi.advanceTimersByTime(6 * 60_000)
-      await sendErrorAudit(durable, ws, stallPayload, { eventId: "ev_stall_2" })
-      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(2)
-      expect(mockCreateMessage).toHaveBeenCalledTimes(1)
-      expect(ws.send).toHaveBeenCalledWith(auditAck("ev_stall_2"))
+      await sendStall("ev_stall_2", 2, 1)
 
       await sendAudit(durable, ws, TOOL_READ_EVENT)
       vi.advanceTimersByTime(61_000)
-      await sendErrorAudit(durable, ws, stallPayload, { eventId: "ev_stall_3" })
-      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(4)
-      expect(mockCreateMessage).toHaveBeenCalledTimes(2)
+      await sendStall("ev_stall_3", 4, 2, false)
     })
 
     it("isolates DM and RATE_LIMIT_DO failures so audit persistence and bot_audit_event_ack still succeed without locking 6h cooldown", async () => {
@@ -1353,7 +1218,6 @@ describe("WebSocketDurableObject", () => {
       mockCreateMessage.mockRejectedValueOnce(new Error("D1 DM write failed"))
 
       await sendErrorAudit(durable, ws, exitPayload("exit_1"), { eventId: "ev_err_fail" })
-
       expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledOnce()
       expect(mockLogWarn).toHaveBeenCalledWith(
         "bot_error_dm_alert_failed",
@@ -1397,107 +1261,76 @@ describe("WebSocketDurableObject", () => {
 
     it("does not emit a DM card for non-error audit events", async () => {
       const { durable, ws } = setup({ id: "audit_tool_1", createdAt: "2026-09-09T06:00:00.000Z" })
-
       await sendAudit(durable, ws, TOOL_READ_EVENT)
-
       expect(mockCreateOrGetDM).not.toHaveBeenCalled()
       expect(mockCreateMessage).not.toHaveBeenCalled()
     })
   })
 
   describe("bot_memory_updated DM messages", () => {
-    const setup = () => setupAudit({ binding: HELPER_BOT_BINDING, userId: "owner_1" })
-    const sendMemoryAudit = (
-      durable: Durable,
-      ws: MockWebSocket,
-      payload: Record<string, unknown>,
-      extra: Record<string, unknown> = {},
-    ) => sendAudit(durable, ws, { kind: "memory_updated", payload }, extra)
+    const setup = () => {
+      const ctx = setupAudit({ binding: HELPER_BOT_BINDING, userId: "owner_1" })
+      const sendMem = (eventId: string, overrides: Obj = {}, occurredAt = "2026-12-19T08:30:00.000Z") =>
+        sendMemoryAudit(
+          ctx.durable,
+          ctx.ws,
+          { memoryChanged: true, addedLines: 1, removedLines: 0, ...overrides },
+          { eventId, occurredAt },
+        )
+      return { ...ctx, sendMem }
+    }
 
     it("single-writes a chat DM message with clientNonce + UNREAD_BUMP to owner only (0 audit dual-write) and sends ack", async () => {
-      const { durable, env, ws } = setup()
+      const { env, ws, sendMem } = setup()
       mockGetResourceProfiles.mockResolvedValue([HELPER_BOT_RESOURCE_PROFILE])
-
-      await sendMemoryAudit(
-        durable,
-        ws,
-        {
-          memoryChanged: true,
-          addedLines: 2,
-          removedLines: 1,
-          sections: [{ section: "Red Lines", changes: [{ op: "added", text: "- Show screenshots first." }] }],
-          experiences: [{ path: "experiences/ci.md", op: "modified" }],
-        },
-        { eventId: "ev_mem_1", occurredAt: "2026-12-19T08:30:00.000Z" },
-      )
+      const payload = {
+        memoryChanged: true,
+        addedLines: 2,
+        removedLines: 1,
+        sections: [{ section: "Red Lines", changes: [{ op: "added", text: "- Show screenshots first." }] }],
+        experiences: [{ path: "experiences/ci.md", op: "modified" }],
+      }
+      await sendMem("ev_mem_1", payload)
 
       expect(mockInsertBotActivityEventAndPrune).not.toHaveBeenCalled()
       expect(mockCreateOrGetDM).toHaveBeenCalledWith(expect.anything(), { userId1: "owner_1", userId2: "bot_1" })
-      expect(mockCreateMessage).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({
-          authorId: "bot_1",
-          authorKind: "bot",
-          channelId: "dm_alert_1",
-          content: "Updated memory (3 lines, 1 note)",
-          clientNonce: "srv:bot-memory:ev_mem_1",
-          skipAuthorWatermark: true,
-        }),
-      )
+      expectDmMessageCreated({ content: "Updated memory (3 lines, 1 note)", clientNonce: "srv:bot-memory:ev_mem_1" })
       expect(JSON.parse(mockCreateMessage.mock.calls[0]![1].embeds)).toEqual([{
         kind: "bot_memory_updated",
         version: 1,
         botId: "bot_1",
         eventId: "ev_mem_1",
         occurredAt: "2026-12-19T08:30:00.000Z",
-        memoryChanged: true,
-        addedLines: 2,
-        removedLines: 1,
-        sections: [{ section: "Red Lines", changes: [{ op: "added", text: "- Show screenshots first." }] }],
-        experiences: [{ path: "experiences/ci.md", op: "modified" }],
+        ...payload,
       }])
-
-      const targetedDoNames = (env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
-      expect(targetedDoNames).toEqual(["user:owner_1", "user:owner_1"])
-      const payloads = await readStubFetchBodies<{ type: string; message?: { type?: string } }>()
-      expect(payloads.map((p) => p.type)).toEqual(["community:message.create", "community:unread.bump"])
-      expect(payloads[0]?.message?.type).toBe("chat")
+      await expectOwnerDmBroadcasts(env, ["community:message.create", "community:unread.bump"], "chat")
       expect(ws.send).toHaveBeenCalledWith(auditAck("ev_mem_1"))
     })
 
     it("acks duplicate clientNonce replays without re-broadcasting and withholds ack on transient D1 write errors", async () => {
-      const { durable, env, ws } = setup()
-      const memPayload = { memoryChanged: true, addedLines: 1, removedLines: 0, piiFiltered: true }
+      const { env, ws, sendMem } = setup()
       mockCreateMessage.mockRejectedValueOnce(new Error("D1 write timeout"))
-      await sendMemoryAudit(durable, ws, memPayload, { eventId: "ev_mem_fail" })
+      await sendMem("ev_mem_fail", { piiFiltered: true })
       expect(ws.send).not.toHaveBeenCalledWith(auditAck("ev_mem_fail"))
 
       mockCreateMessage.mockRejectedValueOnce(
         new Error("UNIQUE constraint failed: community_message.author_id, community_message.client_nonce"),
       )
       mockGetMessageByAuthorAndNonce.mockResolvedValueOnce({ id: "msg_existing", seq: 9 })
-      await sendMemoryAudit(durable, ws, memPayload, { eventId: "ev_mem_dup" })
+      await sendMem("ev_mem_dup", { piiFiltered: true })
       expect(mockGetMessageByAuthorAndNonce).toHaveBeenCalledWith(expect.anything(), "bot_1", "srv:bot-memory:ev_mem_dup")
-      expect((env.WS_DO.idFromName as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled()
+      expect(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).not.toHaveBeenCalled()
       expect(ws.send).toHaveBeenCalledWith(auditAck("ev_mem_dup"))
     })
 
     it("accepts rolling older-daemon 500-char lines and stores them truncated to <= 300 chars in D1", async () => {
-      const { durable, ws } = setup()
+      const { ws, sendMem } = setup()
       const legacyLongLine = `- ${"z".repeat(498)}`
       expect(legacyLongLine.length).toBe(500)
 
-      await sendMemoryAudit(
-        durable,
-        ws,
-        {
-          memoryChanged: true,
-          addedLines: 1,
-          removedLines: 0,
-          sections: [{ section: "Rules", changes: [{ op: "added", text: legacyLongLine }] }],
-        },
-        { eventId: "ev_mem_legacy_500", occurredAt: "2026-12-19T08:30:00.000Z" },
-      )
+      await sendMem("ev_mem_legacy_500", {
+        sections: [{ section: "Rules", changes: [{ op: "added", text: legacyLongLine }] }],
+      })
 
       expect(mockCreateMessage).toHaveBeenCalledOnce()
       const storedEmbeds = JSON.parse(mockCreateMessage.mock.calls[0]![1].embeds) as Array<{
@@ -1510,20 +1343,12 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("skips DM creation and broadcasts for older-daemon memoryChanged: false frames while still sending ack", async () => {
-      const { durable, env, ws } = setup()
-
-      await sendMemoryAudit(
-        durable,
-        ws,
-        {
-          memoryChanged: false,
-          addedLines: 0,
-          removedLines: 0,
-          experiences: [{ path: "experiences/ci.md", op: "modified" }],
-        },
-        { eventId: "ev_mem_exp_only", occurredAt: "2026-12-20T02:00:00.000Z" },
+      const { env, ws, sendMem } = setup()
+      await sendMem(
+        "ev_mem_exp_only",
+        { memoryChanged: false, addedLines: 0, experiences: [{ path: "experiences/ci.md", op: "modified" }] },
+        "2026-12-20T02:00:00.000Z",
       )
-
       expect(mockCreateOrGetDM).not.toHaveBeenCalled()
       expect(mockCreateMessage).not.toHaveBeenCalled()
       expect(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).not.toHaveBeenCalled()
@@ -1531,60 +1356,30 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("delivers muted memory updates as silent system messages without UNREAD_BUMP while preserving ack", async () => {
-      const { durable, env, ws } = setup()
+      const { env, ws, sendMem } = setup()
       mockGetNotifyBotMemoryUpdates.mockResolvedValueOnce(false)
       mockGetResourceProfiles.mockResolvedValue([HELPER_BOT_RESOURCE_PROFILE])
 
-      await sendMemoryAudit(
-        durable,
-        ws,
-        {
-          memoryChanged: true,
-          addedLines: 1,
-          removedLines: 0,
-          sections: [{ section: "Facts", changes: [{ op: "added", text: "- Quiet update." }] }],
-        },
-        { eventId: "ev_mem_muted", occurredAt: "2026-12-29T10:00:00.000Z" },
+      await sendMem(
+        "ev_mem_muted",
+        { sections: [{ section: "Facts", changes: [{ op: "added", text: "- Quiet update." }] }] },
+        "2026-12-29T10:00:00.000Z",
       )
 
       expect(mockGetNotifyBotMemoryUpdates).toHaveBeenCalledWith(expect.anything(), "owner_1")
-      expect(mockCreateMessage).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({
-          authorId: "bot_1",
-          authorKind: "bot",
-          channelId: "dm_alert_1",
-          type: "system",
-          clientNonce: "srv:bot-memory:ev_mem_muted",
-          skipAuthorWatermark: true,
-        }),
-      )
-
-      const targetedDoNames = (env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
-      expect(targetedDoNames).toEqual(["user:owner_1"])
-      const payloads = await readStubFetchBodies<{ type: string; message?: { type?: string } }>()
-      expect(payloads.map((p) => p.type)).toEqual(["community:message.create"])
-      expect(payloads[0]?.message?.type).toBe("system")
+      expectDmMessageCreated({ type: "system", clientNonce: "srv:bot-memory:ev_mem_muted" })
+      await expectOwnerDmBroadcasts(env, ["community:message.create"], "system")
       expect(ws.send).toHaveBeenCalledWith(auditAck("ev_mem_muted"))
     })
 
     it("fails open to unread chat delivery when the notification preference lookup errors", async () => {
-      const { durable, env, ws } = setup()
+      const { env, ws, sendMem } = setup()
       mockGetNotifyBotMemoryUpdates.mockRejectedValueOnce(new Error("D1 read timeout"))
 
-      await sendMemoryAudit(
-        durable,
-        ws,
-        { memoryChanged: true, addedLines: 1, removedLines: 0 },
-        { eventId: "ev_mem_pref_err", occurredAt: "2026-12-29T10:05:00.000Z" },
-      )
+      await sendMem("ev_mem_pref_err", {}, "2026-12-29T10:05:00.000Z")
 
       expect(mockCreateMessage.mock.calls[0]![1].type).toBeUndefined()
-      const targetedDoNames = (env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
-      expect(targetedDoNames).toEqual(["user:owner_1", "user:owner_1"])
-      const payloads = await readStubFetchBodies<{ type: string; message?: { type?: string } }>()
-      expect(payloads.map((p) => p.type)).toEqual(["community:message.create", "community:unread.bump"])
-      expect(payloads[0]?.message?.type).toBe("chat")
+      await expectOwnerDmBroadcasts(env, ["community:message.create", "community:unread.bump"], "chat")
       expect(ws.send).toHaveBeenCalledWith(auditAck("ev_mem_pref_err"))
     })
 
@@ -1596,31 +1391,21 @@ describe("WebSocketDurableObject", () => {
         createdAt: "2026-12-29T10:10:00.000Z",
       })
 
-      await sendAudit(
+      await sendErrorAudit(
         durable,
         ws,
-        {
-          kind: "error",
-          payload: { scope: "runtime", code: "runtime_crash", message: "Crashed", model: "gpt-5.4" },
-        },
+        { scope: "runtime", code: "runtime_crash", message: "Crashed", model: "gpt-5.4" },
         { eventId: "ev_err_with_mem_muted" },
       )
 
       expect(mockGetNotifyBotMemoryUpdates).not.toHaveBeenCalled()
       expect(mockCreateMessage).toHaveBeenCalledOnce()
       expect(mockCreateMessage.mock.calls[0]![1].type).toBeUndefined()
-      const payloads = await readStubFetchBodies<{ type: string; message?: { type?: string } }>()
-      expect(payloads.map((p) => p.type)).toEqual([
-        "community:bot.audit_event",
-        "community:message.create",
-        "community:unread.bump",
-      ])
-      expect(payloads[1]?.message?.type).toBe("chat")
-      expect((env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual([
-        "user:owner_1",
-        "user:owner_1",
-        "user:owner_1",
-      ])
+      await expectOwnerDmBroadcasts(
+        env,
+        ["community:bot.audit_event", "community:message.create", "community:unread.bump"],
+        "chat",
+      )
     })
   })
 
@@ -1628,27 +1413,38 @@ describe("WebSocketDurableObject", () => {
     const readBroadcasts = () => readStubFetchCalls("/community-broadcast")
     const readRuntimeMutations = () => readStubFetchCalls("/owned-bot-runtime")
 
-    function setupCloneRouting(
-      profile: { statusEmoji: string | null; statusText: string | null } | null = WORKING_PROFILE,
-    ) {
-      return setupActivity({
+    const bindRuntimeHelpers = (durable: Durable, ws: MockWebSocket) => {
+      const expectCount = async (overrides: Obj, count: number, clear = true) => {
+        const calls = await sendAndReadRuntimeCalls(durable, ws, overrides, { clear })
+        expect(calls).toHaveLength(count)
+        return calls
+      }
+      const expectClear = async (payload: Obj) => {
+        const clears = await expectCount(payload, 1)
+        expect(clears[0]!.body.clones).toEqual([])
+        await expectCount(payload, 0)
+      }
+      return { durable, ws, expectCount, expectClear }
+    }
+    const setupCloneRouting = (profile: ProfileStatus | null = WORKING_PROFILE) => {
+      const { durable, ws } = setupActivity({
         binding: ACTIVE_BOT_BINDING,
         ...(profile !== null ? { profile } : {}),
         socketOverrides: { userId: "u_owner" },
       })
+      return bindRuntimeHelpers(durable, ws)
     }
+    const clone4202 = (purpose: string, extra: Obj = {}) =>
+      clonesPayload({ handle: "Evan You#6524#4202", purpose, createdAt: "2026-12-15T01:00:00.000Z", ...extra })
 
     it("routes sanitized owned-bot-runtime upsert exclusively to the bot owner without a second D1 binding read while keeping STATUS_UPDATE clone-free", async () => {
       const { durable, ws } = setupActivity({ binding: ACTIVE_BOT_BINDING, friends: ["u_other"] })
-
-      await sendActivity(durable, ws, {
-        clones: [makeCloneEntry({
-          purpose: "Audit avatar pulse",
-          workingSince: "2026-12-13T10:01:00.000Z",
-          backend: "claude",
-          model: "gpt-5.4",
-        })],
-      })
+      await sendActivity(durable, ws, clonesPayload({
+        purpose: "Audit avatar pulse",
+        workingSince: "2026-12-13T10:01:00.000Z",
+        backend: "claude",
+        model: "gpt-5.4",
+      }))
 
       expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
       expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
@@ -1666,7 +1462,7 @@ describe("WebSocketDurableObject", () => {
         online: true,
         state: "working",
       })
-      const clones = runtimeMutations[0]!.body.clones as Array<Record<string, unknown>>
+      const clones = runtimeMutations[0]!.body.clones as Obj[]
       expect(clones).toHaveLength(1)
       expect(clones[0]!.id).toMatch(/^c_[0-9a-f]{16}$/)
       expect(clones[0]!.handle).toBeUndefined()
@@ -1690,51 +1486,39 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("omits backend on legacy daemon clone snapshots and forwards updates when only clone.backend changes", async () => {
-      const { durable, ws } = setupCloneRouting()
+      const { expectCount } = setupCloneRouting()
       const legacyClone = makeCloneEntry({
         handle: "Bot#1001#2147",
         purpose: "Legacy daemon clone",
         model: "claude-sonnet-4-5-20250929",
       })
 
-      const firstMutations = await expectRuntimeCount(durable, ws, { clones: [legacyClone] }, 1, { clear: false })
-      const firstClone = (firstMutations[0]!.body.clones as Array<Record<string, unknown>>)[0]!
+      const firstClone = ((await expectCount({ clones: [legacyClone] }, 1, false))[0]!.body.clones as Obj[])[0]!
       expect(firstClone).not.toHaveProperty("backend")
       expect(firstClone.model).toBe("claude-sonnet-4-5-20250929")
 
-      const secondMutations = await expectRuntimeCount(durable, ws, {
-        clones: [{ ...legacyClone, backend: "claude" }],
-      }, 1)
-      expect((secondMutations[0]!.body.clones as Array<Record<string, unknown>>)[0]).toMatchObject({
+      const secondCalls = await expectCount({ clones: [{ ...legacyClone, backend: "claude" }] }, 1)
+      expect((secondCalls[0]!.body.clones as Obj[])[0]).toMatchObject({
         backend: "claude",
         model: "claude-sonnet-4-5-20250929",
       })
     })
 
     it("forwards runtime updates even when profile status stays unchanged (running -> running)", async () => {
-      const { durable, ws } = setupCloneRouting()
-
-      const runtimeMutations = await expectRuntimeCount(durable, ws, {
-        clones: [
-          makeCloneEntry({ purpose: "Task 1" }),
-          makeCloneEntry({
-            handle: "Evan You#6524#3082",
-            purpose: "Task 2",
-            status: "idle",
-            createdAt: "2026-12-13T10:02:00.000Z",
-          }),
-        ],
-      }, 1, { clear: false })
-
+      const { expectCount } = setupCloneRouting()
+      const payload = clonesPayload(
+        { purpose: "Task 1" },
+        { handle: "Evan You#6524#3082", purpose: "Task 2", status: "idle", createdAt: "2026-12-13T10:02:00.000Z" },
+      )
+      const runtimeMutations = await expectCount(payload, 1, false)
       expect((runtimeMutations[0]!.body.clones as unknown[]).length).toBe(2)
       expect(mockD1Batch).not.toHaveBeenCalled()
       expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
     })
 
     it("omits clones on legacy activity and skips owned-bot-runtime upsert for inactive bots", async () => {
-      const { durable, ws } = setupCloneRouting(null)
-
-      const legacyMutations = await expectRuntimeCount(durable, ws, {}, 1, { clear: false })
+      const { durable, expectCount } = setupCloneRouting(null)
+      const legacyMutations = await expectCount({}, 1, false)
       expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
       expect(legacyMutations[0]!.body).toEqual({
         op: "upsert_bot",
@@ -1745,162 +1529,111 @@ describe("WebSocketDurableObject", () => {
       })
       expect(legacyMutations[0]!.body).not.toHaveProperty("clones")
 
-      // Deactivating bot_2 pushes bot:removed (which removes bot_2 from UserDO owned-bot-runtime);
-      // an in-flight agent_activity frame arriving right after MUST NOT re-write an offline ghost entry.
-      const removeRes = await durable.fetch(new Request("http://internal/push", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: "bot:removed", botId: "bot_2" }),
-      }))
+      const removeRes = await pushToDo(durable, { type: "bot:removed", botId: "bot_2" }, "http://internal/push")
       expect(removeRes.status).toBe(200)
       mockStubFetch.mockClear()
 
       mockGetBotBinding.mockResolvedValue({ ...BOT_BINDING, isActive: false })
-      await expectRuntimeCount(durable, ws, {
-        agentId: "bot_2",
-        clones: [makeCloneEntry({ handle: "Bot#0001#1111", purpose: "Inactive bot clone" })],
-      }, 0)
+      const inactive = clonesPayload({ handle: "Bot#0001#1111", purpose: "Inactive bot clone" })
+      await expectCount({ agentId: "bot_2", ...inactive }, 0)
       expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
     })
 
     it("dedupes unchanged runtime heartbeats while never swallowing cold-start idle or explicit clones: [] clears", async () => {
-      const { durable, ws } = setupCloneRouting()
-
-      await expectRuntimeCount(durable, ws, {}, 1, { clear: false })
+      const { expectCount, expectClear } = setupCloneRouting()
+      await expectCount({}, 1, false)
       expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
+      await expectClear(CLONES_EMPTY)
 
-      await expectOneShotCloneClear(durable, ws, CLONES_EMPTY)
-
-      const clonesPayload = {
-        clones: [makeCloneEntry({ purpose: "Perf hardening", workingSince: "2026-12-13T10:01:00.000Z" })],
-      }
-      await expectRuntimeCount(durable, ws, clonesPayload, 1)
+      const payload = clonesPayload({ purpose: "Perf hardening", workingSince: "2026-12-13T10:01:00.000Z" })
+      await expectCount(payload, 1)
       expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
-      await expectRuntimeCount(durable, ws, clonesPayload, 0)
-
-      await expectOneShotCloneClear(durable, ws, CLONES_EMPTY)
+      await expectCount(payload, 0)
+      await expectClear(CLONES_EMPTY)
     })
 
     it("does not poison botRuntimeFingerprints when notifyUserOwnedBotRuntime fails with 503 or throws, retrying on next identical frame", async () => {
-      const { durable, ws } = setupCloneRouting()
-      const clonePayload = {
-        clones: [makeCloneEntry({
-          handle: "Evan You#6524#4202",
-          purpose: "Retry after failed delivery",
-          createdAt: "2026-12-15T01:00:00.000Z",
-          workingSince: "2026-12-15T01:01:00.000Z",
-        })],
-      }
+      const { expectCount } = setupCloneRouting()
+      const clonePayload = clone4202("Retry after failed delivery", { workingSince: "2026-12-15T01:01:00.000Z" })
 
       mockStubFetch.mockResolvedValueOnce(new CFResponse(JSON.stringify({ error: "unavailable" }), { status: 503 }))
-      await expectRuntimeCount(durable, ws, clonePayload, 1, { clear: false })
+      await expectCount(clonePayload, 1, false)
 
       mockStubFetch.mockClear()
       mockStubFetch.mockRejectedValueOnce(new Error("DO unreachable"))
-      await expectRuntimeCount(durable, ws, clonePayload, 1, { clear: false })
+      await expectCount(clonePayload, 1, false)
 
-      await expectRuntimeCount(durable, ws, clonePayload, 1)
-      await expectRuntimeCount(durable, ws, clonePayload, 0)
+      await expectCount(clonePayload, 1)
+      await expectCount(clonePayload, 0)
     })
 
     it("re-forwards identical working runtime after CLONE_FINGERPRINT_TTL_MS elapses without re-sending confirmed idle empty clears", async () => {
       freezeTime("2026-12-15T02:00:00.000Z")
-      const { durable, ws } = setupCloneRouting()
-      const clonePayload = {
-        clones: [makeCloneEntry({
-          handle: "Evan You#6524#4202",
-          purpose: "Self-heal after TTL",
-          createdAt: "2026-12-15T01:00:00.000Z",
-        })],
-      }
+      const { expectCount } = setupCloneRouting()
+      const clonePayload = clone4202("Self-heal after TTL")
 
-      await expectRuntimeCount(durable, ws, clonePayload, 1, { clear: false })
-
+      await expectCount(clonePayload, 1, false)
       vi.advanceTimersByTime(CLONE_FINGERPRINT_TTL_MS - 1_000)
-      await expectRuntimeCount(durable, ws, clonePayload, 0)
-
+      await expectCount(clonePayload, 0)
       vi.advanceTimersByTime(1_000)
-      await expectRuntimeCount(durable, ws, clonePayload, 1)
+      await expectCount(clonePayload, 1)
 
-      const clears = await expectRuntimeCount(durable, ws, IDLE_EMPTY_CLONES, 1)
+      const clears = await expectCount(IDLE_EMPTY_CLONES, 1)
       expect(clears[0]!.body).toMatchObject(IDLE_EMPTY_CLONES)
-
       vi.advanceTimersByTime(CLONE_FINGERPRINT_TTL_MS + 30_000)
-      await expectRuntimeCount(durable, ws, IDLE_EMPTY_CLONES, 0)
+      await expectCount(IDLE_EMPTY_CLONES, 0)
     })
 
     it("forwards one-shot idle + clones: [] after 90s TTL expiry and after cold Machine DO wake without swallowing clears", async () => {
       freezeTime("2026-12-15T03:00:00.000Z")
-      const { durable, ws } = setupCloneRouting(IDLE_PROFILE)
-
-      await expectRuntimeCount(durable, ws, {
-        state: "idle",
-        clones: [makeCloneEntry({
-          handle: "Evan You#6524#4202",
-          purpose: "Idle clone deleted later",
-          status: "idle",
-          createdAt: "2026-12-15T02:45:00.000Z",
-        })],
-      }, 1, { clear: false })
-
+      const { expectCount, expectClear } = setupCloneRouting(IDLE_PROFILE)
+      const idleClone = clone4202("Idle clone deleted later", { status: "idle", createdAt: "2026-12-15T02:45:00.000Z" })
+      await expectCount({ state: "idle", ...idleClone }, 1, false)
       vi.advanceTimersByTime(15 * 60_000)
-      await expectOneShotCloneClear(durable, ws, IDLE_EMPTY_CLONES)
+      await expectClear(IDLE_EMPTY_CLONES)
 
       const { durable: coldMachineDurable, ws: coldWs } = createConnectedMachineDO({}, { userId: "u_owner" })
-      const coldWakeClears = await expectRuntimeCount(coldMachineDurable, coldWs, IDLE_EMPTY_CLONES, 1)
+      const coldWakeClears = await bindRuntimeHelpers(coldMachineDurable, coldWs).expectCount(IDLE_EMPTY_CLONES, 1)
       expect(coldWakeClears[0]!.body).toMatchObject(IDLE_EMPTY_CLONES)
     })
 
     it("uses mainState for OwnedBotRuntimeEntry.state so clone-only work avoids double-counting main bot", async () => {
       const { durable, ws } = setupCloneRouting(null)
       const clone = makeCloneEntry({ purpose: "Clone job", status: "working" })
+      const sendLast = async (overrides: Obj, clear = true) =>
+        (await sendAndReadRuntimeCalls(durable, ws, overrides, { clear })).at(-1)?.body
 
-      const first = (await sendAndReadRuntimeCalls(
-        durable,
-        ws,
-        { state: "running", mainState: "idle", clones: [clone] },
-        { clear: false },
-      )).at(-1)?.body
+      const first = await sendLast({ state: "running", mainState: "idle", clones: [clone] }, false)
       expect(first).toMatchObject({ op: "upsert_bot", state: "idle" })
       expect((first?.clones as Array<{ status: string }>)?.map((c) => c.status)).toEqual(["working"])
       expect((await readBroadcasts()).some((b) => b.body.type === "community:status.update")).toBe(true)
 
-      const second = (await sendAndReadRuntimeCalls(
-        durable,
-        ws,
-        { state: "running", mainState: "running", clones: [clone] },
-      )).at(-1)?.body
+      const second = await sendLast({ state: "running", mainState: "running", clones: [clone] })
       expect(second).toMatchObject({ op: "upsert_bot", state: "working" })
       expect((await readBroadcasts()).some((b) => b.body.type === "community:status.update")).toBe(false)
 
-      const third = (await sendAndReadRuntimeCalls(durable, ws, IDLE_EMPTY_CLONES)).at(-1)?.body
-      expect(third).toMatchObject({ op: "upsert_bot", ...IDLE_EMPTY_CLONES })
+      expect(await sendLast(IDLE_EMPTY_CLONES)).toMatchObject({ op: "upsert_bot", ...IDLE_EMPTY_CLONES })
     })
   })
 
   describe("Legacy workThreadUsage rolling-deploy compatibility", () => {
     it("ignores incoming workThreadUsage on agent_activity while still persisting bot daily usage", async () => {
-      const { durable, ws } = setupActivity({
-        binding: { machineId: "cm_1", runtime: "claude", isActive: true },
-        profile: IDLE_PROFILE,
-      })
-      const { usageTimeZone, usageDay } = makeUsageCalendar()
+      const { durable, ws } = setupActivity({ binding: CLAUDE_ACTIVE_BINDING, profile: IDLE_PROFILE })
+      const { usageDay } = makeUsageCalendar()
+      const metrics = { input: 500, output: 120, cache: 30, activeMs: 9_000 }
 
-      await sendActivity(durable, ws, {
-        state: "idle",
-        usageTimeZone,
+      await sendIdleUsage(durable, ws, {
         usageDay,
         dailyUsage: [makeDailyUsage(usageDay, { input: 20, output: 10, cache: 2 })],
-        workThreadUsage: [{
-          day: usageDay,
-          metrics: { input: 500, output: 120, cache: 30, activeMs: 9_000 },
-          breakdowns: [{
-            backendId: "claude",
-            model: "claude-sonnet-4-6",
-            metrics: { input: 500, output: 120, cache: 30, activeMs: 9_000 },
+        extra: {
+          workThreadUsage: [{
+            day: usageDay,
+            metrics,
+            breakdowns: [{ backendId: "claude", model: "claude-sonnet-4-6", metrics }],
           }],
-        }],
-      }, { allowInvalid: true })
+        },
+        allowInvalid: true,
+      })
       expect(mockD1Batch).toHaveBeenCalledTimes(1)
       expect(hasBatchSql(USAGE_INSERT_SQL)).toBe(true)
       expect(hasBatchSql("work_thread_daily_token_usage")).toBe(false)
@@ -1922,8 +1655,8 @@ describe("WebSocketDurableObject", () => {
 
     it("uses clone channelId as BotCloneSummary.id, falls back to opaqueCloneId, and rejects non-string/overlong channelId", async () => {
       const { durable, ws } = setupActivity({
-        binding: { machineId: "cm_1", runtime: "claude", isActive: true },
-        profile: { statusEmoji: null, statusText: null },
+        binding: CLAUDE_ACTIVE_BINDING,
+        profile: EMPTY_PROFILE,
         friends: [],
       })
       const sendAndReadLast = async (state: string, clones: unknown[], allowInvalid?: boolean) =>
@@ -1961,7 +1694,7 @@ describe("WebSocketDurableObject", () => {
     it("forwards valid contextUsage and null clears through telemetryCache while ignoring malformed values", async () => {
       const { durable, ws } = setupActivity({
         binding: { ...BOT_BINDING, runtime: "codex" },
-        profile: { statusEmoji: null, statusText: null },
+        profile: EMPTY_PROFILE,
         friends: [],
       })
       const sendCtx = async (extra: Record<string, unknown> = {}, allowInvalid?: boolean) =>
@@ -1997,23 +1730,18 @@ describe("WebSocketDurableObject", () => {
         })
         return { id: "msg_mem_1", seq: 1 } as any
       })
-      await expect(
-        sendAudit(
-          mem.durable,
-          mem.ws,
-          {
-            kind: "memory_updated",
-            payload: {
-              memoryChanged: true,
-              addedLines: 1,
-              removedLines: 0,
-              sections: [{ section: "Rules", changes: [{ op: "added", text: "- Keep safe sends." }] }],
-              experiences: [],
-            },
-          },
-          { eventId: "ev_mem_closed", occurredAt: "2026-12-29T10:00:00.000Z" },
-        ),
-      ).resolves.toBeUndefined()
+      await expect(sendMemoryAudit(
+        mem.durable,
+        mem.ws,
+        {
+          memoryChanged: true,
+          addedLines: 1,
+          removedLines: 0,
+          sections: [{ section: "Rules", changes: [{ op: "added", text: "- Keep safe sends." }] }],
+          experiences: [],
+        },
+        { eventId: "ev_mem_closed", occurredAt: "2026-12-29T10:00:00.000Z" },
+      )).resolves.toBeUndefined()
       expect(mem.ws.send).toHaveBeenCalledTimes(1)
 
       // 2. Standard audit path: socket transitions to CLOSED mid-insert -> skips ack cleanly with zero throw.

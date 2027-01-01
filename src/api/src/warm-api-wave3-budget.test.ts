@@ -1,6 +1,13 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { buildDecisionCardEmbed, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, DECISION_CARD_MESSAGE_TYPE, LOCAL_MACHINE_ID_HEADER, WS_EVENTS } from "@alook/shared"
+import {
+  buildDecisionCardEmbed,
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_CONTRACT_HEADER,
+  DECISION_CARD_MESSAGE_TYPE,
+  LOCAL_MACHINE_ID_HEADER,
+  WS_EVENTS,
+} from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
 import { app } from "./app"
 import { hashBotWebhookToken } from "./services/bot-webhook-crypto"
@@ -14,6 +21,7 @@ import {
 import type { ApiEnv } from "./types"
 
 const TEST_SECRET = "wave3-budget-gate-secret-364"
+type Obj = Record<string, unknown>
 
 function createDeferred() {
   let resolveFn!: () => void
@@ -97,17 +105,15 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   const oldIso = new Date(nowMs - 3_600_000).toISOString()
   const futureIso = new Date(nowMs + 30 * 86_400_000).toISOString()
 
-  const signCookie = (token: string) => signBetterAuthSessionCookie(token, TEST_SECRET)
-
   const humanHeaders = (token = "tok-alice", extra?: Record<string, string>) => ({
-    cookie: signCookie(token),
+    cookie: signBetterAuthSessionCookie(token, TEST_SECRET),
     origin: "http://localhost:3000",
     [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
     ...extra,
   })
-
+  const apiPath = (path: string) => (path.startsWith("/api/") ? path : `/api/community${path}`)
   const callApi = (path: string, init?: RequestInit) =>
-    app.fetch(new Request(`http://localhost:3000${path}`, init), env, execCtx)
+    app.fetch(new Request(`http://localhost:3000${apiPath(path)}`, init), env, execCtx)
   const sendJson = (path: string, body: unknown, headers: Record<string, string>, method = "POST") =>
     callApi(path, { method, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) })
   const humanJson = (
@@ -120,17 +126,37 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   const botJson = (path: string, body: unknown, extra?: Record<string, string>, method = "POST") =>
     sendJson(path, body, { authorization: `Bearer ${botBearer}`, ...extra }, method)
   const humanGet = (path: string, token = "tok-alice") => callApi(path, { headers: humanHeaders(token) })
+  const humanDel = (path: string, token = "tok-alice") =>
+    callApi(path, { method: "DELETE", headers: humanHeaders(token) })
   const botGet = (path: string) => callApi(path, { headers: { authorization: `Bearer ${botBearer}` } })
   const machinePost = (path: string, bearer: string) =>
     callApi(path, { method: "POST", headers: { authorization: `Bearer ${bearer}` } })
-  const postChannelMsg = (
-    channelId: string,
-    payload: Record<string, unknown>,
-    token = "tok-alice",
-    extra?: Record<string, string>,
-  ) => humanJson(`/api/community/channels/${channelId}/messages`, payload, token, extra)
-  const postBotMsg = (payload: Record<string, unknown>, extra?: Record<string, string>) =>
-    botJson("/api/community/channels/resolve/messages", payload, extra)
+  const postChannelMsg = (channelId: string, payload: Obj, token = "tok-alice", extra?: Record<string, string>) =>
+    humanJson(`/channels/${channelId}/messages`, payload, token, extra)
+  const postBotMsg = (payload: Obj, extra?: Record<string, string>) =>
+    botJson("/channels/resolve/messages", payload, extra)
+  const sendBotText = (
+    channel: string,
+    text: string,
+    opts?: {
+      seq?: number
+      nonce?: string
+      replyToSeq?: number
+      ackCursors?: Array<{ channel: string; seq: number }>
+      extra?: Record<string, string>
+    },
+  ) =>
+    postBotMsg(
+      {
+        channel,
+        content: { text },
+        ...(opts?.seq !== undefined ? { seenUpToSeq: opts.seq } : {}),
+        ...(opts?.nonce ? { nonce: opts.nonce } : {}),
+        ...(opts?.replyToSeq !== undefined ? { replyToSeq: opts.replyToSeq } : {}),
+        ...(opts?.ackCursors ? { ackCursors: opts.ackCursors } : {}),
+      },
+      opts?.extra,
+    )
   const jsonResponse = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
   const resolveInputUrl = (input: RequestInfo | URL) =>
@@ -140,7 +166,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(res.status).toBe(status)
     return res
   }
-  const expectJson = async <T>(resPromise: Response | Promise<Response>, status: number): Promise<T> =>
+  const expectJson = async <T>(resPromise: Response | Promise<Response>, status = 200): Promise<T> =>
     (await (await expectStatus(resPromise, status)).json()) as T
   const measureJson = async <T>(run: () => Response | Promise<Response>, status = 200) => {
     budgeted.reset()
@@ -173,6 +199,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     })
   }
   const execSql = (sql: string, ...params: SQLInputValue[]) => sqlite.prepare(sql).run(...params)
+  const countRows = (sql: string, param: string) => (sqlite.prepare(sql).get(param) as { c: number }).c
   const getLatestSeq = (channelId: string) =>
     (sqlite.prepare(`SELECT COALESCE(last_seq, 0) AS s FROM community_channel WHERE id = ?`)
       .get(channelId) as { s: number }).s
@@ -194,9 +221,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     type = "text",
     opts?: {
       pos?: number; parent?: string | null; creator?: string; count?: number; parentMsg?: string | null
-      lastAt?: string | null; createdAt?: string; botPerm?: string; ignore?: boolean
+      lastAt?: string | null; createdAt?: string; botPerm?: string; ignore?: boolean; seq?: number
     },
-  ) =>
+  ) => {
     execSql(
       `${insertVerb(opts?.ignore)} INTO community_channel (
         id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id,
@@ -206,6 +233,8 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       opts?.creator ?? "u-alice", opts?.count ?? 0, opts?.parentMsg ?? null,
       opts?.lastAt ?? null, opts?.createdAt ?? oldIso, opts?.botPerm ?? "write",
     )
+    if (opts?.seq !== undefined) setChannelSeq(id, opts.seq)
+  }
   const seedChannelMember = (
     id: string,
     channelId: string,
@@ -233,6 +262,24 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       id, channelId, authorId, content, opts?.replyToId ?? null,
       opts?.createdAt ?? nowIso, seq, opts?.nonce ?? null,
     )
+  const seedDm = (
+    chId: string,
+    members: [string, string],
+    msg?: { id: string; content: string; author?: string },
+    opts?: { creator?: string; setSeq?: boolean; hasUnread?: number; ignore?: boolean },
+  ) => {
+    seedChan(chId, null, null, null, "dm", {
+      creator: opts?.creator ?? members[0],
+      count: msg ? 1 : 0,
+      lastAt: msg ? nowIso : null,
+      ignore: opts?.ignore,
+      ...(opts?.setSeq ? { seq: msg ? 1 : 0 } : {}),
+    })
+    const mOpts = { hasUnread: opts?.hasUnread, ignore: opts?.ignore }
+    seedChannelMember(`cm-${chId}-1`, chId, members[0], "access", mOpts)
+    seedChannelMember(`cm-${chId}-2`, chId, members[1], "access", mOpts)
+    if (msg) seedMsg(msg.id, chId, msg.author ?? members[1], msg.content, 1, { ignore: opts?.ignore })
+  }
   const seedFriendship = (
     id: string,
     reqId: string,
@@ -275,6 +322,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     wsDoCompleted = 0
     waitUntilPromises.length = 0
   }
+  const flushWaitUntil = async () => {
+    await Promise.allSettled(waitUntilPromises.splice(0, waitUntilPromises.length))
+  }
   const withSlowDoGate = async (fn: () => Promise<void>, cleanup?: () => void) => {
     slowDoGate = createDeferred()
     try {
@@ -294,6 +344,15 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     }, cleanup)
     expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
   }
+  const expectDeferredStatus = (
+    request: () => Response | Promise<Response>,
+    expectedStatus: number,
+    onBeforeFlush?: () => void,
+  ) =>
+    withDeferredDo(async () => {
+      await expectStatus(request(), expectedStatus)
+      onBeforeFlush?.()
+    })
   const upsertCursor = (
     accountId: string,
     channelId: string,
@@ -313,7 +372,6 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       accountId, channelId, opts?.participating ?? 0, readSeq,
       opts?.readMessageId ?? null, opts?.readAt ?? oldIso, opts?.hasUnread ?? 0, opts?.updatedRev ?? 0,
     )
-
   const extractDeliveryRecipients = () =>
     wsDoPayloads
       .filter((p) => p.url.includes("/broadcast/community/message-delivery"))
@@ -325,25 +383,24 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
             unreadMentionUserIds?: string[]
           },
       )
-      .flatMap((p) => [
-        ...(p.contentUserIds ?? []),
-        ...(p.mentionUserIds ?? []),
-        ...(p.unreadMentionUserIds ?? []),
-      ])
+      .flatMap((p) => [...(p.contentUserIds ?? []), ...(p.mentionUserIds ?? []), ...(p.unreadMentionUserIds ?? [])])
 
   const defaultWsDoFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = resolveInputUrl(input)
     const body = typeof init?.body === "string" ? init.body : ""
     wsDoCalls.push(url)
     wsDoPayloads.push({ url, body })
-    if (slowDoGate) {
-      await slowDoGate.promise
-    }
+    if (slowDoGate) await slowDoGate.promise
     wsDoCompleted += 1
-    if (url.includes("/broadcast/community/message-delivery")) {
-      return jsonResponse({ failedUserIds: [] })
-    }
-    return jsonResponse({ delivered: true, attempted: 1, sent: 1, allowed: true, remaining: 99, resetAt: Date.now() + 60_000 })
+    if (url.includes("/broadcast/community/message-delivery")) return jsonResponse({ failedUserIds: [] })
+    return jsonResponse({
+      delivered: true,
+      attempted: 1,
+      sent: 1,
+      allowed: true,
+      remaining: 99,
+      resetAt: Date.now() + 60_000,
+    })
   }
 
   beforeAll(async () => {
@@ -434,7 +491,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     seedCategory("cat-pub", "srv-1", "General", 0, 0)
     seedCategory("cat-priv", "srv-1", "Secret", 1, 1)
 
-    seedChan("ch-gen", "srv-1", "cat-pub", "general", "text", { count: 5, lastAt: nowIso })
+    seedChan("ch-gen", "srv-1", "cat-pub", "general", "text", { count: 5, lastAt: nowIso, seq: 4 })
     seedChan("ch-priv", "srv-1", "cat-priv", "secret", "text", { pos: 1, count: 1, lastAt: nowIso })
     seedChan("ch-priv-add", "srv-1", "cat-priv", "invite-only", "text", { pos: 2 })
     seedChannelMember("cm-priv-alice", "ch-priv", "u-alice")
@@ -448,26 +505,18 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     ] as const) {
       seedMsg(id, "ch-gen", authorId, content, seq, { replyToId, createdAt: new Date(nowMs - ageMs).toISOString() })
     }
-    setChannelSeq("ch-gen", 4)
 
     seedChan("ch-thread-1", "srv-1", "cat-pub", "thread-1", "thread", {
-      parent: "ch-gen",
-      count: 1,
-      parentMsg: "msg-1",
-      lastAt: nowIso,
+      parent: "ch-gen", count: 1, parentMsg: "msg-1", lastAt: nowIso, seq: 1,
     })
     seedMsg("msg-t1", "ch-thread-1", "u-alice", "Inside thread", 1)
-    setChannelSeq("ch-thread-1", 1)
 
     for (let i = 1; i <= 10; i++) {
       const chId = `ch-sched-${i}`
       seedChan(chId, "srv-1", i === 10 ? "cat-priv" : "cat-pub", `sched-ch-${i}`, "text", {
-        pos: 10 + i,
-        count: 1,
-        lastAt: nowIso,
+        pos: 10 + i, count: 1, lastAt: nowIso, seq: 1,
       })
       seedMsg(`msg-sched-${i}`, chId, "u-alice", `Schedule source ${i}`, 1)
-      setChannelSeq(chId, 1)
     }
 
     seedEvent("ev-s1-1", "u-sched1", "Event 1", nowMs + 60_000, "msg-sched-1", "ch-sched-1")
@@ -475,47 +524,31 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       seedEvent(`ev-s10-${i}`, "u-sched10", `Event ${i}`, nowMs + i * 60_000, `msg-sched-${i}`, `ch-sched-${i}`)
     }
 
-    const seedDm = (
-      chId: string,
-      members: [string, string],
-      msgId: string,
-      content: string,
-      creator = members[0],
-      setSeq = false,
-    ) => {
-      seedChan(chId, null, null, null, "dm", { creator, count: 1, lastAt: nowIso })
-      seedChannelMember(`cm-${chId}-1`, chId, members[0])
-      seedChannelMember(`cm-${chId}-2`, chId, members[1])
-      seedMsg(msgId, chId, members[1], content, 1)
-      if (setSeq) setChannelSeq(chId, 1)
-    }
-
-    seedDm("ch-dm-sched-ok", ["u-sched-refs", "u-alice"], "msg-dm-sched-ok", "DM schedule source", "u-sched-refs", true)
     seedDm(
-      "ch-dm-sched-blocked", ["u-sched-refs", "u-bob"],
-      "msg-dm-sched-blocked", "Blocked DM source", "u-sched-refs", true,
+      "ch-dm-sched-ok",
+      ["u-sched-refs", "u-alice"],
+      { id: "msg-dm-sched-ok", content: "DM schedule source" },
+      { setSeq: true },
+    )
+    seedDm(
+      "ch-dm-sched-blocked",
+      ["u-sched-refs", "u-bob"],
+      { id: "msg-dm-sched-blocked", content: "Blocked DM source" },
+      { setSeq: true },
     )
     seedFriendship("fr-sched-blk", "u-bob", "u-sched-refs", "blocked")
 
     seedChan("ch-gdm-sched", null, null, "Sched Group", "group_dm", {
-      creator: "u-sched-refs",
-      count: 1,
-      lastAt: nowIso,
+      creator: "u-sched-refs", count: 1, lastAt: nowIso, seq: 1,
     })
     seedChannelMember("cm-gdm-sched-1", "ch-gdm-sched", "u-sched-refs")
     seedChannelMember("cm-gdm-sched-2", "ch-gdm-sched", "u-alice")
     seedMsg("msg-gdm-root", "ch-gdm-sched", "u-alice", "Group root", 1, { createdAt: oldIso })
-    setChannelSeq("ch-gdm-sched", 1)
     seedChan("ch-gdm-thread", null, null, "Group thread", "thread", {
-      parent: "ch-gdm-sched",
-      creator: "u-sched-refs",
-      count: 1,
-      parentMsg: "msg-gdm-root",
-      lastAt: nowIso,
+      parent: "ch-gdm-sched", creator: "u-sched-refs", count: 1, parentMsg: "msg-gdm-root", lastAt: nowIso, seq: 1,
     })
     seedChannelMember("cm-gdm-th-1", "ch-gdm-thread", "u-sched-refs", "participant")
     seedMsg("msg-gdm-t1", "ch-gdm-thread", "u-alice", "Inside group thread", 1)
-    setChannelSeq("ch-gdm-thread", 1)
 
     for (const [id, title, offsetMs, msgId, chId] of [
       ["ev-ref-dm-ok", "DM Event", 60_000, "msg-dm-sched-ok", "ch-dm-sched-ok"],
@@ -596,12 +629,24 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       "mn-cov-policy", "msg-cov-mention", "b-cov-policy", new Date(nowMs - 1000).toISOString(),
     )
 
-    seedDm("ch-dm-cov-ok", ["b-cov-dm-ok", "u-alice"], "msg-dm-cov-ok", "Allowed DM unread", "u-alice")
-    seedDm("ch-dm-cov-blk-addr", ["b-cov-dm-blk-addr", "u-bob"], "msg-dm-cov-blka", "Blocked DM unread (addr)", "u-bob")
+    seedDm(
+      "ch-dm-cov-ok",
+      ["b-cov-dm-ok", "u-alice"],
+      { id: "msg-dm-cov-ok", content: "Allowed DM unread" },
+      { creator: "u-alice" },
+    )
+    seedDm(
+      "ch-dm-cov-blk-addr",
+      ["b-cov-dm-blk-addr", "u-bob"],
+      { id: "msg-dm-cov-blka", content: "Blocked DM unread (addr)" },
+      { creator: "u-bob" },
+    )
     seedFriendship("fr-cov-blk-addr", "u-bob", "b-cov-dm-blk-addr", "blocked")
     seedDm(
-      "ch-dm-cov-blk-req", ["b-cov-dm-blk-req", "u-outsider"],
-      "msg-dm-cov-blkr", "Blocked DM unread (req)", "u-outsider",
+      "ch-dm-cov-blk-req",
+      ["b-cov-dm-blk-req", "u-outsider"],
+      { id: "msg-dm-cov-blkr", content: "Blocked DM unread (req)" },
+      { creator: "u-outsider" },
     )
     seedFriendship("fr-cov-blk-req", "b-cov-dm-blk-req", "u-outsider", "blocked")
 
@@ -664,10 +709,6 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
   afterAll(() => sqlite.close())
 
-  const flushWaitUntil = async () => {
-    await Promise.allSettled(waitUntilPromises.splice(0, waitUntilPromises.length))
-  }
-
   beforeEach(() => {
     slowDoGate = null
     queueBatches = []
@@ -676,44 +717,29 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(defaultWsDoFetch)
   })
 
-  const expectDeferredDo = async (
-    request: () => Response | Promise<Response>,
-    expectedStatus: number,
-    onBeforeFlush?: () => void,
-  ) => {
-    slowDoGate = createDeferred()
-    const res = await request()
-    expect(res.status).toBe(expectedStatus)
-    expect(wsDoCompleted).toBe(0)
-    expect(waitUntilMock).toHaveBeenCalled()
-    onBeforeFlush?.()
-    slowDoGate.resolve()
-    await flushWaitUntil()
-    expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
-  }
-
   it("3B: PUT /channels/:id/read returns 200 before slow DO resolves, completes via waitUntil, and obeys wave budget", async () => {
-    await expectDeferredDo(
-      () => humanJson("/api/community/channels/ch-gen/read", { lastReadMessageId: "msg-4" }, "tok-alice", undefined, "PUT"),
+    await expectDeferredStatus(
+      () => humanJson("/channels/ch-gen/read", { lastReadMessageId: "msg-4" }, "tok-alice", undefined, "PUT"),
       200,
       () => expectD1Budget({ maxWaves: 4, maxBurst: 6 }),
     )
   })
 
   it("3B: PUT /channels/:id/read preserves 403-before-400 precedence for non-member with invalid JSON", async () => {
-    const res = await callApi("/api/community/channels/ch-gen/read", {
-      method: "PUT",
-      headers: humanHeaders("tok-outsider", { "content-type": "application/json" }),
-      body: "{not-json",
-    })
-    expect(res.status).toBe(403)
+    await expectStatus(
+      callApi("/channels/ch-gen/read", {
+        method: "PUT",
+        headers: humanHeaders("tok-outsider", { "content-type": "application/json" }),
+        body: "{not-json",
+      }),
+      403,
+    )
   })
 
   it("3B: POST /servers/:id/categories returns 201 before slow DO resolves and completes via waitUntil", async () => {
     const dispatchGate = createDeferred()
     mockBroadcastGateFetch(() => dispatchGate)
-    const res = await humanJson("/api/community/servers/srv-1/categories", { name: "Wave3 Cat" })
-    expect(res.status).toBe(201)
+    await expectStatus(humanJson("/servers/srv-1/categories", { name: "Wave3 Cat" }), 201)
     expect(wsDoCompleted).toBe(0)
     expect(waitUntilMock).toHaveBeenCalled()
     dispatchGate.resolve()
@@ -722,17 +748,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   })
 
   it("3B: DELETE /messages/:id returns 204 before slow DO resolves and completes via waitUntil", async () => {
-    await expectDeferredDo(
-      () => callApi("/api/community/messages/msg-3", { method: "DELETE", headers: humanHeaders("tok-alice") }),
-      204,
-    )
+    await expectDeferredStatus(() => humanDel("/messages/msg-3"), 204)
   })
 
   it("3B: POST /channels/:id/members returns 201 before slow DO resolves and completes via waitUntil", async () => {
-    await expectDeferredDo(
-      () => humanJson("/api/community/channels/ch-priv-add/members", { userId: "u-bob" }),
-      201,
-    )
+    await expectDeferredStatus(() => humanJson("/channels/ch-priv-add/members", { userId: "u-bob" }), 201)
   })
 
   it("3B+3C: POST /webhooks/bot/:token returns 202 queued after durable pending insert before slow DO resolves", async () => {
@@ -773,28 +793,20 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
   it("3C: POST /daemon/enroll-agent collapses user + binding into 1 LEFT JOIN", async () => {
     const body = await expectJson<{ runnerKey: string }>(
-      sendJson(
-        "/api/community/daemon/enroll-agent",
-        { agentId: "b-main" },
-        { authorization: `Bearer ${machine1Bearer}` },
-      ),
-      200,
+      sendJson("/daemon/enroll-agent", { agentId: "b-main" }, { authorization: `Bearer ${machine1Bearer}` }),
     )
     expect(body.runnerKey).toMatch(/^crk_/)
     botBearer = body.runnerKey
     expectD1Budget({ maxWaves: 6, maxBurst: 6 })
   })
 
-  const mutateMark = (extra: Record<string, unknown> = {}, method: "PUT" | "DELETE" = "PUT") =>
+  const mutateMark = (extra: Obj = {}, method: "PUT" | "DELETE" = "PUT") =>
     botJson(
-      "/api/community/messages/resolve/properties",
+      "/messages/resolve/properties",
       { channel: "/studio#0042/general", seq: 2, property: { type: "mark", value: true, ...extra } },
       undefined,
       method,
     )
-
-  const countRows = (sql: string, param: string) =>
-    (sqlite.prepare(sql).get(param) as { c: number }).c
   const countTaskEvents = (messageId: string) =>
     countRows("SELECT COUNT(*) AS c FROM community_bot_task_event WHERE message_id = ?", messageId)
   const countChannelFollows = (channelId: string) =>
@@ -807,10 +819,8 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         following: boolean
         changed: boolean
         updatedAt: string | null
-      }>(mutateMark({ note: "wave3-check", follow: true }), 200)
-      expect(putBody.type).toBe("mark")
-      expect(putBody.following).toBe(true)
-      expect(putBody.changed).toBe(true)
+      }>(mutateMark({ note: "wave3-check", follow: true }))
+      expect(putBody).toMatchObject({ type: "mark", following: true, changed: true })
       expect(putBody.updatedAt).toBeTruthy()
       expectD1Budget({ maxWaves: 8, minBatches: 1, maxBurst: 6 })
     })
@@ -818,7 +828,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     const taskCountBeforeRepeat = countTaskEvents("msg-2")
     expect(taskCountBeforeRepeat).toBeGreaterThanOrEqual(1)
     budgeted.reset()
-    const repeatBody = await expectJson<{ changed: boolean }>(mutateMark({ note: "wave3-check", follow: true }), 200)
+    const repeatBody = await expectJson<{ changed: boolean }>(mutateMark({ note: "wave3-check", follow: true }))
     expect(repeatBody.changed).toBe(false)
     expectD1Budget({ maxWaves: 5 })
     expect(countTaskEvents("msg-2")).toBe(taskCountBeforeRepeat)
@@ -835,8 +845,8 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     await flushWaitUntil()
     const taskCountBefore = countTaskEvents("msg-2")
     const dupChanged = await Promise.all([
-      expectJson<{ changed: boolean }>(mutateMark({ note: "concurrent-note" }), 200),
-      expectJson<{ changed: boolean }>(mutateMark({ note: "concurrent-note" }), 200),
+      expectJson<{ changed: boolean }>(mutateMark({ note: "concurrent-note" })),
+      expectJson<{ changed: boolean }>(mutateMark({ note: "concurrent-note" })),
     ])
     expect(dupChanged.map((d) => d.changed).filter(Boolean)).toHaveLength(1)
     expect(countTaskEvents("msg-2")).toBe(taskCountBefore + 1)
@@ -863,7 +873,6 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     try {
       const raceBody = await expectJson<{ following: boolean; follow: { state: string } }>(
         mutateMark({ note: "race-after-hold" }),
-        200,
       )
       expect(spyRace).toHaveBeenCalledTimes(1)
       expect(raceBody.following).toBe(false)
@@ -880,15 +889,14 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
   it("3C: GET /channel-ref reuses batched resolver (2 waves after auth) and preserves 400/403/404 parity", async () => {
     const okBody = await expectJson<{ target: { server: { id: string }; channel: { id: string } } }>(
-      humanGet("/api/community/channel-ref?ref=%2Fstudio%230042%2Fgeneral"),
-      200,
+      humanGet("/channel-ref?ref=%2Fstudio%230042%2Fgeneral"),
     )
     expect(okBody.target.server.id).toBe("srv-1")
     expect(okBody.target.channel.id).toBe("ch-gen")
     expectD1Budget({ maxWaves: 3, maxBurst: 6 })
 
     const expectRefStatus = (ref: string, status: number, token = "tok-alice") =>
-      expectStatus(humanGet(`/api/community/channel-ref?ref=${encodeURIComponent(ref)}`, token), status)
+      expectStatus(humanGet(`/channel-ref?ref=${encodeURIComponent(ref)}`, token), status)
     await expectRefStatus("/studio#0042/secret", 404, "tok-bob")
 
     for (const probeRef of [
@@ -898,10 +906,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       "/studio#0042/secret/#99",
       "/studio#0042/no-such-channel",
     ]) {
-      const notifRes = await humanGet(
-        `/api/community/users/me/notifications?ref=${encodeURIComponent(probeRef)}`,
-        "tok-bob",
-      )
+      const notifRes = await humanGet(`/users/me/notifications?ref=${encodeURIComponent(probeRef)}`, "tok-bob")
       expect(notifRes.status, probeRef).toBe(404)
     }
 
@@ -911,8 +916,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
   it("3C: GET /messages/:id (human) flattens access + batched context incl. author profile", async () => {
     const body = await expectJson<{ message: { id: string }; profiles: Array<{ id: string }> }>(
-      humanGet("/api/community/messages/msg-1"),
-      200,
+      humanGet("/messages/msg-1"),
     )
     expect(body.message.id).toBe("msg-1")
     expect(body.profiles.some((p) => p.id === "u-alice")).toBe(true)
@@ -921,8 +925,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
   it("3C: GET /messages/resolve (bot) parallelizes access+message and attachments+toAgentMessage with prefetched channel", async () => {
     const body = await expectJson<{ message: { seq: string; channel: string; content: { text: string } } }>(
-      botGet("/api/community/messages/resolve?ref=%2Fstudio%230042%2Fgeneral&seq=1"),
-      200,
+      botGet("/messages/resolve?ref=%2Fstudio%230042%2Fgeneral&seq=1"),
     )
     expect(body.message.seq).toBe("#1")
     expect(body.message.channel).toBe("/studio#0042/general")
@@ -931,23 +934,24 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   })
 
   it("3C: POST /channels/resolve/messages (bot reply) batches preflight, skips post-write re-reads, and defers fanout to waitUntil", async () => {
-    sqlite.prepare(
+    execSql(
       `INSERT INTO community_push_device (
         id, user_id, installation_id, platform, provider_environment,
         provider_token_encrypted, provider_token_hash, last_seen_at, created_at, updated_at
       ) VALUES ('cpd-alice-1', 'u-alice', 'inst-alice-1', 'ios', 'production', 'enc-tok', ?, ?, ?, ?)`,
-    ).run("a".repeat(64), oldIso, oldIso, oldIso)
+      "a".repeat(64), oldIso, oldIso, oldIso,
+    )
+    const replyOpts = {
+      replyToSeq: 1,
+      seq: 4,
+      nonce: "w3-bot-reply-nonce-1",
+    }
     await withDeferredDo(async () => {
       const body = await expectJson<BotSendBody>(
-        postBotMsg({
-          channel: "/studio#0042/general",
-          content: { text: "Wave 3 bot reply" },
-          replyToSeq: 1,
-          seenUpToSeq: 4,
+        sendBotText("/studio#0042/general", "Wave 3 bot reply", {
+          ...replyOpts,
           ackCursors: [{ channel: "/studio#0042/general", seq: 4 }],
-          nonce: "w3-bot-reply-nonce-1",
         }),
-        200,
       )
       expect(queueBatches).toHaveLength(0)
       expect(body.state).toBe("sent")
@@ -962,16 +966,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(wsDoCalls.some((u) => u.includes("/broadcast/community/message-delivery"))).toBe(true)
     expect(queueBatches.flat().some((task) => (task as { kind?: string }).kind === "mobile-push")).toBe(true)
 
-    const replayBody = await expectJson<BotSendBody>(
-      postBotMsg({
-        channel: "/studio#0042/general",
-        content: { text: "Wave 3 bot reply" },
-        replyToSeq: 1,
-        seenUpToSeq: 4,
-        nonce: "w3-bot-reply-nonce-1",
-      }),
-      200,
-    )
+    const replayBody = await expectJson<BotSendBody>(sendBotText("/studio#0042/general", "Wave 3 bot reply", replyOpts))
     expect(replayBody.state).toBe("sent")
     expect(replayBody.deduped).toBe(true)
   })
@@ -981,16 +976,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     const latestSeq = getLatestSeq("ch-gen")
     await withDeferredDo(async () => {
       const body = await expectJson<BotSendBody>(
-        postBotMsg(
-          {
-            channel: "/studio#0042/general",
-            content: { text: "Hey @peerbot#2002 please check" },
-            seenUpToSeq: latestSeq,
-            nonce: "w3-bot-local-wake-1",
-          },
-          { [LOCAL_MACHINE_ID_HEADER]: "mach-1" },
-        ),
-        200,
+        sendBotText("/studio#0042/general", "Hey @peerbot#2002 please check", {
+          seq: latestSeq,
+          nonce: "w3-bot-local-wake-1",
+          extra: { [LOCAL_MACHINE_ID_HEADER]: "mach-1" },
+        }),
       )
       expect(body.state).toBe("sent")
       expect(body.localWakes?.some((w) => w.type === "agent:wake" && w.agentId === "b-peer")).toBe(true)
@@ -1003,13 +993,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   it("3C: POST /channels/resolve/messages thread reply defers auto-join CHANNEL_MEMBERSHIP_CHANGE & dispatch fanout to waitUntil and preserves private-category visibility", async () => {
     await withDeferredDo(async () => {
       const body = await expectJson<BotSendBody>(
-        postBotMsg({
-          channel: "/studio#0042/general/#1",
-          content: { text: "Wave 3 thread reply" },
-          seenUpToSeq: 1,
-          nonce: "w3-bot-thread-1",
-        }),
-        200,
+        sendBotText("/studio#0042/general/#1", "Wave 3 thread reply", { seq: 1, nonce: "w3-bot-thread-1" }),
       )
       expect(body.state).toBe("sent")
       expect(body.message.channel).toBe("/studio#0042/general/#1")
@@ -1017,11 +1001,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     })
     const membershipEvents = wsDoPayloads
       .filter((p) => p.body.includes(WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE))
-      .map((p) => JSON.parse(p.body) as { message?: Record<string, unknown>; event?: Record<string, unknown> })
+      .map((p) => JSON.parse(p.body) as { message?: Obj; event?: Obj })
     expect(membershipEvents.length).toBeGreaterThanOrEqual(1)
     expect(
       membershipEvents.some((payload) => {
-        const evt = (payload.message ?? payload.event ?? payload) as Record<string, unknown>
+        const evt = (payload.message ?? payload.event ?? payload) as Obj
         return (
           evt.type === WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE
           && evt.relation === "notify"
@@ -1037,24 +1021,19 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     seedMsg("msg-priv-1", "ch-priv", "u-alice", "Secret opener", 1, { createdAt: oldIso, ignore: true })
     setChannelSeq("ch-priv", 1)
     seedChan("ch-priv-thread", "srv-1", "cat-priv", "priv-thread", "thread", {
-      parent: "ch-priv",
-      count: 1,
-      parentMsg: "msg-priv-1",
-      lastAt: oldIso,
-      ignore: true,
+      parent: "ch-priv", count: 1, parentMsg: "msg-priv-1", lastAt: oldIso, ignore: true, seq: 1,
     })
     seedMsg("msg-priv-t1", "ch-priv-thread", "u-alice", "Inside secret thread", 1, { createdAt: oldIso, ignore: true })
-    setChannelSeq("ch-priv-thread", 1)
 
     try {
       resetObservations()
-      const privRes = await postBotMsg({
-        channel: "/studio#0042/secret",
-        content: { text: "Private ping @alice#1001 and @bob#1002" },
-        seenUpToSeq: 1,
-        nonce: "w3-priv-channel-vis-1",
-      })
-      expect(privRes.status).toBe(200)
+      await expectStatus(
+        sendBotText("/studio#0042/secret", "Private ping @alice#1001 and @bob#1002", {
+          seq: 1,
+          nonce: "w3-priv-channel-vis-1",
+        }),
+        200,
+      )
       const privSyncSql = [...budgeted.counters.sqlLog]
       await flushWaitUntil()
 
@@ -1078,10 +1057,8 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       wsDoPayloads = []
       waitUntilPromises.length = 0
       await expectStatus(
-        postBotMsg({
-          channel: "/studio#0042/secret/#1",
-          content: { text: "Secret thread reply @alice#1001 @bob#1002" },
-          seenUpToSeq: 1,
+        sendBotText("/studio#0042/secret/#1", "Secret thread reply @alice#1001 @bob#1002", {
+          seq: 1,
           nonce: "w3-priv-thread-vis-1",
         }),
         200,
@@ -1113,26 +1090,18 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   it("3C: DM send does not leak sender canonicalRef into recipient wakes", async () => {
     seedFriendship("fr-bots-dm", "b-main", "b-peer", "accepted", null, true)
     seedBotBinding("b-peer", "mach-1", true)
-    seedChan("ch-dm-bots", null, null, null, "dm", { creator: "b-main", ignore: true })
-    seedChannelMember("cm-dm-b1", "ch-dm-bots", "b-main", "access", { hasUnread: 0, ignore: true })
-    seedChannelMember("cm-dm-b2", "ch-dm-bots", "b-peer", "access", { hasUnread: 0, ignore: true })
+    seedDm("ch-dm-bots", ["b-main", "b-peer"], undefined, { hasUnread: 0, ignore: true, setSeq: true })
     const listDmIds = () =>
       (sqlite.prepare(`SELECT id FROM community_channel WHERE type = 'dm'`).all() as Array<{ id: string }>)
         .map((r) => r.id)
     const existingDmIds = new Set(listDmIds())
-    setChannelSeq("ch-dm-bots", 0)
     try {
       const body = await expectJson<BotSendBody>(
-        postBotMsg(
-          {
-            channel: "/.dm/peerbot#2002",
-            content: { text: "Direct ping to peerbot" },
-            seenUpToSeq: 0,
-            nonce: "w3-dm-ref-perspective-1",
-          },
-          { [LOCAL_MACHINE_ID_HEADER]: "mach-1" },
-        ),
-        200,
+        sendBotText("/.dm/peerbot#2002", "Direct ping to peerbot", {
+          seq: 0,
+          nonce: "w3-dm-ref-perspective-1",
+          extra: { [LOCAL_MACHINE_ID_HEADER]: "mach-1" },
+        }),
       )
       expect(body.state).toBe("sent")
       expect(body.message.channel).toBe("/.dm/peerbot#2002")
@@ -1158,7 +1127,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     mockRateLimitFetch(() => jsonResponse({ allowed: false, retryAfterSec: retryAfter }))
 
     try {
-      const earlyExitCases: Array<[string, Record<string, unknown>, string?]> = [
+      const earlyExitCases: Array<[string, Obj, string?]> = [
         ["ch-nonexistent", { content: "Hello" }],
         ["ch-priv", { content: "Hello" }, "tok-bob"],
         ["ch-gen", { content: "Already sent", nonce: "w3-rl-replay-nonce" }],
@@ -1294,16 +1263,12 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   })
 
   it("3C O(1) scaling: GET /schedule/events uses identical O(1) D1 waves & RPCs for N=1 vs N=10 distinct channels", async () => {
-    const r1 = await measureJson<{ events: ScheduleEventItem[] }>(
-      () => humanGet("/api/community/schedule/events", "tok-sched1"),
-    )
+    const r1 = await measureJson<{ events: ScheduleEventItem[] }>(() => humanGet("/schedule/events", "tok-sched1"))
     expect(r1.body.events).toHaveLength(1)
     expect(r1.body.events[0]?.sourceMessage.status).toBe("accessible")
     expect(r1.body.events[0]?.sourceMessage.ref).toBe("/studio#0042/sched-ch-1#1")
 
-    const r10 = await measureJson<{ events: ScheduleEventItem[] }>(
-      () => humanGet("/api/community/schedule/events", "tok-sched10"),
-    )
+    const r10 = await measureJson<{ events: ScheduleEventItem[] }>(() => humanGet("/schedule/events", "tok-sched10"))
     expect(r10.body.events).toHaveLength(10)
     const accessible = r10.body.events.filter((e) => e.sourceMessage.status === "accessible")
     const inaccessible = r10.body.events.filter((e) => e.sourceMessage.status === "inaccessible")
@@ -1319,14 +1284,10 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   it("3C O(1) scaling: POST /daemon/resync-wakes uses identical O(1) D1 waves for N=1 vs N=10 bots", async () => {
     execSql(`UPDATE account_channel_cursor SET read_seq = ? WHERE channel_id = 'ch-gen'`, getLatestSeq("ch-gen"))
 
-    const r1 = await measureJson<ResyncWakesBody>(
-      () => machinePost("/api/community/daemon/resync-wakes", machine1Bearer),
-    )
+    const r1 = await measureJson<ResyncWakesBody>(() => machinePost("/daemon/resync-wakes", machine1Bearer))
     expect(r1.body.markedBotIds).toEqual(["b-main"])
 
-    const r10 = await measureJson<ResyncWakesBody>(
-      () => machinePost("/api/community/daemon/resync-wakes", machine10Bearer),
-    )
+    const r10 = await measureJson<ResyncWakesBody>(() => machinePost("/daemon/resync-wakes", machine10Bearer))
     expect(r10.body.markedBotIds).toHaveLength(5)
     expect(r10.body.markedBotIds).toEqual(["b-scale-1", "b-scale-3", "b-scale-5", "b-scale-7", "b-scale-9"])
     expect(r10.waves).toBe(r1.waves)
@@ -1336,10 +1297,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
   it("3C coverage: POST /daemon/resync-wakes wakes all+mentions & allowed 1:1 DM unread while suppressing blocked 1:1 DMs", async () => {
     resetObservations()
-    const body = await expectJson<ResyncWakesBody>(
-      machinePost("/api/community/daemon/resync-wakes", machineCovBearer),
-      200,
-    )
+    const body = await expectJson<ResyncWakesBody>(machinePost("/daemon/resync-wakes", machineCovBearer))
     expect(body.attempted).toBe(2)
     expect(body.markedBotIds).toEqual([])
     const wakeForwards = wsDoPayloads.filter((p) => p.url.includes("/forward-agent-wake"))
@@ -1362,10 +1320,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
   it("3C coverage: GET /schedule/events resolves DM, blocked-DM, server-thread, group-DM-thread, and extra-server fallback refs", async () => {
     budgeted.reset()
-    const body = await expectJson<{ events: ScheduleEventItem[] }>(
-      humanGet("/api/community/schedule/events", "tok-schedrefs"),
-      200,
-    )
+    const body = await expectJson<{ events: ScheduleEventItem[] }>(humanGet("/schedule/events", "tok-schedrefs"))
     const byId = new Map(body.events.map((e) => [e.id, e.sourceMessage]))
     const expectSrc = (id: string, status: string, ref: string | null) =>
       expect(byId.get(id)).toEqual(expect.objectContaining({ status, ref }))
@@ -1376,16 +1331,14 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expectD1Budget({ maxWaves: 6, maxBurst: 6 })
 
     const db = createDb(budgeted.d1)
-    const fallbackRefs = await queries.communityBatchReads.resolveChannelRefsBatch(db, "u-alice", [
-      {
-        id: "ch-thread-null-srv",
-        name: null,
-        type: "thread",
-        serverId: null,
-        parentChannelId: "ch-gen",
-        parentMessageId: "msg-1",
-      },
-    ])
+    const fallbackRefs = await queries.communityBatchReads.resolveChannelRefsBatch(db, "u-alice", [{
+      id: "ch-thread-null-srv",
+      name: null,
+      type: "thread",
+      serverId: null,
+      parentChannelId: "ch-gen",
+      parentMessageId: "msg-1",
+    }])
     expect(fallbackRefs.get("ch-thread-null-srv")).toBe("/studio#0042/general/#1")
 
     const dmPeers = await queries.communityDm.listOtherDmAccessMembers(db, "u-sched-refs", ["ch-dm-sched-ok"])
@@ -1411,8 +1364,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       budgeted.reset()
       wsDoCompleted = 0
       const res = await postChannelMsg(channelId, { content, nonce }, "tok-alice", localHeaders)
-      const syncRpcs = budgeted.counters.d1Rpcs
-      const syncWaves = budgeted.counters.d1Waves
+      const { d1Rpcs: syncRpcs, d1Waves: syncWaves } = budgeted.counters
       expect(res.status).toBe(201)
       expect(wsDoCompleted).toBe(0)
       const body = (await res.json()) as { localWakes?: Array<{ agentId: string }> }
@@ -1474,49 +1426,62 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   it("WAE Wave 2: handleBotSend preserves idempotent nonce replay even when hasUnread === true while skipping preflight on aligned non-reply sends", async () => {
     const startSeq = getLatestSeq("ch-gen")
     upsertCursor("b-main", "ch-gen", startSeq)
-    const botPayload = {
-      channel: "/studio#0042/general",
-      content: { text: "Aligned bot message without preflight" },
-      seenUpToSeq: startSeq,
-      nonce: "w2-bot-replay-unread-nonce",
-    }
+    const sendAligned = () =>
+      sendBotText("/studio#0042/general", "Aligned bot message without preflight", {
+        seq: startSeq,
+        nonce: "w2-bot-replay-unread-nonce",
+      })
 
-    budgeted.reset()
-    const firstBody = await expectJson<BotSendBody>(postBotMsg(botPayload), 200)
-    const { d1Waves: firstSyncWaves, d1Rpcs: firstSyncRpcs } = budgeted.counters
+    const { body: firstBody, waves: firstSyncWaves, rpcs: firstSyncRpcs } = await measureJson<BotSendBody>(sendAligned)
     expect(firstBody.state).toBe("sent")
     expect(firstSyncRpcs).toBeLessThanOrEqual(5)
     expect(firstSyncWaves).toBeLessThanOrEqual(5)
     await flushWaitUntil()
 
-    expect((await postChannelMsg("ch-gen", {
-      content: "Newer human message creating unread",
-      nonce: "w2-human-unread-1",
-    })).status).toBe(201)
+    await expectStatus(
+      postChannelMsg("ch-gen", { content: "Newer human message creating unread", nonce: "w2-human-unread-1" }),
+      201,
+    )
     await flushWaitUntil()
 
-    const retryBody = await expectJson<BotSendBody>(postBotMsg(botPayload), 200)
+    const retryBody = await expectJson<BotSendBody>(sendAligned())
     expect(retryBody.state).toBe("sent")
     expect(retryBody.deduped).toBe(true)
     expect(retryBody.message?.seq).toBe(firstBody.message.seq)
   })
 
   it("WAE Wave 2: conversation.load & entry=1 collapse reply-target profiles (preserving Hide My Bots), thread refs, and read_pointer anchor (including missing fallback)", async () => {
-    setHideMyBots(["u-bob", "b-scale-1"], 1)
-    const replyTargetSeq = getLatestSeq("ch-gen") + 1
     const baseMs = Date.now() + 60_000
-    seedMsg("msg-w2-hidden-bot", "ch-gen", "b-scale-1", "Old hidden bot message", replyTargetSeq, {
-      createdAt: new Date(baseMs).toISOString(),
-    })
-    seedMsg("msg-w2-reply-ref", "ch-gen", "u-alice", "See /studio#0042/general/#1", replyTargetSeq + 1, {
-      replyToId: "msg-w2-hidden-bot",
-      createdAt: new Date(baseMs + 1000).toISOString(),
-    })
-    setChannelSeq("ch-gen", replyTargetSeq + 1)
+    const seedReplyPair = (
+      chId: string,
+      rootId: string,
+      rootAuthor: string,
+      rootContent: string,
+      replyId: string,
+      replyContent: string,
+    ) => {
+      const seq = getLatestSeq(chId) + 1
+      seedMsg(rootId, chId, rootAuthor, rootContent, seq, { createdAt: new Date(baseMs).toISOString() })
+      seedMsg(replyId, chId, "u-alice", replyContent, seq + 1, {
+        replyToId: rootId,
+        createdAt: new Date(baseMs + 1000).toISOString(),
+      })
+      setChannelSeq(chId, seq + 1)
+      return seq + 1
+    }
 
+    setHideMyBots(["u-bob", "b-scale-1"], 1)
+    const replySeq = seedReplyPair(
+      "ch-gen",
+      "msg-w2-hidden-bot",
+      "b-scale-1",
+      "Old hidden bot message",
+      "msg-w2-reply-ref",
+      "See /studio#0042/general/#1",
+    )
     const threadRefSpy = vi.spyOn(queries.communityBatchRefReads, "batchResolveThreadChannelsByRootSeqs")
     const loadMsgs = (channelId: string, qs: string) =>
-      expectJson<MsgListBody>(humanGet(`/api/community/channels/${channelId}/messages?${qs}`), 200)
+      expectJson<MsgListBody>(humanGet(`/channels/${channelId}/messages?${qs}`))
     try {
       // 1) conversation.load (limit=1 so msg-w2-hidden-bot is ONLY a reply target, not in page items!)
       budgeted.reset()
@@ -1570,21 +1535,12 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       setHideMyBots(["u-bob", "b-scale-1"], 1)
 
       // 1c) Non-server channel (serverId == null, group_dm) reply target folds reply author profile cleanly
-      const gdmSeq = getLatestSeq("ch-gdm-sched") + 1
-      seedMsg("msg-w2-gdm-root", "ch-gdm-sched", "b-main", "Group root", gdmSeq, {
-        createdAt: new Date(baseMs).toISOString(),
-      })
-      seedMsg("msg-w2-gdm-reply", "ch-gdm-sched", "u-alice", "Group reply", gdmSeq + 1, {
-        replyToId: "msg-w2-gdm-root",
-        createdAt: new Date(baseMs + 1000).toISOString(),
-      })
-      setChannelSeq("ch-gdm-sched", gdmSeq + 1)
-      const gdmLoadBody = await loadMsgs("ch-gdm-sched", "limit=1")
-      expect(gdmLoadBody.profiles.some((p) => p.id === "b-main")).toBe(true)
+      seedReplyPair("ch-gdm-sched", "msg-w2-gdm-root", "b-main", "Group root", "msg-w2-gdm-reply", "Group reply")
+      expect((await loadMsgs("ch-gdm-sched", "limit=1")).profiles.some((p) => p.id === "b-main")).toBe(true)
       delWhere("community_message", "id", "msg-w2-gdm-root", "msg-w2-gdm-reply")
 
       // 2) entry=1 read_pointer mode with valid readMessageId -> skips getMessageInScope & overlaps refs
-      upsertCursor("u-alice", "ch-gen", replyTargetSeq + 1, { readMessageId: "msg-w2-reply-ref", updatedRev: 1 })
+      upsertCursor("u-alice", "ch-gen", replySeq, { readMessageId: "msg-w2-reply-ref", updatedRev: 1 })
       budgeted.reset()
       const entryValidBody = await loadMsgs("ch-gen", "entry=1&includeRefs=1&limit=10")
       expect(entryValidBody.selection).toEqual({ reason: "read_pointer", anchorMessageId: "msg-w2-reply-ref" })
@@ -1611,7 +1567,6 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   })
 
   it("WAE Wave 2: scheduleDeferredBroadcast runs directly when executionCtx is undefined, and buildLocalMachineWakeCommands handles system/dm/group_dm fast paths", async () => {
-    // 1) scheduleDeferredBroadcast without executionCtx awaits broadcast directly (P1-4)
     let directRan = false
     await scheduleDeferredBroadcast(undefined, "msg-no-ctx", async () => {
       directRan = true
@@ -1675,15 +1630,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         attentionIds: [],
       })
 
-    // 2) System message short-circuits immediately with 0 queries
     expect(await runWakes("msg-fast-1")).toEqual([])
-
-    // 3) DM fast path filters out non-dmOtherUserId bots with 0 queries
     expect(
       await runWakes("msg-fast-1", { type: "default", channelId: "ch-dm-1" }, { id: "ch-dm-1", type: "dm" }, "u-bob"),
     ).toEqual([])
 
-    // 4) group_dm auto-formats canonical ref without channelRef passed
     seedChannelMember("cm-gdm-bmain", "ch-gdm-sched", "b-main", "access", { hasUnread: 0, ignore: true })
     upsertCursor("b-main", "ch-gdm-sched", 0, { hasUnread: 1 })
     try {
@@ -1705,19 +1656,14 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
     const threadLookupSpy = vi.spyOn(queries.communityChannel, "getThreadChannelByParentMessage")
     const createdThreadIds: string[] = []
-    const forumPayload = (
-      content: string,
-      replyContent: string,
-      prefix: string,
-      replyExtra?: Record<string, unknown>,
-    ) => ({
+    const forumPayload = (content: string, replyContent: string, prefix: string, replyExtra?: Obj) => ({
       content,
       nonce: `${prefix}:opener`,
       initialReply: { content: replyContent, nonce: `${prefix}:reply`, ...replyExtra },
     })
-    const postForum = (payload: Record<string, unknown>, extra?: Record<string, string>) =>
+    const postForum = (payload: Obj, extra?: Record<string, string>) =>
       postChannelMsg("ch-forum-w3", payload, "tok-alice", extra)
-    const expectPartialThreadFallback = async (payload: Record<string, unknown>) => {
+    const expectPartialThreadFallback = async (payload: Obj) => {
       const body = await expectJson<ForumCreateBody>(postForum(payload), 201)
       createdThreadIds.push(body.threadId)
       expect(body.thread).toMatchObject({ id: body.threadId, parentChannelId: "ch-forum-w3", messageCount: 0 })
@@ -1747,8 +1693,8 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       await flushWaitUntil()
 
       const newerActivityAt = "2099-01-01T00:00:00.000Z"
-      sqlite.prepare(`UPDATE community_channel SET last_message_at = ? WHERE id = ?`).run(newerActivityAt, body.threadId)
-      const replayBody = await expectJson<ForumCreateBody>(postForum(launchPayload), 200)
+      execSql(`UPDATE community_channel SET last_message_at = ? WHERE id = ?`, newerActivityAt, body.threadId)
+      const replayBody = await expectJson<ForumCreateBody>(postForum(launchPayload))
       expect(replayBody.deduped).toBe(true)
       expect(replayBody.threadId).toBe(body.threadId)
       expect(replayBody.thread?.lastMessageAt).toBe(newerActivityAt)
@@ -1758,7 +1704,6 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       await expectPartialThreadFallback(
         forumPayload("Partial post", "Bad attachment", "w3-forum-partial", { attachments: ["att-does-not-exist"] }),
       )
-
       await expectStatus(
         postForum(forumPayload("Bad reply nonce", "body", "w3-forum-bad", { nonce: "srv:reserved" })),
         400,
@@ -1835,7 +1780,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     const uploadAttachment = (target: string, content: string, filename: string) => {
       const form = new FormData()
       form.append("file", new File([content], filename, { type: "text/plain" }))
-      return callApi(`/api/community/channels/resolve/attachments?target=${encodeURIComponent(target)}`, {
+      return callApi(`/channels/resolve/attachments?target=${encodeURIComponent(target)}`, {
         method: "POST",
         headers: { authorization: `Bearer ${botBearer}` },
         body: form,
@@ -1846,7 +1791,6 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       budgeted.reset()
       const body = await expectJson<{ id: string; filename: string }>(
         uploadAttachment("/studio#0042/general", "hello attachment", "note.txt"),
-        200,
       )
       expect(body.id).toBeTruthy()
       expect(body.filename).toBe("note.txt")
@@ -1874,7 +1818,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     await withSlowDoGate(async () => {
       budgeted.reset()
       const created = await expectJson<{ event: { id: string; title: string } }>(
-        botJson("/api/community/schedule/events", {
+        botJson("/schedule/events", {
           title: "Daily Audit Check",
           startAt: new Date(nowMs + 3_600_000).toISOString(),
           timeZone: "UTC",
@@ -1888,18 +1832,13 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
       budgeted.reset()
       await expectStatus(
-        botJson(
-          `/api/community/schedule/events/${created.event.id}`,
-          { title: "Daily Audit Updated" },
-          undefined,
-          "PATCH",
-        ),
+        botJson(`/schedule/events/${created.event.id}`, { title: "Daily Audit Updated" }, undefined, "PATCH"),
         200,
       )
       expectD1Budget({ maxWaves: 5 })
 
       await expectStatus(
-        callApi(`/api/community/schedule/events/${created.event.id}`, {
+        callApi(`/schedule/events/${created.event.id}`, {
           method: "DELETE",
           headers: { authorization: `Bearer ${botBearer}` },
         }),
@@ -1909,7 +1848,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
     const expectEntryBudget = async (qs: string) => {
       budgeted.reset()
-      await expectStatus(humanGet(`/api/community/channels/ch-gen/messages?${qs}`), 200)
+      await expectStatus(humanGet(`/channels/ch-gen/messages?${qs}`), 200)
       expectD1Budget({ maxWaves: 4 })
     }
 
@@ -1976,11 +1915,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         )
         .get(messageId) as { dismissed_at: string | null; answered_at: string | null }
     const replyBody = await expectJson<{ message: { id: string } }>(
-      postChannelMsg("ch-gen", {
-        content: "Approved!",
-        replyToId: qCreated.id,
-        nonce: "nonce-audit-20261225-q-reply",
-      }),
+      postChannelMsg("ch-gen", { content: "Approved!", replyToId: qCreated.id, nonce: "nonce-audit-20261225-q-reply" }),
       201,
     )
     const todoAfter = getQuestionTodo(qCreated.id)
@@ -1988,17 +1923,13 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(todoAfter.answered_at).not.toBeNull()
 
     const msgListBody = await expectJson<MsgListBody>(
-      humanGet(`/api/community/channels/ch-gen/messages?anchor=${encodeURIComponent(qCreated.id)}`),
-      200,
+      humanGet(`/channels/ch-gen/messages?anchor=${encodeURIComponent(qCreated.id)}`),
     )
     const card = msgListBody.messages.find((m) => m.id === qCreated.id)?.embeds?.find((e) => e.kind === "decision_card")
     expect(card?.respondedUserIds).toContain("u-alice")
     expect(card?.viewerDismissed).toBe(false)
 
-    await expectStatus(
-      callApi(`/api/community/messages/${replyBody.message.id}`, { method: "DELETE", headers: humanHeaders() }),
-      204,
-    )
+    await expectStatus(humanDel(`/messages/${replyBody.message.id}`), 204)
     expect(getQuestionTodo(qCreated.id)).toEqual({ dismissed_at: null, answered_at: null })
     await flushWaitUntil()
   })
@@ -2011,21 +1942,12 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     const botIds = Array.from({ length: 8 }, (_, i) => `b-scale-${i + 1}`)
 
     seedChan(groupId, null, null, "Group Chat", "group_dm", {
-      creator: "u-bob",
-      count: 1,
-      lastAt: now,
-      createdAt: now,
+      creator: "u-bob", count: 1, lastAt: now, createdAt: now, seq: 1,
     })
-    setChannelSeq(groupId, 1)
     seedMsg(openerId, groupId, "u-bob", "Kickoff thread", 1, { createdAt: now })
     seedChan(threadId, null, null, "Side Thread", "thread", {
-      parent: groupId,
-      creator: "u-bob",
-      parentMsg: openerId,
-      lastAt: now,
-      createdAt: now,
+      parent: groupId, creator: "u-bob", parentMsg: openerId, lastAt: now, createdAt: now, seq: 0,
     })
-    setChannelSeq(threadId, 0)
 
     const memberOpts = { addedAt: now, hasUnread: 0, ignore: true }
     for (const uid of ["u-bob", "b-main", ...botIds]) {
@@ -2044,11 +1966,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     try {
       const mentions = botIds.map((_, i) => `@scalebot${i + 1}#${3001 + i}`).join(" ")
       await expectStatus(
-        postBotMsg({
-          channel: `/.group/${groupId}/#1`,
-          content: { text: `Ref ping ${mentions}` },
-          nonce: "nonce-group-dm-thread-ref-w3",
-        }),
+        sendBotText(`/.group/${groupId}/#1`, `Ref ping ${mentions}`, { nonce: "nonce-group-dm-thread-ref-w3" }),
         200,
       )
       await flushWaitUntil()

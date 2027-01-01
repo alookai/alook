@@ -43,20 +43,130 @@ const load = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", async (original) => ({ ...await original<typeof import("@/lib/api/client")>(), apiFetch: (...args: unknown[]) => load(...args) }))
 beforeEach(() => { load.mockReset() })
 
+type EntryPacket = ReturnType<typeof fixture>
+type QueryOwner = Awaited<ReturnType<typeof createCommunityQueryOwner>>
+type SetupOwner = Awaited<ReturnType<typeof setup>>
+type WindowCache = {
+  pages: Array<{ messages: Array<{ id: string; seq?: number }>; hasMoreNewer?: boolean; newestCursor?: string }>
+  pageParams: unknown[]
+}
+type ResourceTarget = {
+  channelId: string
+  serverId: string | null
+  anchorMessageId?: string | null
+  newAfterSeq?: number | null
+}
+
+const ts = (sec: number) => new Date(Date.UTC(2026, 9, 1, 0, 0, sec)).toISOString()
+const channelMsg = (
+  id: string,
+  seq: number,
+  authorId: string,
+  content: string,
+  sec = seq,
+  extra: Record<string, unknown> = {},
+) => messageResourceFixture({ id, channelId: "c1", seq, authorId, content, createdAt: ts(sec), ...extra })
+const makeMsg = <T extends Record<string, unknown>, O extends Record<string, unknown> = Record<never, never>>(
+  base: T,
+  seq: number,
+  overrides?: O,
+): T & O => ({ ...base, id: `m${seq}`, seq, createdAt: ts(seq), ...(overrides ?? ({} as O)) })
+const makeSeqMessages = <T extends Record<string, unknown>>(
+  base: T,
+  startSeq: number,
+  count: number,
+  overrides: Record<string, unknown> = {},
+): T[] => Array.from({ length: count }, (_, i) => makeMsg(base, startSeq + i, overrides))
+const readPtr = (seq: number, lastReadAt = ts(seq)) =>
+  ({ channelId: "c1", lastReadMessageId: `m${seq}`, lastReadSeq: seq, lastReadAt })
+const newTarget = (afterSeq: number, targetSeq: number | null, authorId = "peer") => ({
+  afterSeq,
+  target: targetSeq == null ? null : { id: `m${targetSeq}`, channelId: "c1", seq: targetSeq, authorId },
+})
+const TAIL_SELECTION = { reason: "tail" as const, anchorMessageId: null }
+const closedPage = (latestSeq: number, extra: Record<string, unknown> = {}) =>
+  ({ olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq, ...extra })
+const ingestRead = (registry: QueryOwner["registry"], revision: number, seq: number, lastReadAt = ts(seq)) =>
+  ingestReadStateSnapshot(registry, { revision, readStates: [readPtr(seq, lastReadAt)] })
+
+function makeTail(opts: {
+  kind?: "channel" | "dm"
+  range?: [number, number]
+  seqs?: number[]
+  authorId?: string
+  readSeq?: number
+  readAt?: string
+  rev?: number
+  boundary?: [number, number | null]
+  latestSeq?: number
+  page?: Partial<EntryPacket["page"]>
+  viewerProfile?: boolean
+  count?: number
+} = {}): EntryPacket {
+  const v = opts.kind === "dm" ? dmConversationEntryFixture() : fixture()
+  const base = v.messages[0]
+  const ov = opts.authorId ? { authorId: opts.authorId } : {}
+  if (opts.range) v.messages = makeSeqMessages(base, opts.range[0], opts.range[1], ov)
+  else if (opts.seqs) v.messages = opts.seqs.map((s) => makeMsg(base, s, ov))
+  if (opts.viewerProfile) v.profiles = [...v.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
+  if (opts.readSeq !== undefined) v.readState = readPtr(opts.readSeq, opts.readAt)
+  if (opts.rev !== undefined) v.readStateRevision = opts.rev
+  v.selection = TAIL_SELECTION
+  if (opts.boundary) v.newBoundary = newTarget(opts.boundary[0], opts.boundary[1])
+  if (opts.latestSeq !== undefined) v.page = closedPage(opts.latestSeq, opts.page)
+  else if (opts.page) v.page = { ...v.page, ...opts.page }
+  if (opts.count !== undefined) {
+    v.channel.messageCount = opts.count
+    if (v.messages.length > 0) v.channel.lastMessageAt = v.messages.at(-1)!.createdAt
+  }
+  return v
+}
+
+function holdLoad<T = EntryPacket>() {
+  const held = deferred<T>()
+  load.mockReturnValue(held.promise)
+  return held
+}
+
+const removeEntries = (client: QueryOwner["client"], channelId = "c1") =>
+  client.removeQueries({ queryKey: communityKeys.conversationEntries(channelId) })
+
+const entryCallCount = () => load.mock.calls.filter(([url]) => String(url).includes("entry=1")).length
+
+const publishBundle = (
+  client: QueryOwner["client"],
+  bundle: Parameters<typeof publishCommunityResourceBundle>[1],
+) => publishCommunityResourceBundle(client, bundle, { token: captureCommunityLiveSnapshotToken(client) })
+
+function makeThreadPacket(parentType: "text" | "forum" = "text") {
+  const value = fixture()
+  value.channel = { ...value.channel, type: "thread", parentChannelId: "parent", parentMessageId: "opener" }
+  value.parent = { ...fixture().channel, id: "parent", type: parentType }
+  value.surfaceReceipt = { channelId: "c1", surfaceKind: "thread" }
+  return value
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (reason: unknown) => void
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes
+    reject = no
+  })
   return { promise, resolve, reject }
 }
 
 async function setup() {
   const owner = await createCommunityQueryOwner()
-  const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
-  const publish = async (value = fixture()) => {
-    const options = conversationEntryOptions(owner.client, target)
-    const resource = await publishConversationEntry(owner.client, target, value, { token: captureCommunityLiveSnapshotToken(owner.client, target.channelId) })
-    owner.client.setQueryData(options.queryKey, resource)
+  const wrapper = makeOwnerWrapper(owner)
+  const publish = async (
+    value = fixture(),
+    destination: { channelId: string; serverId: string | null; anchorMessageId?: string | null } = target,
+  ) => {
+    const resource = await publishConversationEntry(owner.client, destination, value, {
+      token: captureCommunityLiveSnapshotToken(owner.client, destination.channelId),
+    })
+    owner.client.setQueryData(conversationEntryOptions(owner.client, destination).queryKey, resource)
     return resource
   }
   return { ...owner, wrapper, publish }
@@ -64,7 +174,7 @@ async function setup() {
 
 async function persistAndColdRestoreOwner(
   account: string,
-  source: Awaited<ReturnType<typeof createCommunityQueryOwner>>,
+  source: QueryOwner,
   writer: ReturnType<typeof createIdbPersister>,
   reader: ReturnType<typeof createIdbPersister>,
 ) {
@@ -94,7 +204,7 @@ async function persistAndColdRestoreOwner(
   return next
 }
 
-function makeOwnerWrapper(owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>) {
+function makeOwnerWrapper(owner: QueryOwner) {
   return function OwnerWrapper({ children }: PropsWithChildren) {
     return (
       <QueryClientProvider client={owner.client}>
@@ -104,26 +214,57 @@ function makeOwnerWrapper(owner: Awaited<ReturnType<typeof createCommunityQueryO
   }
 }
 
-function makeTwoMessageDmEntry(readStateRevision?: number) {
-  const entry = dmConversationEntryFixture()
+function makeNavWrapper(Owner: SetupOwner["wrapper"], initialHref: string | null, getActive?: () => boolean) {
+  const navigation: { entryIntent: { href: string; resume?: boolean } | null } = {
+    entryIntent: initialHref ? { href: initialHref } : null,
+  }
+  function Wrapper({ children }: PropsWithChildren) {
+    const inner = getActive ? createElement(ConversationActivityContext, { value: getActive() }, children) : children
+    return createElement(Owner, null, createElement(CommunityRouteContext, { value: { navigation } as never }, inner))
+  }
+  return { navigation, Wrapper }
+}
+
+function makeTwoMessageEntry(kind: "channel" | "dm" = "dm", rev?: number) {
+  const entry = makeTail({ kind, viewerProfile: true, readSeq: 1, rev, latestSeq: 2, boundary: [1, 2] })
   entry.messages = [
-    { ...entry.messages[0], id: "m1", seq: 1, authorId: "viewer", createdAt: "2026-10-01T00:00:01.000Z" },
-    { ...entry.messages[0], id: "m2", seq: 2, authorId: "peer", createdAt: "2026-10-01T00:00:02.000Z" },
+    makeMsg(entry.messages[0], 1, { authorId: "viewer" }),
+    makeMsg(entry.messages[0], 2, { authorId: "peer" }),
   ]
-  entry.profiles = [...entry.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
-  entry.readState = { channelId: "c1", lastReadMessageId: "m1", lastReadSeq: 1, lastReadAt: entry.messages[0].createdAt }
-  if (readStateRevision !== undefined) entry.readStateRevision = readStateRevision
-  entry.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 }
-  entry.newBoundary = { afterSeq: 1, target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" } }
   return entry
 }
 
-function mountWarmDmReentryRoute(owner: Awaited<ReturnType<typeof setup>>) {
+async function withHeldChannelEntry<T extends EntryPacket>(
+  base: T,
+  run: (ctx: {
+    owner: SetupOwner
+    held: ReturnType<typeof deferred<T>>
+    hook: ReturnType<typeof renderHook<ReturnType<typeof useMessages>, unknown>>
+  }) => Promise<void>,
+  beforeMount?: (owner: SetupOwner) => Promise<void> | void,
+) {
+  const owner = await setup()
+  await owner.publish(base)
+  if (beforeMount) await beforeMount(owner)
+  removeEntries(owner.client)
+  const held = holdLoad<T>()
+  const hook = renderHook(() => useMessages("c1", { serverId: "s1", viewerUserId: "viewer" }), {
+    wrapper: owner.wrapper,
+  })
+  try {
+    await run({ owner, held, hook })
+  } finally {
+    hook.unmount()
+    owner.client.clear()
+  }
+}
+
+function mountWarmDmReentryRoute(owner: SetupOwner, viewerUserId?: string) {
   let showBody = true
   let body: ReturnType<typeof useDmMessages> | undefined
   const navigation = { entryIntent: { href: "/c/me/c1" } }
   function Body() {
-    body = useDmMessages("c1", { viewerUserId: "viewer" })
+    body = useDmMessages("c1", viewerUserId ? { viewerUserId } : undefined)
     return null
   }
   function Route() {
@@ -132,34 +273,77 @@ function mountWarmDmReentryRoute(owner: Awaited<ReturnType<typeof setup>>) {
   }
   const tree = () => createElement(CommunityRouteContext, { value: { navigation } as never }, createElement(Route))
   const view = render(tree(), { wrapper: owner.wrapper })
+  const nav = (show: boolean, href: string) => {
+    showBody = show
+    navigation.entryIntent = { href }
+    view.rerender(tree())
+  }
   return {
     view,
     get body() { return body },
-    leave() {
-      showBody = false
-      navigation.entryIntent = { href: "/c/me" }
-      view.rerender(tree())
-    },
-    reenter() {
-      showBody = true
-      navigation.entryIntent = { href: "/c/me/c1" }
-      view.rerender(tree())
-    },
+    leave: () => nav(false, "/c/me"),
+    reenter: () => nav(true, "/c/me/c1"),
   }
 }
 
-async function publishUnreadAttentionScope(
-  owner: Awaited<ReturnType<typeof setup>>,
-  lastUnreadSeq: number,
+async function withWarmDmRoute<T extends EntryPacket>(
+  initialEntry: T,
+  viewerUserId: string | undefined,
+  run: (ctx: { owner: SetupOwner; route: ReturnType<typeof mountWarmDmReentryRoute> }) => Promise<void>,
+  leaveAfterM2 = false,
 ) {
-  await publishAccountAttentionSnapshot(owner.client, {
+  const owner = await setup()
+  load.mockResolvedValue(initialEntry)
+  const route = mountWarmDmReentryRoute(owner, viewerUserId)
+  try {
+    if (leaveAfterM2) {
+      await waitFor(() => expect(route.body?.newBoundary?.target?.id).toBe("m2"))
+      route.leave()
+    }
+    await run({ owner, route })
+  } finally {
+    route.view.unmount()
+    owner.client.clear()
+  }
+}
+
+const expectUnpinnedRefresh = () =>
+  expect(new URL(load.mock.calls[1][0], "https://test.invalid").searchParams.has("newAfterSeq")).toBe(false)
+
+function mountGatedRoute<T>(
+  owner: SetupOwner,
+  serverId: string | null,
+  useBody: () => T,
+  wrapTree?: (node: ReturnType<typeof createElement>) => ReturnType<typeof createElement>,
+) {
+  let body: T | undefined
+  function Body() {
+    body = useBody()
+    return null
+  }
+  function Route() {
+    const metadata = useChannelMetadata(serverId, "c1")
+    return metadata.canRead ? createElement(Body) : null
+  }
+  const tree = () => (wrapTree ? wrapTree(createElement(Route)) : createElement(Route))
+  const view = render(tree(), { wrapper: owner.wrapper })
+  return { view, get body() { return body }, rerender: () => view.rerender(tree()) }
+}
+
+async function publishUnreadAttentionScope(
+  client: QueryOwner["client"],
+  lastUnreadSeq: number,
+  opts: { channelId?: string; serverId?: string | null; ordinaryUnread?: boolean } = {},
+) {
+  const channelId = opts.channelId ?? "c1"
+  await publishAccountAttentionSnapshot(client, {
     snapshot: {
       resources: resourceBundleFixture(),
       scopes: [{
-        scopeId: "c1",
-        channelId: "c1",
-        serverId: "s1",
-        ordinaryUnread: true,
+        scopeId: channelId,
+        channelId,
+        serverId: opts.serverId !== undefined ? opts.serverId : "s1",
+        ordinaryUnread: opts.ordinaryUnread ?? true,
         lastUnreadSeq,
         lastAttentionSeq: null,
         attentionCount: 0,
@@ -169,8 +353,145 @@ async function publishUnreadAttentionScope(
       truncated: false,
       included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
     },
-    proof: { token: captureCommunityLiveSnapshotToken(owner.client), signal: undefined },
+    proof: { token: captureCommunityLiveSnapshotToken(client), signal: undefined },
   })
+}
+
+async function triggerHeldEntryRefresh<T>(owner: SetupOwner, expectedLoadCalls = 2) {
+  const held = deferred<T>()
+  load.mockReturnValue(held.promise)
+  let refresh!: Promise<void>
+  act(() => { refresh = owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }) })
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(expectedLoadCalls))
+  return {
+    held,
+    resolve: (value: T) => act(async () => {
+      held.resolve(value)
+      await refresh
+    }),
+    reject: (error: Error) => act(async () => {
+      held.reject(error)
+      await refresh.catch(() => undefined)
+    }),
+  }
+}
+
+function dispatchWsMessages(
+  owner: Pick<SetupOwner, "registry" | "runtime">,
+  scope: { kind: "channel"; id: string; serverId: string } | { kind: "dm"; id: string },
+  messages: EntryPacket["messages"],
+) {
+  ingestMessages(owner.registry, scope.id, messages)
+  for (const message of messages) owner.runtime.messageStream.actions.dispatch(scope, { type: "wsMessage", message })
+}
+
+function appendCanonicalTail(owner: SetupOwner, message: EntryPacket["messages"][number]) {
+  ingestMessages(owner.registry, "c1", [message])
+  expect(appendContiguousTailMessageToWindow(owner.client, "c1", message)).toBe(true)
+}
+
+function updateFirstWindowPage(
+  client: QueryOwner["client"],
+  windowKey: readonly unknown[],
+  updater: (page: WindowCache["pages"][0]) => WindowCache["pages"][0],
+) {
+  client.setQueryData(windowKey, (cache: WindowCache | undefined) =>
+    cache ? { ...cache, pages: [updater(cache.pages[0]!), ...cache.pages.slice(1)] } : cache,
+  )
+}
+
+type ColdRestoreCtx = {
+  account: string
+  source: QueryOwner
+  writer: ReturnType<typeof createIdbPersister>
+  reader: ReturnType<typeof createIdbPersister>
+}
+
+async function withColdRestoreEnv(prefix: string, run: (ctx: ColdRestoreCtx) => Promise<void>) {
+  const account = `${prefix}-${crypto.randomUUID()}`
+  const source = await createCommunityQueryOwner(account)
+  const writer = createIdbPersister(account)
+  const reader = createIdbPersister(account)
+  try {
+    await run({ account, source, writer, reader })
+  } finally {
+    writer.stopPersisting()
+    reader.stopPersisting()
+    await clearPersistedCache(account)
+  }
+}
+
+async function seedTwoMessageColdOwner(
+  source: QueryOwner,
+  account: string,
+  kind: "channel" | "dm",
+  authorForSeq: (seq: number) => string,
+) {
+  const base = kind === "dm" ? dmConversationEntryFixture() : fixture()
+  base.viewerId = account
+  base.channel = { ...base.channel, creatorId: account }
+  base.profiles = [...base.profiles, profileResourceFixture({ id: account, name: "Viewer" })]
+  base.messages = [1, 2].map((seq) =>
+    makeMsg(base.messages[0], seq, { authorId: authorForSeq(seq), content: `Initial ${seq}` }),
+  )
+  base.page = closedPage(2)
+  if (kind === "channel") {
+    await writeCommunityCollectionChanges(source.registry, "servers", [
+      serverResourceFixture({ id: "s1", ownerId: account }),
+    ])
+  }
+  await seedConversationEntry(source.client, base)
+  return base
+}
+
+async function withRestoredHook<THook, TEntry>(
+  ctx: ColdRestoreCtx,
+  useHook: () => THook,
+  run: (res: {
+    hook: ReturnType<typeof renderHook<THook, unknown>>
+    held: ReturnType<typeof deferred<TEntry>>
+  }) => Promise<void>,
+) {
+  const next = await persistAndColdRestoreOwner(ctx.account, ctx.source, ctx.writer, ctx.reader)
+  const held = deferred<TEntry>()
+  load.mockReturnValue(held.promise)
+  const hook = renderHook(useHook, { wrapper: makeOwnerWrapper(next) })
+  try {
+    await run({ hook, held })
+  } finally {
+    hook.unmount()
+    await next.registry.cleanup()
+    next.client.clear()
+  }
+}
+
+type TrackedResource<T extends ResourceTarget> = {
+  hook: ReturnType<typeof renderHook<ReturnType<typeof useConversationResource>, { targetProp: T }>>
+  readonly renders: number
+}
+
+async function withTrackedResource<TTarget extends ResourceTarget>(
+  owner: SetupOwner,
+  initialTarget: TTarget,
+  run: (tracked: TrackedResource<TTarget>) => Promise<void>,
+  onRender?: (value: ReturnType<typeof useConversationResource>) => void,
+) {
+  let renders = 0
+  const hook = renderHook(
+    ({ targetProp }: { targetProp: TTarget }) => {
+      renders += 1
+      const value = useConversationResource(targetProp, null, "metadata", false)
+      onRender?.(value)
+      return value
+    },
+    { initialProps: { targetProp: initialTarget }, wrapper: owner.wrapper },
+  )
+  try {
+    await waitFor(() => expect(hook.result.current.displayWindowReady).toBe(true))
+    await run({ hook, get renders() { return renders } })
+  } finally {
+    hook.unmount()
+  }
 }
 
 describe("conversation entry selection", () => {
@@ -185,39 +506,39 @@ describe("conversation entry selection", () => {
     }
     const restored = readCommunityRestoredCollections({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(client) }, "viewer")
     client.removeQueries({ queryKey: communityKeys.channelMessages("c1") })
-    client.removeQueries({ queryKey: communityKeys.conversationEntries("c1") })
+    removeEntries(client)
     restoreConversationDisplayWindows(registry, restored)
-    const held = deferred<typeof packet>()
-    load.mockReturnValue(held.promise)
+    const held = holdLoad<typeof packet>()
     const hook = renderHook(() => useMessages("c1", { serverId: "s1" }), { wrapper })
     await waitFor(() => expect(load).toHaveBeenCalledOnce())
     expect(hook.result.current.messages.map(message => message.id)).toEqual(["m1"])
     expect(hook.result.current.initialPositionKnown).toBe(false)
     expect(hook.result.current.readSnapshotFetching).toBe(true)
-    if (pointer === "clock only") packet.newBoundary = { afterSeq: 0, target: { id: "m1", seq: 1, channelId: "c1", authorId: "peer" } }
+    if (pointer === "clock only") packet.newBoundary = newTarget(0, 1)
     await act(async () => held.resolve(packet))
     await waitFor(() => expect(hook.result.current.initialPositionKnown).toBe(true))
     expect(hook.result.current.messages.map(message => message.id)).toEqual(["m1"])
     expect(hook.result.current.readSnapshotFetching).toBe(false)
-    expect(load.mock.calls.filter(([url]) => String(url).includes("entry=1"))).toHaveLength(1)
+    expect(entryCallCount()).toBe(1)
   })
 
   it.each([
     { kind: "text", useSurface: function useText() { return useMessages("c1", { serverId: "s1" }) } },
     { kind: "dm", useSurface: function useDm() { return useDmMessages("c1") } },
   ])("keeps a qualified local $kind window readable before this document confirms its account", async ({ kind, useSurface }) => {
-    const { registry, client, wrapper } = await setup()
+    const { registry, client, wrapper, publish } = await setup()
     const value = kind === "dm" ? dmConversationEntryFixture() : fixture()
     const destination = { channelId: "c1", serverId: value.channel.serverId }
-    const resource = await publishConversationEntry(client, destination, value, { token: captureCommunityLiveSnapshotToken(client, "c1") })
-    client.setQueryData(conversationEntryOptions(client, destination).queryKey, resource)
+    const resource = await publish(value, destination)
     registry.bindAuthentication(() => undefined, async () => {})
     const local = renderHook(useSurface, { wrapper })
     await waitFor(() => expect(local.result.current.messages.map(message => message.id)).toEqual(["m1"]))
     expect(local.result.current.navigationBlocked).toBe(false)
     expect(client.getQueryData(resource.windowKey)).toBeDefined()
     expect(() => registry.assertOnlineAccount()).toThrow(expect.objectContaining({ name: "AbortError" }))
-    await expect(client.query({ ...conversationEntryOptions(client, destination), staleTime: 0, retry: false })).rejects.toMatchObject({ name: "AbortError" })
+    await expect(
+      client.query({ ...conversationEntryOptions(client, destination), staleTime: 0, retry: false }),
+    ).rejects.toMatchObject({ name: "AbortError" })
     expect(local.result.current.messages.map(message => message.id)).toEqual(["m1"])
   })
 
@@ -225,25 +546,21 @@ describe("conversation entry selection", () => {
     const owner = await setup()
     const old = fixture()
     const resource = await owner.publish(old)
-    owner.client.setQueryData(conversationEntryOptions(owner.client, target).queryKey, resource, { updatedAt: Date.now() - 6000 })
-    const held = deferred<typeof old>()
-    load.mockReturnValue(held.promise)
+    owner.client.setQueryData(conversationEntryOptions(owner.client, target).queryKey, resource, {
+      updatedAt: Date.now() - 6000,
+    })
+    const held = holdLoad()
     const hook = renderHook(() => useMessages("c1", { serverId: "s1" }), { wrapper: owner.wrapper })
     await waitFor(() => expect(load).toHaveBeenCalledOnce())
     expect(hook.result.current.messages.map(message => message.id)).toEqual(["m1"])
     expect(hook.result.current.newBoundary).toBeUndefined()
     expect(new URL(load.mock.calls[0][0], "https://test.invalid").searchParams.get("newAfterSeq")).toBe("1")
-    const fresh = fixture()
-    fresh.messages = [...fresh.messages, { ...fresh.messages[0], id: "m2", seq: 2 }]
-    fresh.page = { ...fresh.page, latestSeq: 2 }
-    fresh.readState = { ...fresh.readState, lastReadMessageId: "m2", lastReadSeq: 2 }
-    fresh.readStateRevision = 5
-    fresh.newBoundary = { afterSeq: 1, target: { id: "m2", seq: 2, channelId: "c1", authorId: "peer" } }
+    const fresh = makeTail({ seqs: [1, 2], page: { latestSeq: 2 }, readSeq: 2, rev: 5, boundary: [1, 2] })
     await act(async () => held.resolve(fresh))
     await waitFor(() => expect(hook.result.current.newBoundary?.target?.id).toBe("m2"))
-    await act(async () => ingestReadStateSnapshot(owner.registry, { revision: 6, readStates: [{ ...fresh.readState, lastReadSeq: 3, lastReadMessageId: "m3", lastReadAt: "2026-10-01T00:00:03.000Z" }] }))
+    await act(async () => ingestRead(owner.registry, 6, 3))
     expect(hook.result.current.newBoundary).toEqual(fresh.newBoundary)
-    expect(load.mock.calls.filter(([url]) => String(url).includes("entry=1"))).toHaveLength(1)
+    expect(entryCallCount()).toBe(1)
     hook.unmount()
     owner.client.clear()
   })
@@ -252,7 +569,9 @@ describe("conversation entry selection", () => {
     const owner = await setup()
     const packet = fixture()
     const resource = await owner.publish(packet)
-    owner.client.setQueryData(conversationEntryOptions(owner.client, target).queryKey, resource, { updatedAt: Date.now() - 6000 })
+    owner.client.setQueryData(conversationEntryOptions(owner.client, target).queryKey, resource, {
+      updatedAt: Date.now() - 6000,
+    })
     load.mockRejectedValueOnce(new ConversationReadTimeoutError()).mockResolvedValue(packet)
     const hook = renderHook(() => useMessages("c1", { serverId: "s1" }), { wrapper: owner.wrapper })
     await waitFor(() => expect(hook.result.current.targetLoadError).toBeInstanceOf(ConversationReadTimeoutError))
@@ -261,7 +580,7 @@ describe("conversation entry selection", () => {
     act(() => hook.result.current.retryInitialLoad())
     await waitFor(() => expect(hook.result.current.newBoundary).toEqual({ afterSeq: 1, target: null }))
     expect(hook.result.current.targetLoadError).toBeNull()
-    expect(load.mock.calls.filter(([url]) => String(url).includes("entry=1"))).toHaveLength(2)
+    expect(entryCallCount()).toBe(2)
     hook.unmount()
     owner.client.clear()
   })
@@ -270,26 +589,23 @@ describe("conversation entry selection", () => {
     const { client, wrapper: Owner, publish, registry } = await setup()
     const old = fixture()
     const original = await publish(old)
-    const fresh = fixture()
-    fresh.messages = [{ ...fresh.messages[0], id: "m2", seq: 2, createdAt: "2026-10-01T00:00:02.000Z" }]
-    fresh.readState = { ...fresh.readState, lastReadMessageId: "m2", lastReadSeq: 2, lastReadAt: fresh.messages[0].createdAt }
-    fresh.readStateRevision = 5
-    fresh.selection = { reason: "tail", anchorMessageId: null }
-    fresh.newBoundary = { afterSeq: 2, target: null }
-    fresh.page.latestSeq = 2
-    ingestReadStateSnapshot(registry, { revision: 5, readStates: [{ ...fresh.readState, lastReadAt: fresh.messages[0].createdAt }] })
-    client.removeQueries({ queryKey: communityKeys.conversationEntries("c1") })
-    const held = deferred<typeof fresh>()
-    load.mockImplementation((url: string) => url.includes("entry=1") ? held.promise
-      : Promise.resolve({ ...old.page, messages: old.messages, profiles: old.profiles }))
-    const navigation = { entryIntent: { href: "/c/channels/s1/c1" } }
-    function Wrapper({ children }: PropsWithChildren) {
-      return createElement(Owner, null, createElement(CommunityRouteContext, { value: { navigation } as never }, children))
-    }
+    const fresh = makeTail({ seqs: [2], readSeq: 2, rev: 5, boundary: [2, null], page: { latestSeq: 2 } })
+    ingestRead(registry, 5, 2)
+    removeEntries(client)
+    const held = deferred<EntryPacket>()
+    load.mockImplementation((url: string) =>
+      url.includes("entry=1")
+        ? held.promise
+        : Promise.resolve({ ...old.page, messages: old.messages, profiles: old.profiles }),
+    )
+    const { navigation, Wrapper } = makeNavWrapper(Owner, "/c/channels/s1/c1")
     const hook = renderHook(() => useConversationEntry(target), { wrapper: Wrapper })
     const retained = hook.result.current.window
     const oldTakeover = hook.result.current.retainWindow
-    act(() => { oldTakeover(); oldTakeover() })
+    act(() => {
+      oldTakeover()
+      oldTakeover()
+    })
     await act(async () => held.resolve(fresh))
     await waitFor(() => expect(hook.result.current.targetCovered).toBe(true))
     expect(hook.result.current.window).toBe(retained)
@@ -364,8 +680,7 @@ describe("conversation entry selection", () => {
     const oldKey = communityKeys.channelMessagesWindow("c1", { mode: "anchor", anchor: "missing-old-body" })
     const oldWindow = { pages: [{ ...value.page, messages: [{ id: "missing-old-body", seq: 0 }] }], pageParams: [{ mode: "anchor", anchor: "missing-old-body" }] }
     client.setQueryData(oldKey, oldWindow)
-    const held = deferred<typeof value>()
-    load.mockReturnValue(held.promise)
+    const held = holdLoad<typeof value>()
     const hook = renderHook(() => ({ metadata: useChannelMetadata("s1", "c1"), surface: useMessages("c1", { serverId: "s1" }) }), { wrapper })
     await waitFor(() => expect(hook.result.current.metadata.windowReady).toBe(true))
     expect(load).not.toHaveBeenCalled()
@@ -385,13 +700,15 @@ describe("conversation entry selection", () => {
     const { client, wrapper, registry, publish } = await setup()
     const value = defect === "forum-shape" ? forumConversationEntryFixture() : fixture()
     const destination = { channelId: "c1", serverId: value.channel.serverId }
-    const resource = defect === "forum-shape" ? await publishConversationEntry(client, destination, value, { token: captureCommunityLiveSnapshotToken(client, "c1") }) : await publish(value)
-    client.setQueryData(conversationEntryOptions(client, destination).queryKey, resource)
-    if (defect === "messages-shape") client.setQueryData(resource.windowKey, { pages: [{ messages: 42 }], pageParams: [{ mode: "newest" }] })
-    if (defect === "forum-shape") client.setQueryData(communityKeys.forumFeed("c1", null), { pages: [{ threads: 42 }], pageParams: [null] })
+    const resource = await publish(value, destination)
+    if (defect === "messages-shape") {
+      client.setQueryData(resource.windowKey, { pages: [{ messages: 42 }], pageParams: [{ mode: "newest" }] })
+    }
+    if (defect === "forum-shape") {
+      client.setQueryData(communityKeys.forumFeed("c1", null), { pages: [{ threads: 42 }], pageParams: [null] })
+    }
     if (defect === "missing-author") registry.collections.profiles.utils.writeDelete(value.messages[0].authorId)
-    const held = deferred<typeof value>()
-    load.mockReturnValue(held.promise)
+    const held = holdLoad<typeof value>()
     const hook = renderHook(() => useChannelMetadata(destination.serverId, "c1"), { wrapper })
     await waitFor(() => expect(load).toHaveBeenCalledOnce())
     expect(hook.result.current.canRead).toBe(true)
@@ -411,8 +728,7 @@ describe("conversation entry selection", () => {
     await publishCommunityResourceBundle(client, fullResourceBundleFixture(value.viewerId,
       value.channel.serverId ? [serverResourceFixture({ id: value.channel.serverId, ownerId: value.viewerId })] : [],
       [value.channel], [], value.peer ? [value.peer] : []), { token: captureCommunityLiveSnapshotToken(client) })
-    const held = deferred<typeof value>()
-    load.mockReturnValue(held.promise)
+    const held = holdLoad<typeof value>()
     const hook = renderHook(() => ({ metadata: useChannelMetadata(value.channel.serverId, "c1"),
       messages: useSurface() }), { wrapper })
     await waitFor(() => expect(hook.result.current.metadata.canRead).toBe(true))
@@ -455,48 +771,55 @@ describe("conversation entry selection", () => {
     { kind: "forum", useSurface: function useForum() { return useForumFeed("s1", "c1") } },
     { kind: "thread", useSurface: function useThread() { return useMessages("c1", { serverId: "s1" }) } },
   ] as const)("presents the qualified $kind cache while the missing entry is actually pending", async ({ kind, useSurface }) => {
-    const { client, wrapper } = await setup()
-    const value = kind === "dm" ? dmConversationEntryFixture() : kind === "forum" ? forumConversationEntryFixture() : fixture()
-    if (kind === "thread") {
-      value.channel = { ...value.channel, type: "thread", parentChannelId: "parent", parentMessageId: "opener" }
-      value.parent = { ...fixture().channel, id: "parent", type: "text" }
-      value.surfaceReceipt = { channelId: "c1", surfaceKind: "thread" }
-    }
+    const { client, wrapper, publish } = await setup()
+    const value =
+      kind === "dm"
+        ? dmConversationEntryFixture()
+        : kind === "forum"
+          ? forumConversationEntryFixture()
+          : kind === "thread"
+            ? makeThreadPacket("text")
+            : fixture()
     const destination = { channelId: "c1", serverId: value.channel.serverId }
-    const resource = await publishConversationEntry(client, destination, value, { token: captureCommunityLiveSnapshotToken(client, "c1") })
-    client.setQueryData(conversationEntryOptions(client, destination).queryKey, resource)
+    await publish(value, destination)
     client.removeQueries({ queryKey: communityKeys.conversationEntries("c1") })
-    const held = deferred<typeof value>()
-    load.mockReturnValue(held.promise)
-    const hook = renderHook(() => {
-      const metadata = useChannelMetadata(destination.serverId, "c1")
-      const surface = useSurface()
-      return { metadata, surface }
-    }, { wrapper })
-    await waitFor(() => expect(load.mock.calls.some(([url]) => String(url).startsWith("/api/community/channels/c1/messages?entry=1&"))).toBe(true))
+    const held = holdLoad<typeof value>()
+    const hook = renderHook(() => ({
+      metadata: useChannelMetadata(destination.serverId, "c1"),
+      surface: useSurface(),
+    }), { wrapper })
+    await waitFor(() => {
+      const requested = load.mock.calls.some(([url]) =>
+        String(url).startsWith("/api/community/channels/c1/messages?entry=1&"),
+      )
+      expect(requested).toBe(true)
+    })
     expect(hook.result.current.metadata.canRead).toBe(true)
     expect(hook.result.current.metadata.windowReady).toBe(true)
     expect(hook.result.current.metadata.data?.id).toBe("c1")
     expect(hook.result.current.metadata.isFetching).toBe(true)
     if ("messages" in hook.result.current.surface) {
-      await waitFor(() => expect(hook.result.current.surface).toMatchObject({ isLoading: false, messages: [expect.objectContaining({ id: "m1", content: "Body" })] }))
-    } else await waitFor(() => {
-      const surface = hook.result.current.surface
-      expect("posts" in surface ? surface.posts.map(post => post.id) : []).toEqual(["t1"])
-    })
+      await waitFor(() =>
+        expect(hook.result.current.surface).toMatchObject({
+          isLoading: false,
+          messages: [expect.objectContaining({ id: "m1", content: "Body" })],
+        }),
+      )
+    } else {
+      await waitFor(() => {
+        const surface = hook.result.current.surface
+        expect("posts" in surface ? surface.posts.map(post => post.id) : []).toEqual(["t1"])
+      })
+    }
     hook.unmount()
   })
 
   it("does not block a valid cached empty window on missing entry data", async () => {
     const { client, wrapper, publish } = await setup()
-    const value = fixture()
-    value.messages = []
-    value.newBoundary = { afterSeq: 0, target: null }
-    value.readState = { ...value.readState, lastReadMessageId: null, lastReadAt: null, lastReadSeq: 0 }
-    value.selection = { reason: "tail", anchorMessageId: null }
-    value.page = { ...value.page, olderCursor: null, hasMoreOlder: false, latestSeq: 0 }
+    const value = makeTail({ seqs: [], boundary: [0, null], latestSeq: 0 })
+    value.readState = { channelId: "c1", lastReadMessageId: null, lastReadAt: null, lastReadSeq: 0 }
     await publish(value)
-    client.removeQueries({ queryKey: communityKeys.conversationEntries("c1") })
+    removeEntries(client)
     load.mockReturnValue(new Promise(() => {}))
     const hook = renderHook(() => useMessages("c1", { serverId: "s1" }), { wrapper })
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false))
@@ -528,16 +851,12 @@ describe("conversation entry selection", () => {
   it("retains a parent's window and NEW through background and semantic resume, while a fresh entry reselects", async () => {
     const { wrapper: Owner, publish, registry } = await setup()
     const value = fixture()
-    value.messages.push({ ...value.messages[0], id: "m2", seq: 2, content: "Second" })
+    value.messages.push(makeMsg(value.messages[0], 2, { content: "Second" }))
     value.page.latestSeq = 2
-    value.newBoundary = { afterSeq: 1, target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" } }
+    value.newBoundary = newTarget(1, 2)
     await publish(value)
     let active = true
-    const navigation = { entryIntent: { href: "/c/channels/s1/c1" } as { href: string; resume?: boolean } }
-    function Wrapper({ children }: PropsWithChildren) {
-      return createElement(Owner, null, createElement(CommunityRouteContext, { value: { navigation } as never },
-        createElement(ConversationActivityContext, { value: active }, children)))
-    }
+    const { navigation, Wrapper } = makeNavWrapper(Owner, "/c/channels/s1/c1", () => active)
     const hook = renderHook(() => useConversationEntry(target), { wrapper: Wrapper })
     const original = hook.result.current.window
     expect(original).not.toBeNull()
@@ -545,17 +864,19 @@ describe("conversation entry selection", () => {
     active = false
     navigation.entryIntent = { href: "/c/channels/s1/child" }
     hook.rerender()
-    await act(async () => ingestReadStateSnapshot(registry, { revision: 5, readStates: [
-      { channelId: "c1", lastReadMessageId: "m2", lastReadSeq: 2, lastReadAt: "later" },
-    ] }))
+    await act(async () => ingestRead(registry, 5, 2, "later"))
     expect(hook.result.current.window).toBe(original)
     active = true
     navigation.entryIntent = { href: "/c/channels/s1/c1", resume: true }
     hook.rerender()
     expect(hook.result.current.window).toBe(original)
     expect(hook.result.current.snapshot?.lastReadMessageId).toBe("m1")
-    load.mockResolvedValue({ ...value, readState: { ...value.readState, lastReadMessageId: "m2", lastReadSeq: 2 }, readStateRevision: 5,
-      newBoundary: { afterSeq: 2, target: null } })
+    load.mockResolvedValue({
+      ...value,
+      readState: { ...value.readState, lastReadMessageId: "m2", lastReadSeq: 2 },
+      readStateRevision: 5,
+      newBoundary: newTarget(2, null),
+    })
     navigation.entryIntent = { href: "/c/channels/s1/c1" }
     hook.rerender()
     expect(hook.result.current.snapshot?.lastReadMessageId).toBe("m2")
@@ -563,186 +884,125 @@ describe("conversation entry selection", () => {
   })
 
   it("shares one returned-DM read between metadata and the subsequently mounted body", async () => {
-    const { wrapper: Owner, registry, client } = await setup()
+    const owner = await setup()
     const dmTarget = { channelId: "c1", serverId: null }
-    const old = dmConversationEntryFixture()
-    const oldResource = await publishConversationEntry(client, dmTarget, old, { token: captureCommunityLiveSnapshotToken(client, "c1") })
-    client.setQueryData(conversationEntryOptions(client, dmTarget).queryKey, oldResource)
-    ingestReadStateSnapshot(registry, { revision: 6, readStates: [{ channelId: "c1", lastReadMessageId: "m2", lastReadSeq: 2, lastReadAt: "later" }] })
-    const next = dmConversationEntryFixture()
-    next.readState = { ...next.readState, lastReadMessageId: "m2", lastReadSeq: 2 }
-    next.readStateRevision = 6
-    next.selection = { reason: "tail", anchorMessageId: null }
-    next.newBoundary = { afterSeq: 2, target: null }
-    next.page.latestSeq = 2
-    next.messages = [{ ...next.messages[0], id: "m2", seq: 2 }]
+    await owner.publish(dmConversationEntryFixture(), dmTarget)
+    ingestRead(owner.registry, 6, 2, "later")
+    const next = makeTail({ kind: "dm", seqs: [2], readSeq: 2, rev: 6, boundary: [2, null], page: { latestSeq: 2 } })
     load.mockResolvedValue(next)
     const navigation = { entryIntent: { href: "/c/me/c1" } }
-    let body!: ReturnType<typeof useDmMessages>
-    function Body() { body = useDmMessages("c1"); return null }
-    function Route() {
-      const metadata = useChannelMetadata(null, "c1")
-      return metadata.canRead ? createElement(Body) : null
-    }
-    const view = render(createElement(Owner, null, createElement(CommunityRouteContext, { value: { navigation } as never }, createElement(Route))))
-    await waitFor(() => expect(body?.messages.map(message => message.id)).toContain("m2"))
+    const route = mountGatedRoute(owner, null, () => useDmMessages("c1"), (node) =>
+      createElement(CommunityRouteContext, { value: { navigation } as never }, node),
+    )
+    await waitFor(() => expect(route.body?.messages.map(message => message.id)).toContain("m2"))
     expect(load).toHaveBeenCalledOnce()
-    view.unmount()
+    route.view.unmount()
   })
 
   it("joins the held cold child entry when sidebar scope publishes before the body", async () => {
     const owner = await setup()
-    const value = fixture()
-    value.channel = { ...value.channel, type: "thread", parentChannelId: "parent", parentMessageId: "opener" }
-    value.parent = { ...fixture().channel, id: "parent", type: "forum" }
-    value.surfaceReceipt = { channelId: "c1", surfaceKind: "thread" }
-    const held = deferred<typeof value>()
-    load.mockReturnValue(held.promise)
-    let body: ReturnType<typeof useMessages> | undefined
-    function Body() { body = useMessages("c1", { serverId: "s1" }); return null }
-    function Route() {
-      const metadata = useChannelMetadata("s1", "c1")
-      return metadata.canRead ? createElement(Body) : null
-    }
-    const view = render(createElement(Route), { wrapper: owner.wrapper })
+    const value = makeThreadPacket("forum")
+    const held = holdLoad()
+    const route = mountGatedRoute(owner, "s1", () => useMessages("c1", { serverId: "s1" }))
     try {
       await waitFor(() => expect(load).toHaveBeenCalledOnce())
-      expect(body).toBeUndefined()
-      await act(async () => publishCommunityResourceBundle(owner.client,
-        fullResourceBundleFixture("viewer", [serverResourceFixture({ id: "s1", ownerId: "viewer" })], [value.parent!, value.channel]),
-        { token: captureCommunityLiveSnapshotToken(owner.client) }))
-      await waitFor(() => expect(body?.entryCanRead).toBe(true))
-      expect(body?.navigationBlocked).toBe(true)
-      expect(body?.messages).toEqual([])
+      expect(route.body).toBeUndefined()
+      await act(async () =>
+        publishBundle(
+          owner.client,
+          fullResourceBundleFixture(
+            "viewer",
+            [serverResourceFixture({ id: "s1", ownerId: "viewer" })],
+            [value.parent!, value.channel],
+          ),
+        ),
+      )
+      await waitFor(() => expect(route.body?.entryCanRead).toBe(true))
+      expect(route.body?.navigationBlocked).toBe(true)
+      expect(route.body?.messages).toEqual([])
       expect(load).toHaveBeenCalledOnce()
       await act(async () => held.resolve(value))
-      await waitFor(() => expect(body?.messages.map(message => message.id)).toEqual(["m1"]))
-      expect(body?.navigationBlocked).toBe(false)
+      await waitFor(() => expect(route.body?.messages.map(message => message.id)).toEqual(["m1"]))
+      expect(route.body?.navigationBlocked).toBe(false)
       expect(load).toHaveBeenCalledOnce()
-    } finally { view.unmount(); owner.client.clear() }
+    } finally {
+      route.view.unmount()
+      owner.client.clear()
+    }
   })
 
   it("captures a fresh DM cutoff after confirmed reading while metadata stays mounted", async () => {
-    const owner = await setup()
-    const old = dmConversationEntryFixture()
-    old.messages.push({ ...old.messages[0], id: "m2", seq: 2 })
-    old.page.latestSeq = 2
-    old.newBoundary = { afterSeq: 1, target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" } }
-    load.mockResolvedValue(old)
-    let showBody = true
-    let body: ReturnType<typeof useDmMessages> | undefined
-    const navigation = { entryIntent: { href: "/c/me/c1" } }
-    function Body() { body = useDmMessages("c1"); return null }
-    function Route() { useChannelMetadata(null, "c1"); return showBody ? createElement(Body) : null }
-    const tree = () => createElement(CommunityRouteContext, { value: { navigation } as never }, createElement(Route))
-    const view = render(tree(), { wrapper: owner.wrapper })
-    try {
-      await waitFor(() => expect(body?.newBoundary?.target?.id).toBe("m2"))
-      showBody = false
-      navigation.entryIntent = { href: "/c/me" }
-      view.rerender(tree())
-      const readState = { ...old.readState, lastReadMessageId: "m2", lastReadSeq: 2, lastReadAt: old.messages[1].createdAt }
+    const old = makeTwoMessageEntry("dm")
+    await withWarmDmRoute(old, undefined, async ({ owner, route }) => {
+      const readState = readPtr(2, old.messages[1].createdAt)
       await act(async () => ingestReadStateSnapshot(owner.registry, { revision: 5, readStates: [readState] }))
-      const fresh = { ...old, readState, readStateRevision: 5, newBoundary: { afterSeq: 2, target: null } }
+      const fresh = { ...old, readState, readStateRevision: 5, newBoundary: newTarget(2, null) }
       load.mockResolvedValue(fresh)
-      showBody = true
-      navigation.entryIntent = { href: "/c/me/c1" }
-      view.rerender(tree())
-      await waitFor(() => expect(body?.newBoundary).toEqual(fresh.newBoundary))
-      expect(body?.readSnapshot?.lastReadSeq).toBe(2)
-      expect(load.mock.calls.filter(([url]) => String(url).includes("entry=1"))).toHaveLength(2)
-    } finally { view.unmount(); owner.client.clear() }
+      route.reenter()
+      await waitFor(() => expect(route.body?.newBoundary).toEqual(fresh.newBoundary))
+      expect(route.body?.readSnapshot?.lastReadSeq).toBe(2)
+      expect(entryCallCount()).toBe(2)
+    }, true)
   })
 
   it("shares the restored cutoff when metadata initializes before restored scope", async () => {
     const owner = await setup()
     let restoring = true
-    const held = deferred<ReturnType<typeof fixture>>()
-    load.mockReturnValue(held.promise)
-    let body: ReturnType<typeof useMessages> | undefined
-    function Body() { body = useMessages("c1", { serverId: "s1" }); return null }
-    function Route() {
-      const metadata = useChannelMetadata("s1", "c1")
-      return metadata.canRead ? createElement(Body) : null
-    }
-    const tree = () => createElement(IsRestoringProvider, { value: restoring }, createElement(Route))
-    const view = render(tree(), { wrapper: owner.wrapper })
+    const held = holdLoad()
+    const route = mountGatedRoute(owner, "s1", () => useMessages("c1", { serverId: "s1" }), (node) =>
+      createElement(IsRestoringProvider, { value: restoring }, node),
+    )
     try {
       expect(load).not.toHaveBeenCalled()
       const value = fixture()
       const restored = await owner.publish(value)
-      owner.client.setQueryData(conversationEntryOptions(owner.client, target).queryKey, restored, { updatedAt: Date.now() - 6000 })
-      view.rerender(tree())
-      await waitFor(() => expect(body?.entryCanRead).toBe(true))
+      owner.client.setQueryData(conversationEntryOptions(owner.client, target).queryKey, restored, {
+        updatedAt: Date.now() - 6000,
+      })
+      route.rerender()
+      await waitFor(() => expect(route.body?.entryCanRead).toBe(true))
       expect(load).not.toHaveBeenCalled()
       restoring = false
-      view.rerender(tree())
+      route.rerender()
       await waitFor(() => expect(load, JSON.stringify(load.mock.calls.map(([url]) => url))).toHaveBeenCalledOnce())
       await act(async () => held.resolve(value))
-      await waitFor(() => expect(body?.isFetching).toBe(false))
+      await waitFor(() => expect(route.body?.isFetching).toBe(false))
       expect(load).toHaveBeenCalledOnce()
-      expect(body?.newBoundary).toEqual(value.newBoundary)
-    } finally { view.unmount(); owner.client.clear() }
+      expect(route.body?.newBoundary).toEqual(value.newBoundary)
+    } finally {
+      route.view.unmount()
+      owner.client.clear()
+    }
   })
 
   it("does not freeze a previous New target into a fresh DM while its metadata refresh is held", async () => {
-    const owner = await setup()
-    const old = dmConversationEntryFixture()
-    old.messages.push({ ...old.messages[0], id: "m2", seq: 2 })
-    old.page.latestSeq = 2
-    old.newBoundary = { afterSeq: 1, target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" } }
-    load.mockResolvedValue(old)
-    let showBody = true
-    let body: ReturnType<typeof useDmMessages> | undefined
-    const navigation = { entryIntent: { href: "/c/me/c1" } }
-    function Body() { body = useDmMessages("c1"); return null }
-    function Route() { useChannelMetadata(null, "c1"); return showBody ? createElement(Body) : null }
-    const tree = () => createElement(CommunityRouteContext, { value: { navigation } as never }, createElement(Route))
-    const view = render(tree(), { wrapper: owner.wrapper })
-    try {
-      await waitFor(() => expect(body?.newBoundary?.target?.id).toBe("m2"))
-      showBody = false
-      navigation.entryIntent = { href: "/c/me" }
-      view.rerender(tree())
-      const fresh = { ...old, readState: { ...old.readState, lastReadMessageId: "m2", lastReadSeq: 2 },
-        readStateRevision: 5, newBoundary: { afterSeq: 2, target: null } }
-      const held = deferred<typeof fresh>()
-      load.mockReturnValue(held.promise)
-      let refresh!: Promise<void>
-      act(() => { refresh = owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }) })
-      await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
-      showBody = true
-      navigation.entryIntent = { href: "/c/me/c1" }
-      view.rerender(tree())
-      expect(body?.messages.map(message => message.id)).toEqual(["m1", "m2"])
-      await act(async () => { held.resolve(fresh); await refresh })
-      await waitFor(() => expect(body?.isFetching).toBe(false))
-      expect(body?.newBoundary).toEqual(fresh.newBoundary)
-      expect(load.mock.calls.filter(([url]) => String(url).includes("entry=1"))).toHaveLength(2)
-    } finally { view.unmount(); owner.client.clear() }
+    const old = makeTwoMessageEntry("dm")
+    await withWarmDmRoute(old, undefined, async ({ owner, route }) => {
+      const fresh = { ...old, readState: readPtr(2), readStateRevision: 5, newBoundary: newTarget(2, null) }
+      const refresh = await triggerHeldEntryRefresh<typeof fresh>(owner)
+      route.reenter()
+      expect(route.body?.messages.map(message => message.id)).toEqual(["m1", "m2"])
+      await refresh.resolve(fresh)
+      await waitFor(() => expect(route.body?.isFetching).toBe(false))
+      expect(route.body?.newBoundary).toEqual(fresh.newBoundary)
+      expect(entryCallCount()).toBe(2)
+    }, true)
   })
 
   it("shares one cold entry when metadata mounts the body after its real publication", async () => {
     const owner = await setup()
     load.mockResolvedValue(fixture())
-    let body: ReturnType<typeof useMessages> | undefined
-    function Body() { body = useMessages("c1", { serverId: "s1" }); return null }
-    function Route() {
-      const metadata = useChannelMetadata("s1", "c1")
-      return metadata.canRead ? createElement(Body) : null
-    }
-    const view = render(createElement(Route), { wrapper: owner.wrapper })
-    await waitFor(() => expect(body?.messages.map(message => message.id)).toEqual(["m1"]))
+    const route = mountGatedRoute(owner, "s1", () => useMessages("c1", { serverId: "s1" }))
+    await waitFor(() => expect(route.body?.messages.map(message => message.id)).toEqual(["m1"]))
     expect(load).toHaveBeenCalledOnce()
-    expect(body?.newBoundary).toEqual({ afterSeq: 1, target: null })
-    view.unmount()
+    expect(route.body?.newBoundary).toEqual({ afterSeq: 1, target: null })
+    route.view.unmount()
     owner.client.clear()
   })
 
   it("resolves a cold main window and freezes NEW from the single entry GET", async () => {
     const { wrapper } = await setup()
-    const transport = deferred<ReturnType<typeof fixture>>()
-    load.mockReturnValue(transport.promise)
+    const transport = holdLoad()
     const hook = renderHook(() => useConversationEntry(target), { wrapper })
     await waitFor(() => expect(load).toHaveBeenCalledOnce())
     expect(hook.result.current.isPending).toBe(true)
@@ -758,17 +1018,19 @@ describe("conversation entry selection", () => {
   it("renders a warm covered window without GET and freezes the current document pointer", async () => {
     const { wrapper, publish, registry } = await setup()
     const value = fixture()
-    value.messages.push({ ...value.messages[0], id: "m2", seq: 2, content: "Second" })
+    value.messages.push(makeMsg(value.messages[0], 2, { content: "Second" }))
     value.page.latestSeq = 2
-    value.newBoundary = { afterSeq: 2, target: null }
+    value.newBoundary = newTarget(2, null)
     await publish(value)
-    ingestReadStateSnapshot(registry, { revision: 5, readStates: [{ channelId: "c1", lastReadMessageId: "m2", lastReadAt: "at", lastReadSeq: 2 }] })
+    ingestRead(registry, 5, 2, "at")
     const hook = renderHook(() => useConversationEntry(target), { wrapper })
     expect(hook.result.current.window).not.toBeNull()
     expect(hook.result.current.snapshot?.lastReadMessageId).toBe("m2")
     expect(hook.result.current.isPending).toBe(false)
     expect(load).not.toHaveBeenCalled()
-    await act(async () => { ingestReadStateSnapshot(registry, { revision: 6, readStates: [{ channelId: "c1", lastReadMessageId: "m3", lastReadAt: "later", lastReadSeq: 3 }] }) })
+    await act(async () => {
+      ingestRead(registry, 6, 3, "later")
+    })
     expect(hook.result.current.snapshot?.lastReadMessageId).toBe("m2")
     expect(load).not.toHaveBeenCalled()
     hook.unmount()
@@ -779,8 +1041,7 @@ describe("conversation entry selection", () => {
     await publish()
     const hook = renderHook(() => useConversationEntry(target), { wrapper })
     const window = hook.result.current.window
-    const transport = deferred<ReturnType<typeof fixture>>()
-    load.mockReturnValue(transport.promise)
+    const transport = holdLoad()
     let refreshing!: Promise<unknown>
     await act(async () => { refreshing = hook.result.current.refetch({ cancelRefetch: false }); await Promise.resolve() })
     expect(hook.result.current.window).toBe(window)
@@ -796,8 +1057,7 @@ describe("conversation entry selection", () => {
   it("does not freeze an unqualified disk pointer", async () => {
     const { wrapper, client } = await setup()
     client.setQueryData(communityKeys.communityDbCollection("viewer", "readStates"), [{ channelId: "c1", lastReadMessageId: "old-disk-pointer", lastReadAt: "old", lastReadSeq: 100, observedRevision: 1 }])
-    const transport = deferred<ReturnType<typeof fixture>>()
-    load.mockReturnValue(transport.promise)
+    const transport = holdLoad()
     const hook = renderHook(() => useConversationEntry(target), { wrapper })
     expect(hook.result.current.snapshot).toBeNull()
     await act(async () => transport.resolve(fixture()))
@@ -808,20 +1068,21 @@ describe("conversation entry selection", () => {
   it("loads one new entry when a newer current pointer is outside all cached windows", async () => {
     const { wrapper, publish, registry } = await setup()
     await publish()
-    ingestReadStateSnapshot(registry, { revision: 5, readStates: [{ channelId: "c1", lastReadMessageId: "m2", lastReadAt: "second", lastReadSeq: 2 }] })
-    const transport = deferred<ReturnType<typeof fixture>>()
-    load.mockReturnValue(transport.promise)
+    ingestRead(registry, 5, 2, "second")
+    const transport = holdLoad()
     const hook = renderHook(() => useConversationEntry(target), { wrapper })
     await waitFor(() => expect(load).toHaveBeenCalledOnce())
     expect(hook.result.current.window).not.toBeNull()
     expect(hook.result.current.targetCovered).toBe(false)
-    const next = fixture()
-    next.readState = { channelId: "c1", lastReadMessageId: "m2", lastReadAt: "second", lastReadSeq: 2 }
-    next.readStateRevision = 5
-    next.selection = { reason: "tail", anchorMessageId: null }
-    next.newBoundary = { afterSeq: 2, target: null }
-    next.page.latestSeq = 2
-    next.messages = [{ ...next.messages[0], id: "m2", seq: 2, content: "Second" }]
+    const next = makeTail({
+      seqs: [2],
+      readSeq: 2,
+      readAt: "second",
+      rev: 5,
+      boundary: [2, null],
+      page: { latestSeq: 2 },
+    })
+    next.messages[0] = { ...next.messages[0], content: "Second" }
     await act(async () => transport.resolve(next))
     await waitFor(() => expect(hook.result.current.snapshot?.lastReadMessageId).toBe("m2"))
     expect(hook.result.current.window?.initial).toEqual({ mode: "newest" })
@@ -832,17 +1093,22 @@ describe("conversation entry selection", () => {
   it("takes the current covered pointer for a new same-channel navigation while retaining the native resource", async () => {
     const { wrapper: Owner, publish, registry } = await setup()
     const packet = fixture()
-    packet.messages.push({ ...packet.messages[0], id: "m2", seq: 2 })
+    packet.messages.push(makeMsg(packet.messages[0], 2))
     packet.page.latestSeq = 2
     await publish(packet)
-    const navigation: { entryIntent: { href: string } | null } = { entryIntent: null }
-    const wrapper = ({ children }: PropsWithChildren) => createElement(Owner, null, createElement(CommunityRouteContext, { value: { navigation } as never }, children))
-    const hook = renderHook(() => useConversationEntry(target), { wrapper })
+    const { navigation, Wrapper } = makeNavWrapper(Owner, null)
+    const hook = renderHook(() => useConversationEntry(target), { wrapper: Wrapper })
     expect(hook.result.current.snapshot?.lastReadMessageId).toBe("m1")
-    await act(async () => { ingestReadStateSnapshot(registry, { revision: 5, readStates: [{ channelId: "c1", lastReadMessageId: "m2", lastReadAt: "later", lastReadSeq: 2 }] }) })
+    await act(async () => {
+      ingestRead(registry, 5, 2, "later")
+    })
     expect(hook.result.current.snapshot?.lastReadMessageId).toBe("m1")
-    load.mockResolvedValue({ ...packet, readState: { ...packet.readState, lastReadMessageId: "m2", lastReadSeq: 2 }, readStateRevision: 5,
-      newBoundary: { afterSeq: 2, target: null } })
+    load.mockResolvedValue({
+      ...packet,
+      readState: { ...packet.readState, lastReadMessageId: "m2", lastReadSeq: 2 },
+      readStateRevision: 5,
+      newBoundary: newTarget(2, null),
+    })
     navigation.entryIntent = { href: "/c/channels/s1/c1" }
     hook.rerender()
     expect(hook.result.current.snapshot?.lastReadMessageId).toBe("m2")
@@ -864,8 +1130,7 @@ describe("conversation entry selection", () => {
   })
   it("verifies a newly selected revoked target but does not retry a later access withdrawal", async () => {
     const { wrapper, registry } = await setup()
-    const request = deferred<ReturnType<typeof fixture>>()
-    load.mockReturnValue(request.promise)
+    const request = holdLoad()
     const hook = renderHook(({ selected }) => useConversationEntry(selected), {
       wrapper, initialProps: { selected: null as typeof target | null },
     })
@@ -888,8 +1153,7 @@ describe("conversation entry selection", () => {
     const hook = renderHook(() => useConversationEntry({ ...target }), { wrapper })
     expect(hook.result.current.canRead).toBe(true)
     const invalidate = vi.spyOn(client, "invalidateQueries")
-    const request = deferred<ReturnType<typeof fixture>>()
-    load.mockReturnValue(request.promise)
+    const request = holdLoad()
     const unregister = registerCommunityDbRegistry(registry)
     let dispose!: () => void
     await act(async () => {
@@ -917,36 +1181,87 @@ describe("conversation entry return during accepted reading", () => {
   beforeEach(installMessageScrollFixture)
   afterEach(restoreMessageScrollFixture)
 
+  async function withReadingOwner(
+    run: (
+      owner: Awaited<ReturnType<typeof readingOwner>> & {
+        mount: (scrollToMessageId?: string) => ReturnType<typeof mountReadingEntry>
+      },
+      registerUnmount: (fn: () => void) => void,
+    ) => Promise<void>,
+  ) {
+    const owner = await readingOwner()
+    const cleanups: Array<() => void> = []
+    const mount = (scrollToMessageId?: string) => {
+      const view = mountReadingEntry(owner, scrollToMessageId)
+      cleanups.push(() => view.view.unmount())
+      return view
+    }
+    try {
+      await run({ ...owner, mount }, (fn) => cleanups.push(fn))
+    } finally {
+      while (cleanups.length > 0) cleanups.pop()!()
+      releaseReadSurface(owner.lease)
+      await owner.finish()
+    }
+  }
+
+  function expectPendingReadingHold(view: ReturnType<typeof mountReadingEntry>) {
+    expect(view.latest.feed.initialPositionKnown).toBe(false)
+    expect(view.latest.feed.initialPositionMessageId).toBeNull()
+    expect(view.latest.controller.readPositionReady).toBe(false)
+  }
+
+  function expectRevealedTail(view: ReturnType<typeof mountReadingEntry>, visibleId: string, readSeq: number) {
+    expect(view.latest.feed.initialPositionKnown).toBe(true)
+    expect(view.latest.feed.initialPositionMessageId).toBeNull()
+    expect(view.visible(visibleId)).toBe(true)
+    expect(view.latest.feed.readSnapshot?.lastReadSeq).toBe(readSeq)
+  }
+
+  function submitReadIntent(owner: Awaited<ReturnType<typeof readingOwner>>, seq = 42, accepted = true) {
+    const gen = submitReadIntentGeneration(owner.lease, {
+      kind: "timeline",
+      channelId: "c1",
+      messageId: `m${seq}`,
+      seq,
+    })
+    if (accepted) expect(gen).not.toBeNull()
+    else expect(gen).toBeNull()
+  }
+
+  function interceptEntryRead(expectedRequest: string) {
+    const entryRead = deferred<EntryPacket>()
+    const originalLoad = load.getMockImplementation()!
+    load.mockImplementation((url: string, options: unknown) => {
+      if (!url.includes("/messages?entry=1")) return originalLoad(url, options)
+      if (url !== expectedRequest) throw new Error(`Unexpected entry request ${url}`)
+      return entryRead.promise
+    })
+    return {
+      entryRead,
+      entryUrls: () => load.mock.calls.filter(([url]) => url.includes("/messages?entry=1")).map(([url]) => url),
+    }
+  }
+
   async function readingOwner() {
     const owner = await setup()
-    const value = fixture()
-    value.messages = Array.from({ length: 42 }, (_, index) => ({
-      ...value.messages[0], id: `m${index + 1}`, seq: index + 1,
-      createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, index + 1)).toISOString(),
-    }))
-    value.channel.messageCount = 42
-    value.channel.lastMessageAt = value.messages[41].createdAt
-    value.readState = { channelId: "c1", lastReadMessageId: "m30", lastReadSeq: 30, lastReadAt: value.messages[29].createdAt }
-    value.selection = { reason: "tail", anchorMessageId: null }
-    value.newBoundary = { afterSeq: 30, target: { id: "m31", channelId: "c1", seq: 31, authorId: "peer" } }
-    value.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 42 }
+    const value = makeTail({ range: [1, 42], count: 42, readSeq: 30, boundary: [30, 31], latestSeq: 42 })
     await owner.publish(value)
     const historyTarget = { ...target, anchorMessageId: "m30" }
-    const history = await publishConversationEntry(owner.client, historyTarget,
-      { ...value, selection: { reason: "explicit_anchor", anchorMessageId: "m30" } },
-      { token: captureCommunityLiveSnapshotToken(owner.client, "c1") })
-    owner.client.setQueryData(conversationEntryOptions(owner.client, historyTarget).queryKey, history)
+    await owner.publish({ ...value, selection: { reason: "explicit_anchor", anchorMessageId: "m30" } }, historyTarget)
     const put = deferred<{ changed: boolean; revision: number; targetSeq: number }>()
     const canonical = deferred<{ revision: number; readStates: typeof value.readState[] }>()
     load.mockImplementation((url: string) => {
       if (url === "/api/community/channels/c1/read") return put.promise
       if (url === "/api/community/users/me/read-state") return canonical.promise
-      if (url === "/api/community/users/me/attention") return Promise.resolve({ scopes: [], items: [], limit: 100, truncated: false })
+      if (url === "/api/community/users/me/attention") {
+        return Promise.resolve({ scopes: [], items: [], limit: 100, truncated: false })
+      }
       throw new Error(`Unexpected reading transport ${url}`)
     })
     const coordinator = getReadCoordinator(owner.client, "viewer")
     const lease = registerReadSurface(owner.client, "viewer", { kind: "timeline", channelId: "c1" }, 30)
-    const read42 = { ...value.readState, lastReadMessageId: "m42", lastReadSeq: 42, lastReadAt: value.messages[41].createdAt }
+    const read42 = readPtr(42)
     const finish = async () => {
       disposeReadCoordinator(owner.client)
       disposeAccountReadStateReconciliation(owner.client)
@@ -955,7 +1270,14 @@ describe("conversation entry return during accepted reading", () => {
         canonical.resolve({ revision: 5, readStates: [read42] })
       })
     }
-    return { ...owner, put, canonical, coordinator, lease, read42, finish,
+    return {
+      ...owner,
+      put,
+      canonical,
+      coordinator,
+      lease,
+      read42,
+      finish,
       scope: () => coordinator.state.get().scopes.get("timeline:c1")!,
     }
   }
@@ -1012,36 +1334,29 @@ describe("conversation entry return during accepted reading", () => {
   }
 
   it.each([30, 42])("preserves an admitted reader through canonical read %s and slow refresh without granting early reads or replacing its New cutoff", async readSeq => {
-    const owner = await readingOwner()
-    const held = deferred<ReturnType<typeof fixture>>()
-    const fresh = fixture()
-    fresh.messages = Array.from({ length: 45 }, (_, index) => ({ ...fresh.messages[0],
-      id: `m${index + 1}`, seq: index + 1,
-      createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, index + 1)).toISOString(),
-    }))
-    const readState = { channelId: "c1", lastReadMessageId: `m${readSeq}`, lastReadSeq: readSeq, lastReadAt: fresh.messages[readSeq - 1].createdAt }
-    fresh.readState = readState
-    fresh.readStateRevision = 5
-    fresh.selection = { reason: "tail", anchorMessageId: null }
-    fresh.newBoundary = { afterSeq: 30, target: { id: "m31", channelId: "c1", seq: 31, authorId: "peer" } }
-    fresh.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 45 }
-    const oldLoad = load.getMockImplementation()!
-    load.mockImplementation((url: string, options: unknown) => url.includes("/messages") ? held.promise : oldLoad(url, options))
-    const view = mountReadingEntry(owner)
-    try {
-    expect(view.latest.controller.initialPosition.contentVisible).toBe(true)
-    act(() => { view.root.dispatchEvent(new WheelEvent("wheel", { deltaY: -1000 })); view.root.scrollTo({ top: 1800 }) })
-    resize()
-    await act(async () => {
-      ingestReadStateSnapshot(owner.registry, { revision: 5, readStates: [readState] })
-      await publishAccountAttentionSnapshot(owner.client, {
-        snapshot: { resources: resourceBundleFixture(), scopes: [{ scopeId: "c1", channelId: "c1", serverId: "s1",
-          ordinaryUnread: true, lastUnreadSeq: 45, lastAttentionSeq: null, attentionCount: 0 }], items: [], limit: 100, truncated: false,
-          included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } },
-        proof: { token: captureCommunityLiveSnapshotToken(owner.client), signal: undefined },
+    await withReadingOwner(async (owner, onCleanup) => {
+      const held = deferred<EntryPacket>()
+      const fresh = makeTail({ range: [1, 45], readSeq, rev: 5, boundary: [30, 31], latestSeq: 45 })
+      const oldLoad = load.getMockImplementation()!
+      load.mockImplementation((url: string, options: unknown) =>
+        url.includes("/messages") ? held.promise : oldLoad(url, options),
+      )
+      onCleanup(() => held.resolve(fresh))
+      const view = owner.mount()
+      expect(view.latest.controller.initialPosition.contentVisible).toBe(true)
+      act(() => {
+        view.root.dispatchEvent(new WheelEvent("wheel", { deltaY: -1000 }))
+        view.root.scrollTo({ top: 1800 })
       })
-    })
-    await act(async () => { void owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }); await vi.advanceTimersByTimeAsync(0) })
+      resize()
+      await act(async () => {
+        ingestRead(owner.registry, 5, readSeq)
+        await publishUnreadAttentionScope(owner.client, 45)
+      })
+      await act(async () => {
+        void owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") })
+        await vi.advanceTimersByTimeAsync(0)
+      })
       await act(async () => vi.advanceTimersByTimeAsync(0))
       resize()
       expect(view.latest.feed.readSnapshotFetching).toBe(true)
@@ -1049,49 +1364,50 @@ describe("conversation entry return during accepted reading", () => {
       expect(view.latest.controller.initialPosition.contentVisible).toBe(true)
       expect(view.latest.controller.readPositionReady).toBe(false)
       expect(view.latest.controller.paginationEnabled).toBe(false)
-      const anchor = [...view.root.querySelectorAll<HTMLElement>("[data-msg-id]")]
-        .find(row => row.getBoundingClientRect().bottom > 0)!
+      const anchor = [...view.root.querySelectorAll<HTMLElement>("[data-msg-id]")].find(
+        row => row.getBoundingClientRect().bottom > 0,
+      )!
       const before = anchor.getBoundingClientRect().top
       const id = anchor.dataset.msgId!
       await act(async () => vi.advanceTimersByTimeAsync(6500))
       resize()
       expect(view.latest.controller.initialPosition.contentVisible).toBe(true)
-      expect(load.mock.calls.some(([url, options]) => url === "/api/community/channels/c1/read" && options?.method === "PUT")).toBe(false)
+      const readPutCalled = load.mock.calls.some(
+        ([url, options]) => url === "/api/community/channels/c1/read" && options?.method === "PUT",
+      )
+      expect(readPutCalled).toBe(false)
       await act(async () => held.resolve(fresh))
       await act(async () => vi.advanceTimersByTimeAsync(0))
       resize()
-      expect(view.root.querySelector<HTMLElement>(`[data-msg-id="${id}"]`)!.getBoundingClientRect().top).toBeCloseTo(before, 0)
+      expect(view.root.querySelector<HTMLElement>(`[data-msg-id="${id}"]`)!.getBoundingClientRect().top).toBeCloseTo(
+        before,
+        0,
+      )
       expect(view.latest.feed.readSnapshot?.lastReadSeq).toBe(30)
       expect(view.latest.newDividerBefore).toBe("m31")
       expect(view.latest.controller.initialPosition.contentVisible).toBe(true)
-    } finally {
-      view.view.unmount()
-      held.resolve(fresh)
-      releaseReadSurface(owner.lease)
-      await owner.finish()
-    }
+    })
   })
 
   it.each(["before PUT confirmation", "after ACK before canonical readback", "after ACK and failed canonical readback"] as const)(
     "keeps accepted local reading in the returned viewport %s without confirming the entry snapshot", async boundary => {
-      const owner = await readingOwner()
-      const first = mountReadingEntry(owner)
-      let returned: ReturnType<typeof mountReadingEntry> | undefined
-      try {
+      await withReadingOwner(async (owner, onCleanup) => {
+        const first = mountReadingEntry(owner)
+        onCleanup(() => first.view.unmount())
         expect(first.latest.feed.readSnapshot?.lastReadSeq).toBe(30)
         act(() => first.latest.controller.pillOnClick())
         resize()
         expect(first.latest.controller.readPositionReady).toBe(true)
         expect(first.visible("m42")).toBe(true)
-        const generation = submitReadIntentGeneration(owner.lease, { kind: "timeline", channelId: "c1", messageId: "m42", seq: 42 })
-        expect(generation).not.toBeNull()
+        submitReadIntent(owner, 42)
         expect(owner.scope().accepted?.intent).toEqual({ kind: "timeline", channelId: "c1", messageId: "m42", seq: 42 })
-        expect(submitReadIntentGeneration(owner.lease, { kind: "timeline", channelId: "c1", messageId: "m31", seq: 31 })).toBeNull()
+        submitReadIntent(owner, 31, false)
         first.view.unmount()
         releaseReadSurface(owner.lease)
         await act(async () => vi.advanceTimersByTimeAsync(0))
         expect(load).toHaveBeenCalledWith("/api/community/channels/c1/read", expect.objectContaining({
-          method: "PUT", body: JSON.stringify({ lastReadMessageId: "m42" }),
+          method: "PUT",
+          body: JSON.stringify({ lastReadMessageId: "m42" }),
         }))
         expect(owner.scope().inFlight?.phase).toBe("mutation")
         if (boundary !== "before PUT confirmation") {
@@ -1109,109 +1425,69 @@ describe("conversation entry return during accepted reading", () => {
           expect(owner.scope().confirmedSeq).toBe(30)
           expect(load.mock.calls.some(([url]) => url === "/api/community/users/me/read-state")).toBe(false)
         }
-        expect(currentConversationReadState(owner.client, "c1")?.lastReadSeq).toBe(boundary === "before PUT confirmation" ? 30 : 42)
-        returned = mountReadingEntry(owner)
+        const expectedSeq = boundary === "before PUT confirmation" ? 30 : 42
+        expect(currentConversationReadState(owner.client, "c1")?.lastReadSeq).toBe(expectedSeq)
+        const returned = mountReadingEntry(owner)
+        onCleanup(() => returned.view.unmount())
         expect(returned.latest.feed.messages).toHaveLength(42)
-        expect(returned.latest.feed.readSnapshot?.lastReadSeq).toBe(boundary === "before PUT confirmation" ? 30 : 42)
+        expect(returned.latest.feed.readSnapshot?.lastReadSeq).toBe(expectedSeq)
         expect(returned.latest.newDividerBefore).toBe(boundary === "before PUT confirmation" ? "m31" : undefined)
         expect(returned.latest.controller.readPositionReady).toBe(true)
         expect(returned.visible("m42")).toBe(true)
-        const offset = returned.root.scrollTop, captured = returned.latest.feed.readSnapshot
+        const offset = returned.root.scrollTop
+        const captured = returned.latest.feed.readSnapshot
         await act(async () => ingestReadStateSnapshot(owner.registry, { revision: 6, readStates: [owner.read42] }))
         resize()
         expect(returned.latest.feed.readSnapshot).toBe(captured)
         expect(returned.root.scrollTop).toBe(offset)
-      } finally {
-        first.view.unmount()
-        returned?.view.unmount()
-        await owner.finish()
-      }
+      })
     },
   )
 
   it("reads a qualified covering window when the accepted target survives only as a canonical entity", async () => {
-    const owner = await readingOwner()
-    const originalKey = communityKeys.channelMessagesWindow("c1", { mode: "anchor", anchor: "m30" })
-    const originalWindow = owner.client.getQueryData<import("@/lib/community/messages/message-window").MessageWindowData>(originalKey)!
-    const entryRead = deferred<ReturnType<typeof fixture>>()
-    const originalLoad = load.getMockImplementation()!
-    let view: ReturnType<typeof mountReadingEntry> | undefined
-    const phases: unknown[] = [], writes: unknown[] = [], optionsTimeline: unknown[] = []
-    let phase = "mount-pending"
-    const capture = () => {
-      if (!view) return
-      const { feed, controller } = view.latest
-      const root = view.root
-      const body = root.querySelector<HTMLElement>('[data-msg-id="m42"]')?.getBoundingClientRect()
-      phases.push({ phase, scrollTop: root.scrollTop, scrollHeight: root.scrollHeight, clientHeight: root.clientHeight,
-        readReady: controller.readPositionReady, contentVisible: controller.initialPosition.contentVisible,
-        positionDataState: feed.positionDataState, initialDisplayReady: feed.initialDisplayReady,
-        initialPositionKnown: feed.initialPositionKnown, initialTarget: feed.initialPositionMessageId,
-        first: feed.messages[0]?.id, last: feed.messages.at(-1)?.id, hasMoreOlder: feed.hasMoreOlder, hasMoreNewer: feed.hasMoreNewer,
-        visibleTail: view.visible("m42"), tailRect: body ? { top: body.top, bottom: body.bottom, height: body.height } : null })
-    }
-    try {
-      const originalScrollTo = HTMLElement.prototype.scrollTo
-      vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(function(this: HTMLElement, ...args: [options?: ScrollToOptions] | [x: number, y: number]) {
-        const before = this.scrollTop
-        Reflect.apply(originalScrollTo, this, args)
-        writes.push({ phase, before, requested: typeof args[0] === "number" ? args[1] : args[0]?.top, after: this.scrollTop,
-          nativeStack: new Error().stack?.split("\n").filter(line => /resizeItem|applyScrollAdjustment|_scrollToOffset|setOptions/.test(line)) })
-      })
-      expect(submitReadIntentGeneration(owner.lease, { kind: "timeline", channelId: "c1", messageId: "m42", seq: 42 })).not.toBeNull()
-      owner.client.setQueryData(originalKey, { ...originalWindow, pages: originalWindow.pages.map(page => ({ ...page,
-        messages: page.messages.filter(message => message.id !== "m42"), hasMoreNewer: true,
-      })) })
+    await withReadingOwner(async (owner, onCleanup) => {
+      const originalKey = communityKeys.channelMessagesWindow("c1", { mode: "anchor", anchor: "m30" })
+      const expectedRequest = "/api/community/channels/c1/messages?entry=1&window=tail&newAfterSeq=30&includeRefs=1"
+      const { entryRead, entryUrls } = interceptEntryRead(expectedRequest)
+      submitReadIntent(owner, 42)
+      updateFirstWindowPage(owner.client, originalKey, page => ({
+        ...page,
+        messages: page.messages.filter(message => message.id !== "m42"),
+        hasMoreNewer: true,
+      }))
       owner.client.removeQueries({ queryKey: communityKeys.channelMessagesWindow("c1", { mode: "newest" }), exact: true })
       const retainedWindow = owner.client.getQueryData(originalKey)
       expect(owner.registry.collections.messages.get("m42")?.seq).toBe(42)
-      load.mockImplementation((url: string, options: unknown) => url.includes("/messages?entry=1") ? entryRead.promise : originalLoad(url, options))
-      view = mountReadingEntry(owner)
-      capture()
-      expect(view.latest.feed.initialPositionKnown).toBe(false)
-      expect(view.latest.feed.initialPositionMessageId).toBeNull()
-      expect(view.latest.controller.readPositionReady).toBe(false)
+      const view = owner.mount()
+      expectPendingReadingHold(view)
       expect(view.latest.controller.paginationEnabled).toBe(false)
-      expect(load.mock.calls.some(([url]) => url === "/api/community/channels/c1/messages?entry=1&window=tail&newAfterSeq=30&includeRefs=1")).toBe(true)
-      const fresh = fixture()
-      fresh.messages = Array.from({ length: 23 }, (_, index) => ({ ...fresh.messages[0], id: `m${index + 20}`, seq: index + 20,
-        createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, index + 20)).toISOString(),
-      }))
-      fresh.readState = { channelId: "c1", lastReadMessageId: "m30", lastReadSeq: 30, lastReadAt: fresh.messages.find(message => message.id === "m30")!.createdAt }
-      fresh.selection = { reason: "tail", anchorMessageId: null }
-      fresh.newBoundary = { afterSeq: 30, target: { id: "m31", channelId: "c1", seq: 31, authorId: "peer" } }
-      fresh.page = { ...fresh.page, hasMoreOlder: true, hasMoreNewer: false, latestSeq: 42 }
-      phase = "entry-response"
+      expect(entryUrls()).toContain(expectedRequest)
+      const fresh = makeTail({
+        range: [20, 23],
+        readSeq: 30,
+        boundary: [30, 31],
+        page: { hasMoreOlder: true, hasMoreNewer: false, latestSeq: 42 },
+      })
       await act(async () => entryRead.resolve(fresh))
-      capture()
       expect(view.latest.feed.error).toBeNull()
-      phase = "response-resize-and-frames"
       resize()
-      capture()
-      expect(view.latest.feed.initialPositionKnown).toBe(true)
-      expect(view.latest.feed.initialPositionMessageId).toBeNull()
-      expect(view.visible("m42")).toBe(true)
-      expect(view.latest.feed.readSnapshot?.lastReadSeq).toBe(30)
+      expectRevealedTail(view, "m42", 30)
       expect(owner.client.getQueryData(originalKey)).toBe(retainedWindow)
       expect(view.latest.feed.historyStartKnown).toBe(false)
-    } finally {
-      console.info("accepted-canonical-target327", JSON.stringify({ phases, writes, optionsTimeline }))
-      view?.view.unmount(); releaseReadSurface(owner.lease); await owner.finish()
-    }
+    })
   })
 
   async function evictOrdinaryEntryWithAlternateCoverage(owner: Awaited<ReturnType<typeof readingOwner>>) {
     const alternateTarget = { ...target, anchorMessageId: "m42" }
-    const alternate = fixture()
-    alternate.messages = [{ ...alternate.messages[0], id: "m42", seq: 42, createdAt: owner.read42.lastReadAt! }]
-    alternate.channel.messageCount = 42
-    alternate.readState = { channelId: "c1", lastReadMessageId: "m30", lastReadSeq: 30, lastReadAt: "2026-10-01T00:00:30.000Z" }
+    const alternate = makeTail({
+      seqs: [42],
+      count: 42,
+      readSeq: 30,
+      page: { hasMoreOlder: true, hasMoreNewer: false, latestSeq: 42 },
+    })
     alternate.selection = { reason: "explicit_anchor", anchorMessageId: "m42" }
-    alternate.page = { ...alternate.page, hasMoreOlder: true, hasMoreNewer: false, latestSeq: 42 }
-    const alternateResource = await publishConversationEntry(owner.client, alternateTarget, alternate,
-      { token: captureCommunityLiveSnapshotToken(owner.client, "c1") })
+    const alternateResource = await owner.publish(alternate, alternateTarget)
     const alternateKey = conversationEntryOptions(owner.client, alternateTarget).queryKey
-    owner.client.setQueryData(alternateKey, alternateResource)
     const retainedWindow = owner.client.getQueryData(alternateResource.windowKey)
     expect(retainedWindow).toBeDefined()
     const ordinaryKey = conversationEntryOptions(owner.client, target).queryKey
@@ -1221,108 +1497,81 @@ describe("conversation entry return during accepted reading", () => {
   }
 
   it.each([true, false])("uses qualified canonical coverage after ordinary entry eviction with alternate entry retained=%s", async qualified => {
-    const owner = await readingOwner()
-    const { alternate, alternateResource, alternateKey, retainedWindow, ordinaryKey } = await evictOrdinaryEntryWithAlternateCoverage(owner)
-    if (!qualified) owner.client.removeQueries({ queryKey: alternateKey, exact: true })
-    expect(owner.client.getQueryData(ordinaryKey)).toBeUndefined()
-    expect(owner.client.getQueryData(alternateKey)).toBe(qualified ? alternateResource : undefined)
-    expect(owner.registry.collections.messages.get("m42")?.seq).toBe(42)
-    const response = { ...alternate, selection: { reason: "tail" as const, anchorMessageId: null },
-      newBoundary: { afterSeq: 30, target: { id: "m31", channelId: "c1", seq: 31, authorId: "peer" } } }
-    const entryRead = deferred<ReturnType<typeof fixture>>()
-    const originalLoad = load.getMockImplementation()!
-    const expectedRequest = "/api/community/channels/c1/messages?entry=1&window=tail&newAfterSeq=30&includeRefs=1"
-    load.mockImplementation((url: string, options: unknown) => {
-      if (!url.includes("/messages?entry=1")) return originalLoad(url, options)
-      if (url !== expectedRequest) throw new Error(`Unexpected entry coverage request ${url}`)
-      return entryRead.promise
-    })
-    let view: ReturnType<typeof mountReadingEntry> | undefined
-    try {
-      expect(submitReadIntentGeneration(owner.lease, { kind: "timeline", channelId: "c1", messageId: "m42", seq: 42 })).not.toBeNull()
-      view = mountReadingEntry(owner)
-      expect(view.latest.feed.initialPositionKnown).toBe(false)
-      expect(view.latest.feed.initialPositionMessageId).toBeNull()
-      expect(view.latest.controller.readPositionReady).toBe(false)
+    await withReadingOwner(async (owner, onCleanup) => {
+      const { alternate, alternateResource, alternateKey, retainedWindow, ordinaryKey } =
+        await evictOrdinaryEntryWithAlternateCoverage(owner)
+      if (!qualified) owner.client.removeQueries({ queryKey: alternateKey, exact: true })
+      expect(owner.client.getQueryData(ordinaryKey)).toBeUndefined()
+      expect(owner.client.getQueryData(alternateKey)).toBe(qualified ? alternateResource : undefined)
+      expect(owner.registry.collections.messages.get("m42")?.seq).toBe(42)
+      const response = {
+        ...alternate,
+        selection: { reason: "tail" as const, anchorMessageId: null },
+        newBoundary: newTarget(30, 31),
+      }
+      const expectedRequest = "/api/community/channels/c1/messages?entry=1&window=tail&newAfterSeq=30&includeRefs=1"
+      const { entryRead, entryUrls } = interceptEntryRead(expectedRequest)
+      onCleanup(() => entryRead.resolve(response))
+      submitReadIntent(owner, 42)
+      const view = owner.mount()
+      expectPendingReadingHold(view)
       const retainedAnchor = owner.client.getQueryData(alternateResource.windowKey)
-      expect(load.mock.calls.filter(([url]) => url.includes("/messages?entry=1")).map(([url]) => url)).toEqual([expectedRequest])
+      expect(entryUrls()).toEqual([expectedRequest])
       await act(async () => entryRead.resolve(response))
       resize()
       expect(view.latest.feed.error).toBeNull()
-      expect(view.latest.feed.initialPositionKnown).toBe(true)
-      expect(view.latest.feed.initialPositionMessageId).toBeNull()
+      expectRevealedTail(view, "m42", 30)
       expect(view.latest.feed.messages.map(message => message.id)).toEqual(["m42"])
-      expect(view.visible("m42")).toBe(true)
-      expect(view.latest.feed.readSnapshot?.lastReadSeq).toBe(30)
       expect(currentConversationReadState(owner.client, "c1")?.lastReadSeq).toBe(30)
       expect(owner.client.getQueryData(alternateResource.windowKey)).toBe(retainedWindow)
       expect(view.latest.feed.historyStartKnown).toBe(false)
-      expect(load.mock.calls.filter(([url]) => url.includes("/messages?entry=1")).map(([url]) => url)).toEqual([expectedRequest])
+      expect(entryUrls()).toEqual([expectedRequest])
       expect(owner.client.getQueryData(alternateResource.windowKey)).toBe(retainedAnchor)
       if (qualified) {
-        const capturedSnapshot = view.latest.feed.readSnapshot, capturedOffset = view.root.scrollTop
+        const capturedSnapshot = view.latest.feed.readSnapshot
+        const capturedOffset = view.root.scrollTop
         await act(async () => ingestReadStateSnapshot(owner.registry, { revision: 5, readStates: [owner.read42] }))
         resize()
         expect(view.latest.feed.readSnapshot).toBe(capturedSnapshot)
         expect(view.root.scrollTop).toBe(capturedOffset)
         expect(view.visible("m42")).toBe(true)
       }
-    } finally {
-      view?.view.unmount()
-      entryRead.resolve(response)
-      releaseReadSurface(owner.lease)
-      await owner.finish()
-    }
+    })
   })
 
   it.each([42, 100])("uses the higher canonical target %i with qualified cached coverage or its actual read", async seq => {
-    const owner = await readingOwner()
-    const { alternate, alternateResource, retainedWindow } = await evictOrdinaryEntryWithAlternateCoverage(owner)
-    const read = { channelId: "c1", lastReadMessageId: `m${seq}`, lastReadSeq: seq,
-      lastReadAt: seq === 42 ? owner.read42.lastReadAt : "2026-10-01T00:01:40.000Z" }
-    const response = { ...alternate, readState: read, readStateRevision: 5,
-      selection: { reason: "tail" as const, anchorMessageId: null }, newBoundary: { afterSeq: seq, target: null },
-      messages: [{ ...alternate.messages[0], id: read.lastReadMessageId, seq, createdAt: read.lastReadAt! }],
-      page: { ...alternate.page, latestSeq: seq } }
-    const entryRead = deferred<ReturnType<typeof fixture>>()
-    const originalLoad = load.getMockImplementation()!
-    const expectedRequest = `/api/community/channels/c1/messages?entry=1&window=tail&newAfterSeq=${seq}&includeRefs=1`
-    load.mockImplementation((url: string, options: unknown) => {
-      if (!url.includes("/messages?entry=1")) return originalLoad(url, options)
-      if (url !== expectedRequest) throw new Error(`Unexpected canonical entry request ${url}`)
-      return entryRead.promise
-    })
-    let view: ReturnType<typeof mountReadingEntry> | undefined
-    try {
-      expect(submitReadIntentGeneration(owner.lease, { kind: "timeline", channelId: "c1", messageId: "m42", seq: 42 })).not.toBeNull()
+    await withReadingOwner(async (owner, onCleanup) => {
+      const { alternate, alternateResource, retainedWindow } = await evictOrdinaryEntryWithAlternateCoverage(owner)
+      const read = readPtr(seq)
+      const response = {
+        ...alternate,
+        readState: read,
+        readStateRevision: 5,
+        selection: { reason: "tail" as const, anchorMessageId: null },
+        newBoundary: newTarget(seq, null),
+        messages: [makeMsg(alternate.messages[0], seq)],
+        page: { ...alternate.page, latestSeq: seq },
+      }
+      const expectedRequest = `/api/community/channels/c1/messages?entry=1&window=tail&newAfterSeq=${seq}&includeRefs=1`
+      const { entryRead, entryUrls } = interceptEntryRead(expectedRequest)
+      onCleanup(() => entryRead.resolve(response))
+      submitReadIntent(owner, 42)
       await act(async () => ingestReadStateSnapshot(owner.registry, { revision: 5, readStates: [read] }))
-      view = mountReadingEntry(owner)
-      expect(view.latest.feed.initialPositionKnown).toBe(false)
-      expect(view.latest.feed.initialPositionMessageId).toBeNull()
-      expect(view.latest.controller.readPositionReady).toBe(false)
+      const view = owner.mount()
+      expectPendingReadingHold(view)
       expect(currentConversationReadState(owner.client, "c1")?.lastReadSeq).toBe(seq)
-      expect(load.mock.calls.filter(([url]) => url.includes("/messages?entry=1")).map(([url]) => url)).toEqual([expectedRequest])
+      expect(entryUrls()).toEqual([expectedRequest])
       await act(async () => entryRead.resolve(response))
       resize()
-      expect(view.latest.feed.initialPositionKnown).toBe(true)
-      expect(view.latest.feed.initialPositionMessageId).toBeNull()
-      expect(view.latest.feed.readSnapshot?.lastReadSeq).toBe(seq)
-      expect(view.visible(read.lastReadMessageId)).toBe(true)
+      expectRevealedTail(view, read.lastReadMessageId, seq)
       expect(owner.client.getQueryData(alternateResource.windowKey)).toBe(retainedWindow)
-      expect(load.mock.calls.filter(([url]) => url.includes("/messages?entry=1")).map(([url]) => url)).toEqual([expectedRequest])
-    } finally {
-      view?.view.unmount()
-      entryRead.resolve(response)
-      releaseReadSurface(owner.lease)
-      await owner.finish()
-    }
+      expect(entryUrls()).toEqual([expectedRequest])
+    })
   })
 
   it("keeps canonical NEW when no reading was accepted, then leaves that active entry frozen after canonical publication", async () => {
-    const owner = await readingOwner()
-    const first = mountReadingEntry(owner)
-    let returned: ReturnType<typeof mountReadingEntry> | undefined
-    try {
+    await withReadingOwner(async (owner) => {
+      const first = owner.mount()
       act(() => first.latest.controller.pillOnClick())
       resize()
       expect(first.visible("m42")).toBe(true)
@@ -1330,97 +1579,78 @@ describe("conversation entry return during accepted reading", () => {
       first.view.unmount()
       releaseReadSurface(owner.lease)
       await act(async () => vi.advanceTimersByTimeAsync(0))
-      returned = mountReadingEntry(owner)
+      const returned = owner.mount()
       expect(returned.latest.feed.readSnapshot?.lastReadSeq).toBe(30)
       expect(returned.latest.newDividerBefore).toBe("m31")
       expect(returned.visible("m31")).toBe(false)
       expect(returned.visible("m42")).toBe(true)
       expect(load).not.toHaveBeenCalled()
-      const captured = returned.latest.feed.readSnapshot, offset = returned.root.scrollTop
+      const captured = returned.latest.feed.readSnapshot
+      const offset = returned.root.scrollTop
       await act(async () => ingestReadStateSnapshot(owner.registry, { revision: 5, readStates: [owner.read42] }))
       resize()
       expect(currentConversationReadState(owner.client, "c1")?.lastReadSeq).toBe(42)
       expect(returned.latest.feed.readSnapshot).toBe(captured)
       expect(returned.latest.newDividerBefore).toBe("m31")
       expect(returned.root.scrollTop).toBe(offset)
-    } finally {
-      first.view.unmount()
-      returned?.view.unmount()
-      await owner.finish()
-    }
+    })
   })
 
   it.each(["covering response", "canonical publication before the covering response"] as const)("takes higher progress from %s through its own qualified latest window", async boundary => {
-    const owner = await readingOwner()
-    const previousKey = communityKeys.channelMessagesWindow("c1", { mode: "anchor", anchor: "m30" })
-    const previous = owner.client.getQueryData(previousKey)
-    const pending = deferred<ReturnType<typeof fixture>>()
-    let view: ReturnType<typeof mountReadingEntry> | undefined
-    try {
-      expect(submitReadIntentGeneration(owner.lease, { kind: "timeline", channelId: "c1", messageId: "m42", seq: 42 })).not.toBeNull()
+    await withReadingOwner(async (owner) => {
+      const previousKey = communityKeys.channelMessagesWindow("c1", { mode: "anchor", anchor: "m30" })
+      const previous = owner.client.getQueryData(previousKey)
+      submitReadIntent(owner, 42)
       owner.client.removeQueries({ queryKey: communityKeys.channelMessagesWindow("c1", { mode: "newest" }), exact: true })
-      load.mockReturnValue(pending.promise)
-      view = mountReadingEntry(owner)
-      const higher = { channelId: "c1", lastReadMessageId: "m100", lastReadSeq: 100, lastReadAt: "2026-10-01T00:01:40.000Z" }
-      const response = fixture()
-      response.messages = [{ ...response.messages[0], id: "m100", seq: 100, createdAt: higher.lastReadAt }]
-      response.readState = boundary === "covering response" ? higher : { ...response.readState, lastReadMessageId: "m30", lastReadSeq: 30 }
-      response.readStateRevision = boundary === "covering response" ? 5 : 4
-      response.newBoundary = { afterSeq: 30, target: { id: "m31", channelId: "c1", seq: 31, authorId: "peer" } }
-      response.page = { ...response.page, hasMoreOlder: true, hasMoreNewer: false, latestSeq: 100 }
+      const pending = holdLoad()
+      const view = owner.mount()
+      const higher = readPtr(100)
+      const response = makeTail({
+        seqs: [100],
+        readSeq: boundary === "covering response" ? 100 : 30,
+        rev: boundary === "covering response" ? 5 : 4,
+        boundary: [30, 31],
+        page: { hasMoreOlder: true, hasMoreNewer: false, latestSeq: 100 },
+      })
       expect(view.latest.feed.initialPositionKnown).toBe(false)
-      expect(load.mock.calls.map(([url]) => url)).toEqual(["/api/community/channels/c1/messages?entry=1&window=tail&newAfterSeq=30&includeRefs=1"])
+      expect(load.mock.calls.map(([url]) => url)).toEqual([
+        "/api/community/channels/c1/messages?entry=1&window=tail&newAfterSeq=30&includeRefs=1",
+      ])
       await act(async () => {
         if (boundary !== "covering response") ingestReadStateSnapshot(owner.registry, { revision: 5, readStates: [higher] })
         pending.resolve(response)
       })
       resize()
-      expect(view.latest.feed.initialPositionKnown).toBe(true)
-      expect(view.latest.feed.readSnapshot?.lastReadSeq).toBe(100)
+      expectRevealedTail(view, "m100", 100)
       expect(currentConversationReadState(owner.client, "c1")?.lastReadSeq).toBe(100)
-      expect(view.latest.feed.initialPositionMessageId).toBeNull()
-      expect(view.visible("m100")).toBe(true)
       expect(view.latest.newDividerBefore).toBe("m31")
       expect(owner.client.getQueryData(previousKey)).toBe(previous)
-    } finally { view?.view.unmount(); releaseReadSurface(owner.lease); await owner.finish() }
+    })
   })
 
   it("allows an explicit older viewport target without lowering accepted or confirmed reading", async () => {
-    const owner = await readingOwner()
-    let entry: ReturnType<typeof mountReadingEntry> | undefined
-    try {
-      expect(submitReadIntentGeneration(owner.lease, { kind: "timeline", channelId: "c1", messageId: "m42", seq: 42 })).not.toBeNull()
+    await withReadingOwner(async (owner) => {
+      submitReadIntent(owner, 42)
       confirmReadSurface(owner.lease, 29)
       expect(owner.scope().confirmedSeq).toBe(30)
-      entry = mountReadingEntry(owner, "m12")
+      const entry = owner.mount("m12")
       expect(entry.visible("m12")).toBe(true)
       expect(owner.scope().dirty?.intent.seq).toBe(42)
       confirmReadSurface(owner.lease, 42)
       confirmReadSurface(owner.lease, 31)
       expect(owner.scope().confirmedSeq).toBe(42)
-      expect(submitReadIntentGeneration(owner.lease, { kind: "timeline", channelId: "c1", messageId: "m31", seq: 31 })).toBeNull()
+      submitReadIntent(owner, 31, false)
       expect(entry.visible("m12")).toBe(true)
-    } finally {
-      entry?.view.unmount()
-      releaseReadSurface(owner.lease)
-      await owner.finish()
-    }
+    })
   })
 
   it("uses higher canonical reading for a fresh entry instead of an older local target", async () => {
-    const owner = await readingOwner()
-    let view: ReturnType<typeof mountReadingEntry> | undefined
-    try {
-      expect(submitReadIntentGeneration(owner.lease, { kind: "timeline", channelId: "c1", messageId: "m31", seq: 31 })).not.toBeNull()
+    await withReadingOwner(async (owner) => {
+      submitReadIntent(owner, 31)
       await act(async () => ingestReadStateSnapshot(owner.registry, { revision: 5, readStates: [owner.read42] }))
-      const current = fixture()
-      current.messages = [{ ...current.messages[0], id: "m42", seq: 42 }]
-      current.readState = owner.read42
-      current.readStateRevision = 5
-      current.page.latestSeq = 42
-      current.newBoundary = { afterSeq: 42, target: null }
+      const current = makeTail({ seqs: [42], readSeq: 42, rev: 5, boundary: [42, null], page: { latestSeq: 42 } })
       load.mockResolvedValue(current)
-      view = mountReadingEntry(owner)
+      const view = owner.mount()
       expect(view.latest.feed.initialPositionMessageId).toBeNull()
       expect(view.latest.feed.readSnapshot?.lastReadSeq).toBe(42)
       await act(async () => {})
@@ -1428,70 +1658,72 @@ describe("conversation entry return during accepted reading", () => {
       expect(view.latest.newDividerBefore).toBeUndefined()
       expect(view.visible("m42")).toBe(true)
       expect(load).toHaveBeenCalledOnce()
-    } finally { view?.view.unmount(); releaseReadSurface(owner.lease); await owner.finish() }
+    })
   })
 
   it.each(["seq=12", "msg=m12"])("leaves explicit route %s ahead of the local landing", async search => {
-    const owner = await readingOwner(), Owner = owner.wrapper
-    const navigation = { entryIntent: { href: `/c/channels/s1/c1?${search}` } }
-    function Wrapper({ children }: PropsWithChildren) {
-      return createElement(Owner, null, createElement(CommunityRouteContext, { value: { navigation } as never }, children))
-    }
-    const view = renderHook(() => useMessages("c1", { serverId: "s1" }), { wrapper: Wrapper })
-    try {
-      expect(submitReadIntentGeneration(owner.lease, { kind: "timeline", channelId: "c1", messageId: "m42", seq: 42 })).not.toBeNull()
+    await withReadingOwner(async (owner, onCleanup) => {
+      const { navigation, Wrapper } = makeNavWrapper(owner.wrapper, `/c/channels/s1/c1?${search}`)
+      const view = renderHook(() => useMessages("c1", { serverId: "s1" }), { wrapper: Wrapper })
+      onCleanup(() => view.unmount())
+      submitReadIntent(owner, 42)
       navigation.entryIntent = { href: `/c/channels/s1/c1?${search}` }
       view.rerender()
       expect(view.result.current.initialPositionMessageId).toBeNull()
       expect(view.result.current.readSnapshot?.lastReadSeq).toBe(30)
       expect(owner.scope().dirty?.intent.seq).toBe(42)
       expect(load).not.toHaveBeenCalled()
-    } finally { view.unmount(); releaseReadSurface(owner.lease); await owner.finish() }
+    })
   })
 
   it("preserves the actual cached reader and history boundary while a newer tail reconciles", async () => {
-    const owner = await readingOwner()
-    const entryRead = deferred<ReturnType<typeof fixture>>()
-    const previousKey = communityKeys.channelMessagesWindow("c1", { mode: "anchor", anchor: "m30" })
-    const previousWindow = owner.client.getQueryData(previousKey)
-    expect(previousWindow).toBeDefined()
-    const fresh = fixture()
-    fresh.messages = Array.from({ length: 22 }, (_, index) => ({
-      ...fresh.messages[0], id: `m${index + 59}`, seq: index + 59,
-      createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, index + 59)).toISOString(),
-    }))
-    const read60 = { channelId: "c1", lastReadMessageId: "m60", lastReadSeq: 60, lastReadAt: fresh.messages[1].createdAt }
-    fresh.readState = read60
-    fresh.readStateRevision = 5
-    fresh.selection = { reason: "tail", anchorMessageId: null }
-    fresh.newBoundary = { afterSeq: 60, target: { id: "m61", channelId: "c1", seq: 61, authorId: "peer" } }
-    fresh.channel.messageCount = 80
-    fresh.channel.lastMessageAt = fresh.messages.at(-1)!.createdAt
-    fresh.page = { olderCursor: "older", newerCursor: null, hasMoreOlder: true, hasMoreNewer: false, latestSeq: 80 }
-    await act(async () => {
-      ingestReadStateSnapshot(owner.registry, { revision: 5, readStates: [read60] })
-      ingestMessages(owner.registry, "c1", [fresh.messages.at(-1)!])
-      owner.runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: "s1" }, {
-        type: "wsMessage", message: fresh.messages.at(-1)!,
+    await withReadingOwner(async (owner, onCleanup) => {
+      const entryRead = deferred<EntryPacket>()
+      const previousKey = communityKeys.channelMessagesWindow("c1", { mode: "anchor", anchor: "m30" })
+      const previousWindow = owner.client.getQueryData(previousKey)
+      expect(previousWindow).toBeDefined()
+      const fresh = makeTail({
+        range: [59, 22],
+        readSeq: 60,
+        rev: 5,
+        boundary: [60, 61],
+        count: 80,
+        latestSeq: 80,
+        page: { olderCursor: "older", hasMoreOlder: true },
       })
-    })
-    load.mockImplementation((url: string) => {
-      if (url.includes("/messages?entry=1")) return entryRead.promise
-      if (url.includes("/messages?since=")) return Promise.resolve({ ...fresh.page, hasMoreOlder: false, olderCursor: null,
-        messages: Array.from({ length: 38 }, (_, index) => ({ ...fresh.messages[0], id: `m${index + 43}`, seq: index + 43 })), profiles: fresh.profiles })
-      throw new Error(`Unexpected history transport ${url}`)
-    })
-    const view = mountReadingEntry(owner)
-    try {
+      await act(async () => {
+        ingestRead(owner.registry, 5, 60)
+        dispatchWsMessages(owner, { kind: "channel", id: "c1", serverId: "s1" }, [fresh.messages.at(-1)!])
+      })
+      load.mockImplementation((url: string) => {
+        if (url.includes("/messages?entry=1")) return entryRead.promise
+        if (url.includes("/messages?since=")) {
+          return Promise.resolve({
+            ...fresh.page,
+            hasMoreOlder: false,
+            olderCursor: null,
+            messages: makeSeqMessages(fresh.messages[0], 43, 38),
+            profiles: fresh.profiles,
+          })
+        }
+        throw new Error(`Unexpected history transport ${url}`)
+      })
+      onCleanup(() => entryRead.resolve(fresh))
+      const view = owner.mount()
       act(() => {
         view.root.dispatchEvent(new WheelEvent("wheel", { deltaY: 1000, bubbles: true }))
         view.root.scrollTo({ top: 1000 })
       })
       resize()
       const viewport = view.root.getBoundingClientRect()
-      const reader = [...view.root.querySelectorAll<HTMLElement>("[data-msg-id]")].find(row => row.getBoundingClientRect().bottom > viewport.top + 1)!
+      const reader = [...view.root.querySelectorAll<HTMLElement>("[data-msg-id]")].find(
+        row => row.getBoundingClientRect().bottom > viewport.top + 1,
+      )!
       const readerOffset = reader.getBoundingClientRect().top - viewport.top
-      expect(view.latest.feed.messages.map(message => message.id)).toEqual([...Array.from({ length: 42 }, (_, index) => `m${index + 1}`), "m80"])
+      expect(view.latest.feed.messages.map(message => message.id)).toEqual([
+        ...Array.from({ length: 42 }, (_, index) => `m${index + 1}`),
+        "m80",
+      ])
       expect(view.latest.feed.initialPositionKnown).toBe(false)
       expect(owner.client.getQueryData(previousKey)).toBe(previousWindow)
       expect(view.latest.feed.readSnapshot?.lastReadSeq).toBe(60)
@@ -1509,14 +1741,13 @@ describe("conversation entry return during accepted reading", () => {
       expect(view.latest.feed.hasMoreOlder).toBe(false)
       expect(view.latest.feed.historyStartKnown).toBe(true)
       expect(owner.client.getQueryData(previousKey)).toBe(previousWindow)
-      expect(view.latest.feed.messages.map(message => message.id)).toEqual(Array.from({ length: 80 }, (_, index) => `m${index + 1}`))
-      expect(Math.abs(reader.getBoundingClientRect().top - view.root.getBoundingClientRect().top - readerOffset)).toBeLessThanOrEqual(1)
-    } finally {
-      view.view.unmount()
-      entryRead.resolve(fresh)
-      releaseReadSurface(owner.lease)
-      await owner.finish()
-    }
+      expect(view.latest.feed.messages.map(message => message.id)).toEqual(
+        Array.from({ length: 80 }, (_, index) => `m${index + 1}`),
+      )
+      expect(
+        Math.abs(reader.getBoundingClientRect().top - view.root.getBoundingClientRect().top - readerOffset),
+      ).toBeLessThanOrEqual(1)
+    })
   })
 })
 
@@ -1531,11 +1762,10 @@ describe("native entry freshness with authoritative newer attention", () => {
     const original = await client.query(conversationEntryOptions(client, selectedTarget))
     expect(client.getQueryCache().find({ queryKey: original.windowKey, exact: true })?.isActive()).toBe(false)
     load.mockClear()
-    await publishAccountAttentionSnapshot(client, {
-      snapshot: { resources: resourceBundleFixture(), scopes: [{ scopeId: packet.channelId, channelId: packet.channelId, serverId: packet.channel.serverId,
-        ordinaryUnread: newer, lastUnreadSeq: newer ? 2 : 1, lastAttentionSeq: null, attentionCount: 0 }], items: [], limit: 100, truncated: false,
-        included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } },
-      proof: { token: captureCommunityLiveSnapshotToken(client), signal: undefined },
+    await publishUnreadAttentionScope(client, newer ? 2 : 1, {
+      channelId: packet.channelId,
+      serverId: packet.channel.serverId,
+      ordinaryUnread: newer,
     })
     const held = deferred<ReturnType<typeof fixture>>()
     load.mockReturnValue(held.promise)
@@ -1688,381 +1918,207 @@ describe("first body frame after actual disk save and a fresh owner", () => {
 
 describe("cache-first New boundary and jump", () => {
   it("derives entry newBoundary immediately from continuous cache and contiguous WS rows while entry=1 is held, then retires on server deletion", async () => {
-    const owner = await setup()
-    const base = fixture()
-    base.messages = [
-      { ...base.messages[0], id: "m1", seq: 1, authorId: "viewer", createdAt: "2026-10-01T00:00:01.000Z" },
-      { ...base.messages[0], id: "m2", seq: 2, authorId: "peer", createdAt: "2026-10-01T00:00:02.000Z" },
-    ]
-    base.profiles = [...base.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
-    base.readState = { channelId: "c1", lastReadMessageId: "m1", lastReadSeq: 1, lastReadAt: base.messages[0].createdAt }
-    base.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 }
-    base.newBoundary = { afterSeq: 1, target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" } }
-    await owner.publish(base)
-    owner.client.removeQueries({ queryKey: communityKeys.conversationEntries("c1") })
-
-    const held = deferred<typeof base>()
-    load.mockReturnValue(held.promise)
-    const hook = renderHook(() => useMessages("c1", { serverId: "s1", viewerUserId: "viewer" }), { wrapper: owner.wrapper })
-    try {
+    const base = makeTwoMessageEntry("channel")
+    await withHeldChannelEntry(base, async ({ held, hook }) => {
       await waitFor(() => expect(load).toHaveBeenCalledOnce())
       expect(hook.result.current.messages.map(message => message.id)).toEqual(["m1", "m2"])
-      expect(hook.result.current.newBoundary).toEqual({
-        afterSeq: 1,
-        target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" },
-      })
+      expect(hook.result.current.newBoundary).toEqual(newTarget(1, 2))
       expect(hook.result.current.entryBoundaryPending).toBe(false)
       expect(hook.result.current.retiredNewTargetId).toBeUndefined()
 
-      const deletedOnServer = {
-        ...base,
-        messages: [base.messages[0]],
-        newBoundary: { afterSeq: 1, target: null },
-      }
-      await act(async () => held.resolve(deletedOnServer))
+      await act(async () =>
+        held.resolve({ ...base, messages: [base.messages[0]], newBoundary: newTarget(1, null) }),
+      )
       await waitFor(() => expect(hook.result.current.retiredNewTargetId).toBe("m2"))
-    } finally {
-      hook.unmount()
-      owner.client.clear()
-    }
+    })
   })
 
   it("keeps cross-page unread falling back to server entry=1 when afterSeq precedes the cached newest window", async () => {
-    const owner = await setup()
-    const base = fixture()
-    base.messages = Array.from({ length: 10 }, (_, index) => ({
-      ...base.messages[0],
-      id: `m${index + 51}`,
-      seq: index + 51,
+    const base = makeTail({
+      range: [51, 10],
       authorId: "peer",
-      createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, index + 51)).toISOString(),
-    }))
-    base.readState = { channelId: "c1", lastReadMessageId: "m5", lastReadSeq: 5, lastReadAt: "2026-10-01T00:00:05.000Z" }
-    base.page = { olderCursor: `${base.messages[0].createdAt}|m51`, newerCursor: null, hasMoreOlder: true, hasMoreNewer: false, latestSeq: 60 }
-    base.newBoundary = { afterSeq: 5, target: { id: "m9", channelId: "c1", seq: 9, authorId: "peer" } }
-    await owner.publish(base)
-    owner.client.removeQueries({ queryKey: communityKeys.conversationEntries("c1") })
-
-    const held = deferred<typeof base>()
-    load.mockReturnValue(held.promise)
-    const hook = renderHook(() => useMessages("c1", { serverId: "s1", viewerUserId: "viewer" }), { wrapper: owner.wrapper })
-    try {
+      readSeq: 5,
+      latestSeq: 60,
+      page: { olderCursor: `${ts(51)}|m51`, hasMoreOlder: true },
+      boundary: [5, 9],
+    })
+    await withHeldChannelEntry(base, async ({ held, hook }) => {
       await waitFor(() => expect(load).toHaveBeenCalledOnce())
       expect(hook.result.current.newBoundary).toBeUndefined()
       await act(async () => held.resolve(base))
       await waitFor(() => expect(hook.result.current.newBoundary).toEqual(base.newBoundary))
-    } finally {
-      hook.unmount()
-      owner.client.clear()
-    }
+    })
   })
 
   it("derives provisional newBoundary on warm re-entry when input.newAfterSeq is null and retires it on cross-device read advance", async () => {
-    const owner = await setup()
-    const old = makeTwoMessageDmEntry()
-    load.mockResolvedValue(old)
-
-    const route = mountWarmDmReentryRoute(owner)
-    try {
-      await waitFor(() => expect(route.body?.newBoundary?.target?.id).toBe("m2"))
-      route.leave()
-
-      const fresh = {
-        ...old,
-        readState: { ...old.readState, lastReadMessageId: "m2", lastReadSeq: 2, lastReadAt: old.messages[1].createdAt },
-        readStateRevision: 5,
-        newBoundary: { afterSeq: 2, target: null },
-      }
-      const held = deferred<typeof fresh>()
-      load.mockReturnValue(held.promise)
-      let refresh!: Promise<void>
-      act(() => { refresh = owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }) })
-      await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
-      expect(new URL(load.mock.calls[1][0], "https://test.invalid").searchParams.has("newAfterSeq")).toBe(false)
+    const old = makeTwoMessageEntry("dm")
+    await withWarmDmRoute(old, "viewer", async ({ owner, route }) => {
+      const fresh = { ...old, readState: readPtr(2), readStateRevision: 5, newBoundary: newTarget(2, null) }
+      const refresh = await triggerHeldEntryRefresh<typeof fresh>(owner)
+      expectUnpinnedRefresh()
 
       route.reenter()
       expect(route.body?.messages.map(message => message.id)).toEqual(["m1", "m2"])
-      expect(route.body?.newBoundary).toEqual({
-        afterSeq: 1,
-        target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" },
-      })
+      expect(route.body?.newBoundary).toEqual(newTarget(1, 2))
       expect(route.body?.retiredNewTargetId).toBeUndefined()
 
-      await act(async () => { held.resolve(fresh); await refresh })
+      await refresh.resolve(fresh)
       await waitFor(() => expect(route.body?.isFetching).toBe(false))
       expect(route.body?.newBoundary).toEqual({ afterSeq: 2, target: null })
       expect(route.body?.retiredNewTargetId).toBe("m2")
-    } finally {
-      route.view.unmount()
-      owner.client.clear()
-    }
+    }, true)
   })
 
   it("keeps readSnapshotFetching false while entry=1 is held when contiguous WS liveIds cover knownConversationLatestSeq, and pending on real gap", async () => {
-    const owner = await setup()
-    const base = fixture()
-    base.messages = Array.from({ length: 16 }, (_, index) => ({
-      ...base.messages[0],
-      id: `m${index + 1}`,
-      seq: index + 1,
+    const base = makeTail({
+      range: [1, 16],
       authorId: "viewer",
-      createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, index + 1)).toISOString(),
-    }))
-    base.profiles = [...base.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
-    base.readState = { channelId: "c1", lastReadMessageId: "m16", lastReadSeq: 16, lastReadAt: base.messages[15].createdAt }
-    base.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 16 }
-    base.newBoundary = { afterSeq: 16, target: null }
-    await owner.publish(base)
-
-    const liveBatch = Array.from({ length: 12 }, (_, index) => ({
-      ...base.messages[0],
-      id: `m${index + 17}`,
-      seq: index + 17,
-      authorId: "peer",
-      createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, index + 17)).toISOString(),
-    }))
-    await act(async () => {
-      ingestMessages(owner.registry, "c1", liveBatch)
-      for (const message of liveBatch) {
-        owner.runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: "s1" }, { type: "wsMessage", message })
-      }
-      await publishUnreadAttentionScope(owner, 28)
+      viewerProfile: true,
+      readSeq: 16,
+      latestSeq: 16,
+      boundary: [16, null],
     })
-    owner.client.removeQueries({ queryKey: communityKeys.conversationEntries("c1") })
+    const scope = { kind: "channel" as const, id: "c1", serverId: "s1" }
+    await withHeldChannelEntry(
+      base,
+      async ({ owner, hook }) => {
+        await waitFor(() => expect(load).toHaveBeenCalledOnce())
+        expect(hook.result.current.isFetching).toBe(true)
+        expect(hook.result.current.messages).toHaveLength(28)
+        expect(hook.result.current.latestSeq).toBe(28)
+        expect(hook.result.current.readSnapshotFetching).toBe(false)
+        expect(hook.result.current.positionDataState).toBe("ready")
+        expect(hook.result.current.newBoundary).toEqual(newTarget(16, 17))
 
-    const held = deferred<typeof base>()
-    load.mockReturnValue(held.promise)
-    const hook = renderHook(() => useMessages("c1", { serverId: "s1", viewerUserId: "viewer" }), { wrapper: owner.wrapper })
-    try {
-      await waitFor(() => expect(load).toHaveBeenCalledOnce())
-      expect(hook.result.current.isFetching).toBe(true)
-      expect(hook.result.current.messages).toHaveLength(28)
-      expect(hook.result.current.latestSeq).toBe(28)
-      expect(hook.result.current.readSnapshotFetching).toBe(false)
-      expect(hook.result.current.positionDataState).toBe("ready")
-      expect(hook.result.current.newBoundary).toEqual({
-        afterSeq: 16,
-        target: { id: "m17", channelId: "c1", seq: 17, authorId: "peer" },
-      })
+        await act(async () => publishUnreadAttentionScope(owner.client, 30))
+        hook.rerender()
+        expect(hook.result.current.latestSeq).toBe(28)
+        expect(hook.result.current.readSnapshotFetching).toBe(true)
+        expect(hook.result.current.positionDataState).toBe("pending")
 
-      await act(async () => {
-        await publishUnreadAttentionScope(owner, 30)
-      })
-      hook.rerender()
-      expect(hook.result.current.latestSeq).toBe(28)
-      expect(hook.result.current.readSnapshotFetching).toBe(true)
-      expect(hook.result.current.positionDataState).toBe("pending")
+        await act(async () => publishUnreadAttentionScope(owner.client, 28))
+        hook.rerender()
+        expect(hook.result.current.readSnapshotFetching).toBe(false)
+        expect(hook.result.current.positionDataState).toBe("ready")
 
-      await act(async () => {
-        await publishUnreadAttentionScope(owner, 28)
-      })
-      hook.rerender()
-      expect(hook.result.current.readSnapshotFetching).toBe(false)
-      expect(hook.result.current.positionDataState).toBe("ready")
-
-      await act(async () => {
-        const gapped = {
-          ...base.messages[0],
-          id: "m30",
-          seq: 30,
-          authorId: "peer",
-          createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, 30)).toISOString(),
-        }
-        ingestMessages(owner.registry, "c1", [gapped])
-        owner.runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: "s1" }, { type: "wsMessage", message: gapped })
-      })
-      await waitFor(() => expect(hook.result.current.readSnapshotFetching).toBe(true))
-      expect(hook.result.current.positionDataState).toBe("pending")
-    } finally {
-      hook.unmount()
-      owner.client.clear()
-    }
+        await act(async () => {
+          dispatchWsMessages(owner, scope, [makeMsg(base.messages[0], 30, { authorId: "peer" })])
+        })
+        await waitFor(() => expect(hook.result.current.readSnapshotFetching).toBe(true))
+        expect(hook.result.current.positionDataState).toBe("pending")
+      },
+      async (owner) => {
+        const liveBatch = makeSeqMessages(base.messages[0], 17, 12, { authorId: "peer" })
+        await act(async () => {
+          dispatchWsMessages(owner, scope, liveBatch)
+          await publishUnreadAttentionScope(owner.client, 28)
+        })
+      },
+    )
   })
 
   it("covers warm DM re-entry with input.newAfterSeq === null when read pointer and unread message are in contiguous WS liveIds", async () => {
-    const owner = await setup()
-    const base = dmConversationEntryFixture()
-    base.messages = Array.from({ length: 16 }, (_, index) => ({
-      ...base.messages[0],
-      id: `m${index + 1}`,
-      seq: index + 1,
+    const base = makeTail({
+      kind: "dm",
+      range: [1, 16],
       authorId: "peer",
-      createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, index + 1)).toISOString(),
-    }))
-    base.profiles = [...base.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
-    base.readState = { channelId: "c1", lastReadMessageId: "m16", lastReadSeq: 16, lastReadAt: base.messages[15].createdAt }
-    base.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 16 }
-    base.newBoundary = { afterSeq: 16, target: null }
-    load.mockResolvedValue(base)
+      viewerProfile: true,
+      readSeq: 16,
+      latestSeq: 16,
+      boundary: [16, null],
+    })
 
-    const route = mountWarmDmReentryRoute(owner)
-    try {
+    await withWarmDmRoute(base, "viewer", async ({ owner, route }) => {
       await waitFor(() => expect(route.body?.messages).toHaveLength(16))
-      const livePeer = [
-        { ...base.messages[0], id: "m17", seq: 17, authorId: "peer", createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, 17)).toISOString() },
-        { ...base.messages[0], id: "m18", seq: 18, authorId: "peer", createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, 18)).toISOString() },
-      ]
+      const livePeer = makeSeqMessages(base.messages[0], 17, 2, { authorId: "peer" })
       await act(async () => {
-        ingestMessages(owner.registry, "c1", livePeer)
-        for (const message of livePeer) {
-          owner.runtime.messageStream.actions.dispatch({ kind: "dm", id: "c1" }, { type: "wsMessage", message })
-        }
-        ingestReadStateSnapshot(owner.registry, {
-          revision: 5,
-          readStates: [{ channelId: "c1", lastReadMessageId: "m17", lastReadSeq: 17, lastReadAt: livePeer[0].createdAt }],
-        })
+        dispatchWsMessages(owner, { kind: "dm", id: "c1" }, livePeer)
+        ingestRead(owner.registry, 5, 17)
       })
       route.leave()
 
       const confirmed = {
         ...base,
         messages: [...base.messages, ...livePeer],
-        readState: { channelId: "c1", lastReadMessageId: "m17", lastReadSeq: 17, lastReadAt: livePeer[0].createdAt },
+        readState: readPtr(17),
         readStateRevision: 5,
-        page: { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 18 },
-        newBoundary: { afterSeq: 17, target: { id: "m18", channelId: "c1", seq: 18, authorId: "peer" } },
+        page: closedPage(18),
+        newBoundary: newTarget(17, 18),
       }
-      const held = deferred<typeof confirmed>()
-      load.mockReturnValue(held.promise)
-      let refresh!: Promise<void>
-      act(() => { refresh = owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }) })
-      await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
-      expect(new URL(load.mock.calls[1][0], "https://test.invalid").searchParams.has("newAfterSeq")).toBe(false)
+      const refresh = await triggerHeldEntryRefresh<typeof confirmed>(owner)
+      expectUnpinnedRefresh()
 
       route.reenter()
       expect(route.body?.isFetching).toBe(true)
       expect(route.body?.latestSeq).toBe(18)
       expect(route.body?.readSnapshotFetching).toBe(false)
       expect(route.body?.positionDataState).toBe("ready")
-      expect(route.body?.newBoundary).toEqual({
-        afterSeq: 17,
-        target: { id: "m18", channelId: "c1", seq: 18, authorId: "peer" },
-      })
+      expect(route.body?.newBoundary).toEqual(newTarget(17, 18))
 
-      await act(async () => { held.resolve(confirmed); await refresh })
+      await refresh.resolve(confirmed)
       await waitFor(() => expect(route.body?.isFetching).toBe(false))
       expect(route.body?.newBoundary?.target?.id).toBe("m18")
       expect(route.body?.retiredNewTargetId).toBeUndefined()
-    } finally {
-      route.view.unmount()
-      owner.client.clear()
-    }
+    })
   })
 
   it("preserves confirmed New across later read-advanced refetches on unpinned entry=1", async () => {
-    const owner = await setup()
-    const old = makeTwoMessageDmEntry(4)
-    load.mockResolvedValue(old)
-
-    const route = mountWarmDmReentryRoute(owner)
-    try {
-      await waitFor(() => expect(route.body?.newBoundary?.target?.id).toBe("m2"))
-      route.leave()
-
-      const held = deferred<typeof old>()
-      load.mockReturnValue(held.promise)
-      let refresh!: Promise<void>
-      act(() => { refresh = owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }) })
-      await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
-      expect(new URL(load.mock.calls[1][0], "https://test.invalid").searchParams.has("newAfterSeq")).toBe(false)
+    const old = makeTwoMessageEntry("dm", 4)
+    await withWarmDmRoute(old, "viewer", async ({ owner, route }) => {
+      const refresh = await triggerHeldEntryRefresh<typeof old>(owner)
+      expectUnpinnedRefresh()
 
       route.reenter()
       expect(route.body?.readSnapshotFetching).toBe(false)
       expect(route.body?.positionDataState).toBe("ready")
       expect(route.body?.newBoundary?.target?.id).toBe("m2")
 
-      await act(async () => { held.resolve(old); await refresh })
+      await refresh.resolve(old)
       await waitFor(() => expect(route.body?.isFetching).toBe(false))
       expect(route.body?.newBoundary?.target?.id).toBe("m2")
       expect(route.body?.retiredNewTargetId).toBeUndefined()
 
-      await act(async () => {
-        ingestReadStateSnapshot(owner.registry, {
-          revision: 5,
-          readStates: [{ channelId: "c1", lastReadMessageId: "m2", lastReadSeq: 2, lastReadAt: old.messages[1].createdAt }],
-        })
-      })
-      const postReadRefetch = {
+      await act(async () => ingestRead(owner.registry, 5, 2))
+      load.mockResolvedValueOnce({
         ...old,
-        readState: { channelId: "c1", lastReadMessageId: "m2", lastReadSeq: 2, lastReadAt: old.messages[1].createdAt },
+        readState: readPtr(2),
         readStateRevision: 5,
-        newBoundary: { afterSeq: 2, target: null },
-      }
-      load.mockResolvedValueOnce(postReadRefetch)
-      await act(async () => { await owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }) })
+        newBoundary: newTarget(2, null),
+      })
+      await act(async () => {
+        await owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") })
+      })
       await waitFor(() => expect(load).toHaveBeenCalledTimes(3))
       await waitFor(() => expect(route.body?.isFetching).toBe(false))
       expect(route.body?.newBoundary?.target?.id).toBe("m2")
       expect(route.body?.retiredNewTargetId).toBeUndefined()
-    } finally {
-      route.view.unmount()
-      owner.client.clear()
-    }
+    }, true)
   })
 
   it("reports entryBoundaryPending only while an unpinned entry=1 is fetching and clears it on error", async () => {
-    const owner = await setup()
-    const old = makeTwoMessageDmEntry(4)
-    load.mockResolvedValue(old)
-
-    const route = mountWarmDmReentryRoute(owner)
-    try {
-      await waitFor(() => expect(route.body?.newBoundary?.target?.id).toBe("m2"))
-      route.leave()
-
-      const held = deferred<typeof old>()
-      load.mockReturnValue(held.promise)
-      let refresh!: Promise<void>
-      act(() => { refresh = owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }) })
-      await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
-
+    const old = makeTwoMessageEntry("dm", 4)
+    await withWarmDmRoute(old, "viewer", async ({ owner, route }) => {
+      const refresh = await triggerHeldEntryRefresh<typeof old>(owner)
       route.reenter()
       expect(route.body?.entryBoundaryPending).toBe(true)
 
-      await act(async () => { held.reject(new Error("offline")); await refresh.catch(() => undefined) })
+      await refresh.reject(new Error("offline"))
       await waitFor(() => expect(route.body?.isFetching).toBe(false))
       expect(route.body?.entryBoundaryPending).toBe(false)
-    } finally {
-      route.view.unmount()
-      owner.client.clear()
-    }
+    }, true)
   })
 })
 
 describe("cold-start cached tail persistence for sent and contiguous WS messages", () => {
   it.each(["channel", "dm"] as const)("persists a sent %s message through cold restore before entry=1 resolves and reconciles without duplicates", async (kind) => {
-    const account = `cold-send-tail-${kind}-${crypto.randomUUID()}`
-    const source = await createCommunityQueryOwner(account)
-    const writer = createIdbPersister(account)
-    const reader = createIdbPersister(account)
-    try {
-      const base = kind === "dm" ? dmConversationEntryFixture() : fixture()
-      base.viewerId = account
-      base.channel = { ...base.channel, creatorId: account }
-      base.profiles = [...base.profiles, profileResourceFixture({ id: account, name: "Viewer" })]
-      base.messages = [1, 2].map((seq) => ({
-        ...base.messages[0],
-        id: `m${seq}`,
-        seq,
-        authorId: seq === 1 ? "peer" : account,
-        content: `Initial ${seq}`,
-        createdAt: `2026-10-01T00:00:0${seq}.000Z`,
-      }))
-      base.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 }
-      if (kind === "channel") {
-        await writeCommunityCollectionChanges(source.registry, "servers", [serverResourceFixture({ id: "s1", ownerId: account })])
-      }
-      await seedConversationEntry(source.client, base)
-
-      const sent = {
-        ...base.messages[0],
-        id: "m3",
-        seq: 3,
+    await withColdRestoreEnv(`cold-send-tail-${kind}`, async (ctx) => {
+      const { account, source } = ctx
+      const base = await seedTwoMessageColdOwner(source, account, kind, (seq) => (seq === 1 ? "peer" : account))
+      const sent = makeMsg(base.messages[0], 3, {
         authorId: account,
         clientNonce: "nonce-3",
         content: "Just sent before reload",
-        createdAt: "2026-10-01T00:00:03.000Z",
-      }
+      })
       load.mockResolvedValueOnce({ message: sent, profiles: base.profiles, relatedMessages: [] })
       const sender = renderHook(
         () => (kind === "dm" ? useSendDmMessage() : useSendMessage()),
@@ -2087,65 +2143,32 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
       })
       sender.unmount()
 
-      const next = await persistAndColdRestoreOwner(account, source, writer, reader)
+      const refreshed = { ...base, messages: [...base.messages, sent], page: closedPage(3) }
+      await withRestoredHook<ReturnType<typeof useMessages> | ReturnType<typeof useDmMessages>, typeof refreshed>(
+        ctx,
+        () =>
+          kind === "dm"
+            ? useDmMessages("c1", { viewerUserId: account })
+            : useMessages("c1", { serverId: "s1", viewerUserId: account }),
+        async ({ hook, held }) => {
+          await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+          expect(hook.result.current.messages.map((message) => message.id)).toEqual(["m1", "m2", "m3"])
+          expect(hook.result.current.initialDisplayReady).toBe(true)
 
-      const refreshed = {
-        ...base,
-        messages: [...base.messages, sent],
-        page: { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 3 },
-      }
-      const held = deferred<typeof refreshed>()
-      load.mockReturnValue(held.promise)
-      const restoredHook = renderHook(
-        () => (kind === "dm" ? useDmMessages("c1", { viewerUserId: account }) : useMessages("c1", { serverId: "s1", viewerUserId: account })),
-        { wrapper: makeOwnerWrapper(next) },
+          await act(async () => held.resolve(refreshed))
+          await waitFor(() => expect(hook.result.current.hasMoreNewer).toBe(false))
+          expect(hook.result.current.messages.map((message) => message.id)).toEqual(["m1", "m2", "m3"])
+          expect(hook.result.current.historyStartKnown).toBe(true)
+          expect(hook.result.current.latestSeq).toBe(3)
+        },
       )
-      try {
-        await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
-        // Immediately present on the cold-restored cached window before entry=1 resolves.
-        expect(restoredHook.result.current.messages.map((message) => message.id)).toEqual(["m1", "m2", "m3"])
-        expect(restoredHook.result.current.initialDisplayReady).toBe(true)
-
-        await act(async () => { held.resolve(refreshed) })
-        await waitFor(() => expect(restoredHook.result.current.hasMoreNewer).toBe(false))
-        // Reconciled landing has zero duplicates and intact boundaries.
-        expect(restoredHook.result.current.messages.map((message) => message.id)).toEqual(["m1", "m2", "m3"])
-        expect(restoredHook.result.current.historyStartKnown).toBe(true)
-        expect(restoredHook.result.current.latestSeq).toBe(3)
-      } finally {
-        restoredHook.unmount()
-        await next.registry.cleanup()
-        next.client.clear()
-      }
-    } finally {
-      writer.stopPersisting()
-      reader.stopPersisting()
-      await clearPersistedCache(account)
-    }
+    })
   })
 
   it("persists contiguous WS message.create across cold restore while refusing non-contiguous gaps", async () => {
-    const account = `cold-ws-tail-${crypto.randomUUID()}`
-    const source = await createCommunityQueryOwner(account)
-    const writer = createIdbPersister(account)
-    const reader = createIdbPersister(account)
-    try {
-      const base = fixture()
-      base.viewerId = account
-      base.channel = { ...base.channel, creatorId: account }
-      base.profiles = [...base.profiles, profileResourceFixture({ id: account, name: "Viewer" })]
-      base.messages = [1, 2].map((seq) => ({
-        ...base.messages[0],
-        id: `m${seq}`,
-        seq,
-        authorId: "peer",
-        content: `Initial ${seq}`,
-        createdAt: `2026-10-01T00:00:0${seq}.000Z`,
-      }))
-      base.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 }
-      await writeCommunityCollectionChanges(source.registry, "servers", [serverResourceFixture({ id: "s1", ownerId: account })])
-      await seedConversationEntry(source.client, base)
-
+    await withColdRestoreEnv("cold-ws-tail", async (ctx) => {
+      const { account, source } = ctx
+      const base = await seedTwoMessageColdOwner(source, account, "channel", () => "peer")
       const wsContext: CommunityWsHandlerContext = {
         queryClient: source.client,
         wsStore: source.runtime.ws,
@@ -2163,58 +2186,26 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
         contract: base.contractVersion,
       }
 
-      const contiguous = {
-        ...base.messages[0],
-        id: "m3",
-        seq: 3,
-        authorId: "peer",
-        authorName: "Peer",
-        authorAvatarVersion: 5,
-        content: "Contiguous WS tail",
-        createdAt: "2026-10-01T00:00:03.000Z",
+      const wsOverrides = { authorId: "peer", authorName: "Peer", authorAvatarVersion: 5 }
+      const contiguous = makeMsg(base.messages[0], 3, { ...wsOverrides, content: "Contiguous WS tail" })
+      const gapped = makeMsg(base.messages[0], 6, { ...wsOverrides, content: "Gapped WS message" })
+      for (const message of [contiguous, gapped]) {
+        handleMessageCreate(
+          { type: "community:message.create", serverId: "s1", channelId: "c1", message, profiles: base.profiles },
+          wsContext,
+        )
       }
-      const gapped = {
-        ...base.messages[0],
-        id: "m6",
-        seq: 6,
-        authorId: "peer",
-        authorName: "Peer",
-        authorAvatarVersion: 5,
-        content: "Gapped WS message",
-        createdAt: "2026-10-01T00:00:06.000Z",
-      }
-      handleMessageCreate(
-        { type: "community:message.create", serverId: "s1", channelId: "c1", message: contiguous, profiles: base.profiles },
-        wsContext,
-      )
-      handleMessageCreate(
-        { type: "community:message.create", serverId: "s1", channelId: "c1", message: gapped, profiles: base.profiles },
-        wsContext,
-      )
 
-      const next = await persistAndColdRestoreOwner(account, source, writer, reader)
-
-      const held = deferred<typeof base>()
-      load.mockReturnValue(held.promise)
-      const restoredHook = renderHook(
+      await withRestoredHook<ReturnType<typeof useMessages>, typeof base>(
+        ctx,
         () => useMessages("c1", { serverId: "s1", viewerUserId: account }),
-        { wrapper: makeOwnerWrapper(next) },
+        async ({ hook }) => {
+          await waitFor(() => expect(load).toHaveBeenCalledOnce())
+          expect(hook.result.current.messages.map((message) => message.id)).toEqual(["m1", "m2", "m3"])
+          expect(hook.result.current.latestSeq).toBe(3)
+        },
       )
-      try {
-        await waitFor(() => expect(load).toHaveBeenCalledOnce())
-        // Contiguous m3 is immediately visible; gapped m6 was NOT spliced.
-        expect(restoredHook.result.current.messages.map((message) => message.id)).toEqual(["m1", "m2", "m3"])
-        expect(restoredHook.result.current.latestSeq).toBe(3)
-      } finally {
-        restoredHook.unmount()
-        await next.registry.cleanup()
-        next.client.clear()
-      }
-    } finally {
-      writer.stopPersisting()
-      reader.stopPersisting()
-      await clearPersistedCache(account)
-    }
+    })
   })
 
   it("ignores outbox-only messageStream churn and avoids rescanning queryCache windows on unrelated rerenders", async () => {
@@ -2241,7 +2232,7 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
         owner.runtime.messageStream.actions.accept(scope, {
           nonce: "n_outbox_only",
           tempId: "temp_outbox_only",
-          message: { type: "chat", authorId: "viewer", authorName: "Viewer", content: "draft", createdAt: "2026-10-01T00:01:00.000Z" },
+          message: { type: "chat", authorId: "viewer", authorName: "Viewer", content: "draft", createdAt: ts(60) },
           localUploads: [],
         })
         owner.runtime.messageStream.actions.dispatch(scope, { type: "postFail", nonce: "n_outbox_only" })
@@ -2256,11 +2247,7 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
       )
       expect(windowScansOnUnrelatedRerender).toHaveLength(0)
 
-      const liveMessage = { ...packet.messages[0], id: "m2", seq: 2, content: "live", createdAt: "2026-10-01T00:02:00.000Z" }
-      act(() => {
-        ingestMessages(owner.registry, "c1", [liveMessage])
-        owner.runtime.messageStream.actions.dispatch(scope, { type: "wsMessage", message: liveMessage })
-      })
+      act(() => dispatchWsMessages(owner, scope, [makeMsg(packet.messages[0], 2, { content: "live" })]))
       expect(renderCount).toBeGreaterThan(settledRenders)
     } finally {
       hook.unmount()
@@ -2274,244 +2261,118 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
     load.mockReturnValue(new Promise(() => {}))
 
     const windowKey = communityKeys.channelMessagesWindow("c1", { mode: "newest" }, null)
-    const resourceTarget: {
-      channelId: string
-      serverId: string
-      anchorMessageId?: string | null
-      newAfterSeq?: number | null
-    } = { channelId: "c1", serverId: "s1" }
-    let resourceRenders = 0
-    const hook = renderHook(
-      ({ targetProp }: { targetProp: typeof resourceTarget }) => {
-        resourceRenders += 1
-        return useConversationResource(targetProp, null, "metadata", false)
-      },
-      { initialProps: { targetProp: resourceTarget }, wrapper: owner.wrapper },
-    )
-    try {
-      await waitFor(() => expect(hook.result.current.displayWindowReady).toBe(true))
-      const settledRenders = resourceRenders
-      const settledToken = hook.result.current.windowDependencyToken
+    const resourceTarget: ResourceTarget = { channelId: "c1", serverId: "s1" }
+    const patchPage = (updater: (page: WindowCache["pages"][0]) => WindowCache["pages"][0]) =>
+      act(() => updateFirstWindowPage(owner.client, windowKey, updater))
 
-      // 1. Canonical contiguous tail append with message & profile already in collections -> 0 bumps / 0 rerenders.
-      const m2 = messageResourceFixture({
-        id: "m2",
-        channelId: "c1",
-        seq: 2,
-        authorId: packet.messages[0].authorId,
-        content: "canonical tail",
-        createdAt: "2026-10-01T00:02:00.000Z",
-      })
-      act(() => {
-        ingestMessages(owner.registry, "c1", [m2])
-        expect(appendContiguousTailMessageToWindow(owner.client, "c1", m2)).toBe(true)
-      })
-      expect(resourceRenders).toBe(settledRenders)
-      expect(hook.result.current.windowDependencyToken).toBe(settledToken)
+    await withTrackedResource(owner, resourceTarget, async (tracked) => {
+      const waitReady = () => waitFor(() => expect(tracked.hook.result.current.displayWindowReady).toBe(true))
+      const settledRenders = tracked.renders
+      const settledToken = tracked.hook.result.current.windowDependencyToken
 
-      // 2. Append referencing a message missing from canonical collections -> MUST bump immediately.
-      act(() => {
-        owner.client.setQueryData(windowKey, (cache: { pages: Array<{ messages: Array<{ id: string; seq?: number }>; hasMoreNewer?: boolean }>; pageParams: unknown[] } | undefined) => (
-          cache ? { ...cache, pages: [{ ...cache.pages[0]!, messages: [...cache.pages[0]!.messages, { id: "m-missing", seq: 3 }] }, ...cache.pages.slice(1)] } : cache
-        ))
-      })
-      expect(resourceRenders).toBeGreaterThan(settledRenders)
-      expect(hook.result.current.windowDependencyToken).not.toBe(settledToken)
+      const m2 = channelMsg("m2", 2, packet.messages[0].authorId, "canonical tail", 120)
+      act(() => appendCanonicalTail(owner, m2))
+      expect(tracked.renders).toBe(settledRenders)
+      expect(tracked.hook.result.current.windowDependencyToken).toBe(settledToken)
 
-      // Restore clean canonical state for next check (missing profile).
-      act(() => {
-        owner.client.setQueryData(windowKey, (cache: { pages: Array<{ messages: Array<{ id: string; seq?: number }>; hasMoreNewer?: boolean }>; pageParams: unknown[] } | undefined) => (
-          cache ? { ...cache, pages: [{ ...cache.pages[0]!, messages: cache.pages[0]!.messages.filter((item) => item.id !== "m-missing") }, ...cache.pages.slice(1)] } : cache
-        ))
-      })
-      await waitFor(() => expect(hook.result.current.displayWindowReady).toBe(true))
-      const beforeMissingProfileRenders = resourceRenders
-      const mMissingProfile = messageResourceFixture({
-        id: "m3",
-        channelId: "c1",
-        seq: 3,
-        authorId: "unhydrated-author",
-        content: "missing profile",
-        createdAt: "2026-10-01T00:03:00.000Z",
-      })
+      patchPage(page => ({ ...page, messages: [...page.messages, { id: "m-missing", seq: 3 }] }))
+      expect(tracked.renders).toBeGreaterThan(settledRenders)
+      expect(tracked.hook.result.current.windowDependencyToken).not.toBe(settledToken)
+
+      patchPage(page => ({ ...page, messages: page.messages.filter(item => item.id !== "m-missing") }))
+      await waitReady()
+      const beforeMissingProfileRenders = tracked.renders
+      const mMissingProfile = channelMsg("m3", 3, "unhydrated-author", "missing profile", 180)
       act(() => {
         ingestMessages(owner.registry, "c1", [mMissingProfile])
-        owner.client.setQueryData(windowKey, (cache: { pages: Array<{ messages: Array<{ id: string; seq?: number }>; hasMoreNewer?: boolean }>; pageParams: unknown[] } | undefined) => (
-          cache ? { ...cache, pages: [{ ...cache.pages[0]!, messages: [...cache.pages[0]!.messages, { id: "m3", seq: 3 }] }, ...cache.pages.slice(1)] } : cache
-        ))
+        updateFirstWindowPage(owner.client, windowKey, (page) => ({
+          ...page,
+          messages: [...page.messages, { id: "m3", seq: 3 }],
+        }))
       })
-      expect(resourceRenders).toBeGreaterThan(beforeMissingProfileRenders)
+      expect(tracked.renders).toBeGreaterThan(beforeMissingProfileRenders)
 
-      // Seed missing profile and restore ready state.
-      await act(async () => {
-        await publishCommunityResourceBundle(
+      await act(async () =>
+        publishBundle(
           owner.client,
           resourceBundleFixture({
             profiles: [profileResourceFixture({ id: "unhydrated-author", name: "Unhydrated" })],
           }),
-          { token: captureCommunityLiveSnapshotToken(owner.client) },
-        )
-      })
-      await waitFor(() => expect(hook.result.current.displayWindowReady).toBe(true))
+        ),
+      )
+      await waitReady()
 
-      // 3. hasMoreNewer change -> MUST bump.
-      const beforeFlagRenders = resourceRenders
-      act(() => {
-        owner.client.setQueryData(windowKey, (cache: { pages: Array<{ messages: Array<{ id: string; seq?: number }>; hasMoreNewer?: boolean }>; pageParams: unknown[] } | undefined) => (
-          cache ? { ...cache, pages: [{ ...cache.pages[0]!, hasMoreNewer: true }, ...cache.pages.slice(1)] } : cache
-        ))
-      })
-      expect(resourceRenders).toBeGreaterThan(beforeFlagRenders)
+      const beforeFlagRenders = tracked.renders
+      patchPage(page => ({ ...page, hasMoreNewer: true }))
+      expect(tracked.renders).toBeGreaterThan(beforeFlagRenders)
 
-      // Restore hasMoreNewer: false, then test page eviction / replacement.
-      act(() => {
-        owner.client.setQueryData(windowKey, (cache: { pages: Array<{ messages: Array<{ id: string; seq?: number }>; hasMoreNewer?: boolean }>; pageParams: unknown[] } | undefined) => (
-          cache ? { ...cache, pages: [{ ...cache.pages[0]!, hasMoreNewer: false }, ...cache.pages.slice(1)] } : cache
-        ))
-      })
-      await waitFor(() => expect(hook.result.current.displayWindowReady).toBe(true))
-      const beforeEvictRenders = resourceRenders
-      act(() => {
-        owner.client.setQueryData(windowKey, (cache: { pages: Array<{ messages: Array<{ id: string; seq?: number }>; hasMoreNewer?: boolean }>; pageParams: unknown[] } | undefined) => (
-          cache ? { ...cache, pages: [{ ...cache.pages[0]!, messages: cache.pages[0]!.messages.slice(1) }, ...cache.pages.slice(1)] } : cache
-        ))
-      })
-      expect(resourceRenders).toBeGreaterThan(beforeEvictRenders)
+      patchPage(page => ({ ...page, hasMoreNewer: false }))
+      await waitReady()
+      const beforeEvictRenders = tracked.renders
+      patchPage(page => ({ ...page, messages: page.messages.slice(1) }))
+      expect(tracked.renders).toBeGreaterThan(beforeEvictRenders)
 
-      // 4. Unresolved anchor target (newAfterSeq / anchorMessageId) -> MUST NOT suppress tail appends.
-      hook.rerender({ targetProp: { ...resourceTarget, newAfterSeq: 3 } })
-      await waitFor(() => expect(hook.result.current.displayWindowReady).toBe(true))
-      const beforeAnchorAppendRenders = resourceRenders
-      const m4 = messageResourceFixture({
-        id: "m4",
-        channelId: "c1",
-        seq: 4,
-        authorId: packet.messages[0].authorId,
-        content: "after anchor",
-        createdAt: "2026-10-01T00:04:00.000Z",
-      })
-      act(() => {
-        ingestMessages(owner.registry, "c1", [m4])
-        expect(appendContiguousTailMessageToWindow(owner.client, "c1", m4)).toBe(true)
-      })
-      expect(resourceRenders).toBeGreaterThan(beforeAnchorAppendRenders)
+      tracked.hook.rerender({ targetProp: { ...resourceTarget, newAfterSeq: 3 } })
+      await waitReady()
+      const beforeAnchorAppendRenders = tracked.renders
+      act(() => appendCanonicalTail(owner, channelMsg("m4", 4, packet.messages[0].authorId, "after anchor", 240)))
+      expect(tracked.renders).toBeGreaterThan(beforeAnchorAppendRenders)
 
-      // 5. Query removal -> MUST bump.
-      hook.rerender({ targetProp: resourceTarget })
-      await waitFor(() => expect(hook.result.current.displayWindowReady).toBe(true))
-      const beforeRemoveRenders = resourceRenders
-      act(() => {
-        owner.client.removeQueries({ queryKey: windowKey, exact: true })
-      })
-      expect(resourceRenders).toBeGreaterThan(beforeRemoveRenders)
-    } finally {
-      hook.unmount()
-    }
+      tracked.hook.rerender({ targetProp: resourceTarget })
+      await waitReady()
+      const beforeRemoveRenders = tracked.renders
+      act(() => owner.client.removeQueries({ queryKey: windowKey, exact: true }))
+      expect(tracked.renders).toBeGreaterThan(beforeRemoveRenders)
+    })
   })
 
   it("bumps windowCacheVersion once for a new speaker whose profile is already in DB so subsequent canonical channel updates keep displayWindowReady and windowReady true, then suppresses subsequent messages from that speaker", async () => {
     const owner = await setup()
     const bobProfile = profileResourceFixture({ id: "bob", name: "Bob", discriminator: "1001" })
     const aliceProfile = profileResourceFixture({ id: "alice", name: "Alice", discriminator: "1002" })
-    const threadPacket = fixture()
-    threadPacket.messages = [
-      messageResourceFixture({
-        id: "tm1",
-        channelId: "c1",
-        seq: 1,
-        authorId: "bob",
-        content: "bob first",
-        createdAt: "2026-10-01T00:01:00.000Z",
-      }),
-    ]
+    const threadPacket = makeThreadPacket("text")
+    threadPacket.messages = [channelMsg("tm1", 1, "bob", "bob first", 60)]
     threadPacket.profiles = [bobProfile]
-    threadPacket.channel = {
-      ...threadPacket.channel,
-      type: "thread",
-      parentChannelId: "parent",
-      parentMessageId: "opener",
-      messageCount: 1,
-      lastMessageAt: "2026-10-01T00:01:00.000Z",
-    }
-    threadPacket.parent = { ...fixture().channel, id: "parent", type: "text" }
-    threadPacket.surfaceReceipt = { channelId: "c1", surfaceKind: "thread" }
+    threadPacket.channel = { ...threadPacket.channel, messageCount: 1, lastMessageAt: ts(60) }
     await owner.publish(threadPacket)
-    // Alice's profile is already present in canonical DB collections, but NOT yet retained by this thread's window.
-    await act(async () => {
-      await publishCommunityResourceBundle(
-        owner.client,
-        resourceBundleFixture({ profiles: [aliceProfile] }),
-        { token: captureCommunityLiveSnapshotToken(owner.client) },
-      )
-    })
+    await act(async () => publishBundle(owner.client, resourceBundleFixture({ profiles: [aliceProfile] })))
     load.mockReturnValue(new Promise(() => {}))
 
-    const resourceTarget = { channelId: "c1", serverId: "s1" }
-    let resourceRenders = 0
     const readinessHistory: Array<{ displayWindowReady: boolean; windowReady: boolean }> = []
-    const hook = renderHook(() => {
-      resourceRenders += 1
-      const value = useConversationResource(resourceTarget, null, "metadata", false)
-      readinessHistory.push({ displayWindowReady: value.displayWindowReady, windowReady: value.windowReady })
-      return value
-    }, { wrapper: owner.wrapper })
-    try {
-      await waitFor(() => {
-        expect(hook.result.current.displayWindowReady).toBe(true)
-        expect(hook.result.current.windowReady).toBe(true)
-      })
-      const rendersBeforeAliceFirst = resourceRenders
-      const tokenBeforeAliceFirst = hook.result.current.windowDependencyToken
-      readinessHistory.length = 0
+    await withTrackedResource(
+      owner,
+      { channelId: "c1", serverId: "s1" },
+      async (tracked) => {
+        await waitFor(() => expect(tracked.hook.result.current.windowReady).toBe(true))
+        const rendersBeforeAliceFirst = tracked.renders
+        const tokenBeforeAliceFirst = tracked.hook.result.current.windowDependencyToken
+        readinessHistory.length = 0
 
-      // First message from Alice (unretained profile) + canonical thread metadata update (as in community:events.batch).
-      const aliceFirst = messageResourceFixture({
-        id: "tm2",
-        channelId: "c1",
-        seq: 2,
-        authorId: "alice",
-        content: "alice first in thread",
-        createdAt: "2026-10-01T00:02:00.000Z",
-      })
-      await act(async () => {
-        ingestMessages(owner.registry, "c1", [aliceFirst])
-        expect(appendContiguousTailMessageToWindow(owner.client, "c1", aliceFirst)).toBe(true)
-        const existingChannel = owner.registry.collections.channels.get("c1")!
-        await writeCommunityCollectionChanges(owner.registry, "channels", [{
-          ...existingChannel,
-          messageCount: 2,
-          lastMessageAt: "2026-10-01T00:02:00.000Z",
-        }])
-      })
+        await act(async () => {
+          appendCanonicalTail(owner, channelMsg("tm2", 2, "alice", "alice first in thread", 120))
+          const existingChannel = owner.registry.collections.channels.get("c1")!
+          await writeCommunityCollectionChanges(owner.registry, "channels", [
+            { ...existingChannel, messageCount: 2, lastMessageAt: ts(120) },
+          ])
+        })
 
-      expect(resourceRenders).toBeGreaterThan(rendersBeforeAliceFirst)
-      expect(hook.result.current.windowDependencyToken).not.toBe(tokenBeforeAliceFirst)
-      expect(hook.result.current.displayWindowReady).toBe(true)
-      expect(hook.result.current.windowReady).toBe(true)
-      expect(readinessHistory.every((entry) => entry.displayWindowReady && entry.windowReady)).toBe(true)
+        expect(tracked.renders).toBeGreaterThan(rendersBeforeAliceFirst)
+        expect(tracked.hook.result.current.windowDependencyToken).not.toBe(tokenBeforeAliceFirst)
+        expect(tracked.hook.result.current.displayWindowReady).toBe(true)
+        expect(tracked.hook.result.current.windowReady).toBe(true)
+        expect(readinessHistory.every((entry) => entry.displayWindowReady && entry.windowReady)).toBe(true)
 
-      // Second message from Alice (now retained in retainedProfiles.resourceProfiles) -> suppressed cleanly with 0 bumps.
-      const rendersBeforeAliceSecond = resourceRenders
-      const tokenBeforeAliceSecond = hook.result.current.windowDependencyToken
-      const aliceSecond = messageResourceFixture({
-        id: "tm3",
-        channelId: "c1",
-        seq: 3,
-        authorId: "alice",
-        content: "alice second in thread",
-        createdAt: "2026-10-01T00:03:00.000Z",
-      })
-      act(() => {
-        ingestMessages(owner.registry, "c1", [aliceSecond])
-        expect(appendContiguousTailMessageToWindow(owner.client, "c1", aliceSecond)).toBe(true)
-      })
-      expect(resourceRenders).toBe(rendersBeforeAliceSecond)
-      expect(hook.result.current.windowDependencyToken).toBe(tokenBeforeAliceSecond)
-      expect(hook.result.current.displayWindowReady).toBe(true)
-      expect(hook.result.current.windowReady).toBe(true)
-    } finally {
-      hook.unmount()
-    }
+        const rendersBeforeAliceSecond = tracked.renders
+        const tokenBeforeAliceSecond = tracked.hook.result.current.windowDependencyToken
+        act(() => appendCanonicalTail(owner, channelMsg("tm3", 3, "alice", "alice second in thread", 180)))
+        expect(tracked.renders).toBe(rendersBeforeAliceSecond)
+        expect(tracked.hook.result.current.windowDependencyToken).toBe(tokenBeforeAliceSecond)
+        expect(tracked.hook.result.current.displayWindowReady).toBe(true)
+        expect(tracked.hook.result.current.windowReady).toBe(true)
+      },
+      (value) =>
+        readinessHistory.push({ displayWindowReady: value.displayWindowReady, windowReady: value.windowReady }),
+    )
   })
 
   it("does not suppress windowCacheVersion bumps when a tail-appended message contains an approval card", async () => {
@@ -2520,25 +2381,12 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
     await owner.publish(packet)
     load.mockReturnValue(new Promise(() => {}))
 
-    const resourceTarget = { channelId: "c1", serverId: "s1" }
-    let resourceRenders = 0
-    const hook = renderHook(() => {
-      resourceRenders += 1
-      return useConversationResource(resourceTarget, null, "metadata", false)
-    }, { wrapper: owner.wrapper })
-    try {
-      await waitFor(() => expect(hook.result.current.displayWindowReady).toBe(true))
-      const rendersBeforeApproval = resourceRenders
-      const tokenBeforeApproval = hook.result.current.windowDependencyToken
+    await withTrackedResource(owner, { channelId: "c1", serverId: "s1" }, async (tracked) => {
+      const rendersBeforeApproval = tracked.renders
+      const tokenBeforeApproval = tracked.hook.result.current.windowDependencyToken
       const authorId = packet.messages[0].authorId
 
-      const approvalMsg = messageResourceFixture({
-        id: "m-approval-2",
-        channelId: "c1",
-        seq: 2,
-        authorId,
-        content: "approval request",
-        createdAt: "2026-10-01T00:02:00.000Z",
+      const approvalMsg = channelMsg("m-approval-2", 2, authorId, "approval request", 120, {
         approval: {
           friendshipId: "fr_1",
           status: "pending",
@@ -2547,29 +2395,17 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
           botProfile: { id: authorId, name: "Bot", discriminator: "0002", image: null, avatarVersion: 0 },
         },
       })
-      act(() => {
-        ingestMessages(owner.registry, "c1", [approvalMsg])
-        expect(appendContiguousTailMessageToWindow(owner.client, "c1", approvalMsg)).toBe(true)
-      })
-      expect(resourceRenders).toBeGreaterThan(rendersBeforeApproval)
-      expect(hook.result.current.windowDependencyToken).not.toBe(tokenBeforeApproval)
-      expect(hook.result.current.displayWindowReady).toBe(true)
-    } finally {
-      hook.unmount()
-    }
+      act(() => appendCanonicalTail(owner, approvalMsg))
+      expect(tracked.renders).toBeGreaterThan(rendersBeforeApproval)
+      expect(tracked.hook.result.current.windowDependencyToken).not.toBe(tokenBeforeApproval)
+      expect(tracked.hook.result.current.displayWindowReady).toBe(true)
+    })
   })
 
   it("refetches entry when the cached window has evicted newer pages instead of short-circuiting recovery", async () => {
     const owner = await setup()
-    const base = fixture()
-    const msg50 = { ...base.messages[0], id: "m50", seq: 50, createdAt: "2026-10-01T00:00:50.000Z" }
-    const seeded = {
-      ...base,
-      messages: [msg50],
-      readState: { channelId: "c1", lastReadMessageId: "m50", lastReadAt: msg50.createdAt, lastReadSeq: 50 },
-      newBoundary: { afterSeq: 50, target: null },
-      page: { ...base.page, latestSeq: 100, hasMoreOlder: false, hasMoreNewer: false },
-    }
+    const seeded = makeTail({ seqs: [50], readSeq: 50, boundary: [50, null], latestSeq: 100 })
+    const msg50 = seeded.messages[0]
     const resource = await owner.publish(seeded)
     const entryOpts = conversationEntryOptions(owner.client, { ...target, newAfterSeq: 50 })
     owner.client.setQueryData(entryOpts.queryKey, resource)
@@ -2581,23 +2417,20 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
         newestCursor: `${msg50.createdAt}|m50`,
         latestSeq: 100,
       }],
-      pageParams: [{ mode: "older", cursor: "2026-10-01T00:00:51.000Z|m51" }],
+      pageParams: [{ mode: "older", cursor: `${ts(51)}|m51` }],
     })
-    const freshMsg100 = { ...msg50, id: "m100", seq: 100, createdAt: "2026-10-01T00:01:40.000Z" }
+    const freshMsg100 = makeMsg(msg50, 100)
     load.mockResolvedValue({
       ...seeded,
       messages: [freshMsg100],
-      page: { ...seeded.page, latestSeq: 100, hasMoreOlder: true, olderCursor: `${freshMsg100.createdAt}|m100`, hasMoreNewer: false },
+      page: closedPage(100, { hasMoreOlder: true, olderCursor: `${freshMsg100.createdAt}|m100` }),
     })
-    const navigation = { entryIntent: { href: "/c/channels/s1/c1" } }
-    function Wrapper({ children }: PropsWithChildren) {
-      return createElement(owner.wrapper, null, createElement(CommunityRouteContext, { value: { navigation } as never }, children))
-    }
+    const { Wrapper } = makeNavWrapper(owner.wrapper, "/c/channels/s1/c1")
     const hook = renderHook(() => useConversationEntry(target), { wrapper: Wrapper })
     try {
       await waitFor(() => expect(load).toHaveBeenCalled())
       await waitFor(() => {
-        const data = owner.client.getQueryData<{ pages: Array<{ messages: Array<{ id: string }> }> }>(resource.windowKey)
+        const data = owner.client.getQueryData<WindowCache>(resource.windowKey)
         expect(data?.pages[0]?.messages.some(m => m.id === "m100")).toBe(true)
       })
     } finally {
@@ -2607,66 +2440,42 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
 
   it("keeps retained user-scrolled window contiguous without pulling back or stitching a hole on >100 entry gap", async () => {
     const owner = await setup()
-    const mkMsg = (seq: number) => messageResourceFixture({
-      id: `m${seq}`,
-      channelId: "c1",
-      seq,
-      authorId: "peer",
-      createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, seq)).toISOString(),
-      content: `Body ${seq}`,
-    })
-    const initialMsgs = [mkMsg(1), mkMsg(2), mkMsg(3)]
-    const base = fixture()
-    const initialPacket = {
-      ...base,
-      messages: initialMsgs,
-      readState: { channelId: "c1", lastReadMessageId: "m3", lastReadAt: initialMsgs[2]!.createdAt, lastReadSeq: 3 },
-      newBoundary: { afterSeq: 3, target: null },
-      page: { ...base.page, latestSeq: 3, hasMoreOlder: false, hasMoreNewer: false },
-    }
+    const initialPacket = makeTail({ range: [1, 3], authorId: "peer", readSeq: 3, boundary: [3, null], latestSeq: 3 })
     const original = await owner.publish(initialPacket)
-    owner.client.removeQueries({ queryKey: communityKeys.conversationEntries("c1") })
+    removeEntries(owner.client)
 
+    const mkMsg = (seq: number) => channelMsg(`m${seq}`, seq, "peer", `Body ${seq}`)
     const freshTail = Array.from({ length: 20 }, (_, i) => mkMsg(121 + i))
     const freshEntry = {
       ...initialPacket,
       messages: freshTail,
       readStateRevision: 6,
-      page: {
-        ...base.page,
-        latestSeq: 140,
-        hasMoreOlder: true,
-        olderCursor: `${freshTail[0]!.createdAt}|${freshTail[0]!.id}`,
-        hasMoreNewer: false,
-      },
+      page: closedPage(140, { hasMoreOlder: true, olderCursor: `${freshTail[0]!.createdAt}|${freshTail[0]!.id}` }),
     }
     const sinceMsgs = Array.from({ length: 50 }, (_, i) => mkMsg(4 + i))
     const heldEntry = deferred<typeof freshEntry>()
-    load.mockImplementation((url: string) => {
-      if (url.includes("entry=1")) return heldEntry.promise
-      return Promise.resolve({
-        profiles: base.profiles,
-        messages: sinceMsgs,
-        latestSeq: 140,
-        hasMoreNewer: true,
-        newerCursor: `${sinceMsgs.at(-1)!.createdAt}|${sinceMsgs.at(-1)!.id}`,
-      })
-    })
+    load.mockImplementation((url: string) =>
+      url.includes("entry=1")
+        ? heldEntry.promise
+        : Promise.resolve({
+            profiles: initialPacket.profiles,
+            messages: sinceMsgs,
+            latestSeq: 140,
+            hasMoreNewer: true,
+            newerCursor: `${sinceMsgs.at(-1)!.createdAt}|${sinceMsgs.at(-1)!.id}`,
+          }),
+    )
 
     const hook = renderHook(() => useConversationEntry(target), { wrapper: owner.wrapper })
     try {
-      // User actively scrolls up and calls retainWindow() before ?entry=1 resolves.
-      act(() => { hook.result.current.retainWindow() })
-      await act(async () => { heldEntry.resolve(freshEntry) })
+      act(() => hook.result.current.retainWindow())
+      await act(async () => heldEntry.resolve(freshEntry))
       await waitFor(() => {
         const repair = owner.client.getQueryCache().find({ queryKey: [...original.windowKey, "reconcile"], exact: true })
         expect(repair?.state.status).toBe("success")
       })
-      const data = owner.client.getQueryData<{
-        pages: Array<{ messages: Array<{ seq?: number }>; hasMoreNewer?: boolean; newestCursor?: string }>
-      }>(original.windowKey)!
+      const data = owner.client.getQueryData<WindowCache>(original.windowKey)!
       const seqs = data.pages.flatMap((p) => p.messages.map((m) => m.seq!))
-      // Must NOT pull user to 121..140 and must NOT stitch 121..140 onto 1..53 with a hole!
       expect(seqs).toEqual(Array.from({ length: 53 }, (_, i) => i + 1))
       expect(data.pages[0]?.hasMoreNewer).toBe(true)
       expect(data.pages[0]?.newestCursor).toBe(`${sinceMsgs.at(-1)!.createdAt}|${sinceMsgs.at(-1)!.id}`)
@@ -2677,8 +2486,7 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
 
   it("releases retainedWindowOwners synchronously on fast unmount or channel switch and ignores stale retainWindow calls", async () => {
     const owner = await setup()
-    const packet = fixture()
-    const original = await owner.publish(packet)
+    const original = await owner.publish()
     load.mockReturnValue(new Promise(() => {}))
 
     const hook = renderHook(() => useConversationEntry(target), { wrapper: owner.wrapper })
@@ -2690,8 +2498,7 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
     })
     expect(isMessageWindowRetained(owner.client, original.windowKey)).toBe(false)
 
-    // Calling a stale retainWindow reference after unmount must not leak the owner back.
-    act(() => { retain() })
+    act(() => retain())
     expect(isMessageWindowRetained(owner.client, original.windowKey)).toBe(false)
   })
 })
