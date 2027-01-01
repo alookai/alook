@@ -1758,6 +1758,21 @@
       "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
     },
     {
+      "source": "src/web/src/app/solutions/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "SolutionsPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--solutions",
+          "region": "Server route wrapper for SolutionsHubView"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/app/terms/layout.tsx",
       "application": "Web",
       "candidates": [
@@ -12484,6 +12499,37 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/solutions/solutions-click-tracker.tsx",
+      "application": "Web",
+      "candidates": [
+        "SolutionsClickTracker"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--solutions",
+          "region": "Click telemetry wrapper mounted inside SolutionsHubView"
+        }
+      ],
+      "reason": "Thin client event-delegation boundary mounted directly by SolutionsHubView."
+    },
+    {
+      "source": "src/web/src/components/solutions/solutions-hub-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "Icon",
+        "SolutionsHubView"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--solutions",
+          "region": "Full /solutions directory page listing all six Alook solutions"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/terms/terms-content.tsx",
       "application": "Web",
       "candidates": [
@@ -18163,6 +18209,12 @@
       "id": "web-pages-public-pages--changelog",
       "title": "Web/Pages/Public pages",
       "name": "Changelog",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--solutions",
+      "title": "Web/Pages/Public pages",
+      "name": "Solutions",
       "source": "src/storybook/stories/pages/public.stories.tsx"
     },
     {

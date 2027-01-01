@@ -8515,5 +8515,35 @@
       }
     ],
     "reason": "Lazy boundary wrapper keeping non-SSH /c initial bundles free of Remote SSH UI code."
+  },
+  "src/web/src/app/solutions/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--solutions",
+        "region": "Server route wrapper for SolutionsHubView"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/solutions/solutions-click-tracker.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--solutions",
+        "region": "Click telemetry wrapper mounted inside SolutionsHubView"
+      }
+    ],
+    "reason": "Thin client event-delegation boundary mounted directly by SolutionsHubView."
+  },
+  "src/web/src/components/solutions/solutions-hub-view.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--solutions",
+        "region": "Full /solutions directory page listing all six Alook solutions"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   }
 }

@@ -128,7 +128,7 @@ export function SolutionsHubView() {
             {exploreItems.map((item) => {
               const pillClass = cn(
                 buttonVariants({ variant: "secondary", size: "sm" }),
-                "h-11 gap-1.5 rounded-full px-4 text-xs font-medium",
+                "gap-1.5 rounded-full px-4 text-xs font-medium",
               )
               return item.crossZone ? (
                 <DocumentNavigationLink key={item.href} href={item.href} className={pillClass}>
