@@ -1223,9 +1223,12 @@ describe("desktop-active mobile push deferral and suppression", () => {
         deps,
       )
       const inventoryCalls = wsFetch.mock.calls.filter(([u]) => String(u).includes("/owner-security/inventory"))
+      const firstFcmCall = sendFcm.mock.calls[0]?.[0] as
+        | { payload?: { rich?: { canDirectReply?: boolean } } }
+        | undefined
       return {
         inventoryCalls,
-        fcmPayload: (sendFcm.mock.calls[0]?.[0] as { payload?: { rich?: { canDirectReply?: boolean } } } | undefined)?.payload,
+        fcmPayload: firstFcmCall?.payload,
       }
     }
 
@@ -1274,6 +1277,13 @@ describe("desktop-active mobile push deferral and suppression", () => {
     })
     expect(arrayInventoryOwnBot.inventoryCalls).toHaveLength(1)
     expect(arrayInventoryOwnBot.fcmPayload?.rich?.canDirectReply).toBe(false)
+
+    const threwInventoryOwnBot = await runCase({
+      directReplyProtectedOwnerId: "user-1",
+      wsFetchImpl: wsWithInventory(() => Promise.reject(new Error("network timeout"))),
+    })
+    expect(threwInventoryOwnBot.inventoryCalls).toHaveLength(1)
+    expect(threwInventoryOwnBot.fcmPayload?.rich?.canDirectReply).toBe(false)
 
     // 4. Another user's bot -> zero inventory check & canDirectReply stays true (zero Hide My Bots leak).
     const foreignBot = await runCase({
