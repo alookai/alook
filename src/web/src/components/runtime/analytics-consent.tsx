@@ -270,8 +270,9 @@ function ConsentButtons({
     <div className="grid w-full shrink-0 grid-cols-2 items-end gap-2.25 sm:w-auto">
       <Button
         variant="outline"
+        size="lg"
         type="button"
-        className="relative z-1 min-h-11 px-4"
+        className="relative z-1 h-10 px-4"
         disabled={saving !== null}
         data-testid={publicTid.analyticsConsentNecessary}
         onClick={() => onChoose("denied")}
@@ -296,7 +297,8 @@ function ConsentButtons({
         <Button
           type="button"
           variant="default"
-          className="relative z-1 min-h-11 w-full px-4"
+          size="lg"
+          className="relative z-1 h-10 w-full px-4"
           disabled={saving !== null}
           data-testid={publicTid.analyticsConsentAllow}
           onClick={() => onChoose("granted")}

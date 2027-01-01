@@ -46,8 +46,7 @@ function TriggerRowMenu({
   const triggerButton = (
     <Button
       variant="ghost"
-      size="icon"
-      className="size-11 sm:size-9"
+      size="icon-lg"
       disabled={disabled}
       aria-label={m.community_bots_local_triggers_actions_for({ name: trigger.name })}
       data-testid={`local-trigger-${trigger.id}-menu`}

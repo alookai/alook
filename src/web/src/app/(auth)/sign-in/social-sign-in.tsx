@@ -285,7 +285,7 @@ export function SocialSignIn({
               <Button
                 type="button"
                 variant="link"
-                className="h-11 px-3 sm:h-8"
+                className="px-3"
                 data-testid="native-oauth-cancel"
                 onClick={() => {
                   if (nativeOauth) nativeOauth.cancel()
@@ -298,7 +298,7 @@ export function SocialSignIn({
             <Button
               type="button"
               variant="link"
-              className="h-11 px-3 sm:h-8"
+              className="px-3"
               disabled={busy}
               data-testid="native-oauth-retry"
               onClick={() => start(native.attempt?.provider ?? lastProvider)}

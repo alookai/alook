@@ -818,7 +818,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                   <Button
                     type="button"
                     data-testid={tid.machineMobileShareLink}
-                    className="h-11 px-4 sm:h-9"
+                    size="lg" className="px-4"
                     onClick={() => { void handleShareDesktopLink() }}
                   >
                     {shareFeedback ? (
@@ -842,7 +842,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                     type="button"
                     variant="outline"
                     data-testid={tid.machinePairOpen}
-                    className="h-11 px-4 sm:h-9"
+                    size="lg" className="px-4"
                     onClick={() => {
                       trackEmptyStateCtaClick("machines", "empty_mobile", "computer_nearby", {
                         preview: isPreview,
@@ -863,7 +863,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                 >
                   <Button
                     data-testid={tid.machinePairOpen}
-                    className="h-11 px-4 sm:h-9"
+                    size="lg" className="px-4"
                     onClick={() => {
                       trackEmptyStateCtaClick("machines", "empty_desktop", "connect_machine", {
                         preview: isPreview,
@@ -879,7 +879,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                       variant="outline"
                       nativeButton={false}
                       data-testid={tid.machineEmptyDownloadDesktop}
-                      className="h-11 px-4 sm:h-9"
+                      size="lg" className="px-4"
                       render={
                         <a
                           href="/download"

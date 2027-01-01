@@ -87,7 +87,7 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
-const ACTION_BTN_CLASS = "h-11 gap-1.5 sm:h-7"
+const ACTION_BTN_CLASS = "gap-1.5"
 const ACTION_ICON_CLASS = "size-11 text-muted-foreground hover:text-foreground sm:size-7"
 
 const SILENT_DELIVERY_ERRORS = new Set([
@@ -569,7 +569,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
             </p>
             <Button
               type="button"
-              className="h-11 shrink-0 gap-1.5 sm:h-8"
+              className="shrink-0 gap-1.5"
               data-testid={tid.botWebhooksCreateOpen}
               disabled={atLimit && activeTab !== "webhook"}
               title={
@@ -693,7 +693,10 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className={cn("h-11 gap-1 sm:h-7", historyExpanded ? "text-foreground" : "text-muted-foreground hover:text-foreground")}
+                      className={cn(
+                        "gap-1",
+                        historyExpanded ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+                      )}
                       data-testid={tid.botWebhookDeliveriesToggle(webhook.id)}
                       aria-expanded={historyExpanded}
                       onClick={() => actions?.onToggleDeliveries?.(webhook.id)}

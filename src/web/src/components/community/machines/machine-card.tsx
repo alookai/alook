@@ -294,7 +294,7 @@ function MachineCardBody({
       size="icon"
       aria-label={community_machines_actions_label()}
       data-testid={tid.machineActions(machine.id)}
-      className="grid size-11 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground sm:size-8"
+      className="grid place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
     >
       <MoreVertical className="size-4" />
     </Button>

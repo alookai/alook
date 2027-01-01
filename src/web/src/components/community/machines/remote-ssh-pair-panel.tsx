@@ -358,7 +358,7 @@ export function RemoteSshPairPanel({
             type="button" variant="ghost" size="sm" aria-expanded={showManualForm}
             onClick={() => setManualOpen((open) => !open)}
             className={cn(
-              "-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7",
+              "-ml-2 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground",
               "aria-expanded:bg-transparent aria-expanded:text-muted-foreground",
               "aria-expanded:hover:bg-control-ghost-hover aria-expanded:hover:text-foreground",
             )}

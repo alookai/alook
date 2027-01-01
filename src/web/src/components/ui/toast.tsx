@@ -119,7 +119,7 @@ function ToastAction({
       data-slot="message-notification-action"
       render={render}
       className={cn(
-        "col-span-2 col-start-2 row-start-2 h-11 w-full shrink-0 sm:col-span-1 sm:col-start-3 sm:row-start-1 sm:h-8 sm:w-auto",
+        "col-span-2 col-start-2 row-start-2 w-full shrink-0 sm:col-span-1 sm:col-start-3 sm:row-start-1 sm:w-auto",
         className,
       )}
       {...props}

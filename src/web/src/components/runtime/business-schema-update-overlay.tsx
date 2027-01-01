@@ -46,7 +46,7 @@ export type BusinessSchemaUpdateOverlayProps = {
 
 function OverlayActionButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <Button type="button" size="lg" className="h-11 min-w-40 px-6 sm:h-10" onClick={onClick}>
+    <Button type="button" size="lg" className="h-10 min-w-40 px-6" onClick={onClick}>
       <RefreshCw className="size-4" aria-hidden="true" />
       {label}
     </Button>

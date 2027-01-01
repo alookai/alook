@@ -135,7 +135,12 @@ export default function MobileSignInClient({
                   heading={m.auth_mobile_signed_in_heading()}
                   desc={m.auth_mobile_signed_in_desc()}
                 />
-                <Button nativeButton={false} className="h-11 w-full" render={<a href={NATIVE_APP_HOME_PATH} />}>
+                <Button
+                  size="lg"
+                  nativeButton={false}
+                  className="h-11 w-full"
+                  render={<a href={NATIVE_APP_HOME_PATH} />}
+                >
                   {m.auth_mobile_go_home()}
                 </Button>
               </div>
@@ -147,7 +152,7 @@ export default function MobileSignInClient({
                     heading={auth_qr_sign_in_first_heading()}
                     desc={auth_qr_sign_in_first_desc()}
                   />
-                  <Button nativeButton={false} className="h-11 w-full" render={<a href="/sign-in" />}>
+                  <Button size="lg" nativeButton={false} className="h-11 w-full" render={<a href="/sign-in" />}>
                     {auth_action_sign_in()}
                   </Button>
                 </div>
@@ -164,6 +169,7 @@ export default function MobileSignInClient({
                   </div>
                   <div className="flex w-full flex-col gap-2.5">
                     <Button
+                      size="lg"
                       nativeButton={false}
                       className="h-11 w-full"
                       render={<a href={buildMobileAppTrampolineUrl(classified.token)} />}
@@ -172,6 +178,7 @@ export default function MobileSignInClient({
                     </Button>
                     <Button
                       variant="outline"
+                      size="lg"
                       nativeButton={false}
                       className="h-11 w-full"
                       render={<a href="/sign-in" />}
@@ -210,7 +217,13 @@ export default function MobileSignInClient({
                     : m.auth_mobile_invalid_link_heading()}
                   desc={m.auth_mobile_invalid_link_desc()}
                 />
-                <Button variant="outline" nativeButton={false} className="h-11 w-full" render={<a href="/sign-in" />}>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  nativeButton={false}
+                  className="h-11 w-full"
+                  render={<a href="/sign-in" />}
+                >
                   {m.auth_mobile_back_sign_in()}
                 </Button>
               </div>
@@ -224,13 +237,13 @@ export default function MobileSignInClient({
                 </div>
                 <div className="flex w-full flex-col gap-2.5">
                   <Button
-                    nativeButton={false} className="h-11 w-full"
+                    size="lg" nativeButton={false} className="h-11 w-full"
                     render={<a href={buildMobileAppTrampolineUrl(forwardToken)} />}
                   >
                     {m.common_open_alook()}
                   </Button>
                   <Button
-                    type="button" variant="outline" className="h-11 w-full"
+                    type="button" variant="outline" size="lg" className="h-11 w-full"
                     disabled={state.phase === "submitting"}
                     onClick={() => submitQrToken(forwardToken)}
                   >

@@ -305,7 +305,7 @@ function BoundMessageSection({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-11 px-2 text-xs sm:h-7"
+                  className="min-w-11 px-2 text-xs"
                   onClick={boundMessage.onRetry}
                 >
                   {common_action_retry()}

@@ -669,12 +669,13 @@ function ProfileCardContent({
               {friendAction.status === "none" ? (
                 <Button
                   type="button"
+                  size="lg"
                   data-testid={tid.profileAddFriend}
                   disabled={Boolean(friendAction.pending) || !onAddFriend}
                   onClick={() => {
                     if (data.userId) onAddFriend?.(data.userId)
                   }}
-                  className="h-11 w-full gap-2 sm:h-9"
+                  className="w-full gap-2"
                 >
                   {friendAction.pending ? (
                     <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -690,10 +691,11 @@ function ProfileCardContent({
               ) : friendAction.status === "incoming" ? (
                 <Button
                   type="button"
+                  size="lg"
                   data-testid={tid.profileAcceptFriend}
                   disabled={Boolean(friendAction.pending) || !onAcceptFriend}
                   onClick={() => onAcceptFriend?.(friendAction.friendshipId)}
-                  className="h-11 w-full gap-2 sm:h-9"
+                  className="w-full gap-2"
                 >
                   {friendAction.pending ? (
                     <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -710,9 +712,10 @@ function ProfileCardContent({
                 <Button
                   type="button"
                   variant="outline"
+                  size="lg"
                   disabled
                   data-testid={tid.profileFriendRequestSent}
-                  className="h-11 w-full gap-2 sm:h-9"
+                  className="w-full gap-2"
                 >
                   <Check className="size-4" aria-hidden="true" />
                   <span>{community_social_profile_request_sent()}</span>

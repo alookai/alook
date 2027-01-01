@@ -295,9 +295,8 @@ export function ScheduleEmptyCatalog({
             onOpenBots ? (
               <Button
                 type="button"
-                size="sm"
+                size="lg"
                 data-testid={includeEmptyTestId ? tid.scheduleAskBot : undefined}
-                className="min-h-11 sm:min-h-9"
                 onClick={() => {
                   trackEmptyStateCtaClick("schedule_catalog", "no_bots", "create_bot")
                   onOpenBots()
@@ -324,10 +323,9 @@ export function ScheduleEmptyCatalog({
               {onAskBot ? (
                 <Button
                   type="button"
-                  size="sm"
+                  size="lg"
                   disabled={askingBot}
                   aria-busy={askingBot}
-                  className="min-h-11 sm:min-h-9"
                   onClick={() => {
                     trackEmptyStateCtaClick("schedule_catalog", "bot_filtered", "ask_bot")
                     onAskBot(selectedBot.id)
@@ -344,8 +342,7 @@ export function ScheduleEmptyCatalog({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="min-h-11 sm:min-h-9"
+                  size="lg"
                   onClick={() => {
                     trackEmptyStateCtaClick("schedule_catalog", "bot_filtered", "clear_bot_filter")
                     onClearBotFilter()
@@ -434,9 +431,8 @@ export function ScheduleEmptyCatalog({
                       key={bot.id}
                       type="button"
                       variant="outline"
-                      size="sm"
                       disabled={askingBot}
-                      className="min-h-11 gap-1.5 px-2.5 text-xs sm:min-h-8"
+                      className="gap-1.5 px-2.5 text-xs"
                       onClick={() => {
                         setExpandedTemplateId(null)
                         trackEmptyStateCtaClick("schedule_catalog", "starter_catalog", "pick_template")

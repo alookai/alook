@@ -516,7 +516,7 @@ export function InboxFriendRequestsSection({
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="min-h-11 min-w-11 font-medium underline sm:min-h-0 sm:min-w-0"
+                      className="min-w-11 font-medium underline sm:min-w-0"
                       onClick={() => onRetryFriendRequest?.(item)}
                     >
                       {common_action_retry()}

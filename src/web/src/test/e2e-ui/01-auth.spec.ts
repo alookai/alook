@@ -57,8 +57,9 @@ async function expectCenteredNativeOauthState(
   await expectSameHorizontalCenter(actions, authPane)
 
   await browserExpect(retry).toHaveText("Try again")
-  await browserExpect(retry).toHaveClass(/h-11/)
-  await browserExpect(retry).toHaveClass(/sm:h-8/)
+  await browserExpect(retry).toHaveClass(/h-8/)
+  await browserExpect(retry).toHaveClass(/alook-btn-touch/)
+  await browserExpect(retry).not.toHaveClass(/h-11/)
   await browserExpect(retry).toHaveClass(/text-primary/)
   await browserExpect(retry).not.toHaveClass(/border-border|bg-background|bg-primary|bg-secondary/)
   if (retryDisabled) await browserExpect(retry).toBeDisabled()
@@ -74,8 +75,9 @@ async function expectCenteredNativeOauthState(
     return
   }
   await browserExpect(cancelAction).toHaveText("Cancel")
-  await browserExpect(cancelAction).toHaveClass(/h-11/)
-  await browserExpect(cancelAction).toHaveClass(/sm:h-8/)
+  await browserExpect(cancelAction).toHaveClass(/h-8/)
+  await browserExpect(cancelAction).toHaveClass(/alook-btn-touch/)
+  await browserExpect(cancelAction).not.toHaveClass(/h-11/)
   await browserExpect(cancelAction).toHaveClass(/text-primary/)
   await browserExpect(cancelAction).not.toHaveClass(/border-border|bg-background|bg-primary|bg-secondary/)
   await cancelAction.focus()

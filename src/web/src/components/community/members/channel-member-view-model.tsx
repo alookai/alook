@@ -697,8 +697,8 @@ export function useChannelMemberViewModel({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="min-h-11 gap-1.5 sm:min-h-9"
+                size="lg"
+                className="gap-1.5"
                 onClick={() => {
                   setMemberUi({ channelId, query: memberQuery, dialogOpen: false })
                   setInviteDialogChannelId(channelId)

@@ -138,7 +138,7 @@ function FriendActionsDropdown({
       aria-label={msg.community_social_more_actions_for({ name: friend.name })}
       data-testid={tid.friendActionsMenu(friend.id)}
       onClick={(event) => event.stopPropagation()}
-      className="size-11 shrink-0 rounded-full text-muted-foreground hover:text-foreground sm:size-8"
+      className="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
     >
       <MoreVertical className="size-4" />
     </Button>
@@ -600,8 +600,8 @@ export function FriendsPage({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="h-11 px-4 sm:h-9"
+                    size="lg"
+                    className="px-4"
                     onClick={() => {
                       trackEmptyStateCtaClick("friends", "search_empty", "clear_search")
                       setFilter("")
@@ -615,8 +615,8 @@ export function FriendsPage({
                     <Button
                       type="button"
                       variant="outline"
-                      size="sm"
-                      className="h-11 px-4 sm:h-9"
+                      size="lg"
+                      className="px-4"
                       onClick={() => {
                         trackEmptyStateCtaClick("friends", "online_empty", "show_all_friends")
                         setPresenceFilter("all")
@@ -629,8 +629,8 @@ export function FriendsPage({
                     ? (
                       <Button
                         type="button"
-                        size="sm"
-                        className="h-11 px-4 sm:h-9"
+                        size="lg"
+                        className="px-4"
                         data-testid={tid.friendsEmptyAdd}
                         onClick={() => {
                           trackEmptyStateCtaClick("friends", "empty", "add_friend")
@@ -931,7 +931,7 @@ export function FriendsPage({
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  className="min-h-11 min-w-11 font-medium underline sm:min-h-0 sm:min-w-0"
+                                  className="min-w-11 font-medium underline sm:min-w-0"
                                   onClick={() => {
                                     void incomingActions.retry(item)
                                   }}
@@ -991,7 +991,6 @@ export function FriendsPage({
         loadingLabel={msg.community_members_removing()}
         loading={removing}
         confirmTestId={tid.friendRemoveConfirm}
-        actionClassName="min-h-11 sm:min-h-0"
         showLoadingSpinner
         onConfirm={() => void confirmRemove()}
       />

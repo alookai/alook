@@ -125,11 +125,8 @@ export function HeroSection({
         onMouseLeave: () => setPrimaryCtaHovered(false),
       }
     : undefined;
-  const appEntranceVariant = primaryCtaMode === "download"
-    ? "link"
-    : highlightPrimaryCta
-      ? "default"
-      : "secondary";
+  const appButtonVariant = highlightPrimaryCta ? "default" : "secondary";
+  const appEntranceVariant = primaryCtaMode === "download" ? "link" : appButtonVariant;
   const appEntranceLabel = primaryCtaMode === "download"
     ? (webCtaLabel ?? (isLoggedIn ? m.home_hero_web_cta_logged_in() : m.home_hero_web_cta_logged_out()))
     : (primaryCtaLabel ?? (isLoggedIn ? m.home_hero_open_app() : m.common_action_get_started()));
@@ -144,7 +141,7 @@ export function HeroSection({
   );
   const appEntranceClassName = primaryCtaMode === "download"
     ? "inline-flex h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-(--landing-text-muted) underline-offset-4 transition-colors duration-150 hover:text-(--landing-text) hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current whitespace-nowrap"
-    : cn(buttonVariants({ variant: appEntranceVariant, size: "lg" }), ctaSizingClassName);
+    : cn(buttonVariants({ variant: appButtonVariant, size: "lg" }), ctaSizingClassName);
   const appEntranceCta = isLoggedIn ? (
     <a
       href="/c/me"

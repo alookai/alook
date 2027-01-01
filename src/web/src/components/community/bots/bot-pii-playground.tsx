@@ -81,10 +81,9 @@ export function BotPiiPlayground({
             <Button
               type="button"
               variant="ghost"
-              size="sm"
               disabled={pending}
               data-testid="pii-playground-sample"
-              className="-ml-2 min-h-11 px-2 text-xs text-muted-foreground/85 hover:text-foreground sm:h-8 sm:min-h-8"
+              className="-ml-2 px-2 text-xs text-muted-foreground/85 hover:text-foreground"
               onClick={() => onValueChange(
                 community_bots_pii_playground_sample_message({ email: SAMPLE_PII_EMAIL }),
               )}
@@ -94,10 +93,9 @@ export function BotPiiPlayground({
             <Button
               type="submit"
               variant="outline"
-              size="sm"
               data-testid="pii-playground-run"
               disabled={pending || disabled || tooLong || !value.trim()}
-              className="min-h-11 gap-1.5 px-3.5 sm:h-8 sm:min-h-8"
+              className="gap-1.5 px-3.5"
             >
               <Play aria-hidden="true" className="size-3.5" />
               <span>{pending ? community_settings_computer_use_checking() : community_bots_pii_playground_run()}</span>

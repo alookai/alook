@@ -66,7 +66,7 @@ export function SignInPhoneQr({
     <div data-testid={publicTid.signInPhoneQrPane} className={PANE}>
       <div className="mx-auto w-full max-w-80 sm:max-w-88">
         <FieldGroup className="gap-4">
-          <Button variant="ghost" type="button" className="h-11 w-fit gap-2" onClick={handleBack}>
+          <Button variant="ghost" type="button" className="w-fit gap-2" onClick={handleBack}>
             <ArrowLeft className="size-4" aria-hidden />
             {common_action_back()}
           </Button>

@@ -80,8 +80,8 @@ export function PrivacyLocalInfoPopover({
         render={<Button variant="ghost" size="sm" type="button" />}
         data-testid={triggerTestId}
         className={
-          "max-sm:-ml-2 min-h-11 gap-1.5 px-2 text-xs text-muted-foreground "
-          + "hover:text-foreground sm:min-h-7 sm:h-7"
+          "max-sm:-ml-2 gap-1.5 px-2 text-xs text-muted-foreground "
+          + "hover:text-foreground"
         }
       >
         <TriggerIcon aria-hidden="true" className="size-3.5 shrink-0" />

@@ -421,13 +421,14 @@ describe("social sign-in stack and native boundary", () => {
     const retry = button("native-oauth-retry")
     for (const action of [cancel, retry]) {
       expect(action).toHaveClass(
-        "h-11",
+        "h-8",
+        "alook-btn-touch",
         "px-3",
-        "sm:h-8",
         "text-primary",
         "underline-offset-4",
       )
       expect(action).not.toHaveClass(
+        "h-11",
         "border-border",
         "bg-background",
         "bg-primary",

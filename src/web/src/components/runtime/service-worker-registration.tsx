@@ -132,7 +132,9 @@ class UpdateOverlayErrorBoundary extends Component<
 }
 
 function renderOverlayFallback(phase: "updating" | "failed", showReload: boolean): ReactNode {
-  const buttonClass = "inline-flex h-11 items-center justify-center rounded-full border border-input bg-background px-6 text-sm font-medium sm:h-10"
+  const buttonClass =
+    "relative inline-flex h-10 items-center justify-center rounded-full border border-input "
+    + "bg-background px-6 text-sm font-medium alook-btn-touch max-sm:after:absolute max-sm:after:content-['']"
   if (phase === "failed") {
     return (
       <>

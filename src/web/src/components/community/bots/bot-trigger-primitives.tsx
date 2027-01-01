@@ -129,9 +129,9 @@ export function DisclosureToggle({
       aria-expanded={open}
       onClick={onToggle}
       className={cn(
-        "-ml-2 h-auto w-fit max-w-full items-start justify-start gap-1.5 px-2 py-1.5 text-left "
+        "-ml-2 h-auto min-h-7 w-fit max-w-full items-start justify-start gap-1.5 px-2 text-left "
           + "text-xs leading-snug whitespace-normal text-muted-foreground hover:text-foreground",
-        compact ? "min-h-9 sm:min-h-7" : "min-h-11 sm:min-h-7",
+        compact ? "py-1" : "py-1.5",
       )}
     >
       <ChevronDown

@@ -603,12 +603,11 @@ function TriggerForm({
       ) : null}
 
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" className={control} onClick={() => requestLeave("cancel")} disabled={pending}>
+        <Button type="button" variant="ghost" onClick={() => requestLeave("cancel")} disabled={pending}>
           {m.common_action_cancel()}
         </Button>
         <Button
           type="submit"
-          className={control}
           data-testid={tid.botWebhookSubmit}
           disabled={pending || (Boolean(webhook) && !dirty)}
         >

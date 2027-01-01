@@ -168,8 +168,9 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
           {isMobile && (
             <Button
               type="button"
+              size="lg"
               onClick={picker.close}
-              className="h-11 w-full rounded-xl"
+              className="w-full rounded-xl"
             >
               {common_action_done()}
             </Button>

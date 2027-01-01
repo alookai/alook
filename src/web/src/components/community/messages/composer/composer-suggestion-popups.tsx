@@ -288,9 +288,9 @@ export function CommunityMentionList({
           {pagination?.failed && pagination.retry && (
             <Button
               variant="ghost"
-              size="sm"
+              size="lg"
               type="button"
-              className="h-11 w-full text-sm sm:h-9"
+              className="w-full text-sm"
               onMouseDown={(event) => event.preventDefault()}
               onClick={pagination.retry}
             >
@@ -358,9 +358,9 @@ export function ChannelRefList({
           {presentation?.status === "error" && onRetry && (
             <Button
               variant="ghost"
-              size="sm"
+              size="lg"
               type="button"
-              className="h-11 w-full text-sm sm:h-9"
+              className="w-full text-sm"
               onMouseDown={(event) => event.preventDefault()}
               onClick={onRetry}
             >

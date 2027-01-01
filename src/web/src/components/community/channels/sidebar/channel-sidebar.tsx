@@ -403,10 +403,9 @@ function ChannelSidebarContent({
       <Button
         type="button"
         variant="ghost"
-        size="sm"
         data-slot="empty-category-add-channel"
         onClick={() => requestCreateChannel(categoryId)}
-        className="min-h-11 w-full justify-start gap-2 px-2 text-xs font-normal text-muted-foreground hover:bg-accent hover:text-foreground sm:min-h-8"
+        className="w-full justify-start gap-2 px-2 text-xs font-normal text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         <Plus aria-hidden="true" className="size-3.5 shrink-0" />
         {community_channels_add_channel()}
@@ -437,8 +436,7 @@ function ChannelSidebarContent({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="min-h-11 gap-1.5"
+                  className="gap-1.5"
                   onClick={() => {
                     trackEmptyStateCtaClick("text_channel", "no_channels", "create_channel")
                     requestCreateChannel(noneCatId)

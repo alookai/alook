@@ -307,7 +307,6 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
       loading={memberships.pending}
       confirmDisabled={!memberships.confirmed}
       confirmTestId={tid.botMembershipsConfirm}
-      actionClassName="min-h-11 sm:min-h-0"
       showLoadingSpinner
       onConfirm={() => void confirm()}
     />

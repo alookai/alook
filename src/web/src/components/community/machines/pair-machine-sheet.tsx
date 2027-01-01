@@ -402,7 +402,7 @@ export function PairMachineSheet({
             <Button
               type="button"
               data-testid={tid.machineMobileShareLink}
-              className="h-11 w-full sm:h-9"
+              size="lg" className="w-full"
               onClick={() => { void handleShareDesktopLink() }}
             >
               {shareFeedback ? (
@@ -431,7 +431,7 @@ export function PairMachineSheet({
             type="button"
             variant="outline"
             data-testid={tid.machinePairMobileExpand}
-            className="h-11 w-full justify-between px-3 sm:h-9"
+            size="lg" className="w-full justify-between px-3"
             onClick={() => {
               trackMobilePairingAction("pair_sheet", "computer_nearby")
               setMobileComputerOpen(true)
@@ -689,8 +689,8 @@ function MachinePairHelpPopover({
         openOnHover
         delay={150}
         data-testid={tid.machinePairHelp}
-        render={<Button variant="ghost" size="sm" type="button" />}
-        className="h-11 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-8"
+        render={<Button variant="ghost" type="button" />}
+        className="gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
       >
         <CircleHelp aria-hidden className="size-3.5 shrink-0" />
         {triggerLabel}
@@ -874,7 +874,7 @@ function Step1({
               size="sm"
               aria-expanded={terminalHelpOpen}
               onClick={() => setTerminalHelpOpen((open) => !open)}
-              className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+              className="-ml-2 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
             >
               <ChevronDown
                 aria-hidden

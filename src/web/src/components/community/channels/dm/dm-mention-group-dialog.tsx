@@ -82,7 +82,7 @@ export function DmMentionGroupDialog({
               disabled={pending}
               data-testid={tid.dmMentionGroupDismiss}
               onClick={onDismiss}
-              className="h-11 w-full border-foreground/15 bg-background/95 hover:bg-card dark:border-foreground/20 dark:bg-foreground/10 dark:hover:bg-foreground/15 sm:h-10"
+              className="h-10 w-full border-foreground/15 bg-background/95 hover:bg-card dark:border-foreground/20 dark:bg-foreground/10 dark:hover:bg-foreground/15"
             >
               {community_channels_dm_mention_send_here()}
             </Button>
@@ -94,7 +94,7 @@ export function DmMentionGroupDialog({
               aria-busy={pending || undefined}
               data-testid={tid.dmMentionGroupAccept}
               onClick={onAccept}
-              className="h-11 w-full sm:h-10"
+              className="h-10 w-full"
             >
               {pending ? (
                 <>

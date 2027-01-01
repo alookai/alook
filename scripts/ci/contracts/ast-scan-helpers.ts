@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { extname, relative, resolve, sep } from "node:path"
+import { dirname, extname, relative, resolve, sep } from "node:path"
 import ts from "typescript"
 
 export const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/
@@ -726,4 +726,135 @@ export function isShadowedBetween(node: ts.Node, scope: ts.Node, varName: string
   const found = resolveLexicalDecl(node, varName)
   const inner = found ? (found.kind === "header" ? found.node : found.scope) : null
   return Boolean(inner && inner !== scope && inner.pos >= scope.pos && inner.end <= scope.end)
+}
+
+function resolveAliasedModule(
+  repoRoot: string,
+  aliasPrefix: string,
+  aliasRoot: string,
+  fromRel: string,
+  spec: string,
+  knownFiles: ReadonlySet<string>,
+): string | null {
+  let base: string
+  if (spec.startsWith(aliasPrefix)) base = resolve(repoRoot, aliasRoot, spec.slice(aliasPrefix.length))
+  else if (spec.startsWith(".")) base = resolve(repoRoot, dirname(fromRel), spec)
+  else return null
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]) {
+    const rel = toPosix(relative(repoRoot, candidate))
+    if (knownFiles.has(rel)) return rel
+  }
+  return null
+}
+
+/**
+ * Resolves exported string-literal `const` bindings (including re-export barrels)
+ * to per-importer maps of local identifier -> resolved string literal value.
+ */
+export function buildExportedStringConstImports(
+  repoRoot: string,
+  allFiles: ReadonlyArray<{ file: string; source: string }>,
+  aliasPrefix = "@/",
+  aliasRoot = "src/web/src",
+): Map<string, Map<string, string>> {
+  const knownFiles = new Set(allFiles.map((f) => f.file))
+  const exportsByFile = new Map<string, Map<string, string>>()
+  const parsedImports = new Map<string, Array<{ fromRel: string; local: string; imported: string }>>()
+  const reExportDirect = new Map<string, Array<{ fromRel: string; local: string; exported: string }>>()
+  const reExportLocal = new Map<string, Array<{ local: string; exported: string }>>()
+
+  for (const { file, source } of allFiles) {
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, scriptKindFor(file))
+    const locals = new Map<string, string>()
+    const exps = new Map<string, string>()
+    const imps: Array<{ fromRel: string; local: string; imported: string }> = []
+    const dirReExps: Array<{ fromRel: string; local: string; exported: string }> = []
+    const locReExps: Array<{ local: string; exported: string }> = []
+
+    for (const stmt of sf.statements) {
+      if (ts.isVariableStatement(stmt) && (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0) {
+        const isExport = stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false
+        for (const decl of stmt.declarationList.declarations) {
+          const val = ts.isIdentifier(decl.name) ? strLit(decl.initializer) : null
+          if (val !== null && ts.isIdentifier(decl.name)) {
+            locals.set(decl.name.text, val)
+            if (isExport) exps.set(decl.name.text, val)
+          }
+        }
+      } else if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+        const target = resolveAliasedModule(
+          repoRoot,
+          aliasPrefix,
+          aliasRoot,
+          file,
+          stmt.moduleSpecifier.text,
+          knownFiles,
+        )
+        const named = stmt.importClause?.namedBindings
+        if (target && named && ts.isNamedImports(named)) {
+          for (const el of named.elements) {
+            imps.push({ fromRel: target, local: el.name.text, imported: el.propertyName?.text ?? el.name.text })
+          }
+        }
+      } else if (ts.isExportDeclaration(stmt) && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+        if (stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
+          const target = resolveAliasedModule(
+            repoRoot,
+            aliasPrefix,
+            aliasRoot,
+            file,
+            stmt.moduleSpecifier.text,
+            knownFiles,
+          )
+          if (target) {
+            for (const el of stmt.exportClause.elements) {
+              dirReExps.push({ fromRel: target, local: el.propertyName?.text ?? el.name.text, exported: el.name.text })
+            }
+          }
+        } else {
+          for (const el of stmt.exportClause.elements) {
+            const localName = el.propertyName?.text ?? el.name.text
+            const localVal = locals.get(localName)
+            if (localVal !== undefined) exps.set(el.name.text, localVal)
+            else locReExps.push({ local: localName, exported: el.name.text })
+          }
+        }
+      }
+    }
+    exportsByFile.set(file, exps)
+    if (imps.length > 0) parsedImports.set(file, imps)
+    if (dirReExps.length > 0) reExportDirect.set(file, dirReExps)
+    if (locReExps.length > 0) reExportLocal.set(file, locReExps)
+  }
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (const [file, items] of reExportDirect) {
+      const exps = exportsByFile.get(file)!
+      for (const item of items) {
+        const val = exportsByFile.get(item.fromRel)?.get(item.local)
+        if (val !== undefined) exps.set(item.exported, val)
+      }
+    }
+    for (const [file, items] of reExportLocal) {
+      const imps = parsedImports.get(file)
+      if (!imps) continue
+      const exps = exportsByFile.get(file)!
+      for (const item of items) {
+        const imp = imps.find((entry) => entry.local === item.local)
+        const val = imp ? exportsByFile.get(imp.fromRel)?.get(imp.imported) : undefined
+        if (val !== undefined) exps.set(item.exported, val)
+      }
+    }
+  }
+
+  const importsByFile = new Map<string, Map<string, string>>()
+  for (const [file, imps] of parsedImports) {
+    const resolved = new Map<string, string>()
+    for (const imp of imps) {
+      const val = exportsByFile.get(imp.fromRel)?.get(imp.imported)
+      if (val !== undefined) resolved.set(imp.local, val)
+    }
+    if (resolved.size > 0) importsByFile.set(file, resolved)
+  }
+  return importsByFile
 }

@@ -109,6 +109,7 @@ export function QrSignInApproval({
             <Button
               type="button"
               variant="outline"
+              size="lg"
               disabled={state.submitting}
               data-testid={publicTid.signInMobileQrCancel}
               className="h-11 w-full"
@@ -122,6 +123,7 @@ export function QrSignInApproval({
             <Button
               type="button"
               variant="outline"
+              size="lg"
               disabled={state.submitting}
               data-testid={publicTid.signInMobileQrCancel}
               className="h-11 flex-1"
@@ -131,6 +133,7 @@ export function QrSignInApproval({
             </Button>
             <Button
               type="button"
+              size="lg"
               disabled={state.submitting}
               data-testid={publicTid.signInMobileQrConfirm}
               className="h-11 flex-1"
@@ -195,7 +198,7 @@ export function QrSignInApproval({
           <p className="text-sm text-muted-foreground">{terminalConfig.desc}</p>
         ) : null}
       </div>
-      <Button nativeButton={false} className="h-11 w-full" render={<a href={NATIVE_APP_HOME_PATH} />}>
+      <Button size="lg" nativeButton={false} className="h-11 w-full" render={<a href={NATIVE_APP_HOME_PATH} />}>
         {common_action_done()}
       </Button>
     </div>

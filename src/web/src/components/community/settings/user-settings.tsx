@@ -483,7 +483,7 @@ export function UserSettings({
         <Button
           variant="ghost"
           className={SETTINGS_LOGOUT_CLASS}
-          size="sm"
+          size="icon"
           onClick={onLogout}
           aria-label={community_settings_logout()}
           disabled={deletionOpen}

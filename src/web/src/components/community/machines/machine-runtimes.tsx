@@ -417,7 +417,7 @@ export function MachineRuntimes({
               size="sm"
               loading={refreshing}
               loadingText={community_machines_state_restarting()}
-              className="min-h-11 shrink-0 gap-1.5 sm:min-h-7"
+              className="shrink-0 gap-1.5"
               onClick={onRefresh}
             >
               <RefreshCw aria-hidden="true" className="size-3" />

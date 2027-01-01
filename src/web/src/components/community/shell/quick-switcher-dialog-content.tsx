@@ -627,7 +627,10 @@ function QuickSwitcherPaletteBody({
             {flatResults.length > 0 && asyncStatus?.error && asyncStatus.onRetry && (
               <div role="alert" data-slot="quick-switcher-partial-error" className="mx-2.5 mb-2.5 flex items-center justify-between gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
                 <span>{community_shell_quick_switcher_partial_error()}</span>
-                <Button type="button" variant="ghost" size="sm" disabled={asyncStatus.retrying} className="min-h-11 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive sm:h-7 sm:min-h-0" onClick={asyncStatus.onRetry}>
+                <Button
+                  type="button" variant="ghost" size="sm" disabled={asyncStatus.retrying} onClick={asyncStatus.onRetry}
+                  className="min-w-11 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive sm:min-w-0"
+                >
                   {asyncStatus.retrying ? common_state_retrying() : common_action_retry()}
                 </Button>
               </div>

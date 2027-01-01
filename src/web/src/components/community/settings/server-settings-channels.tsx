@@ -155,8 +155,7 @@ export function ServerSettingsChannelsView({
           <p>{getErrorMessage(error, m.community_settings_channels_refresh_error())}</p>
           <Button
             variant="ghost"
-            size="sm"
-            className="h-11 sm:h-8"
+            className="min-w-11"
             loading={isFetching}
             loadingText={common_state_retrying()}
             onClick={onRetry}

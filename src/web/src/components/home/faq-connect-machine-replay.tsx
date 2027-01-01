@@ -20,7 +20,6 @@ import { useConnectMachineReplay } from "@/hooks/use-connect-machine-replay"
 import { cn } from "@/lib/utils"
 import styles from "./faq-connect-machine-replay.module.css"
 
-const CTRL_BTN = "min-h-8 max-sm:min-h-11"
 const LINK_CLS =
   "text-sm font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground " +
   "focus-visible:rounded-xs focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-ring"
@@ -48,15 +47,13 @@ export default function FaqConnectMachineReplay({ active }: { active: boolean })
           aria-label={home_faq_replay_controls_aria()}
         >
           {status === "failed" ? (
-            <Button type="button" variant="ghost" size="sm" className={CTRL_BTN} onClick={retry}>
+            <Button type="button" variant="ghost" onClick={retry}>
               {home_faq_replay_retry()}
             </Button>
           ) : (
             <Button
               type="button"
               variant="ghost"
-              size="sm"
-              className={CTRL_BTN}
               disabled={!enabled}
               aria-label={status === "playing" ? home_faq_replay_pause_aria() : home_faq_replay_play_aria()}
               onClick={() => (status === "playing" ? pause() : play())}
@@ -68,8 +65,6 @@ export default function FaqConnectMachineReplay({ active }: { active: boolean })
           <Button
             type="button"
             variant="ghost"
-            size="sm"
-            className={CTRL_BTN}
             disabled={!enabled}
             aria-label={home_faq_replay_replay_aria()}
             onClick={() => play(true)}

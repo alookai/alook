@@ -252,11 +252,11 @@ export function BotActivityModal({
       desktopWidth={672}
       resizable
       footer={isFetchNextPageError ? (
-        <Button variant="ghost" size="sm"
+        <Button variant="ghost"
           type="button"
           onClick={loadOlder}
           disabled={isFetching}
-          className="min-h-11 rounded-md px-3 py-1 font-mono text-[0.6875rem] uppercase tracking-wider text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-8"
+          className="rounded-md px-3 py-1 font-mono text-[0.6875rem] uppercase tracking-wider text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
         >
           {community_bots_activity_load_older()}
         </Button>

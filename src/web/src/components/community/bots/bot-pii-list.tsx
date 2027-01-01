@@ -143,8 +143,7 @@ export function BotPiiList({
                       const triggerButton = (
                         <Button
                           variant="ghost"
-                          size="icon"
-                          className="size-11 sm:size-9"
+                          size="icon-lg"
                           disabled={disabled}
                           aria-label={community_bots_local_triggers_actions_for({ name: plugin.name })}
                           data-testid={`pii-plugin-${plugin.id}-menu`}
