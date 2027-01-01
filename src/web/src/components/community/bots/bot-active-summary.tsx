@@ -27,7 +27,10 @@ export function CapacityUsageTriggerContent({ kind, summary, inUse, isFounder, l
   const atCapacity = Boolean(summary && limit > 0 && (owned >= limit || inUse >= limit))
   const ratio = `${owned}/${limit}`
   const isSingular = limit === 1 && owned === 1
-  const botUnitSuffix = ` ${isSingular ? m.community_bots_summary_unit_bot_one() : m.community_bots_summary_unit_bot_other()}`
+  const botUnitLabel = isSingular
+    ? m.community_bots_summary_unit_bot_one()
+    : m.community_bots_summary_unit_bot_other()
+  const botUnitSuffix = ` ${botUnitLabel}`
   const [machineBefore, machineAfter = ""] = (
     isSingular
       ? m.community_bots_summary_machines_ratio_one({ ratio: "\u0000" })

@@ -885,8 +885,21 @@ function Step1({
             {terminalHelpOpen ? (
               <ul className="space-y-1 pl-4 list-disc text-xs leading-relaxed text-muted-foreground">
                 {([
-                  [m.community_machines_pair_terminal_step_macos({ shortcut: "\u00001\u0000", terminal: "\u00002\u0000" }), ["⌘ + Space", "Terminal"]],
-                  [m.community_machines_pair_terminal_step_windows({ shortcut: "\u00001\u0000", terminal: "\u00002\u0000", powershell: "\u00003\u0000" }), ["Win", "Terminal", "PowerShell"]],
+                  [
+                    m.community_machines_pair_terminal_step_macos({
+                      shortcut: "\u00001\u0000",
+                      terminal: "\u00002\u0000",
+                    }),
+                    ["⌘ + Space", "Terminal"],
+                  ],
+                  [
+                    m.community_machines_pair_terminal_step_windows({
+                      shortcut: "\u00001\u0000",
+                      terminal: "\u00002\u0000",
+                      powershell: "\u00003\u0000",
+                    }),
+                    ["Win", "Terminal", "PowerShell"],
+                  ],
                   [m.community_machines_pair_terminal_step_linux({ shortcut: "\u00001\u0000" }), ["Ctrl + Alt + T"]],
                 ] as const).map(([sentence, list], rowIdx) => {
                   const prefix = /^([^:：]+[:：])/.exec(sentence)?.[1] ?? ""

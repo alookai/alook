@@ -51,7 +51,15 @@ type Props = {
   renderPost: (post: ForumThread, index: number) => ReactNode
 }
 
-export function ForumPostListItem({ first: _first, children, onActivate }: { first: boolean; children: ReactNode; onActivate?: () => void }) {
+export function ForumPostListItem({
+  first: _first,
+  children,
+  onActivate,
+}: {
+  first: boolean
+  children: ReactNode
+  onActivate?: () => void
+}) {
   return <div data-slot="community-forum-list-item" className="flow-root">
     <div
       data-slot="community-forum-list-card"

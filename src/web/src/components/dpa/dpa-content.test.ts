@@ -172,9 +172,8 @@ describe("Alook Data Processing Addendum (DPA)", () => {
 
       setLocale("zh-TW", { reload: false })
       const twBody = renderToStaticMarkup(createElement(DpaContent))
-      // cjk-fixture: zh-TW s2 definition bolding excludes trailing verb
-      expect(twBody).toContain("<strong>「適用資料保護法」</strong>係指")
-      expect(twBody).not.toContain("<strong>「適用資料保護法」係</strong>")
+      expect(twBody).toContain("<strong>「適用資料保護法」</strong>係指") // cjk-fixture
+      expect(twBody).not.toContain("<strong>「適用資料保護法」係</strong>") // cjk-fixture
     } finally {
       setLocale("en", { reload: false })
     }

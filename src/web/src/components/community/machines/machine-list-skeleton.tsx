@@ -54,7 +54,7 @@ export function MachineListSkeleton({
             <Skeleton
               className={
                 onBack || reserveBackSlot
-                  ? "col-span-2 hidden h-7 w-24 rounded sm:block @[540px]:col-span-1"
+                  ? "col-span-2 hidden h-7 w-24 rounded @[540px]:col-span-1 @[540px]:block"
                   : "col-span-2 h-7 w-24 rounded @[540px]:col-span-1"
               }
             />

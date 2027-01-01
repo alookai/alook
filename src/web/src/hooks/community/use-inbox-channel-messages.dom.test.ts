@@ -331,7 +331,7 @@ describe("read-only Inbox channel messages", () => {
       expect(listItem).not.toBeNull()
       const card = listItem?.querySelector(':scope > [data-slot="community-forum-list-card"]')
       expect(card).not.toBeNull()
-      expect(card).toHaveClass("py-[6.6px]")
+      expect(card).toHaveClass("py-2.5")
       expect(card?.querySelector('[data-slot="community-forum-post-skeleton"]')).not.toBeNull()
 
       forumView.rerender(createElement(InboxUnreadMessages, { channelId: "forum", throughSeq: 3, mentions: [], continuation: true }))
@@ -644,15 +644,14 @@ describe("read-only Inbox channel messages", () => {
       expect(view.getByTestId(tid.forumThreadCard("opener-pending"))).toHaveAttribute("data-slot", "community-forum-post-skeleton")
       expect(view.container.querySelector('[data-slot="inbox-message-preview"]')).toBeNull()
 
-      // Separators stay outside the interactive ForumPostListItem hover/click card.
+      // Zero divider lines inside ForumPostListItem (spacing + surface separation only).
       const listItems = [...view.container.querySelectorAll('[data-slot="community-forum-list-item"]')]
       expect(listItems).toHaveLength(4)
-      expect(listItems[0]!.querySelector('[data-slot="separator"]')).toBeNull()
-      for (const item of listItems.slice(1)) {
+      for (const item of listItems) {
         const sep = item.querySelector('[data-slot="separator"]')
         const card = item.querySelector('[data-slot="community-forum-list-card"]')
-        expect(sep).not.toBeNull()
-        expect(card?.contains(sep!)).toBe(false)
+        expect(sep).toBeNull()
+        expect(card).not.toBeNull()
       }
     } finally {
       view.unmount()

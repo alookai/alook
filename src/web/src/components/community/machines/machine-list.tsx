@@ -634,7 +634,12 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       >
         <div data-slot="home-tab-column" className={cn(HOME_TAB_COLUMN_CLASS, "flex flex-col gap-6", isEmpty && "flex-1")}>
           <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASSES.header}>
-            <h1 className={cn(MACHINE_LIST_HEADING_CLASSES.h1, onBack && "max-sm:sr-only")}>
+            <h1
+              className={cn(
+                MACHINE_LIST_HEADING_CLASSES.h1,
+                onBack && "sr-only @[540px]:not-sr-only",
+              )}
+            >
               {home_preview_machines_heading()}
             </h1>
             <div data-slot="community-machines-heading-copy" className={MACHINE_LIST_HEADING_CLASSES.copy}>

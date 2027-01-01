@@ -88,19 +88,19 @@ describe("Daily readability, layout, zero-divider, and 5-locale copy contracts",
       expect(save, `${name}.common_action_save`).not.toMatch(/[:：]$/)
     }
 
-    // cjk-fixture: verify semantic separation for English homographs
-    expect(zhCn.community_settings_channel_type_label).toBe("类型")
-    expect(ja.community_settings_channel_type_label).toBe("種類")
-    expect(zhCn.community_settings_server_tab_active_members).toBe("当前成员")
-    expect(zhCn.community_bots_pii_status_on).toBe("已启用")
-    expect(zhCn.community_machines_accounts_badge_active).toBe("当前使用")
-    expect(zhCn.community_bots_quota_live_button).toBe("实时")
-    expect(zhCn.community_social_email_to).toBe("收件人")
-    expect(zhCn.community_settings_automation_permissions_label).toBe("权限")
-    expect(zhCn.community_settings_notif_off).toBe("关闭")
-    expect(zhCn.community_settings_computer_use_tab).toBe("电脑操控")
+    // Verify semantic separation for English homographs across CJK locales
+    expect(zhCn.community_settings_channel_type_label).toBe("类型") // cjk-fixture
+    expect(ja.community_settings_channel_type_label).toBe("種類") // cjk-fixture
+    expect(zhCn.community_settings_server_tab_active_members).toBe("当前成员") // cjk-fixture
+    expect(zhCn.community_bots_pii_status_on).toBe("已启用") // cjk-fixture
+    expect(zhCn.community_machines_accounts_badge_active).toBe("当前使用") // cjk-fixture
+    expect(zhCn.community_bots_quota_live_button).toBe("实时") // cjk-fixture
+    expect(zhCn.community_social_email_to).toBe("收件人") // cjk-fixture
+    expect(zhCn.community_settings_automation_permissions_label).toBe("权限") // cjk-fixture
+    expect(zhCn.community_settings_notif_off).toBe("关闭") // cjk-fixture
+    expect(zhCn.community_settings_computer_use_tab).toBe("电脑操控") // cjk-fixture
 
-    // cjk-fixture: Trusted Devices zh-CN glossary uses Bot & 电脑 (never 机器人/机器)
+    // Trusted Devices zh-CN glossary uses Bot and computer terminology consistently
     const trustedKeys = Object.keys(zhCn).filter((k) =>
       k.startsWith("community_machines_trusted_")
       || k.startsWith("community_machines_protection_")
@@ -108,17 +108,17 @@ describe("Daily readability, layout, zero-divider, and 5-locale copy contracts",
     )
     expect(trustedKeys.length).toBeGreaterThan(20)
     for (const key of trustedKeys) {
-      expect(zhCn[key], key).not.toContain("机器人")
-      expect(zhCn[key], key).not.toContain("机器")
+      expect(zhCn[key], key).not.toContain("机器人") // cjk-fixture
+      expect(zhCn[key], key).not.toContain("机器") // cjk-fixture
     }
 
-    // cjk-fixture: Spotlight spec uses plain zh-CN wording and 仪表盘
+    // Spotlight spec uses plain zh-CN wording and consistent dashboard glossary
     const specRaw = readFileSync(
       path.join(REPO_ROOT, "scripts/spotlights/locales/alook-2027-01-highlights/spec.json"),
       "utf8",
     )
     expect(specRaw).toContain("Server themes")
-    expect(specRaw).toContain("服务器主题")
-    expect(specRaw).toContain("仪表盘")
+    expect(specRaw).toContain("服务器主题") // cjk-fixture
+    expect(specRaw).toContain("仪表盘") // cjk-fixture
   })
 })

@@ -170,23 +170,25 @@ describe("ForumView post card header", () => {
     expect(rowMarkup).not.toContain("rounded-lg border")
   })
 
-  it.each([0, 1, 3])("renders only between-post separators outside the symmetric hover card for %i posts", count => {
+  it.each([0, 1, 3])("renders zero between-post separators and symmetric hover cards for %i posts", count => {
     const html = render(Array.from({ length: count }, (_, index) => makePost({ id: `p${index}` })))
     const [actual, positioning] = html.split("data-forum-positioning-skeleton")
-    expect(actual.match(/data-slot="separator"/g) ?? []).toHaveLength(Math.max(0, count - 1))
+    expect(actual.match(/data-slot="separator"/g) ?? []).toHaveLength(0)
     expect(actual.match(/data-slot="community-forum-list-item"/g) ?? []).toHaveLength(count)
     expect(actual.match(/data-slot="community-forum-list-card"/g) ?? []).toHaveLength(count)
     if (positioning) {
-      expect(positioning.match(/data-slot="separator"/g)).toHaveLength(2)
+      expect(positioning.match(/data-slot="separator"/g) ?? []).toHaveLength(0)
       expect(positioning.match(/data-slot="community-forum-list-item"/g)).toHaveLength(3)
       expect(positioning.match(/data-slot="community-forum-list-card"/g)).toHaveLength(3)
     }
     expect(actual.match(/data-slot="community-forum-list-item" class="[^"]*hover:bg-accent/g) ?? []).toHaveLength(0)
-    expect(actual.match(/data-slot="community-forum-list-card" class="[^"]*py-\[6\.6px\][^"]*has-data-page-swipe-navigation-row:hover:bg-accent\/45/g) ?? []).toHaveLength(count)
-    if (count > 1) {
-      expect(actual).toMatch(/data-slot="separator"[^>]*><\/div><div data-slot="community-forum-list-card"/)
-      expect(actual).not.toContain("my-[6.6px]")
-    }
+    const cardRe = new RegExp(
+      'data-slot="community-forum-list-card" class="[^"]*py-2\\.5[^"]*'
+      + 'has-data-page-swipe-navigation-row:hover:bg-accent/45',
+      "g",
+    )
+    expect(actual.match(cardRe) ?? []).toHaveLength(count)
+    expect(actual).not.toContain("my-[6.6px]")
   })
 
   it.each(["Alice", "VeryLongAuthorName".repeat(8), "界".repeat(12)])("preserves the full author name behind its single-line width limit: %s", authorName => {
@@ -515,7 +517,7 @@ describe("ForumView filter bar / composer swap", () => {
     expect(html.match(/rounded-lg/g)).toHaveLength(4)
     expect(html).toContain("pointer-events-none")
     expect(html).toContain("p-0")
-    expect(html.match(/data-slot="separator"/g)).toHaveLength(2)
+    expect(html.match(/data-slot="separator"/g) ?? []).toHaveLength(0)
     expect(html).not.toContain("sm:px-4")
     expect(html.match(/min-h-8/g)).toHaveLength(3)
   })

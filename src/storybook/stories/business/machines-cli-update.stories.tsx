@@ -297,7 +297,7 @@ export const MachinesDesktopDark: Story = {
 }
 
 export const MachinesMobileDark: Story = {
-  globals: { theme: "dark" },
+  globals: { theme: "dark", viewport: { value: "mobile2" } },
   render: () => <MachinesCliUpdateSurface mobile />,
   play: async ({ canvasElement }) => {
     await waitFor(async () => {

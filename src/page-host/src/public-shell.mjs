@@ -289,7 +289,26 @@ export function renderPublicSharePageResponse(input, extraHeaders = {}) {
   const frameOrigins = [...new Set([contentOrigin].filter(Boolean))].join(" ");
   const scriptHash = cspSha256(scriptBody);
   const csp = `default-src 'none'; script-src ${BADGE_SCRIPT_HASH} ${scriptHash}; style-src ${BASE_CSS_HASH}; img-src 'self' data:; connect-src 'self'; frame-src ${frameOrigins}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">${PUBLIC_FAVICON_HTML}<title>${escapedTitle} · Alook</title>${preconnects}<style>${BASE_CSS}</style></head><body><main class="shell" data-testid="public-page-viewer"><div id="alook-public-loading" class="overlay" role="status" aria-live="polite" aria-busy="true"><div class="mark"><img src="/alook.svg" alt="" width="24" height="24"></div><div><p class="loading-title">${escapedTitle}</p><p class="loading-label">Opening page…</p></div></div><iframe id="alook-public-frame" name="${PUBLIC_FRAME_NAME}" class="frame" title="${escapedTitle}" src="${escapeHtml(directUrl)}" data-testid="public-page-frame" data-visible="false" aria-hidden="true" sandbox="${STATIC_PAGE_SANDBOX}" allow="${STATIC_PAGE_FRAME_ALLOW}" referrerpolicy="strict-origin"></iframe><section id="alook-public-error" class="state" hidden role="alert"><span class="state-icon" aria-hidden="true">!</span><div><h1>Couldn't open page</h1><p>This page could not be loaded right now.</p></div><button id="alook-public-retry" type="button" class="btn">Retry</button></section></main>${BADGE_MARKUP}<script>${BADGE_SCRIPT}</script><script>${scriptBody}</script></body></html>`;
+  const html = [
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    '<meta name="referrer" content="strict-origin">',
+    '<meta name="robots" content="noindex,nofollow">',
+    PUBLIC_FAVICON_HTML,
+    `<title>${escapedTitle} · Alook</title>${preconnects}<style>${BASE_CSS}</style></head><body>`,
+    '<main class="shell" data-testid="public-page-viewer">',
+    '<div id="alook-public-loading" class="overlay" role="status" aria-live="polite" aria-busy="true">',
+    '<div class="mark"><img src="/alook.svg" alt="" width="24" height="24"></div>',
+    `<div><p class="loading-title">${escapedTitle}</p><p class="loading-label">Opening page…</p></div></div>`,
+    `<iframe id="alook-public-frame" name="${PUBLIC_FRAME_NAME}" class="frame" title="${escapedTitle}"`,
+    ` src="${escapeHtml(directUrl)}" data-testid="public-page-frame" data-visible="false" aria-hidden="true"`,
+    ` sandbox="${STATIC_PAGE_SANDBOX}" allow="${STATIC_PAGE_FRAME_ALLOW}" referrerpolicy="strict-origin"></iframe>`,
+    '<section id="alook-public-error" class="state" hidden role="alert">',
+    '<span class="state-icon" aria-hidden="true">!</span>',
+    "<div><h1>Couldn't open page</h1><p>This page could not be loaded right now.</p></div>",
+    '<button id="alook-public-retry" type="button" class="btn">Retry</button></section></main>',
+    `${BADGE_MARKUP}<script>${BADGE_SCRIPT}</script><script>${scriptBody}</script></body></html>`,
+  ].join("");
 
   return new Response(html, { status: 200, headers: commonHeaders(csp, extraHeaders) });
 }
