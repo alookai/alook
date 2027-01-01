@@ -56,6 +56,19 @@ export async function preloadCanonicalMessageSignContext(
   ])
 }
 
+export function resolveCanonicalDmSignSpec(
+  registry: CommunityDbRegistry | null | undefined,
+  viewerId?: string | null,
+  peerUserId?: string | null,
+): OwnerSignSpec | null {
+  const peerSegment = viewerHandle(registry, viewerId)
+  const peerProfile = peerUserId ? registry?.collections.profiles.get(peerUserId) : undefined
+  const dmRecipientHandle = fmtHandle(peerProfile?.name, peerProfile?.discriminator)?.toLowerCase()
+  const conversationRef = peerSegment ? formatCanonicalRef({ type: "dm", peerSegment }) : null
+  if (!conversationRef || !dmRecipientHandle) return null
+  return { kind: "message", conversationRef, replyToRef: null, dmRecipientHandle }
+}
+
 export function resolveCanonicalMessageSignSpec(
   registry: CommunityDbRegistry | null | undefined,
   channelId: string,

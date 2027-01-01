@@ -10,7 +10,10 @@ import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { webSdk } from "@/lib/alook-sdk"
 import { describePageType } from "@/lib/community/media/open-artifact"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
-import { resolveCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
+import {
+  preloadCanonicalMessageSignContext,
+  resolveCanonicalMessageSignSpec,
+} from "@/lib/community/messages/owner-message-sign-context"
 import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { captureFirstHumanMessage } from "@/lib/product-analytics"
 import { communityKeys } from "@/lib/query-keys"
@@ -46,6 +49,9 @@ export function useSharePageToChat() {
       original,
       assertActive,
     }) => {
+      origin.assert(original)
+      assertActive?.()
+      await preloadCanonicalMessageSignContext(origin.registry)
       origin.assert(original)
       assertActive?.()
       const surface = describePageType(pageType).kind

@@ -433,6 +433,7 @@ export function TaskDetailView({
       const targetChannel = m.channelId ?? fallbackChannelId
       return {
         id: m.id,
+        ...(typeof m.seq === "number" && m.seq > 0 ? { seq: m.seq } : {}),
         ...(m.authorId ? { authorId: m.authorId } : {}),
         authorName:
           (m.authorId ? registry?.collections.profiles.get(m.authorId)?.name : undefined)
@@ -511,9 +512,16 @@ export function TaskDetailView({
       }
     }
     if ((sourceMessage?.channelId ?? task.channelId) !== effectiveReplyChannelId) return null
+    const fallbackSeq = typeof task.messageSeq === "number" && task.messageSeq > 0 ? { seq: task.messageSeq } : {}
     return sourceMessage
-      ? { ...toReplyTarget(sourceMessage, "", effectiveReplyChannelId), id: task.messageId }
-      : { id: task.messageId, authorName: "", text: cleanTitle, channelId: effectiveReplyChannelId }
+      ? { ...fallbackSeq, ...toReplyTarget(sourceMessage, "", effectiveReplyChannelId), id: task.messageId }
+      : {
+          id: task.messageId,
+          ...fallbackSeq,
+          authorName: "",
+          text: cleanTitle,
+          channelId: effectiveReplyChannelId,
+        }
   }, [
     cleanTitle,
     effectiveReplyChannelId,
@@ -521,6 +529,7 @@ export function TaskDetailView({
     sourceMessage,
     task.channelId,
     task.messageId,
+    task.messageSeq,
     toReplyTarget,
   ])
 

@@ -20,7 +20,10 @@ import {
   type QueryKey,
 } from "@tanstack/react-query"
 import { webSdk } from "@/lib/alook-sdk"
-import { resolveCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
+import {
+  preloadCanonicalMessageSignContext,
+  resolveCanonicalMessageSignSpec,
+} from "@/lib/community/messages/owner-message-sign-context"
 import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { resolveColdProtectionRequired } from "../resolve-bot-sign-meta"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
@@ -65,9 +68,7 @@ export function useCreateForumThread() {
     mutationFn: async ({ nonce, channelId, name, content, attachments, mentionType, original: token, resources, assertActive }) => {
       const assert = () => { origin.assert(token); assertActive?.() }
       assert()
-      await origin.registry?.ready
-      assert()
-      await Promise.all([origin.registry!.collections.channels.preload(), origin.registry!.collections.messages.preload(), origin.registry!.collections.channelMemberships.preload()])
+      await preloadCanonicalMessageSignContext(origin.registry)
       assert()
       const attachmentIds = attachments?.map((a) => a.id)
       const guard = { signal: assertActive?.signal, assertActive }

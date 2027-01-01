@@ -598,7 +598,7 @@ export class OwnerMessageTrust {
     let hashMatched = computeOwnerPayloadHashSync(primary) === env.payloadHash;
     if (!hashMatched && kind === "owner") {
       // Server/channel/DM refs use SQLite ASCII-only COLLATE NOCASE (group IDs stay case-sensitive).
-      const foldedConvRef = foldAsciiLower(expectedConvRef.trim());
+      const foldedConvRef = foldAsciiLower(expectedConvRef);
       if (!foldedConvRef.startsWith("/.group/") && foldedConvRef !== primary.conversationRef) {
         hashMatched = computeOwnerPayloadHashSync({ ...primary, conversationRef: foldedConvRef }) === env.payloadHash;
       }
