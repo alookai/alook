@@ -1780,6 +1780,24 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/machines/owner-security-block-alerts.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-owner-security-block-alerts--chat-inline-after",
+        "region": "OwnerMessageBlockedNotice inline chat warning beneath blocked owner messages"
+      },
+      {
+        "story": "web-business-owner-security-block-alerts--trusted-devices-after",
+        "region": "RecentSecurityBlocksSection inside PrivacyPageShell with expandable structured log panel"
+      },
+      {
+        "story": "web-business-owner-security-block-alerts--details-dialog-light",
+        "region": "SecurityBlockDetailsDialog with plain-language summary and expandable security log"
+      }
+    ],
+    "reason": "The authored stories mount OwnerMessageBlockedNotice, RecentSecurityBlocksSection, and SecurityBlockDetailsDialog across light and dark themes."
+  },
   "src/web/src/components/community/machines/trusted-devices-dialogs.tsx": {
     "kind": "composition",
     "examples": [

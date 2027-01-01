@@ -233,18 +233,19 @@ function emitAggregatedToast(item: OwnerSecurityBlockEvent, nowMs: number): void
 
 export function dispatchIncomingOwnerSecurityBlockFrame(msg: unknown, nowMs = Date.now()): boolean {
   if (!isPlainRecord(msg)) return false
+  const { schemaVersion: _schemaVersion, ...payload } = msg
   const state = ownerSecurityBlocksStore.state
 
-  if (msg.type === "community:owner.security_blocks_snapshot") {
-    const parsed = communityOwnerSecurityBlocksSnapshotSchema.safeParse(msg)
+  if (payload.type === "community:owner.security_blocks_snapshot") {
+    const parsed = communityOwnerSecurityBlocksSnapshotSchema.safeParse(payload)
     if (!parsed.success) return true
     const clearedBefore = Math.max(state.clearedBefore, parsed.data.clearedBefore ?? 0)
     const merged = mergeOwnerSecurityBlockRing(state.items, parsed.data.items, { nowMs, clearedBefore })
     commitState(merged.items, clearedBefore)
     return true
   }
-  if (msg.type === "community:owner.security_block") {
-    const parsed = communityOwnerSecurityBlockSchema.safeParse(msg)
+  if (payload.type === "community:owner.security_block") {
+    const parsed = communityOwnerSecurityBlockSchema.safeParse(payload)
     if (!parsed.success) return true
     const incoming = parsed.data.item
     if (incoming.occurredAt <= state.clearedBefore) return true
@@ -257,8 +258,8 @@ export function dispatchIncomingOwnerSecurityBlockFrame(msg: unknown, nowMs = Da
     if (!alreadySeen && merged.mergedItem) emitAggregatedToast(merged.mergedItem, nowMs)
     return true
   }
-  if (msg.type === "community:owner.security_blocks_cleared") {
-    const parsed = communityOwnerSecurityBlocksClearedSchema.safeParse(msg)
+  if (payload.type === "community:owner.security_blocks_cleared") {
+    const parsed = communityOwnerSecurityBlocksClearedSchema.safeParse(payload)
     const clearedBefore = Math.max(
       state.clearedBefore,
       parsed.success ? parsed.data.clearedBefore : nowMs,

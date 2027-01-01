@@ -4696,6 +4696,34 @@
       "reason": "The authored stories mount the real MobileSignInDialog and MobileSignInDialogBody with deterministic preview states."
     },
     {
+      "source": "src/web/src/components/community/machines/owner-security-block-alerts.tsx",
+      "application": "Web",
+      "candidates": [
+        "CopyLogButton",
+        "LogToggleButton",
+        "OwnerMessageBlockedNotice",
+        "RecentSecurityBlocksSection",
+        "SecurityBlockDetailsDialog",
+        "SecurityBlockLogPanel"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-owner-security-block-alerts--chat-inline-after",
+          "region": "OwnerMessageBlockedNotice inline chat warning beneath blocked owner messages"
+        },
+        {
+          "story": "web-business-owner-security-block-alerts--trusted-devices-after",
+          "region": "RecentSecurityBlocksSection inside PrivacyPageShell with expandable structured log panel"
+        },
+        {
+          "story": "web-business-owner-security-block-alerts--details-dialog-light",
+          "region": "SecurityBlockDetailsDialog with plain-language summary and expandable security log"
+        }
+      ],
+      "reason": "The authored stories mount OwnerMessageBlockedNotice, RecentSecurityBlocksSection, and SecurityBlockDetailsDialog across light and dark themes."
+    },
+    {
       "source": "src/web/src/components/community/machines/pair-machine-sheet.tsx",
       "application": "Web",
       "candidates": [
@@ -16124,6 +16152,66 @@
       "title": "Web/Business/Open Artifact",
       "name": "Shipmas Toolbar Concentricity",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--chat-inline-before",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Chat Inline Before",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--chat-inline-after",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Chat Inline After",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--chat-inline-before-dark",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Chat Inline Before Dark",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--chat-inline-after-dark",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Chat Inline After Dark",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--trusted-devices-before",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Trusted Devices Before",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--trusted-devices-after",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Trusted Devices After",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--trusted-devices-before-dark",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Trusted Devices Before Dark",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--trusted-devices-after-dark",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Trusted Devices After Dark",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--details-dialog-light",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Details Dialog Light",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--details-dialog-dark",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Details Dialog Dark",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
     },
     {
       "id": "web-business-page-share-in-chat--share-popover-owner",

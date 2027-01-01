@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { encodeCommunityBrowserEvent } from "@alook/shared"
 import {
   OWNER_SECURITY_BLOCK_RING_MAX_ITEMS,
   OWNER_SECURITY_BLOCK_TTL_MS,
@@ -15,7 +16,9 @@ const {
 } = vi.hoisted(() => ({
   toastAddMock: vi.fn(),
   toastUpdateMock: vi.fn(),
-  clearBlocksHttpMock: vi.fn(async () => ({ clearedBefore: 0 })),
+  clearBlocksHttpMock: vi.fn(
+    async (): Promise<{ clearedBefore?: number; unsupported?: boolean }> => ({ clearedBefore: 0 }),
+  ),
   isTauriMock: vi.fn(() => false),
   isDesktopMock: vi.fn(() => false),
   tauriInvokeMock: vi.fn(),
@@ -166,10 +169,13 @@ describe("owner security blocks store & shared ring", () => {
       hint: "device_reapproval",
       targetLabel: "External trigger · Gmail inbox",
     })
-    expect(dispatchIncomingOwnerSecurityBlockFrame({
+    const encodedLive1 = encodeCommunityBrowserEvent({
       type: "community:owner.security_block",
       item: live1,
-    }, NOW)).toBe(true)
+    })
+    expect(encodedLive1.ok).toBe(true)
+    if (!encodedLive1.ok) throw new Error("expected valid wire envelope")
+    expect(dispatchIncomingOwnerSecurityBlockFrame(JSON.parse(encodedLive1.body), NOW)).toBe(true)
     expect(toastAddMock).toHaveBeenCalledTimes(1)
 
     const live2 = makeBlock("blk_live_2", {

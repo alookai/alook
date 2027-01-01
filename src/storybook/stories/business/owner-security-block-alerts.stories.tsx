@@ -16,7 +16,7 @@ import { ShieldAlert } from "../../../web/src/components/icons/lucide"
 import { Button } from "../../../web/src/components/ui/button"
 import { Card } from "../../../web/src/components/ui/card"
 import type { TrustedDeviceItem } from "../../../web/src/hooks/community/use-owner-security-inventory"
-import type { Msg } from "../../../web/src/lib/community/models/message"
+import type { RenderMsg } from "../../../web/src/lib/community/models/message"
 import type { PrivacyTab } from "../../../web/src/lib/community/navigation/community-route"
 
 const ALEX_AVATAR = DEMO_MESSAGES["demo-general"][0]?.authorAvatar
@@ -105,11 +105,12 @@ const SAMPLE_DEVICES: readonly TrustedDeviceItem[] = [
   },
 ]
 
-const CHAT_MESSAGES: readonly Msg[] = [
+const CHAT_MESSAGES: readonly RenderMsg[] = [
   {
     id: "sec-msg-1",
     seq: 141,
     type: "chat",
+    grouped: false,
     authorId: "bot-mira",
     authorName: "Mira",
     authorAvatar: MIRA_AVATAR,
@@ -120,6 +121,7 @@ const CHAT_MESSAGES: readonly Msg[] = [
     id: "sec-msg-2",
     seq: 142,
     type: "chat",
+    grouped: false,
     authorId: "user-alex",
     authorName: "Alex",
     authorAvatar: ALEX_AVATAR,
@@ -130,6 +132,7 @@ const CHAT_MESSAGES: readonly Msg[] = [
     id: "sec-msg-3",
     seq: 143,
     type: "chat",
+    grouped: false,
     authorId: "user-alex",
     authorName: "Alex",
     authorAvatar: ALEX_AVATAR,

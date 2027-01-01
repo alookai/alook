@@ -10,6 +10,7 @@ import {
   type HostCommand,
   type OwnerSecurityBlockEvent,
 } from "@alook/shared";
+import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { startLocalBridgeServer } from "../daemon/local-bridge-server.js";
 import type { Message } from "../server/contract.js";
 import { DaemonGateway } from "./daemon-gateway.js";
@@ -213,7 +214,7 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
       const restartedStore = new OwnerTrustStore({ daemonDir: dir, machineId: "cm_pinned_1", now: () => now });
       const restartedGw = new DaemonGateway(restartedStore, { now: () => now, machineLabel: "Gus MacBook" });
 
-      const socketPath = path.join(dir, "bridge.sock");
+      const socketPath = resolveLocalBridgePath({ daemonDataDir: dir, env: {} })!;
       bridge = await startLocalBridgeServer({
         socketPath,
         authToken: "test-bridge-token",
