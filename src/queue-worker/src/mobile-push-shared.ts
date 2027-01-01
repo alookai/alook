@@ -104,6 +104,21 @@ export function createPushMetricRecorder(
   }
 }
 
+export function getWsDoInternal(
+  worker: NonNullable<Env["WS_DO_WORKER"]>,
+  internalToken: string | undefined,
+  path: string,
+  timeoutMs: number,
+): Promise<Response> {
+  const token = internalToken?.trim()
+  const signal = typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined
+  return worker.fetch(`http://internal${path}`, {
+    method: "GET",
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    ...(signal ? { signal } : {}),
+  })
+}
+
 export function postWsDoInternal(
   worker: NonNullable<Env["WS_DO_WORKER"]>,
   internalToken: string | undefined,

@@ -461,7 +461,11 @@ class AlookFirebaseMessagingService : FirebaseMessagingService() {
             senderIcons[senderName] = icon
         }
 
-        val canDirectReply = isRich && data["canDirectReply"] == "true" && directReplyRecord != null
+        val canDirectReply = shouldEnableDirectReply(
+            isRichMessage = isRich,
+            payloadCanDirectReply = data["canDirectReply"],
+            hasDirectReplyToken = directReplyRecord != null,
+        )
         val newestRoute = rebuildRouteFromStackedMessages(
             merged,
             route.targetId,

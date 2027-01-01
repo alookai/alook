@@ -196,4 +196,13 @@ class ConversationNotificationTest {
         assertEquals(fakeBuilder, configured)
         assertEquals(listOf(false), recorded)
     }
+
+    @Test
+    fun enablesDirectReplyOnlyWhenRichPayloadAllowsItAndTokenExists() {
+        assertTrue(shouldEnableDirectReply(isRichMessage = true, payloadCanDirectReply = "true", hasDirectReplyToken = true))
+        assertFalse(shouldEnableDirectReply(isRichMessage = true, payloadCanDirectReply = "false", hasDirectReplyToken = true))
+        assertFalse(shouldEnableDirectReply(isRichMessage = true, payloadCanDirectReply = null, hasDirectReplyToken = true))
+        assertFalse(shouldEnableDirectReply(isRichMessage = false, payloadCanDirectReply = "true", hasDirectReplyToken = true))
+        assertFalse(shouldEnableDirectReply(isRichMessage = true, payloadCanDirectReply = "true", hasDirectReplyToken = false))
+    }
 }

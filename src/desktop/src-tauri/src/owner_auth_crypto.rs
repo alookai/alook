@@ -376,6 +376,20 @@ fn clip_preview(clean: &str, with_total: bool) -> String {
     if with_total { format!("{clipped}… ({count} chars total)") } else { format!("{clipped}…") }
 }
 
+/// Native OS confirmation on Main Computer is reserved strictly for high-risk or
+/// irreversible control actions; routine daily controls sign silently like paired devices.
+pub(crate) fn control_requires_native_confirm(scope: &str, payload: &Value) -> bool {
+    match scope {
+        "bot:delete" | "machine:delete" => true,
+        "im:policy" => {
+            payload.get("accessPolicy").and_then(Value::as_str) == Some("anyone")
+                || payload.get("outboundPolicy").and_then(Value::as_str) == Some("auto_send")
+                || payload.get("readScope").and_then(Value::as_str) == Some("folder")
+        }
+        _ => false,
+    }
+}
+
 /// Formats a human-readable confirmation prompt for high-privilege control actions
 /// (zero raw scope IDs or internal identifiers).
 pub(crate) fn format_control_confirm_dialog(

@@ -433,7 +433,7 @@ fn commands_enforce_4_command_acl_and_zero_raw_key_id_or_jargon_in_dialogs() {
 
     let src = include_str!("owner_auth.rs");
     assert_eq!(src.matches("CmdCtx::guard(&window)?").count(), 4);
-    assert_eq!(src.matches("!ctx.confirm(").count(), 4);
+    assert_eq!(src.matches("ctx.confirm(").count(), 4);
     assert!(!src.contains("(ID:"));
     assert!(!src.contains("Device ID:"));
     assert!(!src.contains("sign actions"));
@@ -972,4 +972,189 @@ fn renew_device_rolls_lifetime_past_90_days_and_step1_keeps_n_daemon_ttls() {
     assert!(rev_err.starts_with("[device_revoked]") && rev_err.contains("revoked"));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn control_signing_confirms_only_high_risk_actions_and_signs_routine_silently() {
+    let _guard = OWNER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    rt.block_on(async {
+    clear_identity_cache_for_account_switch();
+    let dir = make_temp_dir("control_confirm_policy");
+    let ks = InMemoryKeyStore::new();
+    let now = 1_750_000_000_000u64;
+    let state = get_state_in(&dir, "u_alice", None, &ks, now).unwrap();
+    mark_primary_in(&dir, "u_alice", None, &ks).unwrap();
+    let (raw_pub, _) = decode_ed25519_pubkey(&state.root_pub_key).unwrap();
+
+    let verify_ctrl_sig = |env: &OwnerAuthEnvelope, scope: &str, payload: &Value| {
+        assert_eq!(env.scope, scope);
+        assert_eq!(env.payload_hash, compute_payload_hash(payload).unwrap());
+        let mut obj = serde_json::json!({
+            "v": 1, "keyId": env.key_id, "ownerUserId": "u_alice", "scope": scope,
+            "nonce": env.nonce, "iat": env.iat, "payloadHash": env.payload_hash,
+        });
+        if let Some(m) = obj.as_object_mut() {
+            if let Some(x) = &env.machine_id { m.insert("machineId".into(), Value::String(x.clone())); }
+            if let Some(e) = env.exp { m.insert("exp".into(), Value::from(e)); }
+        }
+        let raw_sig = URL_SAFE_NO_PAD.decode(env.sig.as_bytes()).unwrap();
+        UnparsedPublicKey::new(&ED25519, &raw_pub)
+            .verify(signing_input(OWNER_AUTH_CTRL_DOMAIN, &obj).unwrap().as_bytes(), &raw_sig)
+            .unwrap();
+    };
+
+    // High-risk/irreversible actions MUST invoke confirm, abort with Ok(None) on deny, and sign on allow.
+    let high_risk: &[(&str, Value)] = &[
+        ("bot:delete", serde_json::json!({ "type": "bot:delete", "botId": "bot_1" })),
+        ("machine:delete", serde_json::json!({ "type": "machine:delete", "machineId": "cm_1" })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "botId": "bot_1", "provider": "wechat",
+            "action": "upsert", "accessPolicy": "anyone", "allowedSenders": [],
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "botId": "bot_1", "provider": "gmail",
+            "action": "upsert", "accessPolicy": "allowlist", "outboundPolicy": "auto_send",
+            "readScope": "allowed_senders", "allowedSenders": ["a@example.com"],
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "botId": "bot_1", "provider": "gmail",
+            "action": "upsert", "accessPolicy": "allowlist", "outboundPolicy": "approval_required",
+            "readScope": "folder", "allowedSenders": [],
+        })),
+    ];
+    for (scope, payload) in high_risk {
+        assert!(control_requires_native_confirm(scope, payload), "expected confirm for {scope}: {payload}");
+        let confirm_calls = Arc::new(AtomicU64::new(0));
+        let sign_calls = Arc::new(AtomicU64::new(0));
+        let cc = Arc::clone(&confirm_calls);
+        let sc = Arc::clone(&sign_calls);
+        let denied = run_control_sign(
+            scope,
+            Some("cm_1"),
+            payload,
+            move |title, msg, ok| async move {
+                assert!(!title.is_empty() && !msg.is_empty() && ok == "Allow");
+                cc.fetch_add(1, Ordering::SeqCst);
+                Ok(false)
+            },
+            move || async move {
+                sc.fetch_add(1, Ordering::SeqCst);
+                unreachable!("must not sign when user denies OS confirm")
+            },
+        ).await.unwrap();
+        assert!(denied.is_none());
+        assert_eq!(confirm_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(sign_calls.load(Ordering::SeqCst), 0);
+
+        let cc2 = Arc::clone(&confirm_calls);
+        let allowed = run_control_sign(
+            scope,
+            Some("cm_1"),
+            payload,
+            move |_, _, _| async move {
+                cc2.fetch_add(1, Ordering::SeqCst);
+                Ok(true)
+            },
+            || async {
+                sign_in(&dir, "u_alice", scope, Some("cm_1"), payload, None, &ks, now)
+            },
+        ).await.unwrap().expect("approved high-risk action must sign");
+        assert_eq!(confirm_calls.load(Ordering::SeqCst), 2);
+        verify_ctrl_sig(&allowed, scope, payload);
+    }
+
+    // Routine daily controls MUST NOT invoke OS confirm and MUST still produce valid Ed25519 signatures.
+    let routine: &[(&str, Value)] = &[
+        ("bot:bind", serde_json::json!({ "type": "bot:updated", "botId": "bot_1", "name": "Elwira", "description": "Helper" })),
+        ("bot:bind", serde_json::json!({ "type": "bot:added", "botId": "bot_2", "name": "Maia" })),
+        ("local_clones:teardown_remote", serde_json::json!({ "type": "local_clones:teardown_remote", "agentId": "bot_1" })),
+        ("email:approve_send", serde_json::json!({ "type": "email:approve_send", "botId": "bot_1", "approvalId": "ap_1", "decision": "approve", "digest": "d1" })),
+        ("email:connect", serde_json::json!({ "type": "email:connect", "botId": "bot_1", "triggerId": "tr_1", "provider": "gmail", "accountEmail": "a@example.com" })),
+        ("im:qr_start", serde_json::json!({ "type": "im:qr_start", "botId": "bot_1", "triggerId": "tr_1", "provider": "wechat" })),
+        ("machine:update", serde_json::json!({ "type": "machine:update_runtime", "machineId": "cm_1", "runtimeId": "codex" })),
+        ("diagnostics:collect", serde_json::json!({ "type": "diagnostics:collect", "agentId": "bot_1", "clientNonce": "n1" })),
+        ("local_triggers:manage", serde_json::json!({ "type": "local_triggers:manage", "botId": "bot_1", "operation": { "action": "upsert" } })),
+        ("pii:manage", serde_json::json!({ "type": "pii:manage", "botId": "bot_1", "operation": { "action": "setEnabled", "enabled": false } })),
+        ("accounts:manage", serde_json::json!({ "type": "accounts:manage", "operation": { "type": "set_active" } })),
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "botId": "bot_1", "provider": "wechat", "action": "allow_sender", "senderId": "wx_1" })),
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "botId": "bot_1", "provider": "gmail", "action": "set_enabled", "enabled": true })),
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "botId": "bot_1", "provider": "gmail", "action": "delete" })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "botId": "bot_1", "provider": "gmail",
+            "action": "upsert", "accessPolicy": "allowlist", "outboundPolicy": "approval_required",
+            "readScope": "allowed_senders", "allowedSenders": ["a@example.com"],
+        })),
+    ];
+    for (scope, payload) in routine {
+        assert!(!control_requires_native_confirm(scope, payload), "unexpected confirm for routine {scope}: {payload}");
+        let confirm_calls = Arc::new(AtomicU64::new(0));
+        let cc = Arc::clone(&confirm_calls);
+        let env = run_control_sign(
+            scope,
+            Some("cm_1"),
+            payload,
+            move |_, _, _| async move {
+                cc.fetch_add(1, Ordering::SeqCst);
+                Ok(false)
+            },
+            || async {
+                sign_in(&dir, "u_alice", scope, Some("cm_1"), payload, None, &ks, now)
+            },
+        ).await.unwrap().expect("routine action must sign silently");
+        assert_eq!(confirm_calls.load(Ordering::SeqCst), 0);
+        verify_ctrl_sig(&env, scope, payload);
+    }
+
+    // Confirm error (e.g. account switched mid-dialog) aborts with Err without signing.
+    let err = run_control_sign(
+        "bot:delete",
+        Some("cm_1"),
+        &serde_json::json!({ "type": "bot:delete", "botId": "bot_1" }),
+        |_, _, _| async { Err("[account_switched] account changed".to_string()) },
+        || async { unreachable!("must not sign after confirm error") },
+    ).await.unwrap_err();
+    assert!(err.starts_with("[account_switched]"));
+
+    // Disallowed scopes still fail closed before confirm or sign.
+    for blocked in ["owner:rebind", "owner:inventory", "bot:message", "message:send", "unknown:scope"] {
+        let err = run_control_sign(
+            blocked,
+            Some("cm_1"),
+            &serde_json::json!({}),
+            |_, _, _| async { unreachable!("blocked scope must not prompt") },
+            || async { unreachable!("blocked scope must not sign") },
+        ).await.unwrap_err();
+        assert!(err.starts_with("[sign_failed]"), "unexpected error for {blocked}: {err}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn linux_secret_service_classifies_all_locked_keyring_paths_as_keychain_locked() {
+    use owner_auth_keystore::linux_secret_service::{
+        classify_dbus_error, ensure_no_prompt, ensure_non_interactive_unlock, is_locked_dbus_error,
+    };
+
+    let is_locked_err = "MethodError(OwnedErrorName(\"org.freedesktop.Secret.Error.IsLocked\"), Some(\"Cannot create an item in a locked collection\"))";
+    assert!(is_locked_dbus_error(is_locked_err));
+    let mapped_locked = classify_dbus_error(is_locked_err);
+    assert!(mapped_locked.starts_with("[keychain_locked]"), "got: {mapped_locked}");
+    assert!(mapped_locked.contains("GNOME Keyring") || mapped_locked.contains("KWallet"));
+
+    let unavailable_err = "MethodError(OwnedErrorName(\"org.freedesktop.DBus.Error.ServiceUnknown\"), None)";
+    assert!(!is_locked_dbus_error(unavailable_err));
+    let mapped_unavail = classify_dbus_error(unavailable_err);
+    assert!(mapped_unavail.starts_with("[keychain_unavailable]"), "got: {mapped_unavail}");
+
+    // Unlock returning a prompt path OR zero unlocked items MUST map to [keychain_locked].
+    assert!(ensure_non_interactive_unlock(1, "/org/freedesktop/secrets/prompt/p1").unwrap_err().starts_with("[keychain_locked]"));
+    assert!(ensure_non_interactive_unlock(0, "/").unwrap_err().starts_with("[keychain_locked]"));
+    assert!(ensure_non_interactive_unlock(1, "/").is_ok());
+
+    // CreateItem returning a non-root prompt path MUST map to [keychain_locked].
+    assert!(ensure_no_prompt("/org/freedesktop/secrets/prompt/p2").unwrap_err().starts_with("[keychain_locked]"));
+    assert!(ensure_no_prompt("/").is_ok());
 }

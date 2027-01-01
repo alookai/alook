@@ -43,6 +43,7 @@ internal sealed class DirectReplyOutcome {
     data object Rejected : DirectReplyOutcome()
     data class Sent(val seq: Long?) : DirectReplyOutcome()
     data object Unauthorized : DirectReplyOutcome()
+    data object AppRequired : DirectReplyOutcome()
     data object TransientFailure : DirectReplyOutcome()
 }
 
@@ -164,6 +165,7 @@ internal class DirectReplyProcessor(
                 tokenStore.clear()
                 DirectReplyOutcome.Unauthorized
             }
+            428 -> DirectReplyOutcome.AppRequired
             else -> DirectReplyOutcome.TransientFailure
         }
     }
@@ -263,6 +265,7 @@ class DirectReplyReceiver : BroadcastReceiver() {
         val transientNotice = when (outcome) {
             is DirectReplyOutcome.Sent -> null
             is DirectReplyOutcome.Unauthorized -> context.getString(R.string.alook_direct_reply_sign_in)
+            is DirectReplyOutcome.AppRequired -> context.getString(R.string.alook_direct_reply_open_app)
             is DirectReplyOutcome.TransientFailure -> context.getString(R.string.alook_direct_reply_retry)
             is DirectReplyOutcome.Rejected -> return
         }

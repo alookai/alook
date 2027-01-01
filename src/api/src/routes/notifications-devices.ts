@@ -7,6 +7,7 @@ import { validateJson } from "../middleware/validation"
 import { getPrimaryDb } from "../services/db"
 import { handleHumanSend } from "../services/message-send"
 import { enqueueMobilePushDismissBestEffort } from "../services/mobile-push-dismiss"
+import { fetchUserOwnerSecurity } from "../services/owner-security"
 import { checkRateLimit } from "../services/rate-limit"
 import {
   DIRECT_REPLY_BEARER_RE,
@@ -170,6 +171,32 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
     const parsedBody = notificationDirectReplySchema.safeParse(rawBody)
     if (!parsedBody.success) {
       return c.json({ error: "invalid request body" }, 400, NO_STORE_HEADERS)
+    }
+
+    if (
+      c.env.WS_DO_WORKER
+      && (await queries.communityNotificationTarget.isOwnedBotDmChannel(
+        db,
+        parsedBody.data.targetId,
+        authedDevice.userId,
+      ))
+    ) {
+      const fetched = await fetchUserOwnerSecurity<{ inventory?: { rootKeyId?: unknown } }>(
+        c.env,
+        authedDevice.userId,
+        "inventory",
+      )
+      const protectionEnabled =
+        !fetched.ok
+        || (typeof fetched.data.inventory?.rootKeyId === "string"
+          && fetched.data.inventory.rootKeyId.trim().length > 0)
+      if (protectionEnabled) {
+        return c.json(
+          { error: "open app to reply when device protection is enabled", code: "OWNER_AUTH_REQUIRED" },
+          428,
+          NO_STORE_HEADERS,
+        )
+      }
     }
 
     const sendRes = await handleHumanSend(

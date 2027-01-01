@@ -35,6 +35,9 @@ const q = vi.hoisted(() => ({
     updatePushDeviceLiveActivityTokens: vi.fn(),
     authenticateDirectReplyDevice: vi.fn(),
   },
+  communityNotificationTarget: {
+    isOwnedBotDmChannel: vi.fn(),
+  },
 }))
 
 vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
@@ -81,6 +84,7 @@ describe("mobile rich notification API routes & signed push avatars", () => {
     q.communityPushDevice.clearPushDeviceDirectReplyTokenHash.mockResolvedValue(true)
     q.communityPushDevice.updatePushDeviceLiveActivityTokens.mockResolvedValue(true)
     q.communityPushDevice.disablePushDevice.mockResolvedValue(true)
+    q.communityNotificationTarget.isOwnedBotDmChannel.mockResolvedValue(false)
   })
 
   it("serves cookie-less signed push avatars with private no-store, fails closed on bad sigs and /bots/ avatar", async () => {
@@ -533,5 +537,62 @@ describe("mobile rich notification API routes & signed push avatars", () => {
     expect(userLimitRes.headers.get("Retry-After")).toBe("15")
     expect(calledPolicies).toEqual(["community:directReplyIp", "community:directReply"])
     expect(q.communityPushDevice.authenticateDirectReplyDevice).toHaveBeenCalledTimes(1)
+  })
+
+  it("defensively rejects stale unsigned direct-replies to owned-bot DMs with 428 when Owner-Auth is enabled", async () => {
+    const drToken = `adr_${"e".repeat(64)}`
+    const drHeaders = {
+      Authorization: `Bearer ${drToken}`,
+      [PUSH_INSTALLATION_ID_HEADER]: "inst-android-42",
+      "Content-Type": "application/json",
+    }
+    q.communityPushDevice.authenticateDirectReplyDevice.mockResolvedValue({
+      userId: "user-1",
+      installationId: "inst-android-42",
+      platform: "android",
+    })
+    q.communityNotificationTarget.isOwnedBotDmChannel.mockResolvedValue(true)
+
+    const makeDirectReplyEnv = (inventoryHandler: () => Response) =>
+      makeApiEnv(SECRET, {
+        wsFetch: async (url) => {
+          if (String(url).includes("/owner-security/inventory")) return inventoryHandler()
+          return Response.json({ allowed: true })
+        },
+        overrides: { ENCRYPTION_KEY: ENC_KEY },
+      })
+
+    // Owner-Auth enabled -> 428 OWNER_AUTH_REQUIRED (does NOT call handleHumanSend or clear token via 401/403).
+    const blockedRes = await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      { method: "POST", headers: drHeaders, body: JSON.stringify({ targetId: "dm_bot_1", content: "hi" }) },
+      makeDirectReplyEnv(() => Response.json({ inventory: { rootKeyId: "rk_1234567890123456789012" } })),
+    )
+    expect(blockedRes.status).toBe(428)
+    expect(blockedRes.headers.get("Cache-Control")).toContain("private, no-store")
+    expect(await blockedRes.json()).toMatchObject({ code: "OWNER_AUTH_REQUIRED" })
+    expect(mockHandleHumanSend).not.toHaveBeenCalled()
+
+    // WS-DO inventory unavailable -> fail-closed 428.
+    const unavailableRes = await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      { method: "POST", headers: drHeaders, body: JSON.stringify({ targetId: "dm_bot_1", content: "hi" }) },
+      makeDirectReplyEnv(() => new Response("unavailable", { status: 503 })),
+    )
+    expect(unavailableRes.status).toBe(428)
+    expect(mockHandleHumanSend).not.toHaveBeenCalled()
+
+    // Owner-Auth disabled (rootKeyId null) -> proceeds normally with 201.
+    mockHandleHumanSend.mockResolvedValueOnce(Response.json(
+      { message: { id: "msg_88", seq: 4 }, deduped: false },
+      { status: 201 },
+    ))
+    const allowedRes = await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      { method: "POST", headers: drHeaders, body: JSON.stringify({ targetId: "dm_bot_1", content: "hi" }) },
+      makeDirectReplyEnv(() => Response.json({ inventory: { rootKeyId: null } })),
+    )
+    expect(allowedRes.status).toBe(201)
+    expect(mockHandleHumanSend).toHaveBeenCalledTimes(1)
   })
 })

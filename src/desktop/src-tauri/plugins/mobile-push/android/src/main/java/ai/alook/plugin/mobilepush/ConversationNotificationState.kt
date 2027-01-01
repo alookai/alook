@@ -79,6 +79,12 @@ internal fun shouldUseBigPictureForConversation(
     stackedCount: Int,
 ): Boolean = hasMediaThumb && stackedCount == 1
 
+internal fun shouldEnableDirectReply(
+    isRichMessage: Boolean,
+    payloadCanDirectReply: String?,
+    hasDirectReplyToken: Boolean,
+): Boolean = isRichMessage && payloadCanDirectReply == "true" && hasDirectReplyToken
+
 internal fun mergeStackedPushMessage(
     existing: List<StackedPushMessage>,
     incoming: StackedPushMessage,

@@ -235,8 +235,51 @@ mod platform {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod linux_secret_service {
+    pub(crate) const NO_KEYRING_MSG: &str =
+        "[keychain_unavailable] Linux Secret Service keyring is unavailable; \
+        start gnome-keyring or KWallet to protect your root key";
+    pub(crate) const LOCKED_KEYRING_MSG: &str =
+        "[keychain_locked] Linux Secret Service keyring is locked; \
+        unlock your login keyring (e.g., GNOME Keyring or KWallet) and try again";
+
+    pub(crate) fn is_locked_dbus_error(err: &str) -> bool {
+        err.contains("org.freedesktop.Secret.Error.IsLocked")
+    }
+
+    pub(crate) fn classify_dbus_error(err: &str) -> String {
+        if is_locked_dbus_error(err) {
+            LOCKED_KEYRING_MSG.to_string()
+        } else {
+            NO_KEYRING_MSG.to_string()
+        }
+    }
+
+    pub(crate) fn ensure_non_interactive_unlock(
+        unlocked_count: usize,
+        prompt_path: &str,
+    ) -> Result<(), String> {
+        if prompt_path != "/" || unlocked_count == 0 {
+            return Err(LOCKED_KEYRING_MSG.to_string());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn ensure_no_prompt(prompt_path: &str) -> Result<(), String> {
+        if prompt_path != "/" {
+            return Err(LOCKED_KEYRING_MSG.to_string());
+        }
+        Ok(())
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod platform {
+    use super::linux_secret_service::{
+        classify_dbus_error, ensure_no_prompt, ensure_non_interactive_unlock,
+        is_locked_dbus_error, NO_KEYRING_MSG,
+    };
     use super::SERVICE_NAME;
     use std::collections::HashMap;
     use std::path::Path;
@@ -250,19 +293,20 @@ mod platform {
     const IFACE_SVC: &str = "org.freedesktop.Secret.Service";
     const IFACE_COLL: &str = "org.freedesktop.Secret.Collection";
     const IFACE_ITEM: &str = "org.freedesktop.Secret.Item";
-    const NO_KEYRING_MSG: &str =
-        "[keychain_unavailable] Linux Secret Service keyring is unavailable; \
-        start gnome-keyring or KWallet to protect your root key";
+
+    fn map_dbus_err(err: zbus::Error) -> String {
+        classify_dbus_error(&err.to_string())
+    }
 
     fn svc_proxy(conn: &Connection) -> Result<Proxy<'_>, String> {
-        Proxy::new(conn, DEST, ROOT_PATH, IFACE_SVC).map_err(|_| NO_KEYRING_MSG.to_string())
+        Proxy::new(conn, DEST, ROOT_PATH, IFACE_SVC).map_err(map_dbus_err)
     }
 
     fn open_session() -> Result<(Connection, OwnedObjectPath), String> {
-        let conn = Connection::session().map_err(|_| NO_KEYRING_MSG.to_string())?;
+        let conn = Connection::session().map_err(map_dbus_err)?;
         let (_out, session): (OwnedValue, OwnedObjectPath) = svc_proxy(&conn)?
             .call("OpenSession", &("plain", Value::from("")))
-            .map_err(|_| NO_KEYRING_MSG.to_string())?;
+            .map_err(map_dbus_err)?;
         Ok((conn, session))
     }
 
@@ -270,50 +314,71 @@ mod platform {
         HashMap::from([("service", SERVICE_NAME), ("account", account)])
     }
 
-    pub(super) fn load_pkcs8(_dir: &Path, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-        let (conn, session) = open_session()?;
-        let svc = svc_proxy(&conn)?;
-        let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
-            svc.call("SearchItems", &(attrs(account),)).map_err(|_| NO_KEYRING_MSG.to_string())?;
-        let Some(item_path) = unlocked.into_iter().next().or_else(|| locked.into_iter().next()) else {
-            return Ok(None);
-        };
-        let (_u, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
-            svc.call("Unlock", &(vec![item_path.clone()],)).map_err(|_| NO_KEYRING_MSG.to_string())?;
-        if prompt.as_str() != "/" {
-            return Err("[keychain_locked] Linux Secret Service keyring is locked; unlock your keyring first".into());
-        }
-        let item = Proxy::new(&conn, DEST, item_path, IFACE_ITEM).map_err(|_| NO_KEYRING_MSG.to_string())?;
-        let (_s, _p, secret, _ct): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
-            item.call("GetSecret", &(session,)).map_err(|_| NO_KEYRING_MSG.to_string())?;
-        Ok(Some(Zeroizing::new(secret)))
-    }
-
-    pub(super) fn store_pkcs8(_dir: &Path, account: &str, pkcs8: &[u8]) -> Result<(), String> {
-        let (conn, session) = open_session()?;
-        let coll = Proxy::new(&conn, DEST, COLL_PATH, IFACE_COLL).map_err(|_| NO_KEYRING_MSG.to_string())?;
+    fn create_item(
+        coll: &Proxy<'_>,
+        session: &OwnedObjectPath,
+        account: &str,
+        pkcs8: &[u8],
+    ) -> Result<OwnedObjectPath, zbus::Error> {
         let label = format!("Alook Owner Root Key ({account})");
         let props: HashMap<&str, Value<'_>> = HashMap::from([
             ("org.freedesktop.Secret.Item.Label", Value::from(label.as_str())),
             ("org.freedesktop.Secret.Item.Attributes", Value::from(attrs(account))),
         ]);
-        let secret = (session, Vec::<u8>::new(), pkcs8.to_vec(), "application/octet-stream");
+        let secret = (session.clone(), Vec::<u8>::new(), pkcs8.to_vec(), "application/octet-stream");
         let (_item, prompt): (OwnedObjectPath, OwnedObjectPath) =
-            coll.call("CreateItem", &(props, secret, true)).map_err(|_| NO_KEYRING_MSG.to_string())?;
-        if prompt.as_str() != "/" {
-            return Err("[keychain_locked] Linux Secret Service keyring refused non-interactive write".into());
+            coll.call("CreateItem", &(props, secret, true))?;
+        Ok(prompt)
+    }
+
+    pub(super) fn load_pkcs8(_dir: &Path, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        let (conn, session) = open_session()?;
+        let svc = svc_proxy(&conn)?;
+        let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
+            svc.call("SearchItems", &(attrs(account),)).map_err(map_dbus_err)?;
+        let (item_path, needs_unlock) = if let Some(path) = unlocked.into_iter().next() {
+            (path, false)
+        } else if let Some(path) = locked.into_iter().next() {
+            (path, true)
+        } else {
+            return Ok(None);
+        };
+        if needs_unlock {
+            let (unlocked_out, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
+                svc.call("Unlock", &(vec![item_path.clone()],)).map_err(map_dbus_err)?;
+            ensure_non_interactive_unlock(unlocked_out.len(), prompt.as_str())?;
         }
-        Ok(())
+        let item = Proxy::new(&conn, DEST, item_path, IFACE_ITEM).map_err(map_dbus_err)?;
+        let (_s, _p, secret, _ct): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
+            item.call("GetSecret", &(session,)).map_err(map_dbus_err)?;
+        Ok(Some(Zeroizing::new(secret)))
+    }
+
+    pub(super) fn store_pkcs8(_dir: &Path, account: &str, pkcs8: &[u8]) -> Result<(), String> {
+        let (conn, session) = open_session()?;
+        let coll = Proxy::new(&conn, DEST, COLL_PATH, IFACE_COLL).map_err(map_dbus_err)?;
+        let prompt = match create_item(&coll, &session, account, pkcs8) {
+            Ok(prompt) => prompt,
+            Err(err) if is_locked_dbus_error(&err.to_string()) => {
+                let coll_path = OwnedObjectPath::try_from(COLL_PATH).map_err(|_| NO_KEYRING_MSG.to_string())?;
+                let (unlocked_out, unlock_prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
+                    svc_proxy(&conn)?.call("Unlock", &(vec![coll_path],)).map_err(map_dbus_err)?;
+                ensure_non_interactive_unlock(unlocked_out.len(), unlock_prompt.as_str())?;
+                create_item(&coll, &session, account, pkcs8).map_err(map_dbus_err)?
+            }
+            Err(err) => return Err(map_dbus_err(err)),
+        };
+        ensure_no_prompt(prompt.as_str())
     }
 
     #[cfg(test)]
     pub(super) fn delete_pkcs8(_dir: &Path, account: &str) -> Result<(), String> {
         let (conn, _session) = open_session()?;
         let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
-            svc_proxy(&conn)?.call("SearchItems", &(attrs(account),)).map_err(|_| NO_KEYRING_MSG.to_string())?;
+            svc_proxy(&conn)?.call("SearchItems", &(attrs(account),)).map_err(map_dbus_err)?;
         for path in unlocked.into_iter().chain(locked.into_iter()) {
-            let item = Proxy::new(&conn, DEST, path, IFACE_ITEM).map_err(|_| NO_KEYRING_MSG.to_string())?;
-            let _: OwnedObjectPath = item.call("Delete", &()).map_err(|_| NO_KEYRING_MSG.to_string())?;
+            let item = Proxy::new(&conn, DEST, path, IFACE_ITEM).map_err(map_dbus_err)?;
+            let _: OwnedObjectPath = item.call("Delete", &()).map_err(map_dbus_err)?;
         }
         Ok(())
     }
