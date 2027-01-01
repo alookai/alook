@@ -460,13 +460,18 @@ fn commands_enforce_4_command_acl_and_zero_raw_key_id_or_jargon_in_dialogs() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn bridge_sync_sends_rev0_7d_crl_and_ephemeral_rebind_secret_header() {
-    use std::sync::Mutex;
+async fn spawn_mock_bridge(
+    dir: &Path,
+    owner_user_id: &str,
+    responses: Vec<(u16, String)>,
+) -> (
+    crate::local_bridge::ResolvedBridgeTarget,
+    Arc<Mutex<Vec<String>>>,
+    tokio::task::JoinHandle<()>,
+) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::UnixListener;
 
-    let dir = make_temp_dir("bridge");
     let sock_path = dir.join("b.sock");
     let tok_path = dir.join("b.tok");
     std::fs::write(&tok_path, "secret_bridge_token").unwrap();
@@ -475,15 +480,6 @@ async fn bridge_sync_sends_rev0_7d_crl_and_ephemeral_rebind_secret_header() {
     let cap_bg = Arc::clone(&captured);
 
     let server = tokio::spawn(async move {
-        let (_, m_pub, m_id) = kp_from_byte(0x77);
-        let responses = [
-            (200u16, format!(r#"{{"ok":true,"machineAuth":{{"keyId":"{m_id}","pubKey":"{m_pub}"}}}}"#)),
-            (200u16, r#"{"ok":true}"#.to_string()),
-            (409u16, r#"{"ok":false}"#.to_string()),
-            (200u16, format!(r#"{{"pinned":true,"machineAuth":{{"keyId":"{m_id}","pubKey":"{m_pub}"}}}}"#)),
-            (200u16, r#"{"ok":true}"#.to_string()),
-            (200u16, r#"{"ok":true}"#.to_string()),
-        ];
         for (status, body) in responses {
             let (mut s, _) = listener.accept().await.unwrap();
             let mut buf = vec![0u8; 4096];
@@ -500,32 +496,262 @@ async fn bridge_sync_sends_rev0_7d_crl_and_ephemeral_rebind_secret_header() {
     let target = crate::local_bridge::ResolvedBridgeTarget {
         endpoint: sock_path.to_string_lossy().into_owned(),
         token_path: Some(tok_path),
-        expected_owner: Some("u_alice".into()),
+        expected_owner: Some(owner_user_id.into()),
     };
+    (target, captured, server)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bridge_sync_sends_rev0_7d_crl_and_ephemeral_rebind_secret_header() {
+    let dir = make_temp_dir("bridge");
     let ks: Arc<dyn OwnerKeyStore> = Arc::new(InMemoryKeyStore::new());
     let now = 1_750_000_000_000u64;
     let snap = get_state_in(&dir, "u_alice", None, ks.as_ref(), now).unwrap();
-    assert_eq!(
-        post_bridge_sync(&target, "u_alice", &snap, false, Some("@gus#1813"), Some((dir.clone(), Arc::clone(&ks), now)))
-            .await.unwrap().status,
-        "bootstrapped",
-    );
-    assert_eq!(
-        post_bridge_sync(&target, "u_alice", &snap, false, None, Some((dir.clone(), Arc::clone(&ks), now)))
-            .await.unwrap().status,
-        "already_pinned",
-    );
-    assert_eq!(
-        post_bridge_sync(&target, "u_alice", &snap, true, Some("@gus#1813"), None).await.unwrap().status,
-        "rebound",
-    );
+    let (_, m_pub, m_id) = kp_from_byte(0x77);
+    let root_pub = snap.root_pub_key.clone();
+
+    let (target, captured, server) = spawn_mock_bridge(
+        &dir,
+        "u_alice",
+        vec![
+            // Call 1 (unpinned): GET /status -> POST /bootstrap -> POST /machine-cert
+            (200, r#"{"pinned":false,"trust":null,"machineAuth":null}"#.into()),
+            (200, format!(r#"{{"ok":true,"machineAuth":{{"keyId":"{m_id}","pubKey":"{m_pub}"}}}}"#)),
+            (200, r#"{"ok":true}"#.into()),
+            // Call 2 (pinned same-root): GET /status only (0 POST /bootstrap) -> POST /machine-cert
+            (
+                200,
+                format!(
+                    r#"{{"pinned":true,"trust":{{"ownerUserId":"u_alice","ownerRootPubKey":"{root_pub}"}},"machineAuth":{{"keyId":"{m_id}","pubKey":"{m_pub}"}}}}"#
+                ),
+            ),
+            (200, r#"{"ok":true}"#.into()),
+            // Call 3 (rebind == true): POST /rebind directly with ephemeral secret header
+            (200, r#"{"ok":true}"#.into()),
+        ],
+    )
+    .await;
+
+    let r1 = post_bridge_sync(
+        &target, "u_alice", &snap, false, Some("@gus#1813"), Some((dir.clone(), Arc::clone(&ks), now)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r1.status, "bootstrapped");
+    assert_eq!(r1.daemon_synced, Some(true));
+
+    let r2 = post_bridge_sync(
+        &target, "u_alice", &snap, false, None, Some((dir.clone(), Arc::clone(&ks), now)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r2.status, "already_pinned");
+    assert_eq!(r2.daemon_synced, Some(true));
+
+    let r3 = post_bridge_sync(&target, "u_alice", &snap, true, Some("@gus#1813"), None).await.unwrap();
+    assert_eq!(r3.status, "rebound");
+    assert_eq!(r3.daemon_synced, Some(true));
     server.await.unwrap();
 
     let reqs = captured.lock().unwrap();
-    assert!(reqs[0].starts_with("POST /v1/owner-trust/bootstrap HTTP/1.1\r\n"));
-    assert!(reqs[0].contains("\"revocationList\"") && reqs[0].contains("\"expiresAt\""));
-    assert!(reqs[1].starts_with("POST /v1/owner-trust/machine-cert HTTP/1.1\r\n"));
+    assert_eq!(reqs.len(), 6);
+    assert!(reqs[0].starts_with("GET /v1/owner-trust/status HTTP/1.1\r\n"));
+    assert!(reqs[1].starts_with("POST /v1/owner-trust/bootstrap HTTP/1.1\r\n"));
+    assert!(reqs[1].contains("\"revocationList\"") && reqs[1].contains("\"expiresAt\""));
+    assert!(reqs[2].starts_with("POST /v1/owner-trust/machine-cert HTTP/1.1\r\n"));
+    assert!(reqs[3].starts_with("GET /v1/owner-trust/status HTTP/1.1\r\n"));
+    assert!(reqs[4].starts_with("POST /v1/owner-trust/machine-cert HTTP/1.1\r\n"));
+    assert!(reqs[5].starts_with("POST /v1/owner-trust/rebind HTTP/1.1\r\n"));
     assert!(reqs[5].contains(&format!("{NATIVE_REBIND_SECRET_HEADER}: {}\r\n", native_rebind_secret())));
+    assert_eq!(reqs.iter().filter(|r| r.starts_with("POST /v1/owner-trust/bootstrap")).count(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bridge_sync_preflight_same_root_marks_primary_and_renews_expiring_cert() {
+    let dir = make_temp_dir("bridge-same-root");
+    let ks: Arc<dyn OwnerKeyStore> = Arc::new(InMemoryKeyStore::new());
+    let now = 1_750_000_000_000u64;
+    let snap = get_state_in(&dir, "u_same", None, ks.as_ref(), now).unwrap();
+    assert!(!snap.is_primary);
+    let (_, m_pub, m_id) = kp_from_byte(0x78);
+    let expiring_soon = now + OWNER_DEVICE_RENEW_WINDOW_MS - 60_000;
+    let root_pub = snap.root_pub_key.clone();
+
+    let (target, captured, server) = spawn_mock_bridge(
+        &dir,
+        "u_same",
+        vec![
+            (
+                200,
+                format!(
+                    r#"{{"pinned":true,"trust":{{"ownerUserId":"u_same","ownerRootPubKey":"{root_pub}"}},"machineAuth":{{"keyId":"{m_id}","pubKey":"{m_pub}","certExpiresAt":{expiring_soon}}}}}"#
+                ),
+            ),
+            (200, r#"{"ok":true}"#.into()),
+        ],
+    )
+    .await;
+
+    let res = post_bridge_sync(
+        &target, "u_same", &snap, false, None, Some((dir.clone(), Arc::clone(&ks), now)),
+    )
+    .await
+    .unwrap();
+    server.await.unwrap();
+
+    assert_eq!(res.status, "already_pinned");
+    assert_eq!(res.daemon_synced, Some(true));
+    assert!(get_state_in(&dir, "u_same", None, ks.as_ref(), now).unwrap().is_primary);
+    let reqs = captured.lock().unwrap();
+    assert_eq!(reqs.len(), 2);
+    assert!(reqs[0].starts_with("GET /v1/owner-trust/status HTTP/1.1\r\n"));
+    assert!(reqs[1].starts_with("POST /v1/owner-trust/machine-cert HTTP/1.1\r\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bridge_sync_fails_closed_on_preflight_diff_root_diff_owner_and_corrupt_status() {
+    let dir = make_temp_dir("bridge-fail-closed");
+    let ks: Arc<dyn OwnerKeyStore> = Arc::new(InMemoryKeyStore::new());
+    let now = 1_750_000_000_000u64;
+    let snap = get_state_in(&dir, "u_fc", None, ks.as_ref(), now).unwrap();
+    let (_, other_root_pub, _) = kp_from_byte(0x88);
+    let (_, m_pub, m_id) = kp_from_byte(0x79);
+    let own_root = snap.root_pub_key.clone();
+
+    let (target, captured, server) = spawn_mock_bridge(
+        &dir,
+        "u_fc",
+        vec![
+            // 1. Pinned to different ownerRootPubKey
+            (
+                200,
+                format!(
+                    r#"{{"pinned":true,"trust":{{"ownerUserId":"u_fc","ownerRootPubKey":"{other_root_pub}"}},"machineAuth":{{"keyId":"{m_id}","pubKey":"{m_pub}"}}}}"#
+                ),
+            ),
+            // 2. Pinned to different ownerUserId
+            (
+                200,
+                format!(
+                    r#"{{"pinned":true,"trust":{{"ownerUserId":"u_other","ownerRootPubKey":"{own_root}"}},"machineAuth":{{"keyId":"{m_id}","pubKey":"{m_pub}"}}}}"#
+                ),
+            ),
+            // 3. Corrupt trust store
+            (200, r#"{"pinned":true,"trust":null,"corrupt":true,"machineAuth":null}"#.into()),
+        ],
+    )
+    .await;
+
+    for expected_msg in [
+        "local daemon is pinned to a different owner key",
+        "local daemon is pinned to a different owner key",
+        "corrupt",
+    ] {
+        let err = post_bridge_sync(
+            &target, "u_fc", &snap, false, None, Some((dir.clone(), Arc::clone(&ks), now)),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.starts_with("[bridge_rejected]"), "unexpected error: {err}");
+        assert!(err.contains(expected_msg), "unexpected error: {err}");
+    }
+    server.await.unwrap();
+
+    // Must never promote to primary or issue bootstrap/machine-cert requests on rejection.
+    assert!(!get_state_in(&dir, "u_fc", None, ks.as_ref(), now).unwrap().is_primary);
+    let reqs = captured.lock().unwrap();
+    assert_eq!(reqs.len(), 3);
+    assert!(reqs.iter().all(|r| r.starts_with("GET /v1/owner-trust/status HTTP/1.1\r\n")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bridge_sync_toctou_409_same_root_succeeds_and_diff_root_or_corrupt_fails_closed() {
+    let dir = make_temp_dir("bridge-toctou");
+    let ks: Arc<dyn OwnerKeyStore> = Arc::new(InMemoryKeyStore::new());
+    let now = 1_750_000_000_000u64;
+    let snap = get_state_in(&dir, "u_race", None, ks.as_ref(), now).unwrap();
+    let (_, other_root_pub, _) = kp_from_byte(0x91);
+    let (_, m_pub, m_id) = kp_from_byte(0x92);
+    let own_root = snap.root_pub_key.clone();
+
+    let (target, captured, server) = spawn_mock_bridge(
+        &dir,
+        "u_race",
+        vec![
+            // Case 1: New daemon TOCTOU 409 with alreadyPinnedSameRoot: true (auto_cert fetches status + posts cert)
+            (200, r#"{"pinned":false,"trust":null,"machineAuth":null}"#.into()),
+            (409, r#"{"ok":false,"code":"OWNER_TRUST_ALREADY_PINNED","alreadyPinnedSameRoot":true}"#.into()),
+            (
+                200,
+                format!(
+                    r#"{{"pinned":true,"trust":{{"ownerUserId":"u_race","ownerRootPubKey":"{own_root}"}},"machineAuth":{{"keyId":"{m_id}","pubKey":"{m_pub}"}}}}"#
+                ),
+            ),
+            (200, r#"{"ok":true}"#.into()),
+            // Case 2: N-1 old daemon TOCTOU 409 without alreadyPinnedSameRoot -> GET /status confirms same root
+            (200, r#"{"pinned":false,"trust":null,"machineAuth":null}"#.into()),
+            (409, r#"{"ok":false,"code":"OWNER_TRUST_ALREADY_PINNED"}"#.into()),
+            (
+                200,
+                format!(
+                    r#"{{"pinned":true,"trust":{{"ownerUserId":"u_race","ownerRootPubKey":"{own_root}"}},"machineAuth":null}}"#
+                ),
+            ),
+            // Case 3: New daemon TOCTOU 409 with alreadyPinnedSameRoot: false -> immediate fail-closed
+            (200, r#"{"pinned":false,"trust":null,"machineAuth":null}"#.into()),
+            (409, r#"{"ok":false,"code":"OWNER_TRUST_ALREADY_PINNED","alreadyPinnedSameRoot":false}"#.into()),
+            // Case 4: N-1 old daemon TOCTOU 409 without alreadyPinnedSameRoot -> GET /status shows diff root
+            (200, r#"{"pinned":false,"trust":null,"machineAuth":null}"#.into()),
+            (409, r#"{"ok":false,"code":"OWNER_TRUST_ALREADY_PINNED"}"#.into()),
+            (
+                200,
+                format!(
+                    r#"{{"pinned":true,"trust":{{"ownerUserId":"u_race","ownerRootPubKey":"{other_root_pub}"}},"machineAuth":null}}"#
+                ),
+            ),
+            // Case 5: N-1 old daemon TOCTOU 409 without alreadyPinnedSameRoot -> GET /status shows corrupt
+            (200, r#"{"pinned":false,"trust":null,"machineAuth":null}"#.into()),
+            (409, r#"{"ok":false,"code":"OWNER_TRUST_ALREADY_PINNED"}"#.into()),
+            (200, r#"{"pinned":true,"trust":null,"corrupt":true,"machineAuth":null}"#.into()),
+        ],
+    )
+    .await;
+
+    let ok1 = post_bridge_sync(
+        &target, "u_race", &snap, false, None, Some((dir.clone(), Arc::clone(&ks), now)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ok1.status, "already_pinned");
+    assert_eq!(ok1.daemon_synced, Some(true));
+
+    let ok2 = post_bridge_sync(&target, "u_race", &snap, false, None, None).await.unwrap();
+    assert_eq!(ok2.status, "already_pinned");
+    assert_eq!(ok2.daemon_synced, Some(true));
+
+    let err3 = post_bridge_sync(&target, "u_race", &snap, false, None, None).await.unwrap_err();
+    assert!(err3.starts_with("[bridge_rejected]"));
+    assert!(err3.contains("different owner key"));
+
+    let err4 = post_bridge_sync(&target, "u_race", &snap, false, None, None).await.unwrap_err();
+    assert!(err4.starts_with("[bridge_rejected]"));
+    assert!(err4.contains("different owner key"));
+
+    let err5 = post_bridge_sync(&target, "u_race", &snap, false, None, None).await.unwrap_err();
+    assert!(err5.starts_with("[bridge_rejected]"));
+    assert!(err5.contains("corrupt"));
+
+    server.await.unwrap();
+    let reqs = captured.lock().unwrap();
+    assert_eq!(reqs.len(), 15);
+    assert!(reqs[3].starts_with("POST /v1/owner-trust/machine-cert HTTP/1.1\r\n"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

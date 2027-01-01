@@ -363,6 +363,128 @@ describe("DaemonGateway coverage — tunnel, IM escalation, WS commands, webhook
     });
     expect(bootRes.status).toBe(200);
   });
+
+  it("distinguishes same-root vs diff-root 409 on POST /v1/owner-trust/bootstrap telemetry and payload", () => {
+    const { root, store, gateway, telemetry } = createPinnedGateway();
+    const otherRoot = generateEd25519KeyPair();
+
+    // 1. Same (ownerUserId, ownerRootPubKey) -> HTTP 409 + alreadyPinnedSameRoot: true + bridge_sync ok (0 bridge_reject)
+    const sameRes = gateway.handleLocalTrustRequest({
+      method: "POST",
+      pathname: "/v1/owner-trust/bootstrap",
+      req: { headers: {} },
+      record: { ownerUserId: OWNER_ID, ownerRootPubKey: root.pubKey },
+      daemonOwnerUserId: OWNER_ID,
+    });
+    expect(sameRes.status).toBe(409);
+    expect(sameRes.body).toMatchObject({
+      ok: false,
+      code: "OWNER_TRUST_ALREADY_PINNED",
+      alreadyPinnedSameRoot: true,
+    });
+    expect(telemetry).toEqual([
+      expect.objectContaining({
+        kind: "operation",
+        name: "owner_auth.bridge_sync",
+        target: "/v1/owner-trust/bootstrap",
+        outcome: "ok",
+      }),
+    ]);
+    expect((telemetry[0] as { durationMs?: number }).durationMs).toBeGreaterThanOrEqual(0);
+    telemetry.length = 0;
+
+    // 2. Different ownerRootPubKey -> HTTP 409 + alreadyPinnedSameRoot: false + bridge_reject error
+    const diffRootRes = gateway.handleLocalTrustRequest({
+      method: "POST",
+      pathname: "/v1/owner-trust/bootstrap",
+      req: { headers: {} },
+      record: { ownerUserId: OWNER_ID, ownerRootPubKey: otherRoot.pubKey },
+      daemonOwnerUserId: OWNER_ID,
+    });
+    expect(diffRootRes.status).toBe(409);
+    expect(diffRootRes.body).toMatchObject({
+      ok: false,
+      code: "OWNER_TRUST_ALREADY_PINNED",
+      alreadyPinnedSameRoot: false,
+    });
+    expect(telemetry).toEqual([
+      expect.objectContaining({
+        kind: "operation",
+        name: "owner_auth.bridge_reject",
+        target: "/v1/owner-trust/bootstrap",
+        outcome: "error",
+        errorCode: "OWNER_TRUST_ALREADY_PINNED",
+      }),
+    ]);
+    telemetry.length = 0;
+
+    // 3. Different ownerUserId (when daemonOwnerUserId omitted) -> alreadyPinnedSameRoot: false + bridge_reject error
+    const diffOwnerRes = gateway.handleLocalTrustRequest({
+      method: "POST",
+      pathname: "/v1/owner-trust/bootstrap",
+      req: { headers: {} },
+      record: { ownerUserId: "other_owner", ownerRootPubKey: root.pubKey },
+    });
+    expect(diffOwnerRes.status).toBe(409);
+    expect(diffOwnerRes.body).toMatchObject({
+      ok: false,
+      code: "OWNER_TRUST_ALREADY_PINNED",
+      alreadyPinnedSameRoot: false,
+    });
+    expect(telemetry).toEqual([
+      expect.objectContaining({
+        name: "owner_auth.bridge_reject",
+        target: "/v1/owner-trust/bootstrap",
+        outcome: "error",
+        errorCode: "OWNER_TRUST_ALREADY_PINNED",
+      }),
+    ]);
+    telemetry.length = 0;
+
+    // 4. Corrupt trust read immediately after 409 -> fail-closed alreadyPinnedSameRoot: false + bridge_reject
+    vi.spyOn(store, "getStatus").mockReturnValueOnce({ pinned: true, trust: null, corrupt: true });
+    const corruptRaceRes = gateway.handleLocalTrustRequest({
+      method: "POST",
+      pathname: "/v1/owner-trust/bootstrap",
+      req: { headers: {} },
+      record: { ownerUserId: OWNER_ID, ownerRootPubKey: root.pubKey },
+      daemonOwnerUserId: OWNER_ID,
+    });
+    expect(corruptRaceRes.status).toBe(409);
+    expect(corruptRaceRes.body).toMatchObject({
+      ok: false,
+      code: "OWNER_TRUST_ALREADY_PINNED",
+      alreadyPinnedSameRoot: false,
+    });
+    expect(telemetry).toEqual([
+      expect.objectContaining({
+        name: "owner_auth.bridge_reject",
+        target: "/v1/owner-trust/bootstrap",
+        outcome: "error",
+        errorCode: "OWNER_TRUST_ALREADY_PINNED",
+      }),
+    ]);
+    telemetry.length = 0;
+
+    // 5. Non-409 bootstrap failure (invalid pubKey) -> 400 + bridge_reject without alreadyPinnedSameRoot
+    const invalidRes = gateway.handleLocalTrustRequest({
+      method: "POST",
+      pathname: "/v1/owner-trust/bootstrap",
+      req: { headers: {} },
+      record: { ownerUserId: OWNER_ID, ownerRootPubKey: "not-valid" },
+      daemonOwnerUserId: OWNER_ID,
+    });
+    expect(invalidRes.status).toBe(400);
+    expect(invalidRes.body).not.toHaveProperty("alreadyPinnedSameRoot");
+    expect(telemetry).toEqual([
+      expect.objectContaining({
+        name: "owner_auth.bridge_reject",
+        target: "/v1/owner-trust/bootstrap",
+        outcome: "error",
+        errorCode: "OWNER_INVALID_INPUT",
+      }),
+    ]);
+  });
 });
 
 describe("owner-trust-cli coverage — resolveTrustStore, pinOwnerPubKeyOnStart, trust-owner, summary, daemonPairBots", () => {
