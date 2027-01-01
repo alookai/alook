@@ -147,4 +147,100 @@ describe("primitive touch-target apron & canonical Tabs static contract", () => 
     const { violations } = findTsxViolationsInSource("src/web/src/components/sample-icon-good.tsx", good)
     expect(violations).toEqual([])
   })
+
+  it("rejects visual h-11/min-h-11/size-11/[44px]/[2.75rem] bloat on Button, SelectTrigger, wrappers, ConfirmDialog, ToastAction, and buttonVariants (direct, local/imported const, obj.prop, .join, render, fake h-auto, ghost size=lg)", () => {
+    const bad = [
+      'const CTRL = "h-11 sm:h-8"',
+      'const SELECT_CTRL = "data-[size=default]:h-11 sm:data-[size=default]:h-8"',
+      'const STYLES = { btn: "min-h-11 sm:min-h-8", arbitrary: "h-[44px]", rem: "min-h-[2.75rem]" }',
+      'function RuleSelect({ className }: { className: string }) { return <SelectTrigger className={className} /> }',
+      'function ToastAction({ className, render = <Button /> }: { className?: string; render?: unknown }) {',
+      '  return <ToastPrimitive.Action render={render} className={cn("h-11 sm:h-8", className)} />',
+      "}",
+      "export function BadButtons({ mobile }: { mobile: boolean }) {",
+      "  return (",
+      "    <>",
+      '      <Button className="h-11 sm:h-8">Direct h-11</Button>',
+      '      <Button size="sm" className="min-h-11 sm:min-h-8">Direct min-h-11</Button>',
+      '      <Button size="icon" className="size-11 sm:size-8" />',
+      '      <Button size="sm" className="max-sm:min-h-11">Max sm</Button>',
+      '      <Button className={CTRL}>Local const</Button>',
+      '      <Button className={IMPORTED_CTRL}>Imported const</Button>',
+      '      <Button className={STYLES.btn}>Object prop</Button>',
+      '      <Button className={STYLES.arbitrary}>Arbitrary 44px</Button>',
+      '      <Button className={STYLES.rem}>Arbitrary 2.75rem</Button>',
+      '      <Button className={["px-2", "h-11", "sm:h-8"].filter(Boolean).join(" ")}>Join</Button>',
+      '      <Button variant="ghost" size="sm" className={cn("text-xs", mobile && "min-h-11")}>Mobile and</Button>',
+      '      <Button variant="ghost" size="sm" className="h-auto w-full min-h-11 sm:min-h-0">Fake h-auto</Button>',
+      '      <Button variant="ghost" size="sm" className="h-auto min-h-11">No w-full</Button>',
+      '      <Button variant="ghost" size="lg" className="h-11">Ghost lg</Button>',
+      '      <Button variant="link" size="lg" className="h-11">Link lg</Button>',
+      '      <Button className="h-11 w-full">Unmarked lg</Button>',
+      '      <SelectTrigger className={SELECT_CTRL} />',
+      '      <RuleSelect className="data-[size=default]:h-11 w-full" />',
+      '      <PopoverTrigger render={<Button variant="ghost" size="sm" />} className="min-h-11 sm:h-7" />',
+      '      <ConfirmDialog actionClassName="min-h-11 sm:min-h-0" />',
+      '      <AlertDialogAction className="h-11 sm:h-8">Confirm</AlertDialogAction>',
+      '      <a className={cn(buttonVariants({ variant: "ghost", size: "lg" }), "h-11")}>Link CTA</a>',
+      "    </>",
+      "  )",
+      "}",
+    ].join("\n")
+
+    const externalConsts = new Map([["IMPORTED_CTRL", "h-11 sm:h-8"]])
+    const { violations } = findTsxViolationsInSource(
+      "src/web/src/components/sample-bloated-bad.tsx",
+      bad,
+      externalConsts,
+    )
+    expect(violations.map((v) => ({ line: v.line, rule: v.rule }))).toEqual([
+      { line: 6, rule: "no-bloated-primitive-height-11" },
+      { line: 11, rule: "no-bloated-primitive-height-11" },
+      { line: 12, rule: "no-bloated-primitive-height-11" },
+      { line: 13, rule: "no-bloated-primitive-height-11" },
+      { line: 14, rule: "no-bloated-primitive-height-11" },
+      { line: 15, rule: "no-bloated-primitive-height-11" },
+      { line: 16, rule: "no-bloated-primitive-height-11" },
+      { line: 17, rule: "no-bloated-primitive-height-11" },
+      { line: 18, rule: "no-bloated-primitive-height-11" },
+      { line: 19, rule: "no-bloated-primitive-height-11" },
+      { line: 20, rule: "no-bloated-primitive-height-11" },
+      { line: 21, rule: "no-bloated-primitive-height-11" },
+      { line: 22, rule: "no-bloated-primitive-height-11" },
+      { line: 23, rule: "no-bloated-primitive-height-11" },
+      { line: 24, rule: "no-bloated-primitive-height-11" },
+      { line: 25, rule: "no-bloated-primitive-height-11" },
+      { line: 26, rule: "no-bloated-primitive-height-11" },
+      { line: 27, rule: "no-bloated-primitive-height-11" },
+      { line: 28, rule: "no-bloated-primitive-height-11" },
+      { line: 29, rule: "no-bloated-primitive-height-11" },
+      { line: 30, rule: "no-bloated-primitive-height-11" },
+      { line: 31, rule: "no-bloated-primitive-height-11" },
+      { line: 32, rule: "no-bloated-primitive-height-11" },
+    ])
+  })
+
+  it("allows canonical compact Button/SelectTrigger sizes, genuine B1 h-auto min-h-11 w-full card rows, and B2 unconditional non-ghost/non-link size=lg h-11 CTAs", () => {
+    const good = [
+      'const CTA_SIZE = "h-11 px-5"',
+      "export function GoodButtons({ large }: { large: boolean }) {",
+      "  return (",
+      "    <>",
+      '      <Button variant="outline">Create access code</Button>',
+      '      <Button size="sm" className="min-w-11">Retry</Button>',
+      '      <Button size="icon" aria-label="Logout" className="sm:h-9 sm:w-full" />',
+      '      <SelectTrigger className="w-full" />',
+      '      <Button variant="ghost" className="h-auto min-h-11 w-full justify-start rounded-xl p-3">Card row</Button>',
+      '      <Button size="lg" className="h-11 w-full">Continue with email</Button>',
+      '      <Button variant="outline" size="lg" className={CTA_SIZE}>Sign in</Button>',
+      '      <Button size="lg" className="h-10 w-full">Uniform 40px overlay</Button>',
+      '      <a className={cn(buttonVariants({ variant: "secondary", size: "lg" }), large ? "h-11 px-6" : "px-5")}>Hero CTA</a>',
+      "    </>",
+      "  )",
+      "}",
+    ].join("\n")
+
+    const { violations } = findTsxViolationsInSource("src/web/src/components/sample-bloated-good.tsx", good)
+    expect(violations).toEqual([])
+  })
 })

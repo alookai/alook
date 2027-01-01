@@ -734,9 +734,8 @@ export const DmSidebar = memo(function DmSidebar({
                       <Button
                         type="button"
                         variant="secondary"
-                        size="sm"
                         data-testid={tid.dmEmptyStartBot}
-                        className="h-11 px-3 sm:h-8"
+                        className="px-3"
                         onClick={() => {
                           trackEmptyStateCtaClick("dm_sidebar", "empty", "setup_bot")
                           const handler = botsActive
@@ -753,9 +752,8 @@ export const DmSidebar = memo(function DmSidebar({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
                         data-testid={tid.dmEmptyAddFriend}
-                        className="h-11 px-3 sm:h-8"
+                        className="px-3"
                         onClick={() => {
                           trackEmptyStateCtaClick("dm_sidebar", "empty", "add_friend")
                           onNewFriend()

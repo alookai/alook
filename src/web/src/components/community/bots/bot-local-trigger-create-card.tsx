@@ -43,11 +43,7 @@ import { useStartBotChat } from "@/hooks/community/use-start-bot-chat"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { privacyHref } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
-import { cn } from "@/lib/utils"
 import { useUiHandlers } from "@/stores/community"
-import { TRIGGER_CONTROL_CLASS } from "./bot-trigger-shared"
-
-const control = TRIGGER_CONTROL_CLASS
 
 export function BotLocalTriggerCreateCard({
   bot,
@@ -159,10 +155,7 @@ export function BotLocalTriggerCreateCard({
         <Button
           type="button"
           variant="ghost"
-          className={cn(
-            control,
-            "gap-1.5 px-2.5 text-muted-foreground hover:text-foreground",
-          )}
+          className="gap-1.5 px-2.5 text-muted-foreground hover:text-foreground"
           data-testid={tid.botLocalTriggerOpenPrivacy}
           disabled={pending}
           onClick={() => {
@@ -183,7 +176,7 @@ export function BotLocalTriggerCreateCard({
 
         <Button
           type="button"
-          className={cn(control, "min-w-0 max-w-full gap-1.5 px-4")}
+          className="min-w-0 max-w-full gap-1.5 px-4"
           data-testid={tid.botLocalTriggerAskBot}
           disabled={pending}
           aria-busy={pending}

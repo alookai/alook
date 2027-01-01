@@ -154,8 +154,7 @@ export function ThreadOpener({
         <p className="text-sm italic text-muted-foreground">{community_messages_thread_original_unavailable()}</p>
         <Button
           variant="ghost"
-          size="sm"
-          className="h-11 self-start sm:h-8"
+          className="self-start"
           disabled={isFetching}
           onClick={() => { void refetch({ cancelRefetch: false }) }}
         >

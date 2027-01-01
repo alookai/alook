@@ -1,5 +1,5 @@
 import { test, expect } from "./_fixtures/case-fixture"
-import { MIN_TOUCH_TARGET_BOUND } from "./_fixtures/actions"
+import { MIN_TOUCH_TARGET_BOUND, measureTouchTarget } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 import {
   test as browserTest,
@@ -31,6 +31,15 @@ async function expectSameWidth(first: Locator, second: Locator) {
   browserExpect(Math.abs(firstBox!.width - secondBox!.width)).toBeLessThanOrEqual(1)
 }
 
+async function expectCompactMobileTouchTarget(locator: Locator, expectedVisualHeight: number) {
+  await browserExpect.poll(async () => (await measureTouchTarget(locator)).touchHeight)
+    .toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
+  const metrics = await measureTouchTarget(locator)
+  browserExpect(metrics.visualHeight).toBeGreaterThanOrEqual(expectedVisualHeight - 1)
+  browserExpect(metrics.visualHeight).toBeLessThanOrEqual(expectedVisualHeight + 1)
+  browserExpect(metrics.touchHeight).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
+}
+
 async function expectCenteredNativeOauthState(
   page: Page,
   {
@@ -57,8 +66,9 @@ async function expectCenteredNativeOauthState(
   await expectSameHorizontalCenter(actions, authPane)
 
   await browserExpect(retry).toHaveText("Try again")
-  await browserExpect(retry).toHaveClass(/h-11/)
-  await browserExpect(retry).toHaveClass(/sm:h-8/)
+  await browserExpect(retry).toHaveClass(/h-8/)
+  await browserExpect(retry).toHaveClass(/alook-btn-touch/)
+  await browserExpect(retry).not.toHaveClass(/h-11/)
   await browserExpect(retry).toHaveClass(/text-primary/)
   await browserExpect(retry).not.toHaveClass(/border-border|bg-background|bg-primary|bg-secondary/)
   if (retryDisabled) await browserExpect(retry).toBeDisabled()
@@ -74,8 +84,9 @@ async function expectCenteredNativeOauthState(
     return
   }
   await browserExpect(cancelAction).toHaveText("Cancel")
-  await browserExpect(cancelAction).toHaveClass(/h-11/)
-  await browserExpect(cancelAction).toHaveClass(/sm:h-8/)
+  await browserExpect(cancelAction).toHaveClass(/h-8/)
+  await browserExpect(cancelAction).toHaveClass(/alook-btn-touch/)
+  await browserExpect(cancelAction).not.toHaveClass(/h-11/)
   await browserExpect(cancelAction).toHaveClass(/text-primary/)
   await browserExpect(cancelAction).not.toHaveClass(/border-border|bg-background|bg-primary|bg-secondary/)
   await cancelAction.focus()
@@ -382,9 +393,7 @@ browserTest.describe("native OAuth status actions", () => {
       cancel: true,
       retryDisabled: true,
     })
-    await browserExpect.poll(async () => (
-      await page.getByRole("button", { name: "Cancel" }).boundingBox()
-    )?.height ?? 0).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
+    await expectCompactMobileTouchTarget(page.getByRole("button", { name: "Cancel" }), 32)
 
     await page.setViewportSize({ width: 1280, height: 800 })
     await expectCenteredNativeOauthState(page, {
@@ -409,9 +418,7 @@ browserTest.describe("native OAuth status actions", () => {
       cancel: true,
       retryDisabled: false,
     })
-    await browserExpect.poll(async () => (
-      await page.getByRole("button", { name: "Try again" }).boundingBox()
-    )?.height ?? 0).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
+    await expectCompactMobileTouchTarget(page.getByRole("button", { name: "Try again" }), 32)
 
     failPrepare = true
     await page.getByRole("button", { name: "Try again" }).click()
@@ -421,9 +428,7 @@ browserTest.describe("native OAuth status actions", () => {
       cancel: false,
       retryDisabled: false,
     })
-    await browserExpect.poll(async () => (
-      await page.getByRole("button", { name: "Try again" }).boundingBox()
-    )?.height ?? 0).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
+    await expectCompactMobileTouchTarget(page.getByRole("button", { name: "Try again" }), 32)
 
     await page.setViewportSize({ width: 1280, height: 800 })
     await expectCenteredNativeOauthState(page, {

@@ -191,7 +191,7 @@ export function ModelField({
           aria-describedby={showHint ? hintId : undefined}
           aria-invalid={Boolean(effectiveError)}
           aria-busy={discovery?.isPending || undefined}
-          className="w-full data-[size=default]:h-11 sm:data-[size=default]:h-8"
+          className="w-full"
         >
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
@@ -219,7 +219,7 @@ export function ModelField({
           {discovery?.error && (
             <div className="flex shrink-0 items-center gap-2 px-2 py-2">
               <p role="alert" className="min-w-0 flex-1 text-xs text-destructive">{discovery.error}</p>
-              <Button type="button" variant="ghost" size="sm" className="h-11 shrink-0 sm:h-8"
+              <Button type="button" variant="ghost" className="min-w-11 shrink-0"
                 onClick={(event) => { event.stopPropagation(); discovery.retry() }}>
                 {common_action_retry()}
               </Button>

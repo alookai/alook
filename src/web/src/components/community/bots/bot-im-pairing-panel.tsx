@@ -17,7 +17,7 @@ import { getErrorMessage } from "@/lib/api/client"
 import { getWebhookProviderLabel } from "@/lib/community/bots/webhook-provider-copy"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
-import { ImPairingCodeWell, TRIGGER_CONTROL_CLASS as control } from "./bot-trigger-shared"
+import { ImPairingCodeWell } from "./bot-trigger-shared"
 import { effectiveWebhookProvider } from "./bot-triggers-list-panel"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
@@ -130,7 +130,7 @@ export function ImPairingPanel({
       />
 
       <div className="flex justify-end gap-2">
-        <Button type="button" variant={isPaired ? "default" : "ghost"} className={control} onClick={onDone}>
+        <Button type="button" variant={isPaired ? "default" : "ghost"} onClick={onDone}>
           {isPaired ? common_action_done() : community_shell_onboarding_skip()}
         </Button>
       </div>

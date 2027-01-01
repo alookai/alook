@@ -90,8 +90,7 @@ export function PrivacyReconnectMachineButton({
     <Button
       type="button"
       variant="outline"
-      size="sm"
-      className="min-h-11 shrink-0 sm:min-h-8"
+      className="shrink-0"
       onClick={onReconnectMachine}
     >
       {m.community_bots_privacy_reconnect_machine()}

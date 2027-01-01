@@ -716,7 +716,13 @@ function SignInForm({
             <div className="mx-auto w-full max-w-80 sm:max-w-88">
               <FieldGroup className="gap-4">
                 {!emailOnlySelfHosted ? (
-                  <Button variant="ghost" type="button" className="h-11 w-fit gap-2" disabled={loading || isTransitioning} onClick={() => switchMethodsStep("methods")}>
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    className="w-fit gap-2"
+                    disabled={loading || isTransitioning}
+                    onClick={() => switchMethodsStep("methods")}
+                  >
                     <ArrowLeft className="size-4" aria-hidden />
                     {m.common_action_back()}
                   </Button>
@@ -844,8 +850,9 @@ function SignInForm({
                     ) : null}
                     <Button
                       variant="outline"
+                      size="lg"
                       type="button"
-                      className="h-11 w-full sm:h-9"
+                      className="w-full"
                       disabled={resendButtonDisabled}
                       onClick={handleResendClick}
                     >
@@ -854,8 +861,9 @@ function SignInForm({
                   </div>
                   <Button
                     variant="ghost"
+                    size="lg"
                     type="button"
-                    className="h-11 w-full sm:h-9"
+                    className="w-full"
                     disabled={isTransitioning}
                     onClick={returnToEmailStep}
                   >

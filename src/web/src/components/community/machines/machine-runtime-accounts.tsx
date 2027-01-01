@@ -346,10 +346,7 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
           variant="ghost"
           size="sm"
           disabled={cancelDisabled}
-          className={
-            "-my-1.5 -mr-1.5 h-11 shrink-0 px-2.5 text-xs text-muted-foreground "
-            + "hover:text-foreground sm:my-0 sm:mr-0 sm:h-7 sm:px-2"
-          }
+          className="shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
           onClick={() => void onCancel?.(flow.flowId)}
         >
           {common_action_cancel()}
@@ -384,9 +381,8 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
         <div className="flex items-center gap-2">
           <Button
             variant="default"
-            size="sm"
             nativeButton={false}
-            className="min-h-11 flex-1 gap-1.5 sm:min-h-8"
+            className="flex-1 gap-1.5"
             render={
               <a
                 href={flow.verificationUrl}
@@ -402,10 +398,10 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
           <IconButton
             type="button"
             variant="secondary"
-            size="icon-sm"
+            size="icon"
             tooltip={copiedKey === "link" ? common_state_copied() : community_machines_accounts_copy_link()}
             aria-label={community_machines_accounts_copy_link()}
-            className="size-11 shrink-0 sm:size-8"
+            className="shrink-0"
             onClick={() => void copyValue("link", flow.verificationUrl, community_machines_accounts_link_copied())}
           >
             {copiedKey === "link"
@@ -424,7 +420,12 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
           }}
         >
           <Input value={codeDraft} maxLength={4096} disabled={codeSubmitBusy} placeholder={prompt.placeholder} aria-label={prompt.placeholder} className="h-11 min-w-0 flex-1 font-mono text-xs sm:h-8" onChange={(event) => setCodeDraft(event.target.value)} />
-          <Button type="submit" variant={flow.verificationUrl ? "secondary" : "default"} size="sm" disabled={codeSubmitBusy || !codeDraft.trim()} className="min-h-11 shrink-0 gap-1.5 px-3.5 sm:min-h-8">
+          <Button
+            type="submit"
+            variant={flow.verificationUrl ? "secondary" : "default"}
+            disabled={codeSubmitBusy || !codeDraft.trim()}
+            className="shrink-0 gap-1.5 px-3.5"
+          >
             {submittingCode ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
             <span>
               {submittingCode ? auth_state_verifying() : community_machines_accounts_submit()}
@@ -534,10 +535,10 @@ export function MachineRuntimeAccountsSection({
             const displayEmail = distinctAccountEmail(account)
             const menuButton = (
               <Button
-                type="button" variant="ghost" size="icon-xs" disabled={disabled}
+                type="button" variant="ghost" size="icon-sm" disabled={disabled}
                 aria-label={community_social_more_actions_for({ name: account.label })}
                 data-testid={machineId ? tid.machineRuntimeAccountMenu(machineId, runtimeId, account.id) : undefined}
-                className={cn("size-11 shrink-0 rounded-xl text-muted-foreground hover:text-foreground sm:size-7 sm:rounded-lg", isRenaming && "hidden")}
+                className={cn("shrink-0 rounded-lg text-muted-foreground hover:text-foreground", isRenaming && "hidden")}
               >
                 <MoreVertical className="size-3.5" aria-hidden="true" />
               </Button>
@@ -787,7 +788,15 @@ export function MachineRuntimeAccountsSection({
         {activeFlow ? (
           <InlineSignInCard key={activeFlow.flowId} poolId={pool.poolId} flow={activeFlow} disabled={disabled} cancelDisabled={structurallyDisabled} onSubmitCode={actions?.onSubmitLoginCode} onCancel={actions?.onCancelLogin} />
         ) : (
-          <Button type="button" variant="default" size="sm" disabled={disabled} data-testid={machineId ? tid.machineRuntimeAddAccount(machineId, runtimeId) : undefined} className="min-h-11 w-full gap-1.5 sm:min-h-9" onClick={() => void actions?.onStartLogin?.()}>
+          <Button
+            type="button"
+            variant="default"
+            size="lg"
+            disabled={disabled}
+            data-testid={machineId ? tid.machineRuntimeAddAccount(machineId, runtimeId) : undefined}
+            className="w-full gap-1.5"
+            onClick={() => void actions?.onStartLogin?.()}
+          >
             <Plus className="size-4" aria-hidden="true" />
             {community_machines_accounts_add()}
           </Button>

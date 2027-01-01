@@ -2,7 +2,12 @@ import { CommunityAcceptedFriendsReadSchema } from "@alook/shared"
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse, currentCommunityFixtureError } from "./_fixtures/business-contract"
 import type { Locator, Page } from "@playwright/test"
 import { expect, test } from "./_fixtures/case-fixture"
-import { GEOMETRY_EPSILON, gotoAfterUserWsAuth, waitForElementMotion } from "./_fixtures/actions"
+import {
+  GEOMETRY_EPSILON,
+  gotoAfterUserWsAuth,
+  measureTouchTarget,
+  waitForElementMotion,
+} from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 
 async function expectInboxUnreadCount(page: Page) {
@@ -58,6 +63,23 @@ function expectMinimumRect(
 ) {
   expect.soft(rect.width, `${label} width`).toBeGreaterThanOrEqual(minimum - GEOMETRY_EPSILON)
   expect.soft(rect.height, `${label} height`).toBeGreaterThanOrEqual(minimum - GEOMETRY_EPSILON)
+}
+
+async function expectCompactTouchTarget(
+  label: string,
+  locator: Locator,
+  expectedVisualHeight: number,
+  minimumTouch = 44,
+) {
+  const metrics = await measureTouchTarget(locator)
+  expect.soft(metrics.visualHeight, `${label} visual height min`)
+    .toBeGreaterThanOrEqual(expectedVisualHeight - 1)
+  expect.soft(metrics.visualHeight, `${label} visual height max`)
+    .toBeLessThanOrEqual(expectedVisualHeight + 1)
+  expect.soft(metrics.touchWidth, `${label} touch width`)
+    .toBeGreaterThanOrEqual(minimumTouch - GEOMETRY_EPSILON)
+  expect.soft(metrics.touchHeight, `${label} touch height`)
+    .toBeGreaterThanOrEqual(minimumTouch - GEOMETRY_EPSILON)
 }
 
 async function expectExactRect(
@@ -445,7 +467,7 @@ test.describe("actionable Inbox friend requests", () => {
       await inboxAccept.click()
       const inboxRetry = inboxRow.getByRole("button", { name: "Retry" })
       await expect(inboxRetry).toBeVisible()
-      expectMinimumRect("390px Inbox Retry", await clientRect(inboxRetry), 44)
+      await expectCompactTouchTarget("390px Inbox Retry", inboxRetry, 28)
 
       await inboxNavigation.click()
       await expect(bob.page).toHaveURL(/\/c\/me\/friends\?tab=new$/)
@@ -468,7 +490,7 @@ test.describe("actionable Inbox friend requests", () => {
       await friendsAccept.click()
       const friendsRetry = friendsRow.getByRole("button", { name: "Retry" })
       await expect(friendsRetry).toBeVisible()
-      expectMinimumRect("390px Friends Retry", await clientRect(friendsRetry), 44)
+      await expectCompactTouchTarget("390px Friends Retry", friendsRetry, 28)
 
       await bob.page.setViewportSize({ width: 640, height: 900 })
       await bob.page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))

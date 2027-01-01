@@ -43,8 +43,6 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="min-h-11 sm:min-h-8"
                     onClick={onOpenMachines}
                   >
                     {home_demo_connect_machine_short()}
@@ -110,8 +108,7 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="min-h-11 shrink-0 sm:min-h-8"
+                    className="shrink-0"
                     onClick={onOpenMachines}
                   >
                     {community_shell_rail_offline_machines_open()}

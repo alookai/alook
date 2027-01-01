@@ -162,7 +162,8 @@ it("renders role-gated empty server state and empty category interior Add channe
   )
   const createBtn = adminEmpty.getByRole("button", { name: "Create channel" })
   expect(createBtn).toBeVisible()
-  expect(createBtn).toHaveClass("min-h-11")
+  expect(createBtn).toHaveClass("h-8", "alook-btn-touch")
+  expect(createBtn).not.toHaveClass("min-h-11")
   expect(createBtn.closest('[data-slot="empty-state-action"]')).toHaveClass("sm:hidden")
   adminEmpty.unmount()
 

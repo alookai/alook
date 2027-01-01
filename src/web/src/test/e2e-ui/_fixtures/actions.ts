@@ -30,6 +30,37 @@ export function expectMinTouchTarget(
   expect(actual ?? 0).toBeGreaterThanOrEqual(minPx - GEOMETRY_EPSILON)
 }
 
+export async function measureTouchTarget(locator: Locator): Promise<{
+  visualWidth: number
+  visualHeight: number
+  touchWidth: number
+  touchHeight: number
+}> {
+  return locator.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    const style = getComputedStyle(element)
+    const after = getComputedStyle(element, "::after")
+    const active = after.content !== "none"
+      && after.content !== "normal"
+      && after.position === "absolute"
+    const parsePx = (value: string) => (value.endsWith("px") ? parseFloat(value) : 0)
+    const borderX = parsePx(style.borderLeftWidth) + parsePx(style.borderRightWidth)
+    const borderY = parsePx(style.borderTopWidth) + parsePx(style.borderBottomWidth)
+    const afterWidth = active
+      ? (box.width - borderX) - parsePx(after.left) - parsePx(after.right)
+      : 0
+    const afterHeight = active
+      ? (box.height - borderY) - parsePx(after.top) - parsePx(after.bottom)
+      : 0
+    return {
+      visualWidth: box.width,
+      visualHeight: box.height,
+      touchWidth: Math.max(box.width, afterWidth),
+      touchHeight: Math.max(box.height, afterHeight),
+    }
+  })
+}
+
 export async function installInputCapability(
   page: Page,
   hoverCapable: boolean,

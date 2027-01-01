@@ -136,8 +136,8 @@ function AttachmentPreviewDownload({ attachment }: { attachment: FileAttachment 
         onClick={() => download.state.status === "downloading" ? download.cancel() : void download.start()}
         aria-busy={download.state.status === "downloading"}
         className={
-          "h-11 min-w-0 flex-1 disabled:cursor-not-allowed disabled:bg-muted "
-          + "disabled:text-muted-foreground sm:h-7 sm:flex-none"
+          "min-w-0 flex-1 disabled:cursor-not-allowed disabled:bg-muted "
+          + "disabled:text-muted-foreground sm:flex-none"
         }
       >
         <Icon
@@ -158,8 +158,8 @@ function AttachmentPreviewDownload({ attachment }: { attachment: FileAttachment 
           aria-busy={transfer.busyAction === "share"}
           onClick={() => { void transfer.share() }}
           className={
-            "h-11 min-w-0 flex-1 disabled:cursor-not-allowed disabled:bg-muted "
-            + "disabled:text-muted-foreground sm:h-7 sm:flex-none"
+            "min-w-0 flex-1 disabled:cursor-not-allowed disabled:bg-muted "
+            + "disabled:text-muted-foreground sm:flex-none"
           }
         >
           {transfer.busyAction === "share"

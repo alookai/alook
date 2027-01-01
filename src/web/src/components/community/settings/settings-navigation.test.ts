@@ -37,7 +37,7 @@ describe("responsive settings navigation", () => {
     expect(SETTINGS_NAV_FOOTER_CLASS).not.toContain("sm:border-t")
     expect(SETTINGS_NAV_FOOTER_CLASS).toContain("sm:pt-4")
     expect(SETTINGS_NAV_FOOTER_CLASS).toContain("sm:flex-col")
-    expect(SETTINGS_LOGOUT_CLASS).toContain("size-11")
+    expect(SETTINGS_LOGOUT_CLASS).not.toContain("size-11")
     expect(SETTINGS_LOGOUT_CLASS).toContain("sm:h-9")
     expect(SETTINGS_LOGOUT_CLASS).not.toContain("px-0")
   })

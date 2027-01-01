@@ -120,7 +120,7 @@ function getEventHint(provider: BotWebhookProvider): string {
 }
 
 const MONO_FIELD_PROPS = { autoComplete: "off", spellCheck: false } as const
-const RULE_SELECT_CONTROL_CLASS = "data-[size=default]:h-11 sm:data-[size=default]:h-8"
+const RULE_SELECT_TEXT_CLASS = "text-xs"
 
 let nextRuleDraftId = 1
 
@@ -389,7 +389,7 @@ function PayloadRuleRow({
           items={getOperatorItems()} value={rule.op} disabled={disabled}
           testId={tid.botWebhookPayloadFilterOp(index)}
           ariaLabel={m.community_bots_webhook_rule_operator_aria({ index: index + 1 })}
-          className={`${RULE_SELECT_CONTROL_CLASS} w-full shrink-0 text-xs sm:w-38`}
+          className={`${RULE_SELECT_TEXT_CLASS} w-full shrink-0 sm:w-38`}
           onChange={(op) => onUpdate({ op })}
         />
         <div className="min-w-0 flex-1">
@@ -398,7 +398,7 @@ function PayloadRuleRow({
               items={getExistsItems()} value={rule.existsValue ? "true" : "false"} disabled={disabled}
               testId={tid.botWebhookPayloadFilterValue(index)}
               ariaLabel={m.community_bots_webhook_rule_existence_aria({ index: index + 1 })}
-              className={`${RULE_SELECT_CONTROL_CLASS} w-full text-xs`}
+              className={`${RULE_SELECT_TEXT_CLASS} w-full`}
               onChange={(next) => onUpdate({ existsValue: next === "true" })}
             />
           ) : isListOp ? (
@@ -534,8 +534,8 @@ export function BotWebhookFilterFields({
 
         <div className="flex items-center justify-between gap-2">
           <Button
-            type="button" variant="secondary" size="sm" data-testid={tid.botWebhookPayloadFilterAdd}
-            disabled={disabled || atMaxRules} className={`${control} gap-1.5`}
+            type="button" variant="secondary" data-testid={tid.botWebhookPayloadFilterAdd}
+            disabled={disabled || atMaxRules} className="gap-1.5"
             onClick={() => {
               if (atMaxRules) return
               const id = `rule_${nextRuleDraftId}`

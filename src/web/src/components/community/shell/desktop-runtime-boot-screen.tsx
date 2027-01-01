@@ -166,7 +166,7 @@ export function DesktopRuntimeBootScreen({
               <Button
                 type="button"
                 size="lg"
-                className="h-11 min-w-36 whitespace-nowrap px-5 sm:h-10"
+                className="h-10 min-w-36 whitespace-nowrap px-5"
                 onClick={onRetry}
               >
                 <RefreshCw className="size-4" aria-hidden="true" />

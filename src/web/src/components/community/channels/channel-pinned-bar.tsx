@@ -145,7 +145,7 @@ function PinnedMessagesBody(
                         onClick={() => onJumpToMessage(message.seq!)}
                         className={cn(
                           "font-sans text-xs text-muted-foreground hover:text-foreground",
-                          mobile && "min-h-11 min-w-11 px-3",
+                          mobile && "min-w-11 px-3",
                         )}
                       >
                         {common_action_jump()}

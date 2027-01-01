@@ -230,8 +230,7 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
     <Button
       type="button"
       variant="outline"
-      size="sm"
-      className="min-h-11 sm:min-h-9"
+      size="lg"
       onClick={() => {
         trackEmptyStateCtaClick("forum", forumEmptyVariant, "reset_filter")
         onResetFilter()

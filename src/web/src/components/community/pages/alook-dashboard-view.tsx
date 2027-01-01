@@ -583,7 +583,7 @@ function DashboardBody({
                 </Tabs>
               ) : (
                 <Select key={f.id} value={val} onValueChange={onPick("select")}>
-                  <SelectTrigger aria-label={f.label} className="min-w-36 data-[size=default]:h-11 sm:data-[size=default]:h-9">
+                  <SelectTrigger aria-label={f.label} className="min-w-36 data-[size=default]:h-9">
                     <SelectValue>
                       {`${f.label}: ${val === DASHBOARD_FILTER_ALL ? common_filter_all() : val}`}
                     </SelectValue>
@@ -597,12 +597,12 @@ function DashboardBody({
             })}
             {hasActiveFilters ? (
               <Button
-                type="button" variant="ghost" size="sm"
+                type="button" variant="ghost" size="lg"
                 onClick={() => {
                   setFilterState({})
                   onFilterChange?.("clear")
                 }}
-                className="h-11 text-muted-foreground sm:h-9"
+                className="text-muted-foreground"
               >
                 {community_pages_dashboard_clear_filters()}
               </Button>

@@ -58,14 +58,12 @@ import { getWebhookProviderCopy } from "@/lib/community/bots/webhook-provider-co
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 import {
-  CopyableWellField, ExternalSecretSaveForm, SetupStepsList, TRIGGER_CONTROL_CLASS,
+  CopyableWellField, ExternalSecretSaveForm, SetupStepsList,
   triggerUrlLabel, WeChatQrStage,
 } from "./bot-trigger-shared"
 import { ImPairingSection } from "./bot-im-pairing-panel"
 import { effectiveWebhookProvider } from "./bot-triggers-list-panel"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
-
-const control = TRIGGER_CONTROL_CLASS
 
 export type RevealedCredentials = {
   heading: string
@@ -207,7 +205,7 @@ export function CredentialsReveal({
           <Button
             type="button"
             variant="ghost"
-            className={`${control} gap-1.5`}
+            className="gap-1.5"
             disabled={testing}
             onClick={() => { void onSendTest(revealed.webhook) }}
           >
@@ -217,7 +215,6 @@ export function CredentialsReveal({
         ) : null}
         <Button
           type="button"
-          className={control}
           onClick={() => onRequestDone(hasOneTimeSecret)}
         >
           {common_action_done()}
@@ -255,7 +252,7 @@ export function WeChatQrPanel({
   }
 
   const renderCloseButton = (label: string, variant?: "ghost") => (
-    <Button type="button" variant={variant} className={control} onClick={onBack}>
+    <Button type="button" variant={variant} onClick={onBack}>
       {label}
     </Button>
   )

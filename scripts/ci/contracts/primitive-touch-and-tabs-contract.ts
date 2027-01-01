@@ -1,11 +1,20 @@
 import ts from "typescript"
-import { compareCodePoint, walkRepoFiles } from "./ast-scan-helpers"
+import {
+  buildExportedStringConstImports,
+  compareCodePoint,
+  lineOf,
+  propName,
+  strLit,
+  unwrap,
+  walkRepoFiles,
+} from "./ast-scan-helpers"
 
 export type PrimitiveTouchAndTabsRule =
   | "no-primitive-after-inset-clobber"
   | "no-unlayered-important-tabs-crusher"
   | "no-raw-tablist-outside-primitive"
   | "no-bare-icon-button-size-11"
+  | "no-bloated-primitive-height-11"
 
 export interface PrimitiveTouchAndTabsViolation {
   file: string
@@ -51,17 +60,29 @@ const AFTER_INSET_TOKEN_RE = /(?:^|:)after:-?inset(?:-[xy])?-(?!auto$)/
 const DESKTOP_SIZE_11_GUARD_RE =
   /^(?:(?:sm|md|lg|xl|2xl):size-(?!11$)|sm:hidden$|md:hidden$|bg-transparent!$|!bg-transparent$)/
 const NON_SIZE_11_SIZE_RE = /^(?:(?:sm|md|lg|xl|2xl):)?size-(?!11$)/
+const BLOATED_11_TOKEN_RE = /(?:^|:)!?(?:min-)?(?:h|size)-(?:11|\[44px\]|\[2\.75rem\])!?$/
+const SIZE_11_ANY_RE = /(?:^|:)!?size-(?:11|\[44px\]|\[2\.75rem\])!?$/
+const BARE_H_11_RE = /^!?h-(?:11|\[44px\]|\[2\.75rem\])!?$/
+const BARE_MIN_H_11_RE = /^!?min-h-(?:11|\[44px\]|\[2\.75rem\])!?$/
+const DESKTOP_HEIGHT_SHRINK_RE =
+  /^(?:(?:sm|md|lg|xl|2xl|@sm|@md|@lg|@xl):)(?:data-\[size=[^\]]+\]:)?(?:min-)?h-(?!11$|\[44px\]$|\[2\.75rem\]$)/
+const BUTTON_LIKE_TAGS = new Set(["Button", "AlertDialogAction", "AlertDialogCancel"])
 const TABS_SLOT_SELECTOR_RE = /\[data-slot="tabs-(?:list|trigger)"\]/
 const TABS_CRUSHER_PROP_RE = /^(?:height|min-height|max-height|padding|padding-block|padding-top|padding-bottom)$/i
 const EXEMPT_TABS_CSS_FILES = new Set([
   "src/web/src/components/brand/festive-lights.module.css",
 ])
 
+function isProductionTsOrTsx(relPath: string): boolean {
+  return (relPath.endsWith(".ts") || relPath.endsWith(".tsx"))
+    && !/\.(?:test|spec|stories)\.tsx?$/.test(relPath)
+    && !relPath.includes("/test/")
+    && !relPath.includes("/__tests__/")
+    && !relPath.includes("/test-runtime/")
+}
+
 function isProductionTsx(relPath: string): boolean {
-  if (!relPath.endsWith(".tsx")) return false
-  if (/\.(?:test|spec|stories)\.tsx$/.test(relPath)) return false
-  if (relPath.includes("/test/") || relPath.includes("/__tests__/") || relPath.includes("/test-runtime/")) return false
-  return true
+  return relPath.endsWith(".tsx") && isProductionTsOrTsx(relPath)
 }
 
 function getJsxTagName(tagName: ts.JsxTagNameExpression): string {
@@ -78,89 +99,71 @@ function getJsxAttribute(attrs: ts.JsxAttributes, name: string): ts.JsxAttribute
 }
 
 function unwrapTs(node: ts.Node): ts.Node {
-  let cur = node
-  while (
-    ts.isParenthesizedExpression(cur)
-    || ts.isAsExpression(cur)
-    || ts.isSatisfiesExpression(cur)
-    || ts.isNonNullExpression(cur)
-    || ts.isTypeAssertionExpression(cur)
-  ) {
-    cur = cur.expression
-  }
-  return cur
+  return ts.isExpression(node) ? unwrap(node) : node
 }
 
 function staticStringAttr(attr: ts.JsxAttribute | undefined): string | null {
   if (!attr?.initializer) return null
   if (ts.isStringLiteral(attr.initializer)) return attr.initializer.text
   if (ts.isJsxExpression(attr.initializer) && attr.initializer.expression) {
-    const expr = unwrapTs(attr.initializer.expression)
-    if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text
+    return strLit(attr.initializer.expression)
   }
   return null
 }
 
-function collectClassTokens(node: ts.Node, out: string[] = []): string[] {
+function resolveRenderTargetJsx(
+  node: ts.Node,
+  paramDefaults: ReadonlyMap<string, ts.Expression>,
+  constScope: ReadonlyMap<string, ScopeBinding>,
+  predicate: (tag: string) => boolean,
+  visited: ReadonlySet<string> = new Set(),
+): { tag: string; attrs: ts.JsxAttributes } | null {
   const cur = unwrapTs(node)
-  if (ts.isStringLiteral(cur) || ts.isNoSubstitutionTemplateLiteral(cur)) {
-    for (const tok of cur.text.split(/\s+/)) if (tok) out.push(tok)
-    return out
-  }
-  if (ts.isTemplateExpression(cur)) {
-    for (const tok of cur.head.text.split(/\s+/)) if (tok) out.push(tok)
-    for (const span of cur.templateSpans) {
-      collectClassTokens(span.expression, out)
-      for (const tok of span.literal.text.split(/\s+/)) if (tok) out.push(tok)
+  if (ts.isIdentifier(cur)) {
+    if (visited.has(cur.text)) return null
+    const nextVisited = new Set(visited)
+    nextVisited.add(cur.text)
+    const paramInit = paramDefaults.get(cur.text)
+    if (paramInit) return resolveRenderTargetJsx(paramInit, paramDefaults, constScope, predicate, nextVisited)
+    const constBind = constScope.get(cur.text)
+    if (constBind?.kind === "expr") {
+      return resolveRenderTargetJsx(constBind.node, paramDefaults, constScope, predicate, nextVisited)
     }
-    return out
+    return null
   }
-  if (ts.isJsxExpression(cur) && cur.expression) {
-    return collectClassTokens(cur.expression, out)
-  }
-  if (ts.isConditionalExpression(cur)) {
-    collectClassTokens(cur.whenTrue, out)
-    collectClassTokens(cur.whenFalse, out)
-    return out
-  }
-  if (ts.isBinaryExpression(cur)) {
-    if (cur.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
-      return collectClassTokens(cur.right, out)
-    }
-    collectClassTokens(cur.left, out)
-    collectClassTokens(cur.right, out)
-    return out
-  }
-  if (ts.isCallExpression(cur) && ts.isIdentifier(cur.expression) && (cur.expression.text === "cn" || cur.expression.text === "clsx" || cur.expression.text === "twMerge")) {
-    for (const arg of cur.arguments) collectClassTokens(arg, out)
-  }
-  return out
-}
-
-function containsGuardedPrimitiveJsx(node: ts.Node): string | null {
-  const cur = unwrapTs(node)
   if (ts.isJsxOpeningElement(cur) || ts.isJsxSelfClosingElement(cur)) {
     const tag = getJsxTagName(cur.tagName)
-    if (GUARDED_TOUCH_PRIMITIVES.has(tag)) return tag
-    const renderAttr = getJsxAttribute(cur.attributes, "render")
-    if (renderAttr?.initializer && ts.isJsxExpression(renderAttr.initializer) && renderAttr.initializer.expression) {
-      return containsGuardedPrimitiveJsx(renderAttr.initializer.expression)
+    if (predicate(tag)) return { tag, attrs: cur.attributes }
+    const nested = getJsxAttribute(cur.attributes, "render")
+    if (nested?.initializer && ts.isJsxExpression(nested.initializer) && nested.initializer.expression) {
+      return resolveRenderTargetJsx(nested.initializer.expression, paramDefaults, constScope, predicate, visited)
     }
+    return null
   }
-  if (ts.isJsxElement(cur)) return containsGuardedPrimitiveJsx(cur.openingElement)
+  if (ts.isJsxElement(cur)) {
+    return resolveRenderTargetJsx(cur.openingElement, paramDefaults, constScope, predicate, visited)
+  }
   if (ts.isBinaryExpression(cur)) {
-    return containsGuardedPrimitiveJsx(cur.left) ?? containsGuardedPrimitiveJsx(cur.right)
+    return (
+      resolveRenderTargetJsx(cur.left, paramDefaults, constScope, predicate, visited)
+      ?? resolveRenderTargetJsx(cur.right, paramDefaults, constScope, predicate, visited)
+    )
   }
   if (ts.isConditionalExpression(cur)) {
-    return containsGuardedPrimitiveJsx(cur.whenTrue) ?? containsGuardedPrimitiveJsx(cur.whenFalse)
+    return (
+      resolveRenderTargetJsx(cur.whenTrue, paramDefaults, constScope, predicate, visited)
+      ?? resolveRenderTargetJsx(cur.whenFalse, paramDefaults, constScope, predicate, visited)
+    )
   }
   if (ts.isArrowFunction(cur) || ts.isFunctionExpression(cur)) {
-    if (!ts.isBlock(cur.body)) return containsGuardedPrimitiveJsx(cur.body)
-    let found: string | null = null
+    if (!ts.isBlock(cur.body)) {
+      return resolveRenderTargetJsx(cur.body, paramDefaults, constScope, predicate, visited)
+    }
+    let found: { tag: string; attrs: ts.JsxAttributes } | null = null
     const scan = (inner: ts.Node) => {
       if (found) return
       if (ts.isReturnStatement(inner) && inner.expression) {
-        found = containsGuardedPrimitiveJsx(inner.expression)
+        found = resolveRenderTargetJsx(inner.expression, paramDefaults, constScope, predicate, visited)
       }
       ts.forEachChild(inner, scan)
     }
@@ -178,6 +181,13 @@ interface ClassAnalysis {
   >
 }
 
+type ScopeBinding = { kind: "expr"; node: ts.Expression } | { kind: "str"; value: string }
+
+interface ButtonRuleMeta {
+  explicitSizeLg: boolean
+  isGhostOrLink: boolean
+}
+
 function splitTokens(text: string): string[] {
   return text.split(/\s+/).filter(Boolean)
 }
@@ -189,24 +199,58 @@ function mergeAnalysis(target: ClassAnalysis, src: ClassAnalysis): void {
 
 function collectConstBindings(
   statements: ts.NodeArray<ts.Statement>,
-  parent: ReadonlyMap<string, ts.Expression>,
-): Map<string, ts.Expression> {
+  parent: ReadonlyMap<string, ScopeBinding>,
+): Map<string, ScopeBinding> {
   const next = new Map(parent)
   for (const stmt of statements) {
     if (!ts.isVariableStatement(stmt)) continue
     if ((stmt.declarationList.flags & ts.NodeFlags.Const) === 0) continue
     for (const decl of stmt.declarationList.declarations) {
       if (ts.isIdentifier(decl.name) && decl.initializer) {
-        next.set(decl.name.text, decl.initializer)
+        next.set(decl.name.text, { kind: "expr", node: decl.initializer })
       }
     }
   }
   return next
 }
 
+function collectParamDefaults(
+  node: ts.Node,
+  parent: ReadonlyMap<string, ts.Expression>,
+): Map<string, ts.Expression> {
+  if (!ts.isFunctionLike(node)) return new Map(parent)
+  const next = new Map(parent)
+  const add = (name: ts.BindingName, init?: ts.Expression): void => {
+    if (ts.isIdentifier(name) && init) next.set(name.text, init)
+    else if (ts.isObjectBindingPattern(name)) for (const el of name.elements) add(el.name, el.initializer)
+    else if (ts.isArrayBindingPattern(name)) {
+      for (const el of name.elements) if (ts.isBindingElement(el)) add(el.name, el.initializer)
+    }
+  }
+  for (const param of node.parameters) add(param.name, param.initializer)
+  return next
+}
+
+function extractArrayForJoin(expr: ts.Expression): ts.ArrayLiteralExpression | null {
+  const cur = unwrapTs(expr)
+  if (ts.isArrayLiteralExpression(cur)) return cur
+  if (
+    ts.isCallExpression(cur)
+    && ts.isPropertyAccessExpression(cur.expression)
+    && cur.expression.name.text === "filter"
+  ) {
+    return extractArrayForJoin(cur.expression.expression)
+  }
+  return null
+}
+
+function getPropertyKeyName(name: ts.PropertyName): string | null {
+  return propName(name) ?? (ts.isNoSubstitutionTemplateLiteral(name) ? name.text : null)
+}
+
 function analyzeClassExpr(
   node: ts.Node,
-  constScope: ReadonlyMap<string, ts.Expression>,
+  constScope: ReadonlyMap<string, ScopeBinding>,
   visited: ReadonlySet<string> = new Set(),
 ): ClassAnalysis {
   const out: ClassAnalysis = { unconditional: [], conditionals: [] }
@@ -229,9 +273,59 @@ function analyzeClassExpr(
   if (ts.isIdentifier(cur)) {
     const bound = constScope.get(cur.text)
     if (bound && !visited.has(cur.text)) {
+      if (bound.kind === "str") {
+        out.unconditional.push(...splitTokens(bound.value))
+        return out
+      }
       const nextVisited = new Set(visited)
       nextVisited.add(cur.text)
-      return analyzeClassExpr(bound, constScope, nextVisited)
+      return analyzeClassExpr(bound.node, constScope, nextVisited)
+    }
+    return out
+  }
+  if (ts.isPropertyAccessExpression(cur)) {
+    const obj = unwrapTs(cur.expression)
+    if (ts.isIdentifier(obj)) {
+      const bound = constScope.get(obj.text)
+      if (bound?.kind === "expr" && !visited.has(obj.text)) {
+        const nextVisited = new Set(visited)
+        nextVisited.add(obj.text)
+        const unwrappedObj = unwrapTs(bound.node)
+        if (ts.isObjectLiteralExpression(unwrappedObj)) {
+          for (const prop of unwrappedObj.properties) {
+            if (ts.isPropertyAssignment(prop) && getPropertyKeyName(prop.name) === cur.name.text) {
+              return analyzeClassExpr(prop.initializer, constScope, nextVisited)
+            }
+          }
+        }
+      }
+    }
+    return out
+  }
+  if (ts.isElementAccessExpression(cur)) {
+    const obj = unwrapTs(cur.expression)
+    const targetObj = ts.isIdentifier(obj)
+      ? (() => {
+          const bound = constScope.get(obj.text)
+          return bound?.kind === "expr" && !visited.has(obj.text) ? unwrapTs(bound.node) : null
+        })()
+      : obj
+    if (targetObj && ts.isObjectLiteralExpression(targetObj)) {
+      const nextVisited = ts.isIdentifier(obj) ? new Set([...visited, obj.text]) : visited
+      for (const prop of targetObj.properties) {
+        if (ts.isPropertyAssignment(prop)) {
+          out.conditionals.push({
+            kind: "and",
+            expr: analyzeClassExpr(prop.initializer, constScope, nextVisited),
+          })
+        }
+      }
+    }
+    return out
+  }
+  if (ts.isArrayLiteralExpression(cur)) {
+    for (const el of cur.elements) {
+      mergeAnalysis(out, analyzeClassExpr(el, constScope, visited))
     }
     return out
   }
@@ -266,23 +360,41 @@ function analyzeClassExpr(
     }
     return out
   }
-  if (
-    ts.isCallExpression(cur)
-    && ts.isIdentifier(cur.expression)
-    && (cur.expression.text === "cn" || cur.expression.text === "clsx" || cur.expression.text === "twMerge")
-  ) {
-    for (const arg of cur.arguments) {
-      mergeAnalysis(out, analyzeClassExpr(arg, constScope, visited))
+  if (ts.isCallExpression(cur)) {
+    if (
+      ts.isIdentifier(cur.expression)
+      && (cur.expression.text === "cn" || cur.expression.text === "clsx" || cur.expression.text === "twMerge")
+    ) {
+      for (const arg of cur.arguments) {
+        mergeAnalysis(out, analyzeClassExpr(arg, constScope, visited))
+      }
+      return out
     }
-    return out
+    if (ts.isIdentifier(cur.expression) && cur.expression.text === "buttonVariants") {
+      const first = cur.arguments[0] ? unwrapTs(cur.arguments[0]) : null
+      if (first && ts.isObjectLiteralExpression(first)) {
+        for (const prop of first.properties) {
+          if (ts.isPropertyAssignment(prop) && getPropertyKeyName(prop.name) === "className") {
+            mergeAnalysis(out, analyzeClassExpr(prop.initializer, constScope, visited))
+          }
+        }
+      }
+      return out
+    }
+    if (ts.isPropertyAccessExpression(cur.expression) && cur.expression.name.text === "join") {
+      const arr = extractArrayForJoin(cur.expression.expression)
+      if (arr) {
+        for (const el of arr.elements) {
+          mergeAnalysis(out, analyzeClassExpr(el, constScope, visited))
+        }
+      }
+      return out
+    }
   }
   if (ts.isObjectLiteralExpression(cur)) {
     for (const prop of cur.properties) {
       if (!ts.isPropertyAssignment(prop)) continue
-      const keyText =
-        ts.isStringLiteral(prop.name) || ts.isNoSubstitutionTemplateLiteral(prop.name) || ts.isIdentifier(prop.name)
-          ? prop.name.text
-          : null
+      const keyText = getPropertyKeyName(prop.name)
       if (keyText) {
         out.conditionals.push({
           kind: "and",
@@ -293,6 +405,165 @@ function analyzeClassExpr(
     return out
   }
   return out
+}
+
+function collectAllAnalysisTokens(analysis: ClassAnalysis, out: string[] = []): string[] {
+  out.push(...analysis.unconditional)
+  for (const cond of analysis.conditionals) {
+    if (cond.kind === "and") {
+      collectAllAnalysisTokens(cond.expr, out)
+    } else {
+      collectAllAnalysisTokens(cond.whenTrue, out)
+      collectAllAnalysisTokens(cond.whenFalse, out)
+    }
+  }
+  return out
+}
+
+function resolveStaticAttrValues(
+  node: ts.Node | undefined,
+  constScope: ReadonlyMap<string, ScopeBinding>,
+  visited: ReadonlySet<string> = new Set(),
+): string[] {
+  if (!node) return []
+  const cur = unwrapTs(node)
+  if (ts.isStringLiteral(cur) || ts.isNoSubstitutionTemplateLiteral(cur)) return [cur.text]
+  if (ts.isJsxExpression(cur) && cur.expression) return resolveStaticAttrValues(cur.expression, constScope, visited)
+  if (ts.isIdentifier(cur)) {
+    const bound = constScope.get(cur.text)
+    if (!bound || visited.has(cur.text)) return []
+    if (bound.kind === "str") return [bound.value]
+    const next = new Set(visited)
+    next.add(cur.text)
+    return resolveStaticAttrValues(bound.node, constScope, next)
+  }
+  if (ts.isConditionalExpression(cur)) {
+    return [
+      ...resolveStaticAttrValues(cur.whenTrue, constScope, visited),
+      ...resolveStaticAttrValues(cur.whenFalse, constScope, visited),
+    ]
+  }
+  return []
+}
+
+function getButtonMetaFromJsx(
+  attrs: ts.JsxAttributes,
+  constScope: ReadonlyMap<string, ScopeBinding>,
+): ButtonRuleMeta {
+  const sizeAttr = getJsxAttribute(attrs, "size")
+  const variantAttr = getJsxAttribute(attrs, "variant")
+  const sizeValues = sizeAttr?.initializer ? resolveStaticAttrValues(sizeAttr.initializer, constScope) : []
+  const variantValues = variantAttr?.initializer ? resolveStaticAttrValues(variantAttr.initializer, constScope) : []
+  return {
+    explicitSizeLg: sizeValues.length > 0 && sizeValues.every((v) => v === "lg"),
+    isGhostOrLink: variantValues.some((v) => v === "ghost" || v === "link"),
+  }
+}
+
+function getButtonMetaFromVariantsCall(
+  call: ts.CallExpression,
+  constScope: ReadonlyMap<string, ScopeBinding>,
+): ButtonRuleMeta {
+  const first = call.arguments[0] ? unwrapTs(call.arguments[0]) : null
+  if (!first || !ts.isObjectLiteralExpression(first)) {
+    return { explicitSizeLg: false, isGhostOrLink: false }
+  }
+  let sizeValues: string[] = []
+  let variantValues: string[] = []
+  for (const prop of first.properties) {
+    if (!ts.isPropertyAssignment(prop)) continue
+    const key = getPropertyKeyName(prop.name)
+    if (key === "size") sizeValues = resolveStaticAttrValues(prop.initializer, constScope)
+    if (key === "variant") variantValues = resolveStaticAttrValues(prop.initializer, constScope)
+  }
+  return {
+    explicitSizeLg: sizeValues.length > 0 && sizeValues.every((v) => v === "lg"),
+    isGhostOrLink: variantValues.some((v) => v === "ghost" || v === "link"),
+  }
+}
+
+function detectLocalSelectTriggerWrappers(sf: ts.SourceFile): Set<string> {
+  const wrappers = new Set<string>()
+  const inspectBody = (name: string, body: ts.Node): void => {
+    let wrapsSelect = false
+    const walk = (n: ts.Node): void => {
+      if (wrapsSelect) return
+      if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) {
+        if (getJsxTagName(n.tagName) === "SelectTrigger") {
+          const cls = getJsxAttribute(n.attributes, "className")
+          if (cls?.initializer && ts.isJsxExpression(cls.initializer) && cls.initializer.expression) {
+            const text = cls.initializer.expression.getText(sf)
+            if (/\bclassName\b/.test(text)) wrapsSelect = true
+          }
+        }
+      }
+      ts.forEachChild(n, walk)
+    }
+    walk(body)
+    if (wrapsSelect) wrappers.add(name)
+  }
+
+  for (const stmt of sf.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name && stmt.body) {
+      inspectBody(stmt.name.text, stmt.body)
+    } else if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.initializer) {
+          const init = unwrapTs(decl.initializer)
+          if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
+            inspectBody(decl.name.text, init.body)
+          }
+        }
+      }
+    }
+  }
+  return wrappers
+}
+
+function findBloatedHeight11Tokens(
+  analysis: ClassAnalysis,
+  inherited: readonly string[],
+  insideAnd: boolean,
+  ctx: { targetKind: "Button" | "SelectTrigger"; meta: ButtonRuleMeta; hasAnyDesktopShrink: boolean },
+): string[] {
+  const effective = [...inherited, ...analysis.unconditional]
+  const bad: string[] = []
+  for (const tok of analysis.unconditional) {
+    if (!BLOATED_11_TOKEN_RE.test(tok)) continue
+    if (ctx.targetKind === "SelectTrigger" || SIZE_11_ANY_RE.test(tok)) {
+      bad.push(tok)
+    } else if (BARE_MIN_H_11_RE.test(tok)) {
+      const validB1 =
+        !insideAnd && !ctx.hasAnyDesktopShrink && effective.includes("h-auto") && effective.includes("w-full")
+      if (!validB1) bad.push(tok)
+    } else if (BARE_H_11_RE.test(tok)) {
+      const validB2 = !insideAnd && !ctx.hasAnyDesktopShrink && ctx.meta.explicitSizeLg && !ctx.meta.isGhostOrLink
+      if (!validB2) bad.push(tok)
+    } else {
+      bad.push(tok)
+    }
+  }
+  for (const cond of analysis.conditionals) {
+    if (cond.kind === "and") {
+      bad.push(...findBloatedHeight11Tokens(cond.expr, effective, true, ctx))
+    } else {
+      bad.push(...findBloatedHeight11Tokens(cond.whenTrue, effective, insideAnd, ctx))
+      bad.push(...findBloatedHeight11Tokens(cond.whenFalse, effective, insideAnd, ctx))
+    }
+  }
+  return bad
+}
+
+function evaluateBloatedHeight11(
+  analysis: ClassAnalysis,
+  targetKind: "Button" | "SelectTrigger",
+  meta: ButtonRuleMeta,
+): string[] {
+  const allTokens = collectAllAnalysisTokens(analysis)
+  if (!allTokens.some((tok) => BLOATED_11_TOKEN_RE.test(tok))) return []
+  const hasAnyDesktopShrink = allTokens.some((tok) => DESKTOP_HEIGHT_SHRINK_RE.test(tok))
+  const found = findBloatedHeight11Tokens(analysis, [], false, { targetKind, meta, hasAnyDesktopShrink })
+  return [...new Set(found)]
 }
 
 function hasAnyNonSize11Token(analysis: ClassAnalysis): boolean {
@@ -329,58 +600,136 @@ function hasUnguardedBareSize11(analysis: ClassAnalysis, inheritedUnconditional:
 export function findTsxViolationsInSource(
   relPath: string,
   sourceText: string,
+  externalConsts?: ReadonlyMap<string, string>,
 ): { violations: PrimitiveTouchAndTabsViolation[]; hasRawTablist: boolean } {
   const sf = ts.createSourceFile(relPath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   const violations: PrimitiveTouchAndTabsViolation[] = []
   let hasRawTablist = false
   const isPrimitiveImpl = GUARDED_PRIMITIVE_FILES.has(relPath)
+  const localSelectWrappers = detectLocalSelectTriggerWrappers(sf)
+  const reportedVariantCalls = new Set<ts.Node>()
 
-  const visit = (node: ts.Node, scope: ReadonlyMap<string, ts.Expression>): void => {
+  const checkBloated = (
+    line: number,
+    label: string,
+    targetKind: "Button" | "SelectTrigger",
+    expr: ts.Node,
+    scope: ReadonlyMap<string, ScopeBinding>,
+    meta: ButtonRuleMeta,
+  ): void => {
+    const analysis = analyzeClassExpr(expr, scope)
+    const bad = evaluateBloatedHeight11(analysis, targetKind, meta)
+    if (bad.length > 0) {
+      violations.push({
+        file: relPath,
+        line,
+        rule: "no-bloated-primitive-height-11",
+        detail:
+          `${label} visually bloats <${targetKind}> with "${bad.join(" ")}" `
+          + "(primitives already provide invisible 44px ::after touch targets)",
+      })
+    }
+  }
+
+  const visit = (
+    node: ts.Node,
+    scope: ReadonlyMap<string, ScopeBinding>,
+    paramDefaults: ReadonlyMap<string, ts.Expression>,
+  ): void => {
     const activeScope =
       ts.isBlock(node) || ts.isModuleBlock(node)
         ? collectConstBindings(node.statements, scope)
         : scope
+    const activeDefaults = ts.isFunctionLike(node) ? collectParamDefaults(node, paramDefaults) : paramDefaults
 
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = getJsxTagName(node.tagName)
-      const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+      const line = lineOf(sf, node)
 
-      // Rule 1: No after:-inset-* / after:inset-* overrides on guarded touch primitives (direct or via render={...})
+      // Rule 1 & Rule 4: after:-inset-* clobbers and bare IconButton size-11
       if (!isPrimitiveImpl) {
         let guardedTarget: string | null = GUARDED_TOUCH_PRIMITIVES.has(tag) ? tag : null
         if (!guardedTarget) {
           const renderAttr = getJsxAttribute(node.attributes, "render")
           if (renderAttr?.initializer && ts.isJsxExpression(renderAttr.initializer) && renderAttr.initializer.expression) {
-            guardedTarget = containsGuardedPrimitiveJsx(renderAttr.initializer.expression)
+            guardedTarget =
+              resolveRenderTargetJsx(
+                renderAttr.initializer.expression,
+                activeDefaults,
+                activeScope,
+                (t) => GUARDED_TOUCH_PRIMITIVES.has(t),
+              )?.tag ?? null
           }
         }
-        if (guardedTarget) {
-          const classAttr = getJsxAttribute(node.attributes, "className")
-          if (classAttr?.initializer) {
-            const offending = collectClassTokens(classAttr.initializer).filter((tok) => AFTER_INSET_TOKEN_RE.test(tok))
-            if (offending.length > 0) {
-              violations.push({
-                file: relPath,
-                line,
-                rule: "no-primitive-after-inset-clobber",
-                detail: `<${tag}> (${guardedTarget}) clobbers built-in 44px ::after touch apron with "${offending.join(" ")}"`,
-              })
-            }
+        const classAttr = getJsxAttribute(node.attributes, "className")
+        if (guardedTarget && classAttr?.initializer) {
+          const analysis = analyzeClassExpr(classAttr.initializer, activeScope)
+          const offending = collectAllAnalysisTokens(analysis).filter((tok) => AFTER_INSET_TOKEN_RE.test(tok))
+          if (offending.length > 0) {
+            violations.push({
+              file: relPath,
+              line,
+              rule: "no-primitive-after-inset-clobber",
+              detail: `<${tag}> (${guardedTarget}) clobbers built-in 44px ::after touch apron with "${offending.join(" ")}"`,
+            })
+          }
 
-            // Rule 4: No bare size-11 on IconButton without an unconditional desktop size/visibility/transparent guard
-            if (guardedTarget === "IconButton") {
-              const analysis = analyzeClassExpr(classAttr.initializer, activeScope)
-              if (hasUnguardedBareSize11(analysis, [])) {
-                violations.push({
-                  file: relPath,
-                  line,
-                  rule: "no-bare-icon-button-size-11",
-                  detail:
-                    `<${tag}> uses bare "size-11" without an unconditional desktop guard `
-                    + '(e.g. "sm:size-7", "sm:hidden", "md:hidden", or "bg-transparent!")',
-                })
+          // Rule 4: No bare size-11 on IconButton without an unconditional desktop size/visibility/transparent guard
+          if (guardedTarget === "IconButton" && hasUnguardedBareSize11(analysis, [])) {
+            violations.push({
+              file: relPath,
+              line,
+              rule: "no-bare-icon-button-size-11",
+              detail:
+                `<${tag}> uses bare "size-11" without an unconditional desktop guard `
+                + '(e.g. "sm:size-7", "sm:hidden", "md:hidden", or "bg-transparent!")',
+            })
+          }
+        }
+
+        // Rule 5: Ban visual h-11 / min-h-11 / size-11 bloat on Button, SelectTrigger, AlertDialogAction/Cancel, ConfirmDialog, and wrappers
+        if (classAttr?.initializer) {
+          if (tag === "SelectTrigger" || localSelectWrappers.has(tag)) {
+            checkBloated(line, `<${tag}>`, "SelectTrigger", classAttr.initializer, activeScope, {
+              explicitSizeLg: false,
+              isGhostOrLink: false,
+            })
+          } else if (BUTTON_LIKE_TAGS.has(tag)) {
+            checkBloated(
+              line,
+              `<${tag}>`,
+              "Button",
+              classAttr.initializer,
+              activeScope,
+              getButtonMetaFromJsx(node.attributes, activeScope),
+            )
+          } else {
+            const renderInit = getJsxAttribute(node.attributes, "render")?.initializer
+            if (renderInit && ts.isJsxExpression(renderInit) && renderInit.expression) {
+              const target = resolveRenderTargetJsx(
+                renderInit.expression,
+                activeDefaults,
+                activeScope,
+                (t) => t === "SelectTrigger" || BUTTON_LIKE_TAGS.has(t),
+              )
+              if (target) {
+                const targetKind = target.tag === "SelectTrigger" ? "SelectTrigger" : "Button"
+                const meta =
+                  targetKind === "Button"
+                    ? getButtonMetaFromJsx(target.attrs, activeScope)
+                    : { explicitSizeLg: false, isGhostOrLink: false }
+                checkBloated(line, `<${tag} render={...}>`, targetKind, classAttr.initializer, activeScope, meta)
               }
             }
+          }
+        }
+        if (tag === "ConfirmDialog") {
+          const actionCls = getJsxAttribute(node.attributes, "actionClassName")
+          if (actionCls?.initializer) {
+            checkBloated(line, "<ConfirmDialog actionClassName>", "Button", actionCls.initializer, activeScope, {
+              explicitSizeLg: false,
+              isGhostOrLink: false,
+            })
           }
         }
       }
@@ -401,11 +750,53 @@ export function findTsxViolationsInSource(
         }
       }
     }
-    ts.forEachChild(node, (child) => visit(child, activeScope))
+
+    // Rule 5 on buttonVariants(...) and cn(buttonVariants(...), ...)
+    if (!isPrimitiveImpl && ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const fnName = node.expression.text
+      if (fnName === "cn" || fnName === "clsx" || fnName === "twMerge") {
+        let bvCall: ts.CallExpression | null = null
+        for (const arg of node.arguments) {
+          const u = unwrapTs(arg)
+          if (ts.isCallExpression(u) && ts.isIdentifier(u.expression) && u.expression.text === "buttonVariants") {
+            bvCall = u
+            break
+          }
+        }
+        if (bvCall) {
+          reportedVariantCalls.add(bvCall)
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          checkBloated(
+            line,
+            `${fnName}(buttonVariants(...))`,
+            "Button",
+            node,
+            activeScope,
+            getButtonMetaFromVariantsCall(bvCall, activeScope),
+          )
+        }
+      } else if (fnName === "buttonVariants" && !reportedVariantCalls.has(node)) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        checkBloated(
+          line,
+          "buttonVariants(...)",
+          "Button",
+          node,
+          activeScope,
+          getButtonMetaFromVariantsCall(node, activeScope),
+        )
+      }
+    }
+
+    ts.forEachChild(node, (child) => visit(child, activeScope, activeDefaults))
   }
 
-  const rootScope = collectConstBindings(sf.statements, new Map())
-  visit(sf, rootScope)
+  const seeded = new Map<string, ScopeBinding>()
+  if (externalConsts) {
+    for (const [name, value] of externalConsts) seeded.set(name, { kind: "str", value })
+  }
+  const rootScope = collectConstBindings(sf.statements, seeded)
+  visit(sf, rootScope, new Map())
   return { violations, hasRawTablist }
 }
 
@@ -568,14 +959,16 @@ export function findCssTabsCrusherViolationsInSource(
 }
 
 export function validatePrimitiveTouchAndTabs(repoRoot: string): PrimitiveTouchAndTabsReport {
-  const tsxFiles = walkRepoFiles(repoRoot, ["src/web/src"], (rel) => isProductionTsx(rel))
+  const allCodeFiles = walkRepoFiles(repoRoot, ["src/web/src"], (rel) => isProductionTsOrTsx(rel))
+  const tsxFiles = allCodeFiles.filter(({ file }) => isProductionTsx(file))
   const cssFiles = walkRepoFiles(repoRoot, ["src/web/src"], (rel) => rel.endsWith(".css"))
+  const importsByFile = buildExportedStringConstImports(repoRoot, allCodeFiles)
 
   const violations: PrimitiveTouchAndTabsViolation[] = []
   const rawTablistFiles: string[] = []
 
   for (const { file, source } of tsxFiles) {
-    const res = findTsxViolationsInSource(file, source)
+    const res = findTsxViolationsInSource(file, source, importsByFile.get(file))
     violations.push(...res.violations)
     if (res.hasRawTablist) rawTablistFiles.push(file)
   }

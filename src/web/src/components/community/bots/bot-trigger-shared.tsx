@@ -224,7 +224,7 @@ export function ExternalSecretSaveForm({
           type="submit"
           variant={compact ? "default" : "secondary"}
           size={compact ? "sm" : undefined}
-          className={cn(control, "shrink-0", compact ? undefined : "px-3")}
+          className={cn("shrink-0", compact ? undefined : "px-3")}
           data-testid={saveTestId}
           disabled={saving || value.trim().length === 0}
         >
@@ -270,7 +270,6 @@ export function ImPairingCodeWell({
   const formattedCode = code && code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code
   const tgHandle =
     provider === "telegram" && botUsername ? botUsername.replace(/^@/, "") : null
-  const control = compact ? TRIGGER_COMPACT_CONTROL_CLASS : TRIGGER_CONTROL_CLASS
 
   return (
     <>
@@ -304,7 +303,7 @@ export function ImPairingCodeWell({
               type="button"
               variant="ghost"
               size={compact ? "sm" : undefined}
-              className={cn(control, "shrink-0 gap-1.5", compact ? "px-2.5" : "px-3")}
+              className={cn("shrink-0 gap-1.5", compact ? "px-2.5" : "px-3")}
               aria-label={community_bots_trigger_copy_pairing_code()}
               onClick={() => {
                 void copy(code)
@@ -428,7 +427,6 @@ export function WeChatQrStage({
   const qrState = qrQuery.qrState
   const machineLabel = machineName ?? community_bots_trigger_your_machine()
   const isOffline = machineOnline === false || qrState?.connectionStatus === "machine_offline"
-  const control = compact ? TRIGGER_COMPACT_CONTROL_CLASS : TRIGGER_CONTROL_CLASS
   const qrSize = compact ? 176 : 200
   const skeletonSizeClass = compact ? "size-44" : "size-50"
 
@@ -460,7 +458,6 @@ export function WeChatQrStage({
             type="button"
             size={compact ? "sm" : undefined}
             variant={compact ? "secondary" : "default"}
-            className={control}
             data-testid={generateTestId}
             disabled
           >
@@ -508,7 +505,7 @@ export function WeChatQrStage({
             type="button"
             variant="ghost"
             size={compact ? "sm" : undefined}
-            className={compact ? "h-8 px-2 text-xs" : control}
+            className={compact ? "h-8 px-2 text-xs" : undefined}
             data-testid={generateTestId}
             onClick={onGenerate}
           >
@@ -569,7 +566,6 @@ export function WeChatQrStage({
             type="button"
             variant="secondary"
             size={compact ? "sm" : undefined}
-            className={control}
             data-testid={generateTestId}
             onClick={onGenerate}
           >
@@ -607,7 +603,6 @@ export function WeChatQrStage({
         <Button
           type="button"
           size={compact ? "sm" : undefined}
-          className={control}
           data-testid={generateTestId}
           onClick={onGenerate}
         >

@@ -91,8 +91,6 @@ export function BotRuntimeFields({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="min-h-11 sm:min-h-8"
                 onClick={onOpenMachines}
               >
                 {community_shell_rail_offline_machines_open()}

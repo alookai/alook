@@ -389,7 +389,7 @@ export function EditBotSheet({
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="min-h-11 shrink-0 sm:min-h-7"
+                    className="shrink-0"
                     onClick={() => handleOpenMachines(selectedMachine?.id)}
                   >
                     {community_bots_privacy_reconnect_machine()}

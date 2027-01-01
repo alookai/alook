@@ -94,8 +94,8 @@ export default function ServerDefaultPage() {
             isAdmin ? (
               <Button
                 type="button"
-                size="sm"
-                className="min-h-11 gap-1.5 sm:min-h-9"
+                size="lg"
+                className="gap-1.5"
                 onClick={() => {
                   trackEmptyStateCtaClick("text_channel", "no_channels", "create_channel")
                   setCreateOpen(true)

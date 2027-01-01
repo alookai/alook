@@ -27,11 +27,10 @@ export function AutomationSetupPrompt() {
       <Button
         type="button"
         variant="ghost"
-        size="sm"
         aria-expanded={open}
         aria-controls="automation-setup-prompt-panel"
         onClick={() => setOpen(!open)}
-        className="-ml-2 h-11 w-fit justify-start gap-2 px-2 text-sm text-muted-foreground hover:text-foreground sm:h-8"
+        className="-ml-2 w-fit justify-start gap-2 px-2 text-sm text-muted-foreground hover:text-foreground"
       >
         <ChevronDown
           aria-hidden="true"

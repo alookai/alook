@@ -121,7 +121,7 @@ export function BotActiveSummary({ summary, isFounder = false, onViewPlan }: { s
             <PopoverClose
               onClick={onViewPlan}
               render={
-                <Button variant="ghost" size="sm" className="-mx-2 min-h-11 justify-between sm:min-h-8" />
+                <Button variant="ghost" className="-mx-2 justify-between" />
               }
             >
               <span>{community_billing_upgrade_view_plan()}</span>

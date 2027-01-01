@@ -208,7 +208,6 @@ const permissionColors: Record<"Read" | "Write", CSSProperties & { "--forum-tag-
   Write: { "--forum-tag-hue": 30 },
 }
 const control = "h-11 sm:h-8"
-const selectControl = "data-[size=default]:h-11 sm:data-[size=default]:h-8"
 
 function expiryLabel(code: AutomationAccessCode) {
   if (!code.expiresAt) return m.community_social_invite_never_expires()
@@ -309,7 +308,7 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
             <SelectTrigger
               aria-labelledby="automation-expiry-label"
               data-testid={tid.automationExpiry}
-              className={`${selectControl} w-full`}
+              className="w-full"
             >
               <SelectValue>
                 {expiry === "keep"
@@ -378,7 +377,7 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
         <Button
           type="button"
           variant="ghost"
-          className={`${control} -ml-2 justify-start gap-2 px-2`}
+          className="-ml-2 justify-start gap-2 px-2"
           aria-expanded={advanced}
           aria-controls="automation-rate-limits"
           onClick={() => setAdvanced(!advanced)}
@@ -420,7 +419,6 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
                 />
                 <Select value={policy.period} onValueChange={(value) => { if (value) updatePolicy(index, { period: value }) }} disabled={pending}>
                   <SelectTrigger
-                    className={selectControl}
                     aria-label={community_settings_automation_limit_period_aria({ label })}
                   >
                     <SelectValue>
@@ -445,10 +443,10 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
       </section>
       {error ? <Alert variant="error" compact>{error}</Alert> : null}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" className={control} onClick={onCancel} disabled={pending}>
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={pending}>
           {common_action_cancel()}
         </Button>
-        <Button type="submit" className={control} data-testid={tid.automationSave} disabled={pending || !dirty}>
+        <Button type="submit" data-testid={tid.automationSave} disabled={pending || !dirty}>
           {pending
             ? community_settings_saving()
             : code
@@ -485,7 +483,7 @@ function CreatedCode({ result, onDone }: { result: AutomationAccessCodeCreateRes
         onFocus={(event) => event.target.select()}
       />
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" className={control} onClick={async () => {
+        <Button type="button" onClick={async () => {
           const assert = source.capture()
           try {
             assert()
@@ -516,7 +514,7 @@ function CreatedCode({ result, onDone }: { result: AutomationAccessCodeCreateRes
       </div>
     </div>
     <div className="flex justify-end">
-      <Button variant="outline" className={control} onClick={() => setConfirmDone(true)}>
+      <Button variant="outline" onClick={() => setConfirmDone(true)}>
         {common_action_done()}
       </Button>
     </div>
@@ -557,7 +555,7 @@ export function AutomationSettings({ userId }: { userId: string }) {
         </div>
         <Button
           variant="outline"
-          className={`${control} shrink-0`}
+          className="shrink-0"
           data-testid={tid.automationCreate}
           onClick={() => {
             setError(null)

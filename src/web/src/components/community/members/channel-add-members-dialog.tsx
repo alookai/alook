@@ -64,8 +64,8 @@ export function ChannelAddMembersDialog({
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="min-h-11 gap-1.5 sm:min-h-9"
+            size="lg"
+            className="gap-1.5"
             onClick={onInviteToServer}
           >
             <UserPlus aria-hidden="true" className="size-4" />

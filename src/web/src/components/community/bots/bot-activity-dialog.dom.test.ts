@@ -325,7 +325,8 @@ describe("BotActivityModal CommunitySheet contract", () => {
     expect(source).not.toMatch(/>\s*Close\s*</)
     expect(source).not.toContain("truncate text-sm font-medium")
     expect(source).not.toContain("gap-1.5 text-[11px]")
-    expect(source).toContain("min-h-11 rounded-md")
+    expect(source).not.toContain("min-h-11")
+    expect(source).toContain('className="rounded-md px-3 py-1')
   })
 
   it("keeps bot identity and the audit key through the closed ending frame", () => {

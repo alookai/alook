@@ -809,11 +809,14 @@ function useMessageRowView({
 
             {m.failed && (
               <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
-                <Button variant="ghost" size="sm" onClick={onRetry} className="h-auto min-h-11 items-center gap-2 p-2 text-xs whitespace-normal sm:min-h-0">
+                <Button variant="ghost" size="sm" onClick={onRetry} className="h-auto items-center gap-2 p-2 text-xs whitespace-normal">
                   <X className="size-3.5" /> <span>{msg.community_messages_failed_retry_prompt()}</span>
                 </Button>
                 {onDismiss && (
-                  <Button variant="ghost" size="sm" onClick={onDismiss} className="h-auto min-h-11 p-2 text-xs text-muted-foreground sm:min-h-0">
+                  <Button
+                    variant="ghost" size="sm" onClick={onDismiss}
+                    className="h-auto min-w-11 p-2 text-xs text-muted-foreground"
+                  >
                     {msg.tools_shell_dismiss()}
                   </Button>
                 )}

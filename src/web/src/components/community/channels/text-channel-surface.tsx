@@ -130,8 +130,8 @@ export function TextChannelSurface(props: SharedChannelSurfaceProps & {
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="min-h-11 gap-1.5 sm:min-h-9"
+            size="lg"
+            className="gap-1.5"
             onClick={() => {
               trackEmptyStateCtaClick("text_channel", "solo_private", "add_members", {
                 preview: embedded,

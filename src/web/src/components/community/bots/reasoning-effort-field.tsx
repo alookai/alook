@@ -94,7 +94,7 @@ export function ReasoningEffortField({
           id={triggerId}
           aria-label={m.community_bots_reasoning_effort_label()}
           data-testid={tid.botReasoningEffort}
-          className="w-full data-[size=default]:h-11 sm:data-[size=default]:h-8"
+          className="w-full"
           aria-describedby={helpId}
         >
           <SelectValue placeholder={defaultLabel} />

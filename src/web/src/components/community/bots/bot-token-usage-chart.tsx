@@ -443,20 +443,18 @@ export function BotTokenUsagePanel({
             <div className="flex items-center gap-2">
               <Button
                 variant="outline"
-                size="sm"
                 disabled={safePage <= 1}
                 onClick={() => setPage((current) => Math.max(1, current - 1))}
-                className="min-h-11 gap-1 px-3 text-xs sm:min-h-8 sm:px-2.5"
+                className="gap-1 px-2.5 text-xs"
               >
                 <ChevronLeft className="size-3.5" />
                 <span>{community_bots_token_usage_prev()}</span>
               </Button>
               <Button
                 variant="outline"
-                size="sm"
                 disabled={safePage >= totalPages}
                 onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-                className="min-h-11 gap-1 px-3 text-xs sm:min-h-8 sm:px-2.5"
+                className="gap-1 px-2.5 text-xs"
               >
                 <span>{common_action_next()}</span>
                 <ChevronRight className="size-3.5" />

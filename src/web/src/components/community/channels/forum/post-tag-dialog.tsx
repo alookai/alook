@@ -407,7 +407,7 @@ export function PostTagDialog({
             <Button
               type="button"
               variant="ghost"
-              className="-my-2 h-11 px-2 font-semibold transition-colors"
+              className="min-w-11 px-2 font-semibold transition-colors"
               data-testid={tid.forumTagDialogSave}
               disabled={busy}
               onClick={() => void saveMobile()}

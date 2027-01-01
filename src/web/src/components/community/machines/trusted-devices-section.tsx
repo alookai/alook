@@ -249,10 +249,10 @@ export function TrustedDevicesSection({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="lg"
                   loading={switchingComputer}
                   loadingText={m.community_machines_trusted_switch_busy()}
-                  className="h-11 w-full shrink-0 text-muted-foreground hover:text-destructive @sm:h-9 @sm:w-auto"
+                  className="w-full shrink-0 text-muted-foreground hover:text-destructive @sm:w-auto"
                   onClick={() => onSwitchToThisComputer?.()}
                 >
                   {m.community_machines_trusted_switch_action()}

@@ -336,7 +336,11 @@ describe("ChannelPinnedBar", () => {
     expect(dialog).toHaveAttribute("data-side", "bottom")
     expect(view.container.contains(dialog)).toBe(false)
     expect(within(dialog).getByRole("button", { name: "Close" }).className).toContain("size-11")
-    expect(within(dialog).getAllByRole("button", { name: "Jump" })[0]!.className).toContain("min-h-11")
+    expect(within(dialog).getAllByRole("button", { name: "Jump" })[0]!).toHaveClass(
+      "h-7",
+      "min-w-11",
+      "alook-btn-touch",
+    )
     expect(within(dialog).getAllByRole("button", { name: "Unpin message" })[0]!.className).toContain("size-11")
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }))

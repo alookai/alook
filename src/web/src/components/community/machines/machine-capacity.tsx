@@ -76,8 +76,7 @@ export function MachineCapacityUsage({ summary, onViewPlan }: { summary: Machine
               render={
                 <Button
                   variant="ghost"
-                  size="sm"
-                  className="-mx-2 min-h-11 justify-between sm:min-h-8"
+                  className="-mx-2 justify-between"
                 />
               }
             >

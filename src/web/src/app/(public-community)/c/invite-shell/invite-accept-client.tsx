@@ -277,7 +277,12 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
         </div>
       )}
 
-      <Button className="mt-6 h-11 w-full rounded-xl text-base" onClick={handleJoin} disabled={!canJoin || joining}>
+      <Button
+        size="lg"
+        className="mt-6 h-11 w-full rounded-xl text-base"
+        onClick={handleJoin}
+        disabled={!canJoin || joining}
+      >
         {joining ? community_social_invite_joining() : community_shell_invite_join_server()}
       </Button>
 
