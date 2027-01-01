@@ -1046,4 +1046,202 @@ describe("community foreground message reconciliation", () => {
       }
     },
   )
+
+  it(
+    "coalesces concurrent handleNetworkChange calls without self-aborting and resets on account switch",
+    async () => {
+      await mountHook({ viewerUserId: "u_me" })
+      flushEffects()
+
+      let releaseReadState: (() => void) | null = null
+      const readStateSignals: Array<AbortSignal | undefined> = []
+      getCommunityApiFetchMock().mockImplementation(async (path, options) => {
+        const url = String(path)
+        if (url === "/api/community/users/me/read-state") {
+          readStateSignals.push((options as { signal?: AbortSignal } | undefined)?.signal)
+          if (readStateSignals.length === 1) {
+            await new Promise<void>((resolve) => { releaseReadState = resolve })
+          }
+          return { revision: 0, readStates: [] }
+        }
+        if (url.startsWith("/api/community/users/me/attention")) {
+          return {
+            resources: {
+              viewerId: "u_me",
+              servers: [],
+              serverMemberships: [],
+              channels: [],
+              memberships: [],
+              profiles: [],
+              messages: [],
+            },
+            scopes: [],
+            items: [],
+            limit: 50,
+            truncated: false,
+            included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+          }
+        }
+        throw new Error(`unexpected fetch: ${url}`)
+      })
+
+      let firstPromise!: Promise<void>
+      let secondPromise!: Promise<void>
+      act(() => {
+        firstPromise = Promise.resolve(capturedUseUserWsOptions!.onNetworkChange!())
+      })
+      await vi.waitFor(() => expect(releaseReadState).not.toBeNull())
+
+      // Second concurrent call shares the in-flight run and never aborts the first run's fetches.
+      act(() => {
+        secondPromise = Promise.resolve(capturedUseUserWsOptions!.onNetworkChange!())
+      })
+      expect(readStateSignals).toHaveLength(1)
+      expect(readStateSignals[0]?.aborted).toBe(false)
+
+      await act(async () => {
+        releaseReadState!()
+        await Promise.all([firstPromise, secondPromise])
+      })
+      expect(readStateSignals).toHaveLength(1)
+
+      // Account switch while a network-change run is in flight resets the guard cleanly.
+      let releaseHanging!: () => void
+      getCommunityApiFetchMock().mockImplementation(async (path) => {
+        const url = String(path)
+        if (url === "/api/community/users/me/read-state") {
+          if (readStateSignals.length === 1) {
+            readStateSignals.push(undefined)
+            await new Promise<void>((resolve) => { releaseHanging = resolve })
+          } else {
+            readStateSignals.push(undefined)
+          }
+          return { revision: 0, readStates: [] }
+        }
+        if (url.startsWith("/api/community/users/me/attention")) {
+          return {
+            resources: {
+              viewerId: "u_other",
+              servers: [],
+              serverMemberships: [],
+              channels: [],
+              memberships: [],
+              profiles: [],
+              messages: [],
+            },
+            scopes: [],
+            items: [],
+            limit: 50,
+            truncated: false,
+            included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+          }
+        }
+        throw new Error(`unexpected fetch: ${url}`)
+      })
+      const cancelSpy = vi.spyOn(capturedQueryClient, "cancelQueries")
+      try {
+        act(() => { void capturedUseUserWsOptions!.onNetworkChange!() })
+        await vi.waitFor(() => expect(readStateSignals).toHaveLength(2))
+        expect(cancelSpy).toHaveBeenCalledTimes(1)
+
+        await act(async () => { getCapturedRuntime().ws.actions.activateProfileAccount("u_other") })
+        resetHookMemoization()
+        await mountHook({ viewerUserId: "u_other" })
+        flushEffects()
+        await act(async () => { await capturedUseUserWsOptions!.onNetworkChange!() })
+        expect(cancelSpy).toHaveBeenCalledTimes(2)
+        releaseHanging()
+
+        // Unmount clears in-flight state and ignores subsequent late callbacks.
+        const staleCallback = capturedUseUserWsOptions!.onNetworkChange!
+        unmountHook()
+        await act(async () => { await staleCallback() })
+        expect(cancelSpy).toHaveBeenCalledTimes(2)
+      } finally {
+        cancelSpy.mockRestore()
+      }
+    },
+  )
+
+  it(
+    "skips duplicate foreground reconciliation when handleNetworkChange runs with willReconnect before onReconnect",
+    async () => {
+      seed("c1", "channel")
+      let machineAttempts = 0
+      const machineSignals: AbortSignal[] = []
+      const machinesObserver = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.machines(),
+        queryFn: async ({ signal }) => {
+          machineAttempts += 1
+          machineSignals.push(signal)
+          if (machineAttempts === 1) {
+            await new Promise<never>(() => undefined)
+          }
+          return { machines: [{ id: "m1" }] }
+        },
+        staleTime: Infinity,
+      })
+      subscriptions.push(machinesObserver.subscribe(() => undefined))
+      await vi.waitFor(() => expect(machineAttempts).toBe(1))
+
+      await mountHook({ viewerUserId: "u_me" })
+      flushEffects()
+      await act(async () => { await capturedUseUserWsOptions!.onAuthenticated!() })
+
+      const requestedPaths: string[] = []
+      getCommunityApiFetchMock().mockImplementation(async (path) => {
+        const url = String(path)
+        requestedPaths.push(url)
+        if (url === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+        if (url.startsWith("/api/community/users/me/attention")) {
+          return {
+            resources: {
+              viewerId: "u_me",
+              servers: [],
+              serverMemberships: [],
+              channels: [],
+              memberships: [],
+              profiles: [],
+              messages: [],
+            },
+            scopes: [],
+            items: [],
+            limit: 50,
+            truncated: false,
+            included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+          }
+        }
+        if (url.includes("/api/community/channels/c1/messages")) {
+          return messageReadPageFixture({
+            messages: [message("c1", "after-reconnect", 2)],
+            latestSeq: 2,
+            hasMore: false,
+          })
+        }
+        throw new Error(`unexpected fetch: ${url}`)
+      })
+
+      const send = getStableSend()
+      send.mockClear()
+      requestedPaths.length = 0
+
+      // Dead-socket escalation cancels wedged fetches without running duplicate foreground reconcile.
+      await act(async () => {
+        await capturedUseUserWsOptions!.onNetworkChange!({ willReconnect: true })
+      })
+      expect(machineSignals[0]?.aborted).toBe(true)
+      expect(machineAttempts).toBe(2)
+      expect(requestedPaths).toEqual([])
+      expect(send).not.toHaveBeenCalledWith({
+        type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+        schemaVersion: COMMUNITY_CONTRACT_VERSION,
+      })
+
+      // Subsequent onReconnect performs the single authoritative reconciliation pass.
+      await act(async () => {
+        await capturedOnReconnect!({ reconnectDurationMs: 250 })
+      })
+      expect(requestedPaths.some((p) => p.includes("/api/community/users/me/attention"))).toBe(true)
+    },
+  )
 })

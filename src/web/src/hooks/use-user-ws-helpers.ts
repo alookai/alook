@@ -3,6 +3,7 @@ import {
   isCommunityEventType,
   type CommunityBrowserEventFailureReason,
 } from "@alook/shared"
+import { ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics"
 import { reportClientError } from "@/lib/client-errors"
 import { analyticsNowMs, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { authClient } from "@/lib/auth-client"
@@ -43,6 +44,104 @@ export function createWsConnectTelemetry() {
     finish(generation, "error", closeCode)
   }
   return { start, finish, clear, onPreAuthClose }
+}
+
+export type WsNetworkProbeSource = "native" | "browser"
+export type WsNetworkProbeSuppressedReason =
+  | "suppressed_cooldown"
+  | "suppressed_validating"
+  | "suppressed_connecting"
+
+export function createWsNetworkProbeTelemetry(suppressedSummaryMs: number) {
+  let suppressedWindowStartedAt: number | null = null
+  const suppressedCounts = new Map<
+    string,
+    { surface: WsNetworkProbeSource; target: WsNetworkProbeSuppressedReason; count: number }
+  >()
+
+  const flushSuppressed = (force: boolean) => {
+    if (suppressedCounts.size === 0) return
+    if (
+      !force
+      && suppressedWindowStartedAt !== null
+      && analyticsNowMs() - suppressedWindowStartedAt < suppressedSummaryMs
+    ) {
+      return
+    }
+    for (const entry of suppressedCounts.values()) {
+      trackAnalyticsEvent({
+        kind: "operation",
+        name: "ws.network_probe",
+        surface: entry.surface,
+        target: entry.target,
+        outcome: "ok",
+        value: Math.min(entry.count, ANALYTICS_PUBLIC_MAX_VALUE),
+      })
+    }
+    suppressedCounts.clear()
+    suppressedWindowStartedAt = null
+  }
+
+  const recordSuppressed = (
+    surface: WsNetworkProbeSource,
+    target: WsNetworkProbeSuppressedReason,
+  ) => {
+    const now = analyticsNowMs()
+    suppressedWindowStartedAt ??= now
+    const key = `${surface}:${target}`
+    const existing = suppressedCounts.get(key)
+    if (existing) existing.count += 1
+    else suppressedCounts.set(key, { surface, target, count: 1 })
+    if (now - suppressedWindowStartedAt >= suppressedSummaryMs) flushSuppressed(true)
+  }
+
+  const recordHealthy = (surface: WsNetworkProbeSource, startedAt: number) => {
+    flushSuppressed(false)
+    trackAnalyticsEvent({
+      kind: "operation",
+      name: "ws.network_probe",
+      surface,
+      target: "healthy",
+      outcome: "ok",
+      durationMs: Math.max(0, analyticsNowMs() - startedAt),
+    })
+  }
+
+  const recordDeadSocket = (
+    surface: WsNetworkProbeSource,
+    startedAt: number,
+    reason: "validation_timeout" | "socket_closed",
+  ) => {
+    flushSuppressed(false)
+    trackAnalyticsEvent({
+      kind: "operation",
+      name: "ws.network_probe",
+      surface,
+      target: "dead_socket",
+      outcome: reason === "validation_timeout" ? "timeout" : "error",
+      errorCode: reason,
+      durationMs: Math.max(0, analyticsNowMs() - startedAt),
+    })
+  }
+
+  const recordReconnectTriggered = (surface: WsNetworkProbeSource) => {
+    flushSuppressed(false)
+    trackAnalyticsEvent({
+      kind: "operation",
+      name: "ws.network_probe",
+      surface,
+      target: "reconnect_triggered",
+      outcome: "ok",
+    })
+  }
+
+  return {
+    recordSuppressed,
+    recordHealthy,
+    recordDeadSocket,
+    recordReconnectTriggered,
+    flush: () => flushSuppressed(true),
+  }
 }
 
 export function currentSdkWsSession(viewerUserId: string | null | undefined) {
