@@ -3576,4 +3576,133 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       analytics.restore()
     }
   })
+
+  it("P1-2/P1-3: gates J24 bot.steer_ack on active TaskDetailSheet, excludes 250ms debounce+RTT from render, and cancels on close", async () => {
+    vi.useFakeTimers()
+    const { captureAnalyticsBeaconEvents, stubFakeRafQueue } = await import("@/test/analytics-test-helpers")
+    const { BOT_STEER_ACK_EVENT } = await import("@alook/shared/analytics")
+    const { isAnalyticsTimerFetchReady, peekAnalyticsTimerToken } = await import("@/lib/analytics-foundation")
+    const raf = stubFakeRafQueue()
+    const analytics = captureAnalyticsBeaconEvents()
+    try {
+      const { client, registry, wrapper } = createTaskEnv()
+
+      // 1. Replying on a done task must NOT start bot.steer_ack
+      const doneTask = makeTask({ id: "m_done", status: "done", channelId: "ch1", serverId: "srv1" })
+      sendMessageAsyncMock.mockResolvedValueOnce({ message: { id: "m_done_reply" } })
+      apiFetchMock.mockResolvedValue(makeDetailPage(doneTask, { sourceMessage: makeChatMsg("m_done", "Finished") }))
+      const doneSheet = render(<TaskDetailSheet messageId="m_done" open onOpenChange={vi.fn()} />, { wrapper })
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(doneSheet.getByTestId("task-detail-m_done")).toBeTruthy()
+      const doneInput = doneSheet.getByTestId("mock-composer").querySelector("input") as HTMLInputElement
+      fireEvent.change(doneInput, { target: { value: "Thanks!" } })
+      await act(async () => {
+        fireEvent.submit(doneSheet.getByTestId("mock-composer"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(sendMessageAsyncMock).toHaveBeenCalledTimes(1)
+      expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "m_done")).toBe(0)
+      doneSheet.unmount()
+
+      // 2. Active running task: POST resolves at +50ms, bot_task.update arrives at +300ms,
+      // 250ms coalesce + 120ms HTTP refresh resolves at +670ms -> fetch >= 670ms, render < 50ms!
+      const runTask = makeTask({ id: "m_run", status: "running", channelId: "ch1", serverId: "srv1" })
+      sendMessageAsyncMock.mockReset()
+      sendMessageAsyncMock.mockImplementationOnce(async (args: { nonce: string }) => {
+        registry.runtime.messageStream.actions.dispatch(
+          { kind: "channel", id: "ch1", serverId: "srv1" },
+          {
+            type: "wsMessage",
+            message: {
+              ...makeChatMsg("m_run_reply", "Please steer left", { authorId: "owner_1" }),
+              replyToId: "m_run",
+              clientNonce: args.nonce,
+              attachments: [],
+            },
+          },
+        )
+        return { message: { id: "m_run_reply" } }
+      })
+      const updatedTask = { ...runTask, latestNote: "Steered cleanly" }
+      let deferNextTaskDetail = false
+      let resolveRefresh!: (val: unknown) => void
+      apiFetchMock.mockReset()
+      apiFetchMock.mockImplementation((url: unknown) => {
+        if (typeof url === "string" && url.includes("/bots/tasks/m_run")) {
+          if (deferNextTaskDetail) {
+            deferNextTaskDetail = false
+            return new Promise((r) => { resolveRefresh = r })
+          }
+          return Promise.resolve(makeDetailPage(runTask, { sourceMessage: makeChatMsg("m_run", "Working") }))
+        }
+        return Promise.resolve({ members: [] })
+      })
+      const runSheet = render(<TaskDetailSheet messageId="m_run" open onOpenChange={vi.fn()} />, { wrapper })
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(runSheet.getByTestId("task-detail-m_run")).toBeTruthy()
+
+      const runInput = runSheet.getByTestId("mock-composer").querySelector("input") as HTMLInputElement
+      fireEvent.change(runInput, { target: { value: "Please steer left" } })
+      await act(async () => {
+        fireEvent.submit(runSheet.getByTestId("mock-composer"))
+        await vi.advanceTimersByTimeAsync(50)
+      })
+      // Let runTaskIntent's own 250ms refresh finish without falsely triggering steer ack
+      await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+      expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "m_run")).toBeGreaterThan(0)
+      expect(isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, "m_run")).toBe(false)
+
+      // Bot WS task update arrives at t=300ms: fetch_ready must stay FALSE during 250ms debounce AND 120ms HTTP RTT!
+      deferNextTaskDetail = true
+      act(() => {
+        handleBotTaskUpdate(
+          { type: "community:bot_task.update", botId: "b1", messageId: "m_run", state: "running" } as never,
+          { queryClient: client, wsStore: registry.runtime.ws } as never,
+        )
+      })
+      expect(isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, "m_run")).toBe(false)
+      await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+      expect(isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, "m_run")).toBe(false)
+      await act(async () => { await vi.advanceTimersByTimeAsync(120) })
+      expect(isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, "m_run")).toBe(false)
+
+      // Refresh HTTP resolves at t=670ms -> stamps fetch_ready and commits -> paint!
+      await act(async () => {
+        resolveRefresh(makeDetailPage(updatedTask, { sourceMessage: makeChatMsg("m_run", "Working") }))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      raf.flushNext(16)
+      raf.flushNext(16)
+
+      const events = await analytics.flushAndRead()
+      const op = events.find((e) => e.name === BOT_STEER_ACK_EVENT)
+      const fetchSpan = events.find((e) => e.name === "ui.span.fetch" && e.surface === BOT_STEER_ACK_EVENT)
+      const renderSpan = events.find((e) => e.name === "ui.span.render" && e.surface === BOT_STEER_ACK_EVENT)
+      const paintSpan = events.find((e) => e.name === "ui.span.paint_gpu" && e.surface === BOT_STEER_ACK_EVENT)
+      expect(op).toEqual(expect.objectContaining({
+        surface: "task_detail",
+        target: "task_reply",
+        outcome: "ok",
+      }))
+      expect(fetchSpan?.durationMs).toBeGreaterThanOrEqual(670)
+      expect(renderSpan?.durationMs).toBeLessThan(50)
+      expect(paintSpan?.durationMs).toBe(32)
+
+      // 3. Closing TaskDetailSheet while a steer ack is pending cancels cleanly with 0 false 10s ack_timeout
+      sendMessageAsyncMock.mockResolvedValueOnce({ message: { id: "m_run_reply_2" } })
+      fireEvent.change(runInput, { target: { value: "Second steer" } })
+      act(() => { fireEvent.submit(runSheet.getByTestId("mock-composer")) })
+      expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "m_run")).toBeGreaterThan(0)
+      runSheet.rerender(<TaskDetailSheet messageId="m_run" open={false} onOpenChange={vi.fn()} />)
+      expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "m_run")).toBe(0)
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+      const afterClose = await analytics.flushAndRead()
+      expect(afterClose.filter((e) => e.name === BOT_STEER_ACK_EVENT)).toEqual([])
+      runSheet.unmount()
+    } finally {
+      analytics.restore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
 })

@@ -9,7 +9,10 @@ import {
   ANALYTICS_MAX_VALUE,
   ANALYTICS_PUBLIC_CLIENT_TYPES,
   ANALYTICS_PUBLIC_MAX_VALUE,
+  BOT_REPLY_TTFT_EVENT,
+  BOT_STEER_ACK_EVENT,
   DAEMON_CLONE_LIFECYCLE_EVENT,
+  HISTORY_PAGINATE_OLDER_EVENT,
   NATIVE_SSH_ENROLL_EVENT,
   isPrivacyOptOutExempt,
   isValidAnalyticsSlug,
@@ -320,6 +323,65 @@ describe("unified analytics contract", () => {
       { ...base, target: "prepare", outcome: "error", errorCode: "raw_stderr_leak" },
       { ...base, kind: "interaction", target: "prepare", outcome: "ok" },
       { ...base, target: "activate" },
+    ]
+    for (const ev of invalid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
+  })
+
+  it("enforces strict 0-PII allowlists for bot.reply_ttft, bot.steer_ack, and history.paginate_older", () => {
+    const defaults = {
+      actorId: "u_123",
+      clientType: "web" as const,
+      platform: "macos" as const,
+      appVersion: "26.12.3102",
+    }
+    const op = (
+      name: string,
+      surface: string,
+      target: string,
+      extra?: Record<string, unknown>,
+    ) => ({ kind: "operation", name, surface, target, ...extra })
+    const valid = [
+      op(BOT_REPLY_TTFT_EVENT, "channel", "mention", { outcome: "ok", durationMs: 640 }),
+      op(BOT_REPLY_TTFT_EVENT, "dm", "direct", { outcome: "error", errorCode: "network_error", durationMs: 120 }),
+      op(BOT_STEER_ACK_EVENT, "profile_card", "stop_turn", { outcome: "ok", durationMs: 185 }),
+      op(BOT_STEER_ACK_EVENT, "profile_card", "stop_turn", {
+        outcome: "timeout",
+        errorCode: "ack_timeout",
+        durationMs: 10000,
+      }),
+      op(BOT_STEER_ACK_EVENT, "task_detail", "task_reply", {
+        outcome: "error",
+        errorCode: "send_failed",
+        durationMs: 95,
+      }),
+      op(HISTORY_PAGINATE_OLDER_EVENT, "channel", "scroll_up", { outcome: "ok", durationMs: 210 }),
+      op(HISTORY_PAGINATE_OLDER_EVENT, "dm", "underfill", {
+        outcome: "error",
+        errorCode: "http_5xx",
+        durationMs: 340,
+      }),
+    ]
+    for (const ev of valid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).not.toBeNull()
+
+    const invalid = [
+      op(BOT_REPLY_TTFT_EVENT, "workbench", "mention", { outcome: "ok" }),
+      op(BOT_REPLY_TTFT_EVENT, "channel", "bot_123", { outcome: "ok" }),
+      { kind: "interaction", name: BOT_REPLY_TTFT_EVENT, surface: "channel", target: "mention", outcome: "ok" },
+      op(BOT_REPLY_TTFT_EVENT, "channel", "mention"),
+      op(BOT_STEER_ACK_EVENT, "workbench", "stop_turn", { outcome: "ok" }),
+      op(BOT_STEER_ACK_EVENT, "profile_card", "bot_secret_id", { outcome: "ok" }),
+      { kind: "lifecycle", name: BOT_STEER_ACK_EVENT, surface: "profile_card", target: "stop_turn", outcome: "ok" },
+      op(BOT_STEER_ACK_EVENT, "task_detail", "task_reply"),
+      op(HISTORY_PAGINATE_OLDER_EVENT, "forum_secret", "scroll_up", { outcome: "ok" }),
+      op(HISTORY_PAGINATE_OLDER_EVENT, "channel", "cursor_999", { outcome: "ok" }),
+      {
+        kind: "interaction",
+        name: HISTORY_PAGINATE_OLDER_EVENT,
+        surface: "channel",
+        target: "scroll_up",
+        outcome: "ok",
+      },
+      op(HISTORY_PAGINATE_OLDER_EVENT, "dm", "underfill"),
     ]
     for (const ev of invalid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
   })

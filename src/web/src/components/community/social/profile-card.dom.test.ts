@@ -872,4 +872,126 @@ describe("ProfileCard owned-bot botRuntimeById SSOT & Hide My Bots isolation", (
     view.unmount()
     queryClient.clear()
   })
+
+  it("P1-1: ProfileCard J24 stop_turn excludes post-turn_interrupt wait from render, handles active clone, and cancels on unmount", async () => {
+    vi.useFakeTimers()
+    const { BOT_STEER_ACK_EVENT } = await import("@alook/shared/analytics")
+    const { captureAnalyticsBeaconEvents, stubFakeRafQueue } = await import("@/test/analytics-test-helpers")
+    const { isAnalyticsTimerFetchReady, peekAnalyticsTimerToken } = await import("@/lib/analytics-foundation")
+    const { handleBotAuditEvent, handleBotRuntimeUpdate } = await import(
+      "@/lib/community/ws/presence-machine-events",
+    )
+    const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
+    const raf = stubFakeRafQueue()
+    const capture = captureAnalyticsBeaconEvents()
+    const { client, registry, runtime } = await createCommunityQueryOwner("owner_1")
+    try {
+      mocks.bots = [{ id: "agent_1", runtime: "claude" }]
+      mocks.interruptAgent.mockReturnValue(true)
+      const activeClone = {
+        id: "clone_1",
+        purpose: "Other task",
+        status: "working",
+        createdAt: "2027-01-01T00:00:00.000Z",
+      }
+      runtime.ws.actions.applyBotRuntimeSnapshot([{
+        botId: "agent_1",
+        online: true,
+        state: "working",
+        clones: [activeClone],
+      } as never])
+      const cardEl = createElement(
+        CommunityTestProvider,
+        { client, registry },
+        createElement(ProfileCard, {
+          embedded: true,
+          data: {
+            name: "Ren",
+            userId: "agent_1",
+            avatar: "R",
+            about: "",
+            mutual: 0,
+            presence: "online",
+            identity: { kind: "bot", ownerProfile: { id: "owner_1", handle: "Owner#0001" }, ownedByViewer: true },
+          },
+          x: 0,
+          y: 0,
+          bp: "desktop",
+          onClose: () => undefined,
+        }),
+      )
+      const view = render(cardEl)
+      const stopBtn = findInterruptButton(view.container)
+      expect(stopBtn).not.toBeNull()
+      await act(async () => { stopBtn!.click() })
+      expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "agent_1")).toBeGreaterThan(0)
+
+      // 150ms later turn_interrupt audit arrives: ProfileCard doesn't re-render yet, so fetch_ready must stay false
+      vi.advanceTimersByTime(150)
+      act(() => {
+        handleBotAuditEvent(
+          {
+            type: "community:bot.audit_event",
+            id: "ae_1",
+            botId: "agent_1",
+            kind: "turn_interrupt",
+            payload: {},
+            createdAt: "2027-01-01T00:00:00.000Z",
+          },
+          { queryClient: client, wsStore: runtime.ws } as never,
+        )
+      })
+      expect(isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, "agent_1")).toBe(false)
+
+      // 250ms later main runtime flips idle while clone_1 is STILL working -> ProfileCard re-renders & finishes!
+      vi.advanceTimersByTime(250)
+      act(() => {
+        handleBotRuntimeUpdate(
+          {
+            type: "community:bot.runtime_update",
+            bots: [{ botId: "agent_1", online: true, state: "idle", clones: [activeClone] } as never],
+          },
+          { queryClient: client, wsStore: runtime.ws } as never,
+        )
+      })
+      raf.flushNext(16)
+      raf.flushNext(16)
+
+      const events = await capture.flushAndRead()
+      const op = events.find((e) => e.name === BOT_STEER_ACK_EVENT)
+      const fetchSpan = events.find((e) => e.name === "ui.span.fetch" && e.surface === BOT_STEER_ACK_EVENT)
+      const renderSpan = events.find((e) => e.name === "ui.span.render" && e.surface === BOT_STEER_ACK_EVENT)
+      const paintSpan = events.find((e) => e.name === "ui.span.paint_gpu" && e.surface === BOT_STEER_ACK_EVENT)
+      expect(op).toEqual(expect.objectContaining({
+        surface: "profile_card",
+        target: "stop_turn",
+        outcome: "ok",
+      }))
+      expect(fetchSpan?.durationMs).toBe(400)
+      expect(renderSpan?.durationMs).toBeLessThan(50)
+      expect(paintSpan?.durationMs).toBe(32)
+
+      // Unmounting ProfileCard while a stop_turn timer is pending cancels cleanly with 0 false 10s ack_timeout
+      act(() => {
+        handleBotRuntimeUpdate(
+          {
+            type: "community:bot.runtime_update",
+            bots: [{ botId: "agent_1", online: true, state: "working", clones: [] } as never],
+          },
+          { queryClient: client, wsStore: runtime.ws } as never,
+        )
+      })
+      await act(async () => { findInterruptButton(view.container)?.click() })
+      expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "agent_1")).toBeGreaterThan(0)
+      view.unmount()
+      expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "agent_1")).toBe(0)
+      vi.advanceTimersByTime(15_000)
+      expect(await capture.flushAndRead()).toEqual([])
+    } finally {
+      capture.restore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+      client.clear()
+    }
+  })
 })

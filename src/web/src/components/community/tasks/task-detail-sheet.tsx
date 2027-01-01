@@ -23,9 +23,18 @@ import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
 import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import { useSendMessage } from "@/hooks/community/mutations/messages"
 import { useUploadFile } from "@/hooks/community/mutations/uploads"
-import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
+import { BOT_STEER_ACK_EVENT } from "@alook/shared/analytics"
+import {
+  useAnalyticsOpenTimer,
+  useFinishAnalyticsTimerOnPaint,
+  useFinishFetchReadyAnalyticsTimer,
+} from "@/hooks/community/use-analytics-timer"
 import { useBotTaskDetail } from "@/hooks/community/use-bot-task-detail"
-import { classifyOperationError } from "@/lib/analytics-foundation"
+import { cancelAnalyticsTimer, classifyOperationError } from "@/lib/analytics-foundation"
+import {
+  finishBotSteerAck,
+  startBotSteerAck,
+} from "@/lib/community/analytics/bot-interaction-spans"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
   captureCommunityLiveSnapshotToken,
@@ -111,6 +120,8 @@ export function TaskDetailSheet({
       ...(detailError ? { outcome: detailError.outcome, errorCode: detailError.errorCode } : {}),
     },
   )
+  useAnalyticsOpenTimer(BOT_STEER_ACK_EVENT, trackTaskDetail, trackTaskDetail, messageId ?? undefined)
+  useFinishFetchReadyAnalyticsTimer(BOT_STEER_ACK_EVENT, messageId, trackTaskDetail)
   const cached = messageId
     ? queryClient
         .getQueryData<BotTasksResponse>(communityKeys.botTasks())
@@ -191,7 +202,7 @@ export function TaskDetailSheet({
   )
 
   const runTaskIntent = useCallback(
-    (nonce: string, targetTask: BotTask, targetChannelId: string, scope: MessageStreamScope) => {
+    (nonce: string, targetTask: BotTask, targetChannelId: string, scope: MessageStreamScope, steerToken = 0) => {
       if (!registry) return
       const token = captureCommunityLiveSnapshotToken(queryClient, targetChannelId)
       const assertCommand = () =>
@@ -212,13 +223,23 @@ export function TaskDetailSheet({
         try {
           assertCommand()
         } catch {
+          if (steerToken) cancelAnalyticsTimer(BOT_STEER_ACK_EVENT, steerToken, targetTask.messageId)
           return
         }
         const inOutbox = registry.runtime.messageStream
           .get()
           .entries.get(messageScopeKey(scope))
           ?.state.outboxByNonce.has(nonce)
-        if (inOutbox) return
+        if (inOutbox) {
+          if (steerToken) {
+            finishBotSteerAck(targetTask.messageId, {
+              outcome: "error",
+              errorCode: "send_failed",
+              token: steerToken,
+            })
+          }
+          return
+        }
         for (const row of registry.collections.messages.values()) {
           if (row.channelId !== targetChannelId || row.clientNonce !== nonce) continue
           const replyRow = row.replyToId
@@ -274,7 +295,14 @@ export function TaskDetailSheet({
         replyTo: safeReplyTo,
       })
       if (!nonce) return false
-      runTaskIntent(nonce, task, targetChannelId, scope)
+      const steerToken = task.status === "running" || task.status === "blocked"
+        ? startBotSteerAck({
+          surface: "task_detail",
+          target: "task_reply",
+          matchId: task.messageId,
+        })
+        : 0
+      runTaskIntent(nonce, task, targetChannelId, scope, steerToken)
       return true
     },
     [onPreviewSend, previewData, registry, replyChannelId, runTaskIntent, scopeForChannel, task, viewer],

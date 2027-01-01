@@ -191,11 +191,11 @@ describe("Tabs nested orientation isolation", () => {
   })
 
   it("reveals clipped active horizontal tabs on both right and left edges via ResizeObserver", () => {
-    const callbacks: Array<() => void> = []
+    const callbacks: Array<(entries?: ResizeObserverEntry[]) => void> = []
     const OriginalRO = globalThis.ResizeObserver
     globalThis.ResizeObserver = class {
       constructor(cb: ResizeObserverCallback) {
-        callbacks.push(() => cb([], this as unknown as ResizeObserver))
+        callbacks.push((entries = []) => cb(entries, this as unknown as ResizeObserver))
       }
       observe() {}
       unobserve() {}
@@ -211,6 +211,7 @@ describe("Tabs nested orientation isolation", () => {
         </Tabs>,
       )
       const scroller = view.container.querySelector<HTMLDivElement>('[data-slot="tabs-list-scroll"]')!
+      const listEl = scroller.firstElementChild as HTMLElement
       const active = scroller.querySelector<HTMLElement>('[data-slot="tabs-trigger"][data-active]')!
       Object.defineProperty(scroller, "scrollWidth", { configurable: true, value: 400 })
       Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 200 })
@@ -219,7 +220,23 @@ describe("Tabs nested orientation isolation", () => {
         ({ left: 0, right: 200, top: 0, bottom: 32, width: 200, height: 32 } as DOMRect)
       active.getBoundingClientRect = () =>
         ({ left: 260, right: 340, top: 0, bottom: 32, width: 80, height: 32 } as DOMRect)
-      for (const cb of callbacks) cb()
+
+      // Non-overflowing ResizeObserver entries short-circuit before DOM scroll measurements.
+      for (const cb of callbacks) {
+        cb([
+          { target: scroller, contentRect: { width: 200 } } as unknown as ResizeObserverEntry,
+          { target: listEl, contentRect: { width: 160 } } as unknown as ResizeObserverEntry,
+        ])
+      }
+      expect(scroller.scrollLeft).toBe(0)
+
+      // Overflowing ResizeObserver entries scroll the clipped active tab into view.
+      for (const cb of callbacks) {
+        cb([
+          { target: scroller, contentRect: { width: 200 } } as unknown as ResizeObserverEntry,
+          { target: listEl, contentRect: { width: 400 } } as unknown as ResizeObserverEntry,
+        ])
+      }
       expect(scroller.scrollLeft).toBe(164)
 
       scroller.scrollLeft = 180

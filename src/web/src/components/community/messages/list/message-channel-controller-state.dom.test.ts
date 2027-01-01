@@ -307,6 +307,7 @@ describe("useMessageChannelController", () => {
     expect(accepted).toBe(true)
     expect(mocks.accept).toHaveBeenCalledWith({
       runtime: fixtureOwner.registry.runtime,
+      queryClient: fixtureOwner.client,
       markdown: "hello",
       attachments,
       mentionType: "everyone",

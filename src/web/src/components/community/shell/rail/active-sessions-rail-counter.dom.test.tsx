@@ -22,6 +22,7 @@ import { CommunityPreviewNavigation } from "../community-preview-navigation"
 import {
   ActiveSessionsRailCounter,
   ActiveSessionsRailCounterView,
+  RailMeterPopover,
 } from "./active-sessions-rail-counter"
 
 const mocks = vi.hoisted(() => ({
@@ -48,6 +49,7 @@ const mocks = vi.hoisted(() => ({
   useRealPopover: false,
   popoverOpen: false,
   popoverModal: undefined as boolean | "trap-focus" | undefined,
+  popoverAnchor: undefined as { getBoundingClientRect: () => DOMRect } | undefined,
   popoverLastTriggerPressCancel: undefined as ReturnType<typeof vi.fn> | undefined,
   popoverOnOpenChange: undefined as ((next: boolean, details?: { reason?: string; cancel?: () => void }) => void) | undefined,
 }))
@@ -137,6 +139,8 @@ vi.mock("@/components/ui/popover", async (importOriginal) => {
       if (mocks.useRealPopover) return <actual.PopoverContent {...props} />
       const {
         children,
+        anchor,
+        disableAnchorTracking: _disableAnchorTracking,
         side: _side,
         sideOffset: _sideOffset,
         align: _align,
@@ -148,6 +152,7 @@ vi.mock("@/components/ui/popover", async (importOriginal) => {
         finalFocus: _finalFocus,
         ...rest
       } = props as Record<string, unknown>
+      mocks.popoverAnchor = anchor as typeof mocks.popoverAnchor
       return mocks.popoverOpen ? <div {...rest}>{children as ReactNode}</div> : null
     },
   }
@@ -1491,5 +1496,72 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
       mocks.registry!.runtime.ws.actions.revokeChannelAccess(null, "ch-to-delete")
     })
     expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
+  })
+
+  it("P1-4: clears stale desktop anchor rect on hover-leave/close and refreshes on externalOpen and pinned resize", () => {
+    vi.useFakeTimers()
+    const addResizeSpy = vi.spyOn(window, "addEventListener")
+    const removeResizeSpy = vi.spyOn(window, "removeEventListener")
+    const countResize = (spy: typeof addResizeSpy) =>
+      spy.mock.calls.filter(([type]) => String(type) === "resize").length
+    let currentTop = 600
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(12, currentTop, 44, 44),
+    )
+
+    const renderMeter = (props?: { closeSignal?: number; externalOpen?: boolean }) => (
+      <RailMeterPopover
+        total={2}
+        closeSignal={props?.closeSignal}
+        externalOpen={props?.externalOpen}
+        onPreload={() => {}}
+        popoverTestId="rail-anchor-popover"
+        popoverSlot="rail-anchor-popover"
+        desktopWidthClass="w-80"
+        renderTrigger={() => <button type="button" data-testid="rail-anchor-trigger">2</button>}
+        renderBody={() => <div>body</div>}
+      />
+    )
+    const { getByTestId, rerender, unmount } = render(renderMeter())
+    try {
+      // Closed initially: 0 idle resize listeners attached
+      expect(countResize(addResizeSpy)).toBe(0)
+
+      // 1. Hover enter -> open -> hover leave closes popover and clears cached rect
+      const trigger = getByTestId("rail-anchor-trigger")
+      fireEvent.pointerEnter(trigger.parentElement!, { pointerType: "mouse" })
+      expect(mocks.popoverOpen).toBe(true)
+      expect(mocks.popoverAnchor?.getBoundingClientRect().top).toBe(600)
+      fireEvent.pointerLeave(trigger.parentElement!, { pointerType: "mouse" })
+      act(() => { vi.advanceTimersByTime(150) })
+      expect(mocks.popoverOpen).toBe(false)
+      expect(countResize(removeResizeSpy)).toBe(countResize(addResizeSpy))
+
+      // 2. Trigger rect moves while closed -> keyboard reopen refreshes rect (never stale 600)
+      currentTop = 420
+      act(() => { mocks.popoverOnOpenChange?.(true, { reason: "trigger-press" }) })
+      expect(mocks.popoverOpen).toBe(true)
+      expect(mocks.popoverAnchor?.getBoundingClientRect().top).toBe(420)
+
+      // 3. Pinned desktop popover open -> window resize refreshes rect AND updates anchor identity
+      const anchorBeforeResize = mocks.popoverAnchor
+      currentTop = 260
+      act(() => { window.dispatchEvent(new Event("resize")) })
+      expect(mocks.popoverAnchor).not.toBe(anchorBeforeResize)
+      expect(mocks.popoverAnchor?.getBoundingClientRect().top).toBe(260)
+
+      // 4. Close via closeSignal, move trigger, reopen via externalOpen -> reads fresh rect
+      rerender(renderMeter({ closeSignal: 1, externalOpen: false }))
+      expect(mocks.popoverOpen).toBe(false)
+      currentTop = 180
+      rerender(renderMeter({ closeSignal: 1, externalOpen: true }))
+      expect(mocks.popoverOpen).toBe(true)
+      expect(mocks.popoverAnchor?.getBoundingClientRect().top).toBe(180)
+    } finally {
+      unmount()
+      rectSpy.mockRestore()
+      addResizeSpy.mockRestore()
+      removeResizeSpy.mockRestore()
+    }
   })
 })

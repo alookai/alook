@@ -42,6 +42,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { getAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
 import { hasVisibleBotServerCache, isViewerOwnedBotId } from "@/lib/community/bots/bot-cache-lifecycle"
 import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
+import { finishBotSteerAck } from "@/lib/community/analytics/bot-interaction-spans"
 import { handleDesktopOnboardingAuditError } from "@/lib/community/desktop-onboarding-bridge"
 
 import type { PresenceMachineEventContext } from "@/lib/community/ws/handler-context"
@@ -171,10 +172,12 @@ function syncOwnedBotRuntimeSideEffects(
   const scopes = getCommunityRuntime(queryClient).ws.get().channelAccessScopes
   for (const entry of bots) {
     const prev = prevRuntimeById.get(entry.botId)
+    const online = isOwnedBotRuntimeOnline(entry)
+    if (!online) finishBotSteerAck(entry.botId, { outcome: "error", errorCode: "bot_offline" })
     const becameIdle = Boolean(prev)
       && !runtimeSuppressesBotActivity(prev, false, scopes)
       && runtimeSuppressesBotActivity(entry, false, scopes)
-    if (!isOwnedBotRuntimeOnline(entry) || becameIdle) {
+    if (!online || becameIdle) {
       clearTypingIndicatorForUser(queryClient, entry.botId)
     } else if (prev?.state === "working" && entry.state === "idle") {
       const activeCloneChannelIds = new Set<string>()
@@ -261,7 +264,10 @@ export function handleBotTaskUpdate(event: CommunityBotTaskUpdate, { queryClient
   getCommunityRuntime(queryClient).ws.actions.setHasBotTasks(true)
   if (event.state === "sync") return
   void queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
-  scheduleBotTaskDetailNewestRefresh(queryClient, event.messageId)
+  scheduleBotTaskDetailNewestRefresh(queryClient, event.messageId, {
+    allowNotFoundRecovery: event.state === "running" || event.state === "blocked",
+    steerAck: true,
+  })
   void queryClient.invalidateQueries({ queryKey: communityKeys.botMarks(event.botId), exact: true, refetchType: "active" })
 }
 

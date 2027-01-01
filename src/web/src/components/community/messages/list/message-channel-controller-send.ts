@@ -1,7 +1,14 @@
+import type { QueryClient } from "@tanstack/react-query"
 import type { MentionType } from "@alook/shared"
 import type { SendAttachment } from "../composer/composer"
 import type { ReplyTarget, Viewer } from "./message-channel-controller-types"
 import { acceptMessageIntent, prepareMessageIntent } from "@/lib/community/messages/message-send-intent"
+import {
+  cancelBotReplyTtftForNonce,
+  failBotReplyTtftForNonce,
+  startBotReplyTtftForNonce,
+} from "@/lib/community/analytics/bot-interaction-spans"
+import { isAbortError } from "@/lib/errors"
 import type { ActiveViewGuard, SendMessageArgs } from "@/lib/community/messages/message-send-input"
 import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
 import type { UploadFileArgs, UploadFileResult } from "@/lib/community/media/attachment-upload"
@@ -45,12 +52,17 @@ export async function runAcceptedMessageIntent({
   }
   const assert = assertOwner
   const prepared = await prepareMessageIntent({ runtime, scope: messageScope, nonce, assertOwner, assertActive, assertCommand, uploadFileAsync, target: { channelId } })
-  if (!prepared.ok) return
+  if (!prepared.ok) {
+    if (isAbortError(prepared.error)) cancelBotReplyTtftForNonce(nonce)
+    else failBotReplyTtftForNonce(nonce, prepared.error)
+    return
+  }
   const { payload, attachments: uploadedAttachments } = prepared
 
   try {
     assert()
   } catch {
+    cancelBotReplyTtftForNonce(nonce)
     try { assertOwner(); runtime.messageStream.actions.dispatch(messageScope, { type: "postFail", nonce }) } catch {}
     return
   }
@@ -69,13 +81,16 @@ export async function runAcceptedMessageIntent({
       author: viewer,
       ...(payload.analyticsOperation ? { analyticsOperation: payload.analyticsOperation } : {}),
     })
-  } catch {
+  } catch (error) {
+    if (isAbortError(error)) cancelBotReplyTtftForNonce(nonce)
+    else failBotReplyTtftForNonce(nonce, error)
     return
   }
 }
 
 export function acceptChannelMessage({
   runtime,
+  queryClient,
   markdown,
   attachments,
   mentionType,
@@ -89,6 +104,7 @@ export function acceptChannelMessage({
   clearReply,
 }: {
   runtime: CommunityRuntime
+  queryClient?: QueryClient
   markdown: string
   attachments?: SendAttachment[]
   mentionType?: MentionType
@@ -103,6 +119,11 @@ export function acceptChannelMessage({
 }): boolean {
   const nonce = acceptMessageIntent(runtime, messageScope, { content: markdown, attachments, mentionType, author: viewer, replyTo: replyTo ?? undefined, nonce: requestedNonce, analyticsOperation })
   if (nonce === undefined) return false
+  startBotReplyTtftForNonce(queryClient, messageScope, nonce, {
+    content: markdown,
+    authorId: viewer.id,
+    replyToAuthorId: replyTo?.authorId,
+  })
   void runAcceptedIntent(nonce)
   communityWsEndTyping(runtime, { channelId })
   clearReply?.()

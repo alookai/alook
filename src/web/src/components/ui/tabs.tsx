@@ -50,7 +50,15 @@ const MemoizedTabsIndicator = memo(function MemoizedTabsIndicator() {
 function revealActiveTab(node: HTMLDivElement | null) {
   const listEl = node?.firstElementChild
   if (!node || !listEl || typeof ResizeObserver === "undefined") return
-  const ro = new ResizeObserver(() => {
+  let nodeWidth = 0
+  let listWidth = 0
+  const ro = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const inlineSize = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width
+      if (entry.target === node) nodeWidth = inlineSize
+      else if (entry.target === listEl) listWidth = inlineSize
+    }
+    if (nodeWidth > 0 && listWidth > 0 && listWidth <= nodeWidth + 1) return
     const maxScroll = node.scrollWidth - node.clientWidth
     if (maxScroll <= 0) return
     const active = listEl.querySelector<HTMLElement>("[data-active]")

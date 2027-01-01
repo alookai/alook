@@ -27,7 +27,10 @@ import { isNonRetriableCommunityReadError } from "@/lib/community/navigation/con
 import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { accountAttentionMatchesReadState, reconcileAccountAttention } from "@/hooks/community/use-account-attention"
 import { reconcileNotificationSettings } from "@/hooks/community/use-notification-settings"
-import { scheduleBotTaskDetailNewestRefresh } from "@/lib/community/ws/bot-task-detail-refresh"
+import {
+  isBotTaskDetailQueryNotFound,
+  scheduleBotTaskDetailNewestRefresh,
+} from "@/lib/community/ws/bot-task-detail-refresh"
 import {
   consumeReconnectBoundaryForegroundRuns,
   findReusableForegroundRun,
@@ -132,6 +135,7 @@ function reconcileBotTaskDetailQueries(
 ) {
   for (const query of queryClient.getQueryCache().getAll()) {
     if (!isBotTaskDetailKey(query.queryKey)) continue
+    if (isBotTaskDetailQueryNotFound(query)) continue
     if (query.getObserversCount() > 0) {
       scheduleBotTaskDetailNewestRefresh(queryClient, query.queryKey[2], { delayMs: 500 })
     } else if (options?.markInactiveStale) {

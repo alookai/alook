@@ -284,4 +284,58 @@ describe("confirmed native DM receipt", () => {
     expect(isAbortError(abort)).toBe(true)
     expect(messageSendError("unknown").message).toBe("Failed to send message")
   })
+
+  it("P2-1: cancels bot.reply_ttft silently when DM upload preparation aborts", async () => {
+    const { BOT_REPLY_TTFT_EVENT } = await import("@alook/shared/analytics")
+    const { peekAnalyticsTimerToken } = await import("@/lib/analytics-foundation")
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
+    try {
+      const owner = await setup()
+      owner.registry.collections.profiles.utils.writeUpsert({
+        id: "bot_dm_1",
+        name: "Evan",
+        discriminator: "6524",
+        avatar: null,
+        avatarVersion: 0,
+        kind: "bot",
+        ownerUserId: owner.registry.accountId ?? "u_me",
+      })
+      owner.registry.collections.channels.utils.writeUpsert({
+        id: scope.id,
+        serverId: null,
+        categoryId: null,
+        name: null,
+        topic: "",
+        type: "dm",
+        parentChannelId: null,
+        parentMessageId: null,
+        creatorId: null,
+        position: 0,
+        archived: false,
+        createdAt: "2027-01-01T00:00:00.000Z",
+        lastMessageAt: null,
+        messageCount: 0,
+        muted: false,
+        tags: [],
+        pending: false,
+        memberPreviewIds: ["u_me", "bot_dm_1"],
+      })
+      mocks.upload.mockImplementationOnce(async () => {
+        owner.runtime.lifecycle.setState((state) => ({ ...state, active: false, generation: state.generation + 1 }))
+        throw new DOMException("aborted", "AbortError")
+      })
+      const receipt = owner.accept({
+        content: "hello",
+        attachments: [{ file: new File(["x"], "x.txt"), previewObjectUrl: "blob:x" }],
+      })
+      expect(peekAnalyticsTimerToken(BOT_REPLY_TTFT_EVENT, scope.id)).toBeGreaterThan(0)
+      expect(await owner.settle(receipt)).toMatchObject({ ok: false })
+      expect(peekAnalyticsTimerToken(BOT_REPLY_TTFT_EVENT, scope.id)).toBe(0)
+      const events = await analytics.flushAndRead()
+      expect(events.filter((e) => e.name === BOT_REPLY_TTFT_EVENT)).toEqual([])
+    } finally {
+      analytics.restore()
+    }
+  })
 })

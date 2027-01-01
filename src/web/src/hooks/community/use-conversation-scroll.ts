@@ -19,7 +19,7 @@ import {
   distanceFromEnd, estimatePrependPrefixDelta, evaluateScrollWriteFence, findMessageIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible,
   isInteractiveKeyboardTarget, isLeadingFirstKeyFoldTransition,
-  isUpwardScrollAwayFromTailGeometry, leadingStateOf, measureMessageRow, readScrollGeometry,
+  isUpwardScrollAwayFromTailGeometry, leadingStateOf, measureMessageRow, readObservedRootDimensions, readScrollGeometry,
   resolveAnchorBounds, resolveClampDrop, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
   type ActiveDrag, type ConversationScrollInput, type PaginationOp, type PositionOutcome, type PresentOp, type ReadingAnchor, type ReconcileTrigger,
   type ResolvedConversationScrollProps, type ScrollBridgeControl,
@@ -1172,26 +1172,26 @@ function createScrollEngine(
       }
 
       const ro = new ResizeObserver((entries) => {
-        if (!props.visible || root.clientHeight <= 0) return
+        if (!props.visible) return
+        const observed = readObservedRootDimensions(entries, root, lastGeometry)
+        if (observed.height <= 0) return
         attachFooter()
         if (pendingInitialResizeSync && !entryResolved && !props.initialPositionMessageId && !props.scrollToMessageId) {
-          const rootEntry = entries.find((entry) => entry.target === root)
-          const box = rootEntry?.contentRect
-          const observedWidth = box && box.width > 0 ? box.width : root.clientWidth
-          const observedHeight = box && box.height > 0 ? box.height : root.clientHeight
-          if (observedWidth > 0 && observedHeight > 0) {
-            props.virtualizerBridge?.syncObservedRect?.(observedWidth, observedHeight)
-          }
+          if (observed.width > 0) props.virtualizerBridge?.syncObservedRect?.(observed.width, observed.height)
           const hasMsgs = props.items.some((item) => item.kind === "message")
           if ((props.initialScrollReady || props.dataState !== "pending") && hasMsgs) {
             resolveInitialTailEntry(root, prevFirstKey, prevTailKey)
             return
           }
         }
-        const isVp = !!lastGeometry && (lastGeometry.clientHeight !== root.clientHeight || lastGeometry.clientWidth !== root.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd)
+        const isVp = !!lastGeometry && (lastGeometry.clientHeight !== observed.height
+          || lastGeometry.clientWidth !== observed.width
+          || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd)
         const isFooter = !!footer && entries.some((entry) => entry.target === footer)
         reconcileScroll(isFooter ? "footer-resize" : isVp ? "viewport-resize" : "content-resize")
-        if (olderFillRetired && props.messageWindow !== olderFillRetiredWindow && root.clientHeight > 0 && root.scrollHeight <= root.clientHeight + 1) {
+        const sh = lastGeometry?.scrollHeight ?? observed.scrollHeight
+        const ch = lastGeometry?.clientHeight ?? observed.height
+        if (olderFillRetired && props.messageWindow !== olderFillRetiredWindow && sh <= ch + 1) {
           setOlderFillRetired(false)
         }
         syncIndicators(!entryResolved || state.mode === "jumping")
