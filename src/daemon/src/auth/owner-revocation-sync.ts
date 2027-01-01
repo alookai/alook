@@ -173,7 +173,10 @@ export function watchOwnerTrustFile(
   const baseName = path.basename(store.trustFilePath);
   let watcher: fs.FSWatcher | null = null;
   const cleanup = () => {
-    if (timer) { clearTimeout(timer); timer = null; }
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
     watcher?.close();
     watcher = null;
   };
@@ -193,7 +196,10 @@ export function watchOwnerTrustFile(
     watcher.on("error", () => {});
   } catch { return () => {}; }
   signal?.addEventListener("abort", cleanup, { once: true });
-  return () => { signal?.removeEventListener("abort", cleanup); cleanup(); };
+  return () => {
+    signal?.removeEventListener("abort", cleanup);
+    cleanup();
+  };
 }
 
 export function buildOwnerTrustSeeds(

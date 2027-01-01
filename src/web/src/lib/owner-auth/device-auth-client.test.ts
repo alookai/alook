@@ -727,13 +727,16 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     try {
       const sent: OwnerDeviceWsFrame[] = []
-      const handle = requestDeviceApproval((f) => sent.push(f), {
+      let resolveSent!: () => void
+      const firstSent = new Promise<void>((resolve) => { resolveSent = resolve })
+      const handle = requestDeviceApproval((f) => {
+        sent.push(f)
+        resolveSent()
+      }, {
         deviceLabel: "Safari on iPhone",
         ownerUserId: "u-timer",
       })
-      for (let i = 0; i < 40 && sent.length === 0; i += 1) {
-        await new Promise<void>((r) => setImmediate(r))
-      }
+      await firstSent
       expect(sent).toHaveLength(1)
 
       let settled = false
