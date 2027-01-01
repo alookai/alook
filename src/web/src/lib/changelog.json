@@ -1,5 +1,17 @@
 [
   {
+    "version": "v27.1.101",
+    "date": "2027-01-01",
+    "summary": "Mermaid Pages, Live Activity Redesign, and Network & IM Hardening",
+    "highlights": [
+      "Added lazy-loaded Mermaid diagrams with light/dark theme support, fullscreen zoom, and copy controls across Alook Page Docs and Dashboards.",
+      "Redesigned iOS Live Activities with a unified clutter-free layout, aligned Android Live Updates to focus on Needs-You items with zero-state auto-dismiss, and disabled bogus Android system contextual actions on notifications.",
+      "Hardened desktop Windows/Linux network monitoring and WebSocket liveness gating to prevent route-churn reconnect storms, and added opt-in headless Linux daemon idle auto-updates with non-interactive Git subprocess defaults.",
+      "Strengthened security and reliability across approval cards (exposing hidden Unicode/control characters), owner-signed bot profile sync with automatic backfill, inbound IM forwarded-message guards, and 4-platform outbound multi-attachment resilience."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v27.1.101"
+  },
+  {
     "version": "v26.12.3102",
     "date": "2026-12-31",
     "summary": "Full 5-Language UI & Hot-Updatable Feature Spotlights",

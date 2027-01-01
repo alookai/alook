@@ -1,6 +1,6 @@
 {
   "name": "@alook/web",
-  "version": "26.12.3102",
+  "version": "27.1.101",
   "private": true,
   "scripts": {
     "messages:compile": "node scripts/ensure-paraglide.mjs",

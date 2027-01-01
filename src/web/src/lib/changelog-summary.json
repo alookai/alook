@@ -1,5 +1,11 @@
 [
   {
+    "version": "v27.1.101",
+    "date": "2027-01-01",
+    "summary": "Mermaid Pages, Live Activity Redesign, and Network & IM Hardening",
+    "highlightCount": 4
+  },
+  {
     "version": "v26.12.3102",
     "date": "2026-12-31",
     "summary": "Full 5-Language UI & Hot-Updatable Feature Spotlights",
@@ -327,12 +333,6 @@
     "version": "v0.1.82",
     "date": "2026-12-04",
     "summary": "Temporary group chats, multi-quote composer chips, and virtualized message scrolling",
-    "highlightCount": 3
-  },
-  {
-    "version": "v0.1.81",
-    "date": "2026-12-02",
-    "summary": "Swipeable Inbox stack, text-selection quoting, and instant local agent wakes",
     "highlightCount": 3
   }
 ]
