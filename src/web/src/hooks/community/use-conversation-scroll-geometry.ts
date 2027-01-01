@@ -862,12 +862,11 @@ export function readObservedRootDimensions(
   entries: readonly ResizeObserverEntry[],
   root: HTMLDivElement,
   lastGeometry: ScrollGeometrySnapshot | null,
-): { width: number; height: number; scrollHeight: number } {
+): { width: number; height: number } {
   const box = entries.find((entry) => entry.target === root)?.contentRect
   const height = box ? box.height : (lastGeometry?.clientHeight ?? root.clientHeight)
   const width = box && box.width > 0 ? box.width : (lastGeometry?.clientWidth ?? root.clientWidth)
-  const scrollHeight = lastGeometry ? lastGeometry.scrollHeight : root.scrollHeight
-  return { width, height, scrollHeight }
+  return { width, height }
 }
 
 export type ScrollBridgeControl = {

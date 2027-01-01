@@ -28,10 +28,10 @@ import {
   resetOwnerSecurityBlocks,
   useOwnerSecurityBlocksSync,
 } from "@/lib/owner-auth/security-blocks"
+import { useMessageListSecurityBlockAlerts } from "../messages/list/message-list"
 import {
   OwnerMessageBlockedNotice,
   RecentSecurityBlocksSection,
-  useMessageListSecurityBlockAlerts,
   type OwnerSecurityBlockItem,
 } from "./owner-security-block-alerts"
 
@@ -277,7 +277,7 @@ describe("owner security block alerts UI", () => {
     }
   })
 
-  it("R3 P1-1: fails closed on Desktop until desktopRole resolves and reacts to role changes", () => {
+  it("R3 P1-1: fails closed on Desktop until desktopRole resolves and reacts to role changes", async () => {
     resetOwnerStubForTest()
     resetOwnerSecurityBlocks()
     mocks.isTauri.mockReturnValue(true)
@@ -337,7 +337,7 @@ describe("owner security block alerts UI", () => {
 
     try {
       const { unmount } = render(<HookHarness />)
-      expect(screen.getByText("Not delivered to your bots")).toBeTruthy()
+      await waitFor(() => expect(screen.getByText("Not delivered to your bots")).toBeTruthy())
       expect(screen.queryByRole("button", { name: "Approve device" })).toBeNull()
 
       // Clicking View log navigates directly to Privacy -> Trusted Devices (no dialog)

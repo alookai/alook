@@ -324,14 +324,25 @@ describe("ShellFrameOverlays", () => {
     }
     const gateController = makeController({ currentUser: { id: "u-gate", name: "Gate", avatar: "G" } })
 
-    // Web -> never mounts lazy DesktopOnboardingPrompt chunk
-    const webView = render(createElement(ShellFrameOverlays, {
-      controller: gateController,
-      breakpoint: "desktop",
-    }))
-    expect(webView.container.querySelectorAll("web-desktop-download-prompt")).toHaveLength(1)
-    expect(webView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(0)
-    webView.unmount()
+    // Web -> never mounts lazy DesktopOnboardingPrompt chunk, and defers WebDesktopDownloadPrompt off initial boot
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] })
+    let webView: ReturnType<typeof render> | null = null
+    try {
+      webView = render(createElement(ShellFrameOverlays, {
+        controller: gateController,
+        breakpoint: "desktop",
+      }))
+      expect(webView.container.querySelectorAll("web-desktop-download-prompt")).toHaveLength(0)
+      expect(webView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(0)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_200)
+      })
+      expect(webView.container.querySelectorAll("web-desktop-download-prompt")).toHaveLength(1)
+      expect(webView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(0)
+    } finally {
+      webView?.unmount()
+      vi.useRealTimers()
+    }
 
     // Tauri desktop completed -> skips DesktopOnboardingPrompt; uncompleted -> mounts it lazily
     gateEnv.tauri = true

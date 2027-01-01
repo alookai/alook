@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useRef } from "react"
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import type { AnalyticsEventOutcome } from "@alook/shared/analytics"
 import {
   analyticsNowMs,
@@ -11,6 +11,10 @@ import {
   peekAnalyticsTimerToken,
   trackAnalyticsEvent,
 } from "@/lib/analytics-foundation"
+import {
+  getAnalyticsTimerFetchReadyVersion,
+  subscribeAnalyticsTimerFetchReady,
+} from "@/lib/analytics-timer-signals"
 
 export function useAnalyticsOpenTimer(
   key: string,
@@ -86,15 +90,33 @@ export function useFinishFetchReadyAnalyticsTimer(
   matchId: string | null | undefined,
   enabled = true,
 ): void {
+  useSyncExternalStore(
+    (onStoreChange) => (enabled && matchId ? subscribeAnalyticsTimerFetchReady(key, onStoreChange) : () => {}),
+    () => (enabled && matchId ? getAnalyticsTimerFetchReadyVersion(key) : 0),
+    () => 0,
+  )
   const readyToken = enabled && matchId && isAnalyticsTimerFetchReady(key, matchId)
     ? peekAnalyticsTimerToken(key, matchId)
     : 0
-  useFinishAnalyticsTimerOnPaint(
-    key,
-    readyToken > 0,
-    readyToken && matchId ? `${matchId}:${readyToken}` : undefined,
-    { matchId: matchId ?? undefined },
-  )
+  const claimedTokenRef = useRef(0)
+
+  useLayoutEffect(() => {
+    if (!enabled || !matchId || !readyToken) return
+    const paintStartAt = analyticsNowMs()
+    const claimed = finishAnalyticsTimer(key, {
+      matchId,
+      afterPaint: true,
+      paintStartAt,
+    })
+    if (claimed) claimedTokenRef.current = readyToken
+  }, [enabled, key, matchId, readyToken])
+
+  useLayoutEffect(() => () => {
+    if (claimedTokenRef.current) {
+      cancelAnalyticsTimer(key, claimedTokenRef.current)
+      claimedTokenRef.current = 0
+    }
+  }, [enabled, key, matchId])
 }
 
 export function useTrackPaywallHit(open: boolean, surface: "bot_limit" | "machine_limit"): void {

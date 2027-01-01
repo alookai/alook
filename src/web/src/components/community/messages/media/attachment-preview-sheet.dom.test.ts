@@ -502,6 +502,95 @@ describe("AttachmentPreviewSheet", () => {
     }
   })
 
+  it("reopens a cached attachment warm with zero refetch and emits warm ok while preserving preview_unavailable for truly unavailable files", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const { registerOverlayLoader, startMediaPreviewOpen } = await import(
+      "@/lib/community/analytics/overlay-open-spans"
+    )
+    const analytics = captureAnalyticsBeaconEvents()
+
+    try {
+      registerOverlayLoader("attachment_sheet", { isLoaded: () => true, preload: vi.fn() })
+      const fetchMock = vi.fn().mockResolvedValue(new Response("# Warm Cache Body", { status: 200 }))
+      vi.stubGlobal("fetch", fetchMock)
+      const doc = file({ id: "att-warm-1", url: "/attachments/a-warm", name: "warm-doc.md" })
+
+      // 1. First open (cold data fetch)
+      startMediaPreviewOpen("attachment_sheet", doc.id!)
+      const renderer = render(React.createElement(AttachmentPreviewSheet, {
+        attachment: doc,
+        open: true,
+        onOpenChange: vi.fn(),
+      }))
+      await flush()
+      await waitFor(() => expect(renderer.container.textContent).toContain("Warm Cache Body"))
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      await analytics.flushAndRead()
+
+      // 2. Close sheet, then warm reopen the exact same attachment -> instant cache hit, 0 refetch, warm ok
+      renderer.rerender(React.createElement(AttachmentPreviewSheet, {
+        attachment: null,
+        open: false,
+        onOpenChange: vi.fn(),
+      }))
+      await flush()
+      startMediaPreviewOpen("attachment_sheet", doc.id!)
+      renderer.rerender(React.createElement(AttachmentPreviewSheet, {
+        attachment: doc,
+        open: true,
+        onOpenChange: vi.fn(),
+      }))
+      await flush()
+      await waitFor(() => expect(renderer.container.textContent).toContain("Warm Cache Body"))
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const warmEvents = await analytics.flushAndRead()
+      expect(warmEvents).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          name: "media_preview.open",
+          surface: "attachment_sheet",
+          target: "warm",
+          outcome: "ok",
+        }),
+      ]))
+
+      // 3. Truly unavailable attachment opened directly still emits preview_unavailable
+      const oversized = file({
+        id: "att-oversized",
+        url: "/attachments/a-big",
+        name: "huge.md",
+        sizeBytes: 1024 * 1024 + 1,
+      })
+      startMediaPreviewOpen("attachment_sheet", oversized.id!)
+      renderer.rerender(React.createElement(AttachmentPreviewSheet, {
+        attachment: oversized,
+        open: true,
+        onOpenChange: vi.fn(),
+      }))
+      await flush()
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+      const unavailEvents = await analytics.flushAndRead()
+      expect(unavailEvents).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          name: "media_preview.open",
+          surface: "attachment_sheet",
+          outcome: "error",
+          errorCode: "preview_unavailable",
+        }),
+      ]))
+      renderer.unmount()
+    } finally {
+      analytics.restore()
+    }
+  })
+
   it("renders localized category descriptions and unavailable preview copy for non-previewable categories", async () => {
     const cases: Array<[string, string, () => string]> = [
       ["photo.png", "image/png", () => m.community_messages_share_image_short()],

@@ -43,7 +43,7 @@ import { getAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
 import { getCachedOwnerSecurityServer } from "@/hooks/community/use-owner-security-inventory"
 import { hasVisibleBotServerCache, isViewerOwnedBotId } from "@/lib/community/bots/bot-cache-lifecycle"
 import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
-import { finishBotSteerAck } from "@/lib/community/analytics/bot-interaction-spans"
+import { finishBotSteerAck, observeTaskDetailSteerSignal } from "@/lib/community/analytics/bot-interaction-spans"
 import { handleDesktopOnboardingAuditError } from "@/lib/community/desktop-onboarding-bridge"
 
 import type { PresenceMachineEventContext } from "@/lib/community/ws/handler-context"
@@ -174,7 +174,33 @@ function syncOwnedBotRuntimeSideEffects(
   for (const entry of bots) {
     const prev = prevRuntimeById.get(entry.botId)
     const online = isOwnedBotRuntimeOnline(entry)
-    if (!online) finishBotSteerAck(entry.botId, { outcome: "error", errorCode: "bot_offline" })
+    if (!online) {
+      finishBotSteerAck(entry.botId, { outcome: "error", errorCode: "bot_offline" })
+      observeTaskDetailSteerSignal(queryClient, { kind: "offline", botId: entry.botId })
+    } else {
+      const becameWorking = prev !== undefined && prev.state !== "working" && entry.state === "working"
+      const prevClones = new Map(
+        filterLiveBotClones(prev?.clones ?? [], scopes).map((clone) => [clone.id, clone.status] as const),
+      )
+      const newlyWorkingChannels = new Set<string>()
+      for (const clone of filterLiveBotClones(entry.clones ?? [], scopes)) {
+        if (
+          clone.status === "working"
+          && !isSyntheticCloneId(clone.id)
+          && prevClones.get(clone.id) !== "working"
+        ) {
+          newlyWorkingChannels.add(clone.id)
+        }
+      }
+      if (becameWorking || newlyWorkingChannels.size > 0) {
+        observeTaskDetailSteerSignal(queryClient, {
+          kind: "working",
+          botId: entry.botId,
+          becameWorking,
+          ...(newlyWorkingChannels.size > 0 ? { workingChannelIds: newlyWorkingChannels } : {}),
+        })
+      }
+    }
     const becameIdle = Boolean(prev)
       && !runtimeSuppressesBotActivity(prev, false, scopes)
       && runtimeSuppressesBotActivity(entry, false, scopes)

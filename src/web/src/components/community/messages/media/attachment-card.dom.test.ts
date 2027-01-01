@@ -111,6 +111,40 @@ describe("AttachmentCard", () => {
     expect(onPreview).toHaveBeenCalledWith(pdf)
   })
 
+  it("downloads oversized text and PDF attachments directly instead of opening a preview_unavailable sheet", () => {
+    const onPreview = vi.fn()
+    const oversizedMd = attachment({
+      name: "huge.md",
+      contentType: "text/markdown",
+      sizeBytes: 1024 * 1024 + 1,
+      size: "1.0 MB",
+    })
+    const oversizedPdf = attachment({
+      name: "huge.pdf",
+      contentType: "application/pdf",
+      sizeBytes: 10 * 1024 * 1024 + 1,
+      size: "10.0 MB",
+    })
+    const maxAllowedMd = attachment({
+      name: "exact.md",
+      contentType: "text/markdown",
+      sizeBytes: 1024 * 1024,
+      size: "1.0 MB",
+    })
+
+    const view = render(React.createElement(AttachmentCard, { attachment: oversizedMd, onPreview }))
+    expect(view.getByRole("button")).toHaveAttribute("aria-label", "Download huge.md, 1.0 MB")
+
+    view.rerender(React.createElement(AttachmentCard, { attachment: oversizedPdf, onPreview }))
+    expect(view.getByRole("button")).toHaveAttribute("aria-label", "Download huge.pdf, 10.0 MB")
+
+    view.rerender(React.createElement(AttachmentCard, { attachment: maxAllowedMd, onPreview }))
+    const exactBtn = view.getByRole("button")
+    expect(exactBtn).toHaveAttribute("aria-label", "Preview exact.md, 1.0 MB")
+    fireEvent.click(exactBtn)
+    expect(onPreview).toHaveBeenCalledWith(maxAllowedMd)
+  })
+
   it.each([
     ["source.ts", "application/octet-stream", "code"],
     ["unsafe.svg", "image/svg+xml", "code"],

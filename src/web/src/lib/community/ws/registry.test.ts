@@ -445,4 +445,33 @@ describe("community WebSocket registry", () => {
       }
     },
   )
+
+  it("handles community:user.feedback_reply via query while boot-deferred and invalidateQueries when active", async () => {
+    const queryClient = new QueryClient()
+    const fetchSpy = vi.spyOn(queryClient, "query").mockResolvedValue({ reply: null })
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue(undefined)
+    try {
+      const feedbackEvent = communityWsEventFixtures["community:user.feedback_reply"]
+      dispatchCommunityWsEvent(feedbackEvent, dispatchContext(queryClient))
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(invalidateSpy).not.toHaveBeenCalled()
+
+      fetchSpy.mockClear()
+      const key = ["community", "user-feedback", "latest-reply"] as const
+      queryClient.setQueryData(key, { reply: null })
+      const existing = queryClient.getQueryCache().find({ queryKey: key, exact: true })!
+      vi.spyOn(existing, "isActive").mockReturnValue(true)
+      dispatchCommunityWsEvent(feedbackEvent, dispatchContext(queryClient))
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: key,
+        exact: true,
+        refetchType: "active",
+      })
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+      invalidateSpy.mockRestore()
+      queryClient.clear()
+    }
+  })
 })

@@ -8,13 +8,15 @@ import {
 } from "@alook/shared/analytics"
 import {
   cancelAnalyticsTimer, failAnalyticsTimer, finishAnalyticsTimer,
-  markAnalyticsTimerPhase, peekAnalyticsTimerToken, startAnalyticsTimer,
+  hasPendingAnalyticsTimer, markAnalyticsTimerPhase,
+  peekAnalyticsTimerToken, startAnalyticsTimer,
 } from "@/lib/analytics-foundation"
+import { notifyAnalyticsTimerFetchReady } from "@/lib/analytics-timer-signals"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { serverMembershipKey } from "@/lib/community-db/schema"
 import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
-import { communityKeys } from "@/lib/query-keys"
+import { communityKeys, isBotTaskDetailKey } from "@/lib/query-keys"
 
 const MAX_TRACKED_NONCES = 32
 const DEFAULT_STEER_ACK_TIMEOUT_MS = 10_000
@@ -189,4 +191,63 @@ export function finishBotSteerAck(
   return finishAnalyticsTimer(BOT_STEER_ACK_EVENT, {
     matchId, outcome: options.outcome, errorCode: options.errorCode,
   })
+}
+
+type CachedBotTaskDetailPage = {
+  task?: {
+    messageId?: string
+    channelId?: string
+    participants?: readonly { botId?: string }[]
+  }
+  replyChannelId?: string | null
+  threadChannelId?: string | null
+}
+
+type TaskDetailSteerSignal =
+  | { kind: "typing"; botId: string; channelId: string }
+  | { kind: "working"; botId: string; becameWorking: boolean; workingChannelIds?: ReadonlySet<string> }
+  | { kind: "offline"; botId: string }
+
+function taskDetailMatchesChannel(page: CachedBotTaskDetailPage, channelId: string): boolean {
+  return page.task?.channelId === channelId
+    || page.replyChannelId === channelId
+    || page.threadChannelId === channelId
+}
+
+export function observeTaskDetailSteerSignal(
+  queryClient: QueryClient,
+  signal: TaskDetailSteerSignal,
+): boolean {
+  if (!signal.botId || !hasPendingAnalyticsTimer(BOT_STEER_ACK_EVENT)) return false
+  let matched = false
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.botTasks() })) {
+    if (!isBotTaskDetailKey(query.queryKey) || query.getObserversCount() === 0) continue
+    const raw = query.state.data as (CachedBotTaskDetailPage & { pages?: CachedBotTaskDetailPage[] }) | undefined
+    const page = raw?.pages?.[0] ?? raw
+    const messageId = page?.task?.messageId
+    if (!messageId || !page?.task?.participants?.some((p) => p.botId === signal.botId)) continue
+    if (!peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, messageId)) continue
+    if (signal.kind === "offline") {
+      if (finishBotSteerAck(messageId, { outcome: "error", errorCode: "bot_offline" })) matched = true
+      continue
+    }
+    if (signal.kind === "typing") {
+      if (taskDetailMatchesChannel(page, signal.channelId)) {
+        markAnalyticsTimerPhase(BOT_STEER_ACK_EVENT, "fetch_ready", messageId)
+        notifyAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT)
+        matched = true
+      }
+      continue
+    }
+    const cloneMatched = Boolean(
+      signal.workingChannelIds
+      && [...signal.workingChannelIds].some((cid) => taskDetailMatchesChannel(page, cid)),
+    )
+    if (signal.becameWorking || cloneMatched) {
+      markAnalyticsTimerPhase(BOT_STEER_ACK_EVENT, "fetch_ready", messageId)
+      notifyAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT)
+      matched = true
+    }
+  }
+  return matched
 }

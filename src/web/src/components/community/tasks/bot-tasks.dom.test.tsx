@@ -48,6 +48,7 @@ import { EMPTY_ACTIVE_SESSIONS_SNAPSHOT, type ActiveSessionsSnapshot } from "@/l
 import { fetchBotTaskDetailPage, scheduleBotTaskDetailNewestRefresh } from "@/lib/community/ws/bot-task-detail-refresh"
 import { handleBotRuntimeUpdate, handleBotTaskUpdate } from "@/lib/community/ws/presence-machine-events"
 import { handleMessageCreate, handleMessageDelete, handleMessageUpdated } from "@/lib/community/ws/message-events"
+import { handleTypingStart } from "@/lib/community/ws/typing-events"
 import { communityKeys } from "@/lib/query-keys"
 import { useUiHandlers } from "@/stores/community"
 import { CommunityRuntimeProvider } from "@/stores/community/runtime"
@@ -3265,6 +3266,242 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       const afterClose = await analytics.flushAndRead()
       expect(afterClose.filter((e) => e.name === BOT_STEER_ACK_EVENT)).toEqual([])
       runSheet.unmount()
+    } finally {
+      analytics.restore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
+  it("closes J24 bot.steer_ack ok on uncached-server reply, DM reply without replyToId, unfocused typing, working runtime, identical refresh, and fails fast offline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
+    const raf = stubFakeRafQueue()
+    const analytics = captureAnalyticsBeaconEvents()
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    try {
+      const { client, registry, wrapper } = createTaskEnv()
+
+      const makeWsCtx = (focusedChannelId = "ch_other") => ({
+        queryClient: client,
+        wsStore: registry.runtime.ws,
+        sub: { channelId: focusedChannelId, secondaryChannelId: null, dmConversationId: null },
+        viewerUserIdRef: { current: "u1" },
+        matchesFocus: (ev: { channelId: string }) => ev.channelId === focusedChannelId,
+        projection: { invalidate: vi.fn(), invalidateExact: vi.fn() },
+        contract: 26,
+      })
+
+      // 1. Server task opened from Tasks card (members(srv_uncached) NOT cached):
+      //    bot reply via community:message.create matches detail.task.botId -> steer_ack ok
+      const srvTask = makeTask({
+        id: "m_uncached",
+        status: "running",
+        channelId: "ch_u",
+        serverId: "srv_u",
+        participants: [makeParticipant("bot_owner", "Bot", { status: "running" })],
+      })
+      const srvDetail = makeDetailPage(srvTask, { sourceMessage: makeChatMsg("m_uncached", "Check build") })
+      apiFetchMock.mockImplementation((url: unknown) => {
+        if (typeof url === "string" && url.includes("/bots/tasks/m_uncached")) return Promise.resolve(srvDetail)
+        return Promise.resolve({ members: [] })
+      })
+      let humanMsgSeq = 1
+      sendMessageAsyncMock.mockImplementation(
+        async (args: { channelId: string; serverId: string | null; nonce: string }) => {
+        const msgId = `m_u_human_${humanMsgSeq++}`
+        const scope = args.serverId
+          ? ({ kind: "channel", id: args.channelId, serverId: args.serverId } as const)
+          : ({ kind: "dm", id: args.channelId } as const)
+        registry.runtime.messageStream.actions.dispatch(
+          scope,
+          {
+            type: "wsMessage",
+            message: makeCanonicalMsg(msgId, "Steer", { channelId: args.channelId, clientNonce: args.nonce }),
+          },
+        )
+        return { message: { id: msgId } }
+      })
+      const srvSheet = render(<TaskDetailSheet messageId="m_uncached" open onOpenChange={vi.fn()} />, { wrapper })
+      await advance(0)
+
+      const submitReply = async (sheet: ReturnType<typeof render>, text: string) => {
+        const input = sheet.getByTestId("mock-composer").querySelector("input") as HTMLInputElement
+        fireEvent.change(input, { target: { value: text } })
+        await act(async () => {
+          fireEvent.submit(sheet.getByTestId("mock-composer"))
+          await vi.advanceTimersByTimeAsync(300)
+        })
+      }
+
+      // 1a. Uncached server bot reply -> ok (even when returned JSON is structurally identical!)
+      await submitReply(srvSheet, "Steer uncached server")
+      expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "m_uncached")).toBeGreaterThan(0)
+      act(() => {
+        handleMessageCreate(
+          {
+            type: "community:message.create",
+            channelId: "ch_u",
+            serverId: "srv_u",
+            profiles: [{
+              id: "bot_owner",
+              name: "Bot",
+              discriminator: "1001",
+              avatar: null,
+              avatarVersion: 0,
+              kind: "bot",
+            }],
+            message: makeCanonicalMsg("m_u_bot_1", "On it", {
+              channelId: "ch_u",
+              authorId: "bot_owner",
+              replyToId: "m_uncached",
+              seq: 20,
+              createdAt: "2027-01-01T12:00:00.000Z",
+            }),
+          } as never,
+          makeWsCtx() as never,
+        )
+      })
+      await advance(300)
+      raf.flushNext(16)
+      raf.flushNext(16)
+      let events = await analytics.flushAndRead()
+      expect(events).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          name: BOT_STEER_ACK_EVENT,
+          surface: "task_detail",
+          target: "task_reply",
+          outcome: "ok",
+        }),
+      ]))
+
+      // 1b. Structural-sharing identical bot_task.update refresh -> STILL finishes ok (no silent orphan/timeout)
+      await submitReply(srvSheet, "Steer identical refresh")
+      act(() => {
+        handleBotTaskUpdate(
+          { type: "community:bot_task.update", botId: "bot_owner", messageId: "m_uncached", state: "running" } as never,
+          { queryClient: client, wsStore: registry.runtime.ws } as never,
+        )
+      })
+      await advance(300)
+      raf.flushNext(16)
+      raf.flushNext(16)
+      events = await analytics.flushAndRead()
+      expect(events).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: BOT_STEER_ACK_EVENT, outcome: "ok" }),
+      ]))
+
+      // 1c. Unfocused community:typing.start from task bot in task channel -> finishes ok
+      await submitReply(srvSheet, "Steer typing ack")
+      act(() => {
+        handleTypingStart(
+          { type: "community:typing.start", channelId: "ch_u", userId: "bot_owner", name: "Bot", ttlMs: 5000 } as never,
+          makeWsCtx("ch_completely_elsewhere") as never,
+        )
+      })
+      raf.flushNext(16)
+      raf.flushNext(16)
+      events = await analytics.flushAndRead()
+      expect(events).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: BOT_STEER_ACK_EVENT, outcome: "ok" }),
+      ]))
+
+      // 1d. bot.runtime_update idle -> working -> finishes ok; online: false -> fails fast bot_offline
+      act(() => {
+        handleBotRuntimeUpdate(
+          {
+            type: "community:bot.runtime_update",
+            bots: [{ botId: "bot_owner", online: true, state: "idle", clones: [] } as never],
+          },
+          { queryClient: client, wsStore: registry.runtime.ws } as never,
+        )
+      })
+      await submitReply(srvSheet, "Steer runtime working")
+      act(() => {
+        handleBotRuntimeUpdate(
+          {
+            type: "community:bot.runtime_update",
+            bots: [{ botId: "bot_owner", online: true, state: "working", clones: [] } as never],
+          },
+          { queryClient: client, wsStore: registry.runtime.ws } as never,
+        )
+      })
+      raf.flushNext(16)
+      raf.flushNext(16)
+      events = await analytics.flushAndRead()
+      expect(events).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: BOT_STEER_ACK_EVENT, outcome: "ok" }),
+      ]))
+
+      await submitReply(srvSheet, "Steer bot goes offline")
+      act(() => {
+        handleBotRuntimeUpdate(
+          {
+            type: "community:bot.runtime_update",
+            bots: [{ botId: "bot_owner", online: false, state: "idle", clones: [] } as never],
+          },
+          { queryClient: client, wsStore: registry.runtime.ws } as never,
+        )
+      })
+      events = await analytics.flushAndRead()
+      expect(events).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: BOT_STEER_ACK_EVENT, outcome: "error", errorCode: "bot_offline" }),
+      ]))
+      srvSheet.unmount()
+
+      // 2. DM task (serverId: null): bot reply WITHOUT replyToId still refreshes & acks ok
+      const dmTask = makeTask({
+        id: "m_dm_task",
+        status: "running",
+        channelId: "dm_1",
+        serverId: null,
+        participants: [makeParticipant("bot_dm", "DmBot", { status: "running" })],
+      })
+      const dmDetail = makeDetailPage(dmTask, { sourceMessage: makeChatMsg("m_dm_task", "DM task") })
+      apiFetchMock.mockImplementation((url: unknown) => {
+        if (typeof url === "string" && url.includes("/bots/tasks/m_dm_task")) return Promise.resolve(dmDetail)
+        return Promise.resolve({ members: [] })
+      })
+      const dmSheet = render(<TaskDetailSheet messageId="m_dm_task" open onOpenChange={vi.fn()} />, { wrapper })
+      await advance(0)
+      await submitReply(dmSheet, "Steer DM without replyToId")
+      act(() => {
+        handleMessageCreate(
+          {
+            type: "community:message.create",
+            channelId: "dm_1",
+            serverId: null,
+            profiles: [{
+              id: "bot_dm",
+              name: "DmBot",
+              discriminator: "1002",
+              avatar: null,
+              avatarVersion: 0,
+              kind: "bot",
+            }],
+            message: makeCanonicalMsg("m_dm_bot_1", "Got it in DM", {
+              channelId: "dm_1",
+              authorId: "bot_dm",
+              replyToId: null,
+              seq: 42,
+              createdAt: "2027-01-01T12:01:00.000Z",
+            }),
+          } as never,
+          makeWsCtx() as never,
+        )
+      })
+      await advance(300)
+      raf.flushNext(16)
+      raf.flushNext(16)
+      events = await analytics.flushAndRead()
+      expect(events).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          name: BOT_STEER_ACK_EVENT,
+          surface: "task_detail",
+          target: "task_reply",
+          outcome: "ok",
+        }),
+      ]))
+      dmSheet.unmount()
     } finally {
       analytics.restore()
       vi.unstubAllGlobals()

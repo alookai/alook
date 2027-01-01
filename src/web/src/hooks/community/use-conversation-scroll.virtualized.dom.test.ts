@@ -1343,4 +1343,95 @@ describe("MessageList virtualized scroll integration", () => {
 
     view.unmount()
   })
+
+  it("avoids synchronous forced layout reads during pending cold channel switch until entry resolves", () => {
+    // 1. Settle Channel A first so fallback viewport rect is warm (real desktop channel switch).
+    const view = render(makeMessageListElement({
+      channelId: "chan-cold-switch-origin",
+      messages: makeMessages(12, 1),
+      loading: false,
+      initialScrollReady: true,
+      hasMore: false,
+    }))
+    resize()
+
+    // 2. Switch to cold Channel B in pending state (!entryResolved & loading: true, messages: []).
+    view.rerender(makeMessageListElement({
+      channelId: "chan-cold-switch-fl",
+      messages: [],
+      loading: true,
+      initialScrollReady: false,
+      deferColdSwitchMount: true,
+      hasMore: false,
+    }))
+    const root = view.getByTestId(tid.messageScroller)
+    let scrollHeightReads = 0
+    let clientHeightReads = 0
+    const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight")
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight")
+    Object.defineProperty(root, "scrollHeight", {
+      configurable: true,
+      get() {
+        scrollHeightReads += 1
+        return origScrollHeight?.get ? origScrollHeight.get.call(this) : 0
+      },
+    })
+    Object.defineProperty(root, "clientHeight", {
+      configurable: true,
+      get() {
+        clientHeightReads += 1
+        return origClientHeight?.get ? origClientHeight.get.call(this) : 600
+      },
+    })
+    try {
+      // ResizeObserver callbacks while cold entry is still pending (!entryResolved & loading)
+      // must not trigger eager root.scrollHeight / root.clientHeight reads in production code.
+      resizeMeasureBeforeScroll(0)
+      expect(scrollHeightReads).toBe(0)
+      const readsAfterObserver = clientHeightReads
+      view.rerender(makeMessageListElement({
+        channelId: "chan-cold-switch-fl",
+        messages: [],
+        loading: true,
+        initialScrollReady: false,
+        deferColdSwitchMount: true,
+        hasMore: false,
+      }))
+      expect(scrollHeightReads).toBe(0)
+      expect(clientHeightReads).toBe(readsAfterObserver)
+
+      // 3. Once entry resolves on desktop cold switch, rows defer measurement to ResizeObserver
+      // instead of synchronous offsetHeight reads during initial commit and overscan expansion.
+      let offsetHeightReads = 0
+      let insideOffsetHeight = false
+      const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
+      const offsetSpy = vi
+        .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+        .mockImplementation(function (this: HTMLElement) {
+        if (insideOffsetHeight) return 56
+        if (this.hasAttribute("data-index")) offsetHeightReads += 1
+        insideOffsetHeight = true
+        try {
+          return origOffsetHeight?.get ? origOffsetHeight.get.call(this) : 56
+        } finally {
+          insideOffsetHeight = false
+        }
+      })
+      try {
+        view.rerender(makeMessageListElement({
+          channelId: "chan-cold-switch-fl",
+          messages: makeMessages(24, 100),
+          loading: false,
+          initialScrollReady: true,
+          deferColdSwitchMount: true,
+          hasMore: false,
+        }))
+        expect(offsetHeightReads).toBe(0)
+      } finally {
+        offsetSpy.mockRestore()
+      }
+    } finally {
+      view.unmount()
+    }
+  })
 })

@@ -2,10 +2,12 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query"
 import type { CommunityMessageAttachment, CommunityMessageResource } from "@alook/shared"
 import { BOT_STEER_ACK_EVENT } from "@alook/shared/analytics"
 import {
+  isAnalyticsTimerFetchReady,
   markAnalyticsTimerPhase,
   measureAnalyticsOperation,
   peekAnalyticsTimerToken,
 } from "@/lib/analytics-foundation"
+import { notifyAnalyticsTimerFetchReady } from "@/lib/analytics-timer-signals"
 import { webSdk } from "@/lib/alook-sdk"
 import { ApiError, CommunityResourceError } from "@/lib/errors"
 import { projectMessageRichContent } from "@/lib/community/messages/message-wire"
@@ -97,7 +99,7 @@ export async function fetchBotTaskDetailPage(
   } else {
     data = await measureAnalyticsOperation("task_detail.load", runRequest, { surface: resolvedSurface })
   }
-  if (resolvedSurface === "refresh" && steerAckRefreshingIds.delete(messageId)) {
+  if (!pageParam && steerAckRefreshingIds.delete(messageId)) {
     markAnalyticsTimerPhase(BOT_STEER_ACK_EVENT, "fetch_ready", messageId)
   }
   return {
@@ -283,7 +285,12 @@ function armRefreshTimer(
       void queryClient.invalidateQueries(
         { queryKey: key, exact: true, refetchType: "active" },
         { cancelRefetch: false },
-      ).finally(() => { steerAckRefreshingIds.delete(messageId) })
+      ).finally(() => {
+        steerAckRefreshingIds.delete(messageId)
+        if (wasSteerAck && isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, messageId)) {
+          notifyAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT)
+        }
+      })
       return
     }
 
@@ -314,9 +321,17 @@ function armRefreshTimer(
           void queryClient.invalidateQueries(
             { queryKey: key, exact: true, refetchType: "active" },
             { cancelRefetch: false },
-          ).finally(() => { steerAckRefreshingIds.delete(messageId) })
+          ).finally(() => {
+            steerAckRefreshingIds.delete(messageId)
+            if (wasSteerAck && isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, messageId)) {
+              notifyAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT)
+            }
+          })
         } else if (wasSteerAck) {
           markAnalyticsTimerPhase(BOT_STEER_ACK_EVENT, "fetch_ready", messageId)
+          if (isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, messageId)) {
+            notifyAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT)
+          }
         }
       })
       .catch((err) => {

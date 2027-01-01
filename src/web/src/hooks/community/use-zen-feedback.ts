@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, type RefObject } from "react"
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   community_shell_feedback_error_fallback,
@@ -12,6 +12,7 @@ import {
   community_shell_feedback_error_too_long,
 } from "#paraglide/messages/community_shell_feedback_error_too_long"
 import { USER_FEEDBACK_MAX_BYTES, type UserFeedbackReply } from "@alook/shared"
+import { scheduleIdleTask } from "@/hooks/use-service-worker-entry-warm"
 import { webInternalTransport } from "@/lib/alook-sdk"
 import {
   analyticsNowMs,
@@ -147,22 +148,48 @@ export function submitUserFeedbackInBackground({
   )
 }
 
+const FEEDBACK_REPLY_BOOT_DEFER_MS = 4_000
+const FEEDBACK_REPLY_IDLE_TIMEOUT_MS = 1_500
+
+export async function fetchLatestUserFeedbackReply(
+  signal?: AbortSignal,
+): Promise<{ reply: UserFeedbackReply | null }> {
+  try {
+    return (await webInternalTransport.getLatestUserFeedbackReply({ signal })) ?? { reply: null }
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return { reply: null }
+    throw error
+  }
+}
+
 export function useLatestUserFeedbackReply(enabled = true) {
   const registry = useOptionalCommunityDbRegistry()
   const queryClient = useQueryClient()
   const active = Boolean(enabled && registry?.accountId)
+  const [armed, setArmed] = useState(
+    () => Boolean(active && queryClient.getQueryData(communityKeys.userFeedbackLatestReply()) !== undefined),
+  )
+
+  useEffect(() => {
+    if (!active || armed || typeof window === "undefined") return
+    let cancelIdle: (() => void) | undefined
+    const timer = window.setTimeout(() => {
+      cancelIdle = scheduleIdleTask(() => { setArmed(true) }, FEEDBACK_REPLY_IDLE_TIMEOUT_MS)
+    }, FEEDBACK_REPLY_BOOT_DEFER_MS)
+    return () => {
+      window.clearTimeout(timer)
+      cancelIdle?.()
+    }
+  }, [active, armed])
+
+  const ensureLoaded = useCallback(() => {
+    if (active) setArmed(true)
+  }, [active])
 
   const query = useQuery<{ reply: UserFeedbackReply | null }>({
-    enabled: active,
+    enabled: active && armed,
     queryKey: communityKeys.userFeedbackLatestReply(),
-    queryFn: async ({ signal }) => {
-      try {
-        return (await webInternalTransport.getLatestUserFeedbackReply({ signal })) ?? { reply: null }
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 404) return { reply: null }
-        throw error
-      }
-    },
+    queryFn: ({ signal }) => fetchLatestUserFeedbackReply(signal),
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -197,6 +224,7 @@ export function useLatestUserFeedbackReply(enabled = true) {
 
   return {
     latestReply: active ? (query.data?.reply ?? null) : null,
+    ensureLoaded,
     markRead,
     dismiss,
   }

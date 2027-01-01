@@ -470,6 +470,10 @@ describe("ServerRail Zen Feedback", () => {
     mocks.getLatestUserFeedbackReply.mockResolvedValue({ reply: unreadReply })
 
     const { getByTestId } = render(<FeedbackRailTrigger />)
+    const trigger = getByTestId(tid.serverRailFeedback)
+    // Boot wave issues 0 eager GETs until user hovers/focuses/opens or post-boot idle settles
+    expect(mocks.getLatestUserFeedbackReply).not.toHaveBeenCalled()
+    fireEvent.pointerEnter(trigger)
 
     await waitFor(() => {
       const dot = document.querySelector('[data-slot="feedback-unread-dot"]')
@@ -477,7 +481,6 @@ describe("ServerRail Zen Feedback", () => {
       expect(dot!.className).toContain("top-0.5")
       expect(dot!.className).toContain("right-0.5")
     })
-    const trigger = getByTestId(tid.serverRailFeedback)
     expect(trigger).toHaveAttribute("aria-label", m.community_shell_feedback_trigger_reply())
 
     // Opening popover auto-marks read (clears dot + tracks feedback.reply_read) while keeping reply slip visible
@@ -568,14 +571,14 @@ describe("ServerRail Zen Feedback", () => {
       </CommunityTestProvider>,
     )
 
+    // Open popover while no reply exists yet (triggers immediate load -> 1 call)
+    const trigger = getByTestId(tid.serverRailFeedback)
+    expect(mocks.getLatestUserFeedbackReply).not.toHaveBeenCalled()
+    fireEvent.click(trigger)
     await waitFor(() => {
       expect(mocks.getLatestUserFeedbackReply).toHaveBeenCalledTimes(1)
+      expect(composerEl()).not.toBeNull()
     })
-
-    // Open popover while no reply exists yet
-    const trigger = getByTestId(tid.serverRailFeedback)
-    fireEvent.click(trigger)
-    await waitFor(() => { expect(composerEl()).not.toBeNull() })
 
     // Live WS USER_FEEDBACK_REPLY arrives while popover is ALREADY open -> renders & marks read automatically
     const liveReply: UserFeedbackReply = {
@@ -650,6 +653,8 @@ describe("ServerRail Zen Feedback", () => {
         <FeedbackRailTrigger />
       </CommunityTestProvider>,
     )
+    expect(mocks.getLatestUserFeedbackReply).not.toHaveBeenCalled()
+    fireEvent.focus(first.getByTestId(tid.serverRailFeedback))
     await waitFor(() => {
       expect(mocks.getLatestUserFeedbackReply).toHaveBeenCalledTimes(1)
     })
@@ -690,9 +695,8 @@ describe("ServerRail Zen Feedback", () => {
     expect(document.querySelector('[data-slot="feedback-unread-dot"]')).toBeNull()
   })
 
-  it("lights up the cobalt unread dot live when WS USER_FEEDBACK_REPLY arrives while closed", async () => {
+  it("lights up the cobalt unread dot live when WS USER_FEEDBACK_REPLY arrives during the boot defer window", async () => {
     const owner = await createCommunityQueryOwner()
-    mocks.getLatestUserFeedbackReply.mockResolvedValueOnce({ reply: null })
 
     const { render: rawRender } = await import("@/test/react-dom-harness")
     rawRender(
@@ -701,9 +705,8 @@ describe("ServerRail Zen Feedback", () => {
       </CommunityTestProvider>,
     )
 
-    await waitFor(() => {
-      expect(mocks.getLatestUserFeedbackReply).toHaveBeenCalledTimes(1)
-    })
+    // Zero eager boot-wave GET before idle or interaction
+    expect(mocks.getLatestUserFeedbackReply).not.toHaveBeenCalled()
     expect(document.querySelector('[data-slot="feedback-unread-dot"]')).toBeNull()
 
     mocks.getLatestUserFeedbackReply.mockResolvedValueOnce({
@@ -734,6 +737,39 @@ describe("ServerRail Zen Feedback", () => {
     await waitFor(() => {
       expect(document.querySelector('[data-slot="feedback-unread-dot"]')).not.toBeNull()
     })
-    expect(mocks.getLatestUserFeedbackReply).toHaveBeenCalledTimes(2)
+    expect(mocks.getLatestUserFeedbackReply).toHaveBeenCalledTimes(1)
+  })
+
+  it("defers latest-reply fetch off /c boot wave and auto-fetches after post-boot idle window", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
+    try {
+      const owner = await createCommunityQueryOwner()
+      mocks.getLatestUserFeedbackReply.mockResolvedValueOnce({
+        reply: {
+          id: "fb_idle_1",
+          feedbackText: "Boot budget",
+          replyText: "Deferred off critical boot wave.",
+          repliedAt: "2027-01-01T12:05:00.000Z",
+          unread: true,
+        },
+      })
+      const { render: rawRender } = await import("@/test/react-dom-harness")
+      const view = rawRender(
+        <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+          <FeedbackRailTrigger />
+        </CommunityTestProvider>,
+      )
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+      expect(mocks.getLatestUserFeedbackReply).not.toHaveBeenCalled()
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_000) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+      expect(mocks.getLatestUserFeedbackReply).toHaveBeenCalledTimes(1)
+      expect(document.querySelector('[data-slot="feedback-unread-dot"]')).not.toBeNull()
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
