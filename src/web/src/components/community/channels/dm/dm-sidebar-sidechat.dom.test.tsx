@@ -634,4 +634,59 @@ describe("DM sidebar pure-reuse sidechats", () => {
       if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetHeight)
     }
   })
+
+  it("sets inset hairline attributes on non-last DM rows, hides around active collapsed rows, and keeps divider below expanded bot chats", async () => {
+    const dms = [
+      makeDm({ id: "dm-alli", userId: "bot-alli", name: "Alli", hasSidechats: true }),
+      makeDm({ id: "dm-other", userId: "bot-other", name: "Other Bot" }),
+      makeDm({ id: "dm-human", userId: "u-human", peerKind: "human", name: "Alice" }),
+      groupDm,
+    ]
+    apiFetchMock.mockResolvedValue(makeThreadsRead("dm-alli", [{ id: "ch-live-1", name: "Fix OAuth" }]))
+    const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+    const itemOf = (dmId: string) =>
+      screen.getByTestId(tid.dmRow(dmId)).closest<HTMLElement>('[data-slot="dm-sidebar-item"]')!
+
+    const renderWithMenu = (activeDm: string | null) => (
+      <DmSidebar dms={dms} activeDm={activeDm} onPickDm={vi.fn()} onTogglePinDm={vi.fn()} onShowFriends={vi.fn()} />
+    )
+    const view = renderCommunity(renderWithMenu("dm-human"))
+    await act(async () => {
+      await seedProfiles(registry)
+      setClones(registry, [makeTask()])
+    })
+
+    // Non-last rows get data-inset-divider="true"; last row omits both divider attributes.
+    expect(itemOf("dm-alli")).toHaveAttribute("data-inset-divider", "true")
+    expect(itemOf("dm-alli")).not.toHaveAttribute("data-hide-divider")
+    expect(itemOf("dm-other")).toHaveAttribute("data-inset-divider", "true")
+    expect(itemOf("dm-other")).toHaveAttribute("data-hide-divider", "true")
+    expect(itemOf("dm-human")).toHaveAttribute("data-inset-divider", "true")
+    expect(itemOf("dm-human")).toHaveAttribute("data-hide-divider", "true")
+    expect(itemOf("gdm-1")).not.toHaveAttribute("data-inset-divider")
+    expect(itemOf("gdm-1")).not.toHaveAttribute("data-hide-divider")
+
+    // Active collapsed bot row hides its divider; expanding its sidechats keeps outer divider below tasksFolder.
+    view.rerender(renderWithMenu("dm-alli"))
+    expect(itemOf("dm-alli")).toHaveAttribute("data-hide-divider", "true")
+    expect(itemOf("dm-other")).not.toHaveAttribute("data-hide-divider")
+    expect(itemOf("dm-human")).not.toHaveAttribute("data-hide-divider")
+
+    fireEvent.click(screen.getByTestId(tid.dmBotTasksToggle("bot-alli")))
+    await waitFor(() => expect(screen.getByTestId(tid.dmBotTasksFolder("bot-alli"))).toBeInTheDocument())
+    expect(itemOf("dm-alli")).toHaveAttribute("data-inset-divider", "true")
+    expect(itemOf("dm-alli")).not.toHaveAttribute("data-hide-divider")
+    expect(itemOf("dm-alli")).toContainElement(screen.getByTestId(tid.dmBotTasksFolder("bot-alli")))
+    expect(screen.getByTestId(tid.dmBotTasksRow("ch-live-1"))).not.toHaveAttribute("data-inset-divider")
+
+    // Plain branch without ContextMenu actions (no onTogglePinDm, no owned bot, no desktop tabs) keeps identical attrs.
+    const plainDms = [
+      makeDm({ id: "dm-h1", userId: "u-1", peerKind: "human", name: "Maya" }),
+      makeDm({ id: "dm-h2", userId: "u-2", peerKind: "human", name: "Noah" }),
+    ]
+    view.rerender(<DmSidebar dms={plainDms} activeDm={null} onPickDm={vi.fn()} onShowFriends={vi.fn()} />)
+    expect(itemOf("dm-h1")).toHaveAttribute("data-inset-divider", "true")
+    expect(itemOf("dm-h1")).not.toHaveAttribute("data-hide-divider")
+    expect(itemOf("dm-h2")).not.toHaveAttribute("data-inset-divider")
+  })
 })

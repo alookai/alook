@@ -8,8 +8,41 @@
     opacity 200ms cubic-bezier(0.2, 0, 0, 1);
 }
 
+.item[data-inset-divider="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 52px;
+  inset-inline-end: 8px;
+  bottom: 0;
+  height: 1px;
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
+  pointer-events: none;
+  transition: opacity 140ms ease-out;
+}
+
+:is(:global(.dark), :global([data-theme-mode="dark"]), :global([data-tn-mode="dark"]))
+  .item[data-inset-divider="true"]::after {
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+}
+
+.item[data-hide-divider="true"]::after { opacity: 0; }
+
+@media (hover: hover) and (pointer: fine) {
+  .item[data-inset-divider="true"]:hover::after {
+    opacity: 0;
+  }
+}
+
+@media (min-resolution: 2dppx) {
+  .item[data-inset-divider="true"]::after {
+    transform: scaleY(0.5);
+    transform-origin: bottom;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .shortcutIndicator {
+  .shortcutIndicator,
+  .item[data-inset-divider="true"]::after {
     transition: none;
   }
 }
