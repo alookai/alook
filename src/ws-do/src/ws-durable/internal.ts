@@ -1,4 +1,4 @@
-import type { CommunityContract, Logger, UserWsClientKind } from "@alook/shared"
+import type { CommunityContract, Logger, UserWsClientKind, UserWsDesktopRole } from "@alook/shared"
 import type { AnalyticsPlatform } from "@alook/shared/analytics"
 import type { ChannelAccessCache } from "./channel-access-cache"
 import type { QuotaPersistenceCache } from "./quota-persistence-cache"
@@ -28,6 +28,7 @@ export type ConnectionState =
     focusedChannelIds?: string[]
     focusRenewedAt?: number
     clientKind?: UserWsClientKind
+    desktopOwnerRole?: UserWsDesktopRole
     desktopActiveUntil?: number
     hasPendingOwnerPairing?: boolean
   }

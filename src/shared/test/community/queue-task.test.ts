@@ -4,8 +4,10 @@ import {
   DESKTOP_ACTIVE_TTL_MS,
   isUserWsClientActivityFrame,
   isUserWsClientKind,
+  isUserWsDesktopRoleFrame,
   MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
   USER_WS_CLIENT_ACTIVITY_EVENT,
+  USER_WS_DESKTOP_ROLE_EVENT,
 } from "../../src/contracts/user-ws-validation"
 
 describe("parseQueueTask", () => {
@@ -316,6 +318,19 @@ describe("user WS client kind & activity contract", () => {
       { type: "other", active: true },
     ]) {
       expect(isUserWsClientActivityFrame(invalid)).toBe(false)
+    }
+    expect(USER_WS_DESKTOP_ROLE_EVENT).toBe("client.desktop_role")
+    expect(isUserWsDesktopRoleFrame({ type: "client.desktop_role", role: "main_computer" })).toBe(true)
+    expect(isUserWsDesktopRoleFrame({ type: "client.desktop_role", role: "secondary_desktop" })).toBe(true)
+    for (const invalid of [
+      null,
+      [],
+      { type: "client.desktop_role" },
+      { type: "client.desktop_role", role: "admin" },
+      { type: "client.desktop_role", role: "main_computer", extra: 1 },
+      { type: "other", role: "main_computer" },
+    ]) {
+      expect(isUserWsDesktopRoleFrame(invalid)).toBe(false)
     }
   })
 })

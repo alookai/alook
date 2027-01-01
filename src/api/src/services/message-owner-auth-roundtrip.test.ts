@@ -531,13 +531,21 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
     })
     expect(badOwnerForumReplyRes.status).toBe(400)
 
-    // Soft-delete replied-to msg-pub-root (#1) before inbox/pull — reply must still verify (P1-4)
+    // Soft-delete replied-to msg-pub-root (#1) before inbox/pull — both post-commit and pre-commit
+    // signed replies to the soft-deleted target must verify without OWNER_PAYLOAD_HASH_MISMATCH!
     h.sqlite.prepare("UPDATE community_message SET deleted_at = ? WHERE id = 'msg-pub-root'")
       .run(new Date(nowMs).toISOString())
 
+    await postOwner("ch-pub", "/Kernel#0001/general", {
+      content: "Reply to already-deleted parent",
+      replyToId: "msg-pub-root",
+      replyToRef: "#1",
+      nonce: "o_reply_deleted",
+    })
+
     const pulled = await pullAndVerify(h.tokens.botRwBearer, "bot-rw", "BotRW#1001")
     expect(pulled.drops).toEqual([])
-    expect(pulled.verified).toHaveLength(7)
+    expect(pulled.verified).toHaveLength(8)
     expect(pulled.verified.every((m) => m.relation === "owner")).toBe(true)
 
     const ownerDocPage = pulled.verified.find((m) => m.content.pages?.[0]?.id === "page_owner_1")
@@ -548,6 +556,9 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
 
     const deletedParentReply = pulled.verified.find((m) => m.content.text === "With file and reply")
     expect(deletedParentReply?.content.replyTo).toEqual({ seq: "#1", sender: "" })
+
+    const preDeletedParentReply = pulled.verified.find((m) => m.content.text === "Reply to already-deleted parent")
+    expect(preDeletedParentReply?.content.replyTo).toEqual({ seq: "#1", sender: "" })
 
     const ownerDm = pulled.verified.find((m) => m.channel === "/.dm/Alice#0001")
     expect(ownerDm?.content.text).toBe("Direct task for BotRW")

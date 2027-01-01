@@ -25,7 +25,7 @@ export type OwnerWsEgressPolicy = "device_pairing_ws" | "ephemeral_unsigned"
 export type UserWsOutboundFrameType =
   | "owner_device:request" | "owner_device:challenge" | "owner_device:submit"
   | "owner_device:approve" | "owner_device:reject" | "owner_device:status"
-  | "auth" | "connection.ping" | "connection.pong" | "client.activity"
+  | "auth" | "connection.ping" | "connection.pong" | "client.activity" | "client.desktop_role"
   | "community:focus.set" | "community:typing.start" | "community:typing.stop"
   | "community:bot.runtime_resync" | "agent:interrupt"
 
@@ -34,7 +34,8 @@ export const USER_WS_EGRESS_POLICY = {
   "owner_device:submit": "device_pairing_ws", "owner_device:approve": "device_pairing_ws",
   "owner_device:reject": "device_pairing_ws", "owner_device:status": "device_pairing_ws",
   auth: "ephemeral_unsigned", "connection.ping": "ephemeral_unsigned", "connection.pong": "ephemeral_unsigned",
-  "client.activity": "ephemeral_unsigned", "community:focus.set": "ephemeral_unsigned",
+  "client.activity": "ephemeral_unsigned", "client.desktop_role": "ephemeral_unsigned",
+  "community:focus.set": "ephemeral_unsigned",
   "community:typing.start": "ephemeral_unsigned", "community:typing.stop": "ephemeral_unsigned",
   "community:bot.runtime_resync": "ephemeral_unsigned", "agent:interrupt": "ephemeral_unsigned",
 } as const satisfies Record<UserWsOutboundFrameType, OwnerWsEgressPolicy>

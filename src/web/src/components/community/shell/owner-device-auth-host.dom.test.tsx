@@ -429,6 +429,17 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     expect(view.getByText("482")).toBeDefined()
     expect(view.getByText("917")).toBeDefined()
 
+    // Colliding 2nd pairing request while activePair is open is rejected immediately (no 180s spin)
+    act(() => {
+      mocks.deviceFrameListener?.({
+        type: "owner_device:request", requestId: "req_pair_collide", kind: "pair", deviceLabel: "iPad 2",
+      })
+    })
+    expect(mocks.sendDeviceReject).toHaveBeenCalledWith({
+      requestId: "req_pair_collide", reason: "denied",
+    })
+    expect(view.getByTestId("desktop-approval-prompt-dialog")).toBeDefined()
+
     act(() => { mocks.deviceFrameListener?.(submitFrame("req_pair_1")) })
     await waitFor(() => expect(mocks.sendDeviceReject).toHaveBeenCalledWith({
       requestId: "req_pair_1", reason: "wrong_code", attemptsLeft: 2,
@@ -473,6 +484,11 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
         }
       })
     }
+
+    // Desktop host tags its WS socket with client.desktop_role once primary/secondary role resolves
+    expect(mocks.wsSend).toHaveBeenCalledWith({
+      type: "client.desktop_role", role: "main_computer",
+    })
 
     // 3. Challenge cancel / send failure / throw
     mocks.startDevicePairingOnDesktop.mockResolvedValueOnce({ status: "cancelled" })

@@ -249,6 +249,14 @@ export const OwnerRevocationListHostCommandSchema = z.strictObject({
 });
 export type OwnerRevocationListHostCommand = z.infer<typeof OwnerRevocationListHostCommandSchema>;
 
+export const communityOwnerSecurityChangedSchema = z.strictObject({
+  type: z.literal("community:owner.security_changed"),
+  rootKeyId: OwnerKeyIdSchema.nullable(),
+  protectionEnabled: z.boolean(),
+  updatedAt: TimestampMsSchema,
+});
+export type CommunityOwnerSecurityChanged = z.infer<typeof communityOwnerSecurityChangedSchema>;
+
 export interface MachineBotReadyFields {
   machineBotKeyId?: string;
   machineBotPubKey?: string;

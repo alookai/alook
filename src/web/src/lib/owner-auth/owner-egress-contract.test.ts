@@ -8,7 +8,7 @@ import {
   WS_EVENTS,
 } from "@alook/shared"
 import { OWNER_DEVICE_WS_TYPES } from "@alook/shared/owner-auth"
-import { USER_WS_CLIENT_ACTIVITY_EVENT } from "@alook/shared/user-ws-validation"
+import { USER_WS_CLIENT_ACTIVITY_EVENT, USER_WS_DESKTOP_ROLE_EVENT } from "@alook/shared/user-ws-validation"
 import { assertRawTransportAllowed } from "@/lib/alook-sdk"
 import { SRC_ROOT, parseTs, readSource, unwrapTsExpression, walkProductionTs } from "@/test/architecture/ts-scan-utils"
 import {
@@ -166,6 +166,7 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
       "connection.ping",
       "connection.pong",
       USER_WS_CLIENT_ACTIVITY_EVENT,
+      USER_WS_DESKTOP_ROLE_EVENT,
       COMMUNITY_FOCUS_SET_EVENT,
       WS_EVENTS.TYPING_START,
       WS_EVENTS.TYPING_STOP,
@@ -183,6 +184,7 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
       COMMUNITY_FOCUS_SET_EVENT,
       COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
       USER_WS_CLIENT_ACTIVITY_EVENT,
+      USER_WS_DESKTOP_ROLE_EVENT,
       "WS_EVENTS.TYPING_START": WS_EVENTS.TYPING_START,
       "WS_EVENTS.TYPING_STOP": WS_EVENTS.TYPING_STOP,
     }

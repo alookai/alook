@@ -132,6 +132,11 @@ function clearDesktopPairing(cur: HostRuntime, cancelOnDesktop = false, reason?:
   }
 }
 
+function syncDesktopRoleWs(role: "main_computer" | "secondary_desktop" | undefined): void {
+  if (!role) return
+  try { getActiveOwnerWsSender()?.({ type: "client.desktop_role", role }) } catch { /* best-effort */ }
+}
+
 function triggerSilentRenew(
   cur: HostRuntime,
   viewerId: string,
@@ -324,12 +329,16 @@ export function useOwnerDeviceAuthHost(
           return
         }
         if (frame.kind === "renew") return void handleSilentRenewal(frame, qc, viewerId, isLive)
-        if (cur.checkingRole || cur.activePair) return
-        if (cur.finishing) return void abortPairing(frame.requestId, "denied", false)
+        if (cur.activePair || cur.finishing) return void abortPairing(frame.requestId, "denied", false)
+        if (cur.checkingRole) {
+          if (getDesktopRole(viewerId) === "main_computer") abortPairing(frame.requestId, "denied", false)
+          return
+        }
         cur.checkingRole = true
         void (async () => {
           const isMain = await isMainComputerForPairing(qc, viewerId, isLive)
-          if (!isMain || !isLive() || cur.activePair) return
+          if (!isMain || !isLive()) return
+          if (cur.activePair) return void abortPairing(frame.requestId, "denied", false)
           const res = await ownerSigner.startDevicePairingOnDesktop({
             requestId: frame.requestId,
             deviceLabel: frame.deviceLabel,
@@ -417,6 +426,7 @@ export function useOwnerDeviceAuthHost(
           && cur.lastCrlIssuedAt !== null
           && Date.now() - cur.lastCrlIssuedAt < inv.OWNER_CRL_RENEW_THRESHOLD_MS
         ) {
+          if (accessConnected) syncDesktopRoleWs("main_computer")
           return
         }
         cur.crlRefreshing = true
@@ -432,9 +442,13 @@ export function useOwnerDeviceAuthHost(
           viewerId,
           { forceFresh: !isMain },
         ).then((ts) => {
-          if (ts !== null && getDesktopRole(viewerId) === "main_computer") cur.lastCrlIssuedAt = ts
-          if (active && accessConnected && getDesktopRole(viewerId) === "secondary_desktop") {
-            triggerSilentRenew(cur, viewerId, getActiveOwnerWsSender())
+          const role = getDesktopRole(viewerId)
+          if (ts !== null && role === "main_computer") cur.lastCrlIssuedAt = ts
+          if (active && accessConnected) {
+            syncDesktopRoleWs(role)
+            if (role === "secondary_desktop") {
+              triggerSilentRenew(cur, viewerId, getActiveOwnerWsSender())
+            }
           }
         }).finally(() => { cur.crlRefreshing = false })
         return
@@ -576,6 +590,7 @@ export function useOwnerDeviceAuthHost(
           ref.current.handle?.cancel()
           ref.current.handle = null
           ref.current.switchedDesktopFor = startViewer ?? null
+          syncDesktopRoleWs("main_computer")
           setRequester(null)
         },
       })

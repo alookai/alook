@@ -31,13 +31,17 @@ export {
   isUserWsClientKind,
   isUserWsConnectionPing,
   isUserWsConnectionPong,
+  isUserWsDesktopRoleFrame,
   MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
   USER_WS_CLIENT_ACTIVITY_EVENT,
   USER_WS_CONNECTION_VALIDATION_NONCE_MAX_LENGTH,
+  USER_WS_DESKTOP_ROLE_EVENT,
 } from "./contracts/user-ws-validation";
 export type {
   UserWsClientActivityFrame,
   UserWsClientKind,
+  UserWsDesktopRole,
+  UserWsDesktopRoleFrame,
 } from "./contracts/user-ws-validation";
 
 export {
@@ -517,6 +521,7 @@ export type {
   CommunityOwnerSecurityBlocksSnapshot,
   CommunityOwnerSecurityBlock,
   CommunityOwnerSecurityBlocksCleared,
+  CommunityOwnerSecurityChanged,
   CommunityWsEvent,
   CommunityBrowserEventEnvelope,
   CommunityBrowserEventFailureReason,

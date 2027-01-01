@@ -30,6 +30,7 @@ import {
 import {
   USER_WS_CLIENT_ACTIVITY_EVENT,
   USER_WS_CONNECTION_VALIDATION_NONCE_MAX_LENGTH,
+  USER_WS_DESKTOP_ROLE_EVENT,
 } from "@alook/shared/user-ws-validation"
 
 export interface WsFrameBuilderOptions {
@@ -142,6 +143,10 @@ const FRAME_SCHEMAS: Readonly<Record<string, readonly z.ZodType[]>> = {
   [USER_WS_CLIENT_ACTIVITY_EVENT]: [z.strictObject({
     type: z.literal(USER_WS_CLIENT_ACTIVITY_EVENT),
     active: z.boolean(),
+  })],
+  [USER_WS_DESKTOP_ROLE_EVENT]: [z.strictObject({
+    type: z.literal(USER_WS_DESKTOP_ROLE_EVENT),
+    role: z.enum(["main_computer", "secondary_desktop"]),
   })],
   auth: [z.strictObject({
     type: z.literal("auth"),

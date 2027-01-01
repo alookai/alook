@@ -14,7 +14,7 @@ const AUTH_MACHINE_HEADER = "x-alook-authenticated-machine-id"
 const MAX_INGEST_BYTES = 16 * 1024
 const LIVE_INGEST_BACKDATE_WINDOW_MS = 60_000
 
-function isOwnerBrowserSocket(ws: WebSocket, ownerUserId: string): boolean {
+export function isOwnerBrowserSocket(ws: WebSocket, ownerUserId: string): boolean {
   if (!isWebSocketOpen(ws)) return false
   const att = ws.deserializeAttachment() as ConnectionState | null | undefined
   return att?.type === "user"
