@@ -60,9 +60,10 @@ describe("cli-daemon-commands owner security subcommands coverage", () => {
     // 1b. Install --bot-cert via trust-owner re-run
     const daemonDir = daemonDirById(baseDir, MACHINE_ID);
     const ma = new OwnerTrustStore({ daemonDir, machineId: MACHINE_ID }).ensureMachineAuthKey()!;
+    const certNow = Date.now();
     const botCert = makeDeviceCert({
       root, device: ma, ownerUserId: OWNER_ID, allowedScopes: ["bot:message"],
-      issuedAt: Date.now(), expiresAt: Date.now() + 86_400_000,
+      issuedAt: certNow, expiresAt: certNow + 86_400_000,
     });
     const trustCertOk = await runCli([
       "daemon", "trust-owner", root.pubKey, "--id", MACHINE_ID,
@@ -84,9 +85,10 @@ describe("cli-daemon-commands owner security subcommands coverage", () => {
     });
 
     // 4. daemon revoke-owner-device success & invalid JSON error
+    const crlNow = Date.now();
     const crl = makeRevocationList({
       root, ownerUserId: OWNER_ID, rev: 2, revokedKeyIds: [],
-      issuedAt: Date.now(), expiresAt: Date.now() + OWNER_REVOCATION_MAX_TTL_MS,
+      issuedAt: crlNow, expiresAt: crlNow + OWNER_REVOCATION_MAX_TTL_MS,
     });
     const revOk = await runCli([
       "daemon", "revoke-owner-device", "--json", JSON.stringify(crl), "--base-dir", baseDir,

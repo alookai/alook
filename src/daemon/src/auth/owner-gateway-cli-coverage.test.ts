@@ -546,9 +546,10 @@ describe("owner-trust-cli coverage — resolveTrustStore, pinOwnerPubKeyOnStart,
     // daemonTrustOwner with explicit seedImTriggers + valid/invalid --bot-cert
     const trustDir = daemonDirById(baseDir, "cm_one_1234567890");
     const ma = new OwnerTrustStore({ daemonDir: trustDir, machineId: "cm_one_1234567890" }).ensureMachineAuthKey()!;
+    const botCertNow = Date.now();
     const botCert = makeDeviceCert({
       root, device: ma, ownerUserId: OWNER_ID, allowedScopes: ["bot:message"],
-      issuedAt: Date.now(), expiresAt: Date.now() + 86_400_000,
+      issuedAt: botCertNow, expiresAt: botCertNow + 86_400_000,
     });
     const certPath = path.join(baseDir, "bot-cert.json");
     fs.writeFileSync(certPath, JSON.stringify(botCert));
@@ -562,9 +563,10 @@ describe("owner-trust-cli coverage — resolveTrustStore, pinOwnerPubKeyOnStart,
       pubKey: root.pubKey, baseDir, botCertArg: "{bad json",
     })).rejects.toThrow(/invalid JSON for --bot-cert/);
 
+    const wrongScopeCertNow = Date.now();
     const wrongScopeCert = makeDeviceCert({
       root, device: ma, ownerUserId: OWNER_ID, allowedScopes: ["message:send"],
-      issuedAt: Date.now(), expiresAt: Date.now() + 86_400_000,
+      issuedAt: wrongScopeCertNow, expiresAt: wrongScopeCertNow + 86_400_000,
     });
     await expect(daemonTrustOwner({
       pubKey: root.pubKey,
@@ -666,9 +668,10 @@ describe("owner-trust-cli coverage — resolveTrustStore, pinOwnerPubKeyOnStart,
 
     // Approval ownerRootPubKey mismatch & bad confirmA tag
     const ma = new OwnerTrustStore({ daemonDir: daemonDirById(baseDir, mId), machineId: mId }).ensureMachineAuthKey()!;
+    const certNow = Date.now();
     const cert = makeDeviceCert({
       root, device: ma, ownerUserId: OWNER_ID, allowedScopes: ["bot:message"],
-      issuedAt: Date.now(), expiresAt: Date.now() + 86_400_000,
+      issuedAt: certNow, expiresAt: certNow + 86_400_000,
     });
     for (const [tamper, errRe] of [
       ["rootPub", /ownerRootPubKey mismatch/],
