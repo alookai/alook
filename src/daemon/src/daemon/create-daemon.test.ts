@@ -7024,6 +7024,24 @@ describe("local triggers daemon lifecycle wiring", () => {
             }),
           }));
         });
+
+        // P1-3b: external `daemon trust-owner` rebind on disk triggers live HostReady resend with new pinnedRootKeyId
+        const nextRoot = generateEd25519KeyPair();
+        const cliStore = new OwnerTrustStore({
+          daemonDir: trustDir,
+          machineId: "cm_sec_block_emit",
+        });
+        expect(cliStore.rebind({
+          ownerUserId: "u_owner_emit",
+          newOwnerRootPubKey: nextRoot.pubKey,
+          nativeConfirmed: true,
+        }).ok).toBe(true);
+        await vi.waitFor(() => {
+          expect(frames()).toContainEqual(expect.objectContaining({
+            type: "ready",
+            pinnedRootKeyId: nextRoot.keyId,
+          }));
+        }, { timeout: 3_000 });
       });
     } finally {
       rmSync(trustDir, { recursive: true, force: true });
