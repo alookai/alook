@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useMemo } from "react"
+import { useCallback, useMemo, useRef } from "react"
 import {
   community_bots_tasks_detail_loading_aria,
 } from "#paraglide/messages/community_bots_tasks_detail_loading_aria"
@@ -11,7 +11,7 @@ import {
 import {
   community_settings_server_notif_actor_self,
 } from "#paraglide/messages/community_settings_server_notif_actor_self"
-import { useQueryClient, type InfiniteData } from "@tanstack/react-query"
+import { useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { runAcceptedMessageIntent } from "@/components/community/messages/list/message-channel-controller-send"
 import type { ReplyTarget } from "@/components/community/messages/list/message-channel-controller-types"
@@ -44,6 +44,7 @@ import {
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
 import { avatarInitial } from "@/lib/community/media/avatar"
+import { isAbortError } from "@/lib/errors"
 import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import {
   materializeIntent,
@@ -51,11 +52,12 @@ import {
   type MessageStreamScope,
 } from "@/lib/community/messages/message-stream"
 import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
-import type {
-  BotTask,
-  BotTaskDetailResponse,
-  BotTasksResponse,
-  TaskDetailMsg,
+import {
+  optimisticallyUnblockBotTaskForUser,
+  type BotTask,
+  type BotTaskDetailResponse,
+  type BotTasksResponse,
+  type TaskDetailMsg,
 } from "@/lib/community/models/bot-task"
 import type { Member } from "@/lib/community/models/people"
 import { dmHref } from "@/lib/community/navigation/community-route"
@@ -63,7 +65,67 @@ import { scheduleBotTaskDetailNewestRefresh } from "@/lib/community/ws/bot-task-
 import { communityKeys } from "@/lib/query-keys"
 import { useCurrentChannelId, useUiHandlers } from "@/stores/community"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
-import { TaskDetailView, type TaskReplySendInput } from "./task-detail-view"
+import { TaskDetailView, type TaskDecisionCardSubmitInput, type TaskReplySendInput } from "./task-detail-view"
+
+type OptimisticTaskUnblock = { commit: () => void; restore: () => void }
+
+function patchTaskCaches(
+  queryClient: QueryClient,
+  taskMessageId: string,
+  map: (current: BotTask, slot: "list" | "detail") => BotTask | null,
+) {
+  queryClient.setQueryData<BotTasksResponse>(communityKeys.botTasks(), (prev) => {
+    const idx = prev?.tasks.findIndex((t) => t.messageId === taskMessageId) ?? -1
+    const next = prev && idx !== -1 ? map(prev.tasks[idx]!, "list") : null
+    if (!prev || !next) return prev
+    const tasks = prev.tasks.slice()
+    tasks[idx] = next
+    return { ...prev, tasks }
+  })
+  const listStored = queryClient
+    .getQueryData<BotTasksResponse>(communityKeys.botTasks())
+    ?.tasks.find((t) => t.messageId === taskMessageId)
+  queryClient.setQueryData<InfiniteData<BotTaskDetailResponse, string | null>>(
+    communityKeys.botTaskDetail(taskMessageId),
+    (prev) => {
+      const head = prev?.pages[0]
+      const next = prev && head ? map(head.task, "detail") : null
+      return prev && head && next
+        ? { ...prev, pages: [{ ...head, task: next }, ...prev.pages.slice(1)] }
+        : prev
+    },
+  )
+  const detailStored = queryClient.getQueryData<InfiniteData<BotTaskDetailResponse, string | null>>(
+    communityKeys.botTaskDetail(taskMessageId),
+  )?.pages[0]?.task
+  return { list: listStored, detail: detailStored }
+}
+
+function startOptimisticUnblock(
+  queryClient: QueryClient,
+  epochs: Map<string, number>,
+  taskMessageId: string,
+  userId: string | null | undefined,
+): OptimisticTaskUnblock {
+  const snaps: Partial<Record<"list" | "detail", { prev: BotTask; next: BotTask }>> = {}
+  const stored = patchTaskCaches(queryClient, taskMessageId, (current, slot) => {
+    const next = optimisticallyUnblockBotTaskForUser(current, userId)
+    if (!next) return null
+    snaps[slot] = { prev: current, next }
+    return next
+  })
+  if (snaps.list && stored.list) snaps.list.next = stored.list
+  if (snaps.detail && stored.detail) snaps.detail.next = stored.detail
+  const epoch = snaps.list || snaps.detail ? (epochs.get(taskMessageId) ?? 0) + 1 : null
+  if (epoch !== null) epochs.set(taskMessageId, epoch)
+  return {
+    commit: () => { epochs.set(taskMessageId, (epochs.get(taskMessageId) ?? 0) + 1) },
+    restore: () => {
+      if (epoch === null || epochs.get(taskMessageId) !== epoch) return
+      patchTaskCaches(queryClient, taskMessageId, (c, slot) => (snaps[slot]?.next === c ? snaps[slot]!.prev : null))
+    },
+  }
+}
 
 type OverlayStateSlice = Pick<MessageOverlayIds, "outboxByNonce" | "liveIds">
 
@@ -133,6 +195,10 @@ export function TaskDetailSheet({
   const openFocused = useFocusedMessageNavigation()
   const { mutateAsync: sendMessageAsync } = useSendMessage()
   const { mutateAsync: uploadFileAsync } = useUploadFile()
+  const unblockEpochsRef = useRef<Map<string, number>>(new Map())
+  const invalidateBotTasks = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
+  }, [queryClient])
 
   const threadChannelId = resolved?.threadChannelId ?? null
   const replyChannelId =
@@ -202,11 +268,20 @@ export function TaskDetailSheet({
   )
 
   const runTaskIntent = useCallback(
-    (nonce: string, targetTask: BotTask, targetChannelId: string, scope: MessageStreamScope, steerToken = 0) => {
+    (
+      nonce: string,
+      targetTask: BotTask,
+      targetChannelId: string,
+      scope: MessageStreamScope,
+      steerToken = 0,
+    ) => {
       if (!registry) return
       const token = captureCommunityLiveSnapshotToken(queryClient, targetChannelId)
       const assertCommand = () =>
         assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
+      const unblock = startOptimisticUnblock(queryClient, unblockEpochsRef.current, targetTask.messageId, viewerId)
+      let confirmedFailure = false
+      let sendAborted = false
       void runAcceptedMessageIntent({
         runtime: registry.runtime,
         assertCommand,
@@ -219,34 +294,58 @@ export function TaskDetailSheet({
           targetChannelId !== targetTask.channelId ? targetTask.channelId : undefined,
         serverId: targetTask.serverId ?? null,
         viewer,
+        unblockTaskMessageId: targetTask.messageId,
+        onError: (error, stage) => {
+          if (stage === "send" && isAbortError(error)) sendAborted = true
+          else confirmedFailure = true
+        },
       }).finally(() => {
         try {
           assertCommand()
         } catch {
           if (steerToken) cancelAnalyticsTimer(BOT_STEER_ACK_EVENT, steerToken, targetTask.messageId)
+          if (confirmedFailure) unblock.restore()
+          else {
+            unblock.commit()
+            invalidateBotTasks()
+          }
           return
+        }
+        let confirmedRow: ReturnType<typeof registry.collections.messages.get> | undefined
+        for (const row of registry.collections.messages.values()) {
+          if (row.channelId === targetChannelId && row.clientNonce === nonce) {
+            confirmedRow = row
+            break
+          }
         }
         const inOutbox = registry.runtime.messageStream
           .get()
           .entries.get(messageScopeKey(scope))
           ?.state.outboxByNonce.has(nonce)
-        if (inOutbox) {
+        if ((confirmedFailure || sendAborted || inOutbox) && !confirmedRow) {
+          if (confirmedFailure) unblock.restore()
+          else {
+            unblock.commit()
+            invalidateBotTasks()
+          }
           if (steerToken) {
-            finishBotSteerAck(targetTask.messageId, {
-              outcome: "error",
-              errorCode: "send_failed",
-              token: steerToken,
-            })
+            if (sendAborted) cancelAnalyticsTimer(BOT_STEER_ACK_EVENT, steerToken, targetTask.messageId)
+            else {
+              finishBotSteerAck(targetTask.messageId, {
+                outcome: "error",
+                errorCode: "send_failed",
+                token: steerToken,
+              })
+            }
           }
           return
         }
-        for (const row of registry.collections.messages.values()) {
-          if (row.channelId !== targetChannelId || row.clientNonce !== nonce) continue
-          const replyRow = row.replyToId
-            ? registry.collections.messages.get(row.replyToId)
+        if (confirmedRow) {
+          const replyRow = confirmedRow.replyToId
+            ? registry.collections.messages.get(confirmedRow.replyToId)
             : undefined
           const confirmed: TaskDetailMsg = {
-            ...presentCanonicalMessage(row, replyRow),
+            ...presentCanonicalMessage(confirmedRow, replyRow),
             channelId: targetChannelId,
           }
           queryClient.setQueryData<InfiniteData<BotTaskDetailResponse, string | null>>(
@@ -266,12 +365,13 @@ export function TaskDetailSheet({
               }
             },
           )
-          break
         }
+        unblock.commit()
         scheduleBotTaskDetailNewestRefresh(queryClient, targetTask.messageId)
+        invalidateBotTasks()
       })
     },
-    [queryClient, registry, sendMessageAsync, uploadFileAsync, viewer],
+    [invalidateBotTasks, queryClient, registry, sendMessageAsync, uploadFileAsync, viewer, viewerId],
   )
 
   const handleAcceptSend = useCallback(
@@ -306,6 +406,46 @@ export function TaskDetailSheet({
       return true
     },
     [onPreviewSend, previewData, registry, replyChannelId, runTaskIntent, scopeForChannel, task, viewer],
+  )
+
+  const handleSubmitDecisionCard = useCallback(
+    async (
+      input: TaskDecisionCardSubmitInput,
+    ): Promise<{ replyToId: string | null; queued?: boolean }> => {
+      const targetChannelId = input.targetChannelId ?? replyChannelId
+      if (!task || !targetChannelId || previewData || !registry) {
+        throw new Error("Conversation is unavailable")
+      }
+      const token = captureCommunityLiveSnapshotToken(queryClient, targetChannelId)
+      const unblock = startOptimisticUnblock(queryClient, unblockEpochsRef.current, task.messageId, viewerId)
+      try {
+        const result = await sendMessageAsync({
+          assertCommand: () => assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined),
+          serverId: task.serverId ?? null,
+          channelId: targetChannelId,
+          forumParentChannelId: targetChannelId !== task.channelId ? task.channelId : undefined,
+          content: input.content,
+          replyToId: input.messageId,
+          ...(input.replyToSeq !== undefined ? { replyToSeq: input.replyToSeq } : {}),
+          nonce: input.nonce,
+          author: viewer,
+          unblockTaskMessageId: task.messageId,
+        })
+        unblock.commit()
+        scheduleBotTaskDetailNewestRefresh(queryClient, task.messageId)
+        invalidateBotTasks()
+        return { replyToId: result?.message?.replyToId ?? input.messageId }
+      } catch (error) {
+        if (isAbortError(error)) {
+          unblock.commit()
+          invalidateBotTasks()
+        } else {
+          unblock.restore()
+        }
+        throw error
+      }
+    },
+    [invalidateBotTasks, previewData, queryClient, registry, replyChannelId, sendMessageAsync, task, viewer, viewerId],
   )
 
   const handleRetryMessage = useCallback(
@@ -448,6 +588,7 @@ export function TaskDetailSheet({
           initialReplyTarget={initialReplyTarget}
           onJumpToMessage={handleJump}
           onAcceptSend={handleAcceptSend}
+          onSubmitDecisionCard={!previewData && registry ? handleSubmitDecisionCard : undefined}
           onRetryMessage={handleRetryMessage}
           onDismissMessage={handleDismissMessage}
           onPreviewImage={uiHandlers.previewImage}

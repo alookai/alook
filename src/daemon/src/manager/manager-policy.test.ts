@@ -1743,6 +1743,34 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
     ]);
   });
 
+  it("coalescing unread wakes in drainInbox preserves and combines systemNotice", () => {
+    let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" } });
+    s = patchAgent(s, { status: "stopping" });
+    s = wake(s, {
+      id: "u1", text: "unread", includeWakeFooter: true, unreadLaunchId: "l1",
+      delivery: "next_turn", systemNotice: "[System notice] one",
+    }, 3).state;
+    s = wake(s, {
+      id: "u2", text: "unread", includeWakeFooter: true, unreadLaunchId: "l2",
+      systemNotice: "[System notice] two",
+    }, 4).state;
+    const exited = exitAgent(s);
+    expect(exited.effects).toEqual([
+      {
+        type: "spawn",
+        agentId: "a",
+        messages: [
+          expect.objectContaining({
+            id: "u2",
+            includeWakeFooter: true,
+            systemNotice: "[System notice] one\n[System notice] two",
+          }),
+        ],
+        resumeSessionId: null,
+      },
+    ]);
+  });
+
   it("admission_settled('rejected') restores idleSince when clearing the last pending admission on a non-working running agent", () => {
     let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" }, completeAt: 3 });
     s = startAdmission(s, "steer-1", 4, {

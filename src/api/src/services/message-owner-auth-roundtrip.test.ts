@@ -563,4 +563,51 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
     const ownerDm = pulled.verified.find((m) => m.channel === "/.dm/Alice#0001")
     expect(ownerDm?.content.text).toBe("Direct task for BotRW")
   })
+
+  it("preserves ownerMessageAuth verification when Task Detail replies include unblockTaskMessageId", async () => {
+    const { queries } = await import("@alook/shared/db")
+    await queries.communityMessageMark.markMessage(h.db, {
+      userId: "bot-rw",
+      channelId: "ch-pub",
+      messageId: "msg-pub-root",
+      note: "Need signed confirmation",
+      blocked: true,
+      blockedBy: ["alice"],
+    })
+
+    const content = "Signed task detail reply"
+    const nonce = "o_task_detail_unblock_1"
+    const auth = signOwnerWireAuth(root, {
+      type: "message:send",
+      conversationRef: "/Kernel#0001/general",
+      senderUserId: "alice",
+      clientMsgId: nonce,
+      textHash: computeSha256HexSync(content),
+      attachmentIds: [],
+      replyToRef: "#1",
+    }, nowMs)
+
+    const res = await h.callApi("/api/community/channels/ch-pub/messages", {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+      body: JSON.stringify({
+        content,
+        replyToId: "msg-pub-root",
+        nonce,
+        unblockTaskMessageId: "msg-pub-root",
+        ownerMessageAuth: auth,
+      }),
+    })
+    expect(res.status).toBe(201)
+    await h.flushWaitUntil()
+
+    const updatedMark = await queries.communityMessageMark.getMessageMark(h.db, "bot-rw", "msg-pub-root")
+    expect(updatedMark).toMatchObject({ blocked: false, blockedBy: [], note: "Need signed confirmation" })
+
+    const pulled = await pullAndVerify(h.tokens.botRwBearer, "bot-rw", "BotRW#1001")
+    expect(pulled.drops).toEqual([])
+    const target = pulled.verified.find((m) => m.content.text === content)
+    expect(target).toBeDefined()
+    expect(target?.relation).toBe("owner")
+  })
 })

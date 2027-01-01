@@ -18,10 +18,18 @@ import {
   OWNER_MSG_SIG_CAPABILITY,
   OWNER_SIG_VERIFY_CAPABILITY,
 } from "@alook/shared/owner-auth";
-import { CONTROL_HEARTBEAT_CAPABILITY, isImmediateUnreadNotice, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY, RUNTIME_UPDATE_CAPABILITY } from "../server/contract.js";
+import {
+  CONTROL_HEARTBEAT_CAPABILITY,
+  isImmediateUnreadNotice,
+  MACHINE_STOP_CAPABILITY,
+  RUNTIME_MODEL_DISCOVERY_CAPABILITY,
+  RUNTIME_UPDATE_CAPABILITY,
+  sanitizeTaskAutoUnblocked,
+} from "../server/contract.js";
 import { getDriver, type AgentBackend } from "../drivers/index.js";
 import type { BotWriteFence, BotWriteFenceStatus, BotWriteFenceToken } from "../daemon/daemon-bot-sync.js";
 import type { DaemonGateway } from "../auth/daemon-gateway.js";
+import { tagServerText } from "../auth/owner-message-trust.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
 import type { AgentProcessManager } from "./manager-runtime.js";
 import { sanitizeRemoteRuntimeConfig } from "../runtime-config.js";
@@ -138,7 +146,7 @@ export interface AgentRouterOpts {
   deviceFingerprint?: string;
   e2eePubKey?: string;
   hostFingerprint?: string;
-  ownerIngress?: Pick<DaemonGateway, "getReadySecurityFields">;
+  ownerIngress?: Pick<DaemonGateway, "getReadySecurityFields"> & Partial<Pick<DaemonGateway, "isPinned">>;
   timeZone?: string | (() => string);
   providerQuotas?: () => ProviderQuotaSnapshot[];
   runningAgents?: () => string[];
@@ -190,6 +198,18 @@ export interface AgentRouterOpts {
 
 function defaultFormatUnreadNoticeText(): string {
   return "You have unread messages.";
+}
+
+function formatTaskAutoUnblockedNotice(notice: UnreadNotice, pinned: boolean): string | undefined {
+  const safe = sanitizeTaskAutoUnblocked(notice.channel, notice.taskAutoUnblocked);
+  if (!safe) return undefined;
+  const state = safe.hint.remainingBlocked
+    ? "still blocked on other users (blocked: true)"
+    : "now running (blocked: false, blockedBy: [])";
+  const text = `[System notice] Task mark auto-unblocked for ${safe.targetRef}: `
+    + `the replying user was automatically removed from blockedBy; mark is ${state}. `
+    + "You do not need to manually remove them from blockedBy.";
+  return pinned ? tagServerText(text) : text;
 }
 
 export const REWAKE_PROMPT = `Your session was reset by your owner. Prior conversation context is gone. Read recent .commits.jsonl entries and @memory.md for durable context, then pull your inbox. Read .context_timeline only when you need to check the original exchanges. If it reports marked messages, run \`$ALOOK_CLI message mark list\` to identify outstanding work. Before continuing work, read \`@alook-memory.md\` first and review memory.md and experiences:
@@ -565,6 +585,7 @@ export class AgentRouter {
       this.opts.manager.deliver(cmd.agentId, {
         id: `${cmd.agentId}:event:${cmd.launchId}`,
         text: prompt,
+        ...(cmd.delivery ? { delivery: cmd.delivery } : {}),
       });
     } catch (err) {
       this.log.warn("agent:event failed", {
@@ -669,7 +690,12 @@ export class AgentRouter {
             launchId: cmd.launchId,
           });
           this.running.add(cmd.agentId);
-          const text = (this.opts.formatUnreadNoticeText ?? defaultFormatUnreadNoticeText)(cmd.unreadNotice);
+          const systemNotice = formatTaskAutoUnblockedNotice(
+            cmd.unreadNotice,
+            Boolean(this.opts.ownerIngress?.isPinned?.()),
+          );
+          const baseText = (this.opts.formatUnreadNoticeText ?? defaultFormatUnreadNoticeText)(cmd.unreadNotice);
+          const text = systemNotice ? `${baseText}\n\n${systemNotice}` : baseText;
           const immediate = isImmediateUnreadNotice(cmd.unreadNotice);
           // The manager (not this router) decides spawn vs. in-process notify
           // vs. coalesce — see managerPolicy's `onWake`.
@@ -679,6 +705,7 @@ export class AgentRouter {
             text,
             includeWakeFooter: true,
             unreadLaunchId: cmd.launchId,
+            ...(systemNotice ? { systemNotice } : {}),
             ...(immediate ? {} : { delivery: "next_turn" as const }),
           });
           // Honest-ack diagnostic: a wake that produced NO executable effect was only

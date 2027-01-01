@@ -110,6 +110,39 @@ export function isTaskBlockedByViewer(
   )
 }
 
+export function optimisticallyUnblockBotTaskForUser(
+  task: BotTask,
+  userId?: string | null,
+): BotTask | null {
+  if (!userId || task.status !== "blocked") return null
+  let changed = false
+  const participants = task.participants.map((p) => {
+    if (p.status !== "blocked" || !p.blockedBy?.some((b) => b.id === userId)) return p
+    changed = true
+    const remaining = p.blockedBy.filter((b) => b.id !== userId)
+    if (remaining.length > 0) return { ...p, blockedBy: remaining }
+    const { blockedBy: _cleared, ...rest } = p
+    return { ...rest, status: "running" as const }
+  })
+  if (!changed) return null
+
+  const { blockedBy: _prevBlockedBy, ...rest } = task
+  if (!participants.some((p) => p.status === "blocked")) {
+    return { ...rest, status: "running", participants }
+  }
+  const byId = new Map<string, BotTaskBlocker>()
+  for (const p of participants) {
+    if (p.status !== "blocked" || !p.blockedBy?.length) continue
+    for (const b of p.blockedBy) if (!byId.has(b.id)) byId.set(b.id, b)
+  }
+  return {
+    ...rest,
+    status: "blocked",
+    ...(byId.size > 0 ? { blockedBy: [...byId.values()] } : {}),
+    participants,
+  }
+}
+
 export function groupTasksByPriority(
   tasks: readonly BotTask[],
   viewerUserId?: string | null,

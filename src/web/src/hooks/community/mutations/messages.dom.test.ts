@@ -2837,5 +2837,36 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
       conversationRef: "/Server#0001/Parent",
       replyToRef: "#43",
     })
+
+    // Forwarding unblockTaskMessageId preserves ownerSign context without altering signed payload metadata
+    apiFetchMock.mockReset()
+    apiFetchMock.mockResolvedValueOnce(
+      postedEnvelope("m_task_reply_3", 45, "ch_task_unopened", {
+        replyToId: "m_task_root",
+        content: "Unblock task reply",
+        clientNonce: "n_unblock_signed",
+      }),
+    )
+    await act(async () => {
+      await sendChannel.mutateAsync(makeSendArgs("ch_task_unopened", "Unblock task reply", "n_unblock_signed", {
+        replyToId: "m_task_root",
+        replyToSeq: 42,
+        unblockTaskMessageId: "m_task_root",
+      }))
+    })
+    const unblockCall = apiFetchMock.mock.calls.find(
+      ([path]) => path === "/api/community/channels/ch_task_unopened/messages",
+    )
+    expect(JSON.parse(String((unblockCall?.[1] as RequestInit)?.body))).toMatchObject({
+      content: "Unblock task reply",
+      replyToId: "m_task_root",
+      nonce: "n_unblock_signed",
+      unblockTaskMessageId: "m_task_root",
+    })
+    expect(readOwnerSignContext(unblockCall?.[1] as RequestInit)).toEqual({
+      kind: "message",
+      conversationRef: "/Server#0001/Parent",
+      replyToRef: "#42",
+    })
   })
 })

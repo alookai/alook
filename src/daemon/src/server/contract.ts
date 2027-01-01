@@ -95,6 +95,8 @@ export {
   isValidLocalMachineId,
   parseLocalClonesTarget,
 } from "@alook/shared/community-local-clones-ref";
+import { parseRef, type UnreadNotice } from "@alook/shared/community-cli-contract";
+
 export {
   CONTROL_HEARTBEAT_CAPABILITY,
   MACHINE_STOP_CAPABILITY,
@@ -111,3 +113,44 @@ export {
   formatSeq,
   HostCommandSchema,
 } from "@alook/shared/community-cli-contract";
+
+const UNSAFE_REF_CHARS_RE = /[\x00-\x1f\x7f\s]/;
+
+export function sanitizeTaskAutoUnblocked(
+  channel: unknown,
+  raw: unknown,
+): { targetRef: string; hint: NonNullable<UnreadNotice["taskAutoUnblocked"]> } | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const u = raw as Record<string, unknown>;
+  if (typeof u.taskSeq !== "number" || !Number.isSafeInteger(u.taskSeq) || u.taskSeq <= 0) return null;
+  if (typeof u.remainingBlocked !== "boolean") return null;
+  if (u.inParentChannel !== undefined && typeof u.inParentChannel !== "boolean") return null;
+  if (typeof channel !== "string") return null;
+  const base = u.inParentChannel ? channel.replace(/\/#\d+$/, "") : channel;
+  if (!base || base.length > 200 || UNSAFE_REF_CHARS_RE.test(base)) return null;
+  try {
+    parseRef(base);
+  } catch {
+    return null;
+  }
+  return {
+    targetRef: `${base}#${u.taskSeq}`,
+    hint: {
+      taskSeq: u.taskSeq,
+      remainingBlocked: u.remainingBlocked,
+      ...(u.inParentChannel ? { inParentChannel: true } : {}),
+    },
+  };
+}
+
+export function sanitizePinnedUnreadNotice(notice: UnreadNotice): UnreadNotice {
+  const hasChannelName = notice.channelName !== undefined;
+  const hasHint = notice.taskAutoUnblocked !== undefined;
+  if (!hasChannelName && !hasHint) return notice;
+  const clean = hasHint ? sanitizeTaskAutoUnblocked(notice.channel, notice.taskAutoUnblocked) : null;
+  return {
+    ...notice,
+    ...(hasChannelName ? { channelName: "Owner DM thread" } : {}),
+    ...(hasHint ? { taskAutoUnblocked: clean?.hint } : {}),
+  };
+}

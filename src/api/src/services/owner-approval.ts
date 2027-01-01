@@ -41,9 +41,17 @@ export async function hydrateDmApprovalCards(
   return { botCreationByMessageId, serverSetupByMessageId, botTriggerByMessageId }
 }
 
-export async function wakeBotWithPrompt(env: ApiWsDoEnv, db: Database, botId: string, prompt: string) {
+export async function wakeBotWithPrompt(
+  env: ApiWsDoEnv,
+  db: Database,
+  botId: string,
+  prompt: string,
+  prefetchedWakeContext?: Awaited<ReturnType<typeof queries.communityBot.getBotWakeContext>>,
+  delivery?: "next_turn",
+) {
   try {
-    const wakeContext = await queries.communityBot.getBotWakeContext(db, botId)
+    const wakeContext =
+      prefetchedWakeContext ?? (await queries.communityBot.getBotWakeContext(db, botId))
     if (wakeContext.state !== "ready") return
     await pushBotEventToMachine(env, wakeContext.machineId, {
       type: "agent:event",
@@ -58,8 +66,9 @@ export async function wakeBotWithPrompt(env: ApiWsDoEnv, db: Database, botId: st
       }),
       launchId: generateApiId(),
       prompt,
+      ...(delivery ? { delivery } : {}),
     })
   } catch {
-    // Best-effort wake; the approval decision is already committed.
+    // Best-effort wake; the caller's state change is already committed.
   }
 }

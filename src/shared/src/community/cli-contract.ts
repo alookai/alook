@@ -722,6 +722,8 @@ export interface UnreadNotice {
   channelName?: string;
   /** True when the triggering message directly addresses this bot (DM, @mention, or reply). */
   direct?: boolean;
+  /** Structured task auto-unblock hint rendered by the daemon (no free-form text). */
+  taskAutoUnblocked?: { taskSeq: number; remainingBlocked: boolean; inParentChannel?: boolean };
 }
 
 /* ------------------------------------------------------------------ */
@@ -742,6 +744,11 @@ export const UnreadNoticeSchema = z.object({
   channelId: z.string().min(1).optional(),
   channelName: z.string().min(1).max(200).optional(),
   direct: z.boolean().optional(),
+  taskAutoUnblocked: z.object({
+    taskSeq: z.number().int().positive(),
+    remainingBlocked: z.boolean(),
+    inParentChannel: z.boolean().optional(),
+  }).optional(),
 });
 
 export const AgentWakeCommandSchema = z.object({
@@ -819,6 +826,7 @@ export type HostCommand =
     /** Append bounded backend recent context when true; omit/false for direct delivery. */
     includeRecentContext?: boolean;
     seedMemoryMd?: string;
+    delivery?: "next_turn";
   }
   | { type: "agent:stop"; agentId: AgentId }
   /**
@@ -1447,32 +1455,11 @@ export function formatSeq(seq: Seq): string {
 
 //
 // The mirror of the uplink (daemon → server) frame `safeParse`s in `src/ws-do`
-// (`HostReadyMessageSchema`, `SessionErrorFrameSchema`, `AgentActivityMessageSchema`,
-// … in ws-durable.ts). Before this, the daemon's `WsControlChannel.onMessage`
-// trusted the frame's SHAPE blindly (`typeof frame.type === "string"` then
-// `frame as HostCommand`), so a malformed/half-written frame or a producer bug
-// reached the router's arms as a lie. `HostCommandSchema` closes exactly that
-// asymmetry — the uplink was validated, the downlink was not.
-//
-// Colocated with the `HostCommand` TYPE (above) rather than in `schemas.ts`
-// on purpose: the daemon reaches this file via the `@alook/shared/community-cli-contract`
-// subpath (see `src/daemon/src/server/contract.ts`) and deliberately never
-// imports the main `@alook/shared` barrel, which would drag the server/DB code
-// (drizzle, queries) into the daemon bundle. The lockstep guard below also only
-// compiles here, where the `HostCommand` type is in scope.
-//
-// SHALLOW by design: validate the
-// discriminant `type` + each arm's REQUIRED top-level scalars, and enumerate
-// EVERY top-level field per arm (including optional load-bearing ones like
-// `wake.sessionId`) so zod's default strip drops nothing real. The nested typed
-// blobs — `config: RuntimeConfig` and `unreadNotice: UnreadNotice` — stay
-// `z.unknown()` opaque passthrough: their interiors carry optional load-bearing
-// fields (`unreadNotice.channelId?`, resume `sessionId?`) that a hand-listed
-// object schema would most easily strip by accident, and the #6 failure surface
-// is the TOP LEVEL (missing `type`/`agentId`/`launchId`, a half-written frame),
-// not a blob's interior. `resolveLaunchFieldsOrDefault` re-parses `config`
-// downstream with its own defaulting, so deep-validating it here would only turn
-// a forward-compatible server field into a hard drop on an older daemon.
+// Colocated with `HostCommand` (above) so `@alook/daemon` reaches it via
+// `@alook/shared/community-cli-contract` without importing server/DB code.
+// SHALLOW by design: validate the discriminant `type` + each arm's top-level
+// fields so zod strips nothing real while keeping `config` and `unreadNotice`
+// forward-compatible for older daemons.
 const agentLaunchFields = {
   agentId: z.string().min(1),
   config: UntrustedRuntimeConfigSchema,
@@ -1509,6 +1496,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
     prompt: z.string().min(1).max(AGENT_EVENT_PROMPT_MAX_LENGTH),
     includeRecentContext: z.boolean().optional(),
     seedMemoryMd: BotInitialMemorySchema.optional(),
+    delivery: z.literal("next_turn").optional(),
   }),
   z.object({ type: z.literal("agent:stop"), agentId: z.string().min(1) }),
   AgentInterruptRequestSchema,

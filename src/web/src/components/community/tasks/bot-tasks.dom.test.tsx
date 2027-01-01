@@ -38,6 +38,7 @@ import {
   formatTaskPreviewText,
   groupTasksByPriority,
   isTaskBlockedByViewer,
+  optimisticallyUnblockBotTaskForUser,
   taskChannelPillMeta,
   type BotTask,
   type BotTaskDetailResponse,
@@ -1891,7 +1892,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   })
 
   it("staggers delayed background refreshes without aborting in-flight loads and avoids multi-page serial refetch on remount", async () => {
-    const { client, wrapper } = createTaskEnv()
+    const { client, registry, wrapper } = createTaskEnv()
     const makeReply = (n: number) =>
       makeChatMsg(`r_opt_${n}`, `Reply ${n}`, {
         seq: n,
@@ -3269,5 +3270,496 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       vi.unstubAllGlobals()
       vi.useRealTimers()
     }
+  })
+
+  it(
+    "optimistically clears Needs you, LED glyph, and TaskDetail badge at 0ms before composer send settles",
+    async () => {
+    const { client, registry, wrapper } = createTaskEnv()
+    const blockedTask = makeTask({
+      id: "m_opt_1",
+      title: "Approve rollout",
+      status: "blocked",
+      latestNote: "Need your sign-off",
+      blockedBy: [{ id: "owner_1", name: "Owner" }],
+      participants: [
+        makeParticipant("b1", "Alli", {
+          status: "blocked",
+          latestNote: "Need your sign-off",
+          blockedBy: [{ id: "owner_1", name: "Owner" }],
+        }),
+      ],
+    })
+    client.setQueryData(communityKeys.botTasks(), { tasks: [blockedTask] })
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/bots/tasks/m_opt_1")) {
+        return makeDetailPage(blockedTask, { sourceMessage: makeChatMsg("m_opt_1", "Approve rollout") })
+      }
+      if (url.includes("/bots/tasks")) {
+        return client.getQueryData(communityKeys.botTasks()) ?? { tasks: [] }
+      }
+      return {}
+    })
+
+    function Harness() {
+      const { tasks } = useBotTasks({ enabled: true, eager: true })
+      return (
+        <div>
+          <TasksRailTriggerView
+            tasks={tasks}
+            viewerUserId="owner_1"
+            onSelectTask={vi.fn()}
+          />
+          <BotTasksOverview tasks={tasks} viewerUserId="owner_1" onSelectTask={vi.fn()} />
+          <TaskDetailSheet messageId="m_opt_1" open onOpenChange={vi.fn()} />
+        </div>
+      )
+    }
+
+    // Seed owned active bot so useBotTasks renders cached tasks cleanly
+    client.setQueryData(communityKeys.bots(), {
+      bots: [{ id: "b1", name: "Alli", isActive: true }],
+    })
+
+    const view = render(<Harness />, { wrapper })
+    await waitFor(() => expect(view.getByTestId("mock-composer")).toBeTruthy())
+
+    const needsYouTab = () => view.getByRole("tab", { name: /Needs you/i, hidden: true })
+    const railGlyph = () => view.container.querySelector('[data-slot="rail-tasks-glyph"]') as HTMLElement
+    const detailWaitingOn = () => document.body.querySelector('[data-slot="task-detail-waiting-on"]')
+
+    expect(needsYouTab().textContent).toContain("1")
+    expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked-by-you")
+    expect(detailWaitingOn()).toBeTruthy()
+
+    // 1. Pending Promise -> 0ms optimistic clear BEFORE request settles, then reject rolls back!
+    let rejectFirst!: (err: Error) => void
+    sendMessageAsyncMock.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectFirst = reject }),
+    )
+    submitComposer(view, "Go ahead!", /Reply to Alli/i)
+
+    // Assert BEFORE sendMessageAsync resolves/rejects (Promise is still pending):
+    await waitFor(() => {
+      expect(needsYouTab().textContent).toContain("0")
+      expect(railGlyph().getAttribute("data-tasks-state")).toBe("running")
+      expect(detailWaitingOn()).toBeNull()
+    })
+    await waitFor(() => expect(sendMessageAsyncMock).toHaveBeenCalledWith(expect.objectContaining({
+      channelId: "ch1",
+      content: "Go ahead!",
+      unblockTaskMessageId: "m_opt_1",
+    })))
+
+    // Reject -> exact rollback across Tasks overview, LED glyph, and TaskDetail!
+    await act(async () => {
+      rejectFirst(new Error("network failed"))
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(needsYouTab().textContent).toContain("1")
+      expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked-by-you")
+      expect(detailWaitingOn()).toBeTruthy()
+    })
+
+    // 2. Pending Promise -> 0ms optimistic clear BEFORE resolve, then resolve publishes confirmedRow + clears outbox + invalidates!
+    let resolveSecond!: (val: unknown) => void
+    let secondNonce = ""
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries")
+    sendMessageAsyncMock.mockImplementationOnce(
+      (args: { nonce?: string }) => {
+        secondNonce = args.nonce ?? ""
+        return new Promise((resolve) => { resolveSecond = resolve })
+      },
+    )
+    submitComposer(view, "Go ahead confirmed!", /Reply to Alli/i)
+    await waitFor(() => {
+      expect(needsYouTab().textContent).toContain("0")
+      expect(railGlyph().getAttribute("data-tasks-state")).toBe("running")
+      expect(detailWaitingOn()).toBeNull()
+    })
+
+    await act(async () => {
+      const confirmedMsg = {
+        id: "m_reply_ok",
+        channelId: "ch1",
+        seq: 12,
+        type: "chat" as const,
+        authorId: "owner_1",
+        authorName: "Owner",
+        authorAvatar: "O",
+        content: "Go ahead confirmed!",
+        replyToId: null,
+        attachments: [],
+        createdAt: "2026-12-22T01:05:00.000Z",
+        clientNonce: secondNonce,
+      }
+      registry.collections.messages.utils.writeUpsert(confirmedMsg as never)
+      registry.runtime.messageStream.actions.dispatch(
+        { kind: "channel", id: "ch1", serverId: "s1" },
+        { type: "postAck", nonce: secondNonce, message: confirmedMsg as never },
+      )
+      resolveSecond({ message: { id: "m_reply_ok" } })
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({
+        queryKey: communityKeys.botTasks(),
+      }))
+    })
+    expect(needsYouTab().textContent).toContain("0")
+    expect(railGlyph().getAttribute("data-tasks-state")).toBe("running")
+    invalidateSpy.mockRestore()
+    view.unmount()
+  })
+
+  it(
+    "P1-1 & P1-2: mid-flight snapshot token bump does not revert succeeded unblock, and rapid double-reply resists late #1 failure",
+    async () => {
+    const { client, registry, wrapper } = createTaskEnv()
+    const blockedTask = makeTask({
+      id: "m_race_1",
+      title: "Race-safe unblock",
+      status: "blocked",
+      latestNote: "Waiting on Owner",
+      blockedBy: [{ id: "owner_1", name: "Owner" }],
+      participants: [
+        makeParticipant("b1", "Alli", {
+          status: "blocked",
+          latestNote: "Waiting on Owner",
+          blockedBy: [{ id: "owner_1", name: "Owner" }],
+        }),
+      ],
+    })
+    client.setQueryData(communityKeys.bots(), {
+      bots: [{ id: "b1", name: "Alli", isActive: true }],
+    })
+    client.setQueryData(communityKeys.botTasks(), { tasks: [blockedTask] })
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/bots/tasks/m_race_1")) {
+        return makeDetailPage(blockedTask, { sourceMessage: makeChatMsg("m_race_1", "Race-safe unblock") })
+      }
+      return client.getQueryData(communityKeys.botTasks()) ?? { tasks: [] }
+    })
+
+    function Harness() {
+      const { tasks } = useBotTasks({ enabled: true, eager: true })
+      return (
+        <div>
+          <BotTasksOverview tasks={tasks} viewerUserId="owner_1" onSelectTask={vi.fn()} />
+          <TaskDetailSheet messageId="m_race_1" open onOpenChange={vi.fn()} />
+        </div>
+      )
+    }
+
+    const view = render(<Harness />, { wrapper })
+    await waitFor(() => expect(view.getByTestId("mock-composer")).toBeTruthy())
+    const needsYouTab = () => view.getByRole("tab", { name: /Needs you/i, hidden: true })
+    expect(needsYouTab().textContent).toContain("1")
+
+    // 1. P1-2 Rapid double-reply: Reply #1 (slow, changes blocked->running) + Reply #2 (fast, succeeds first),
+    //    then Reply #1 fails late -> MUST stay unblocked (Needs you = 0), never revert to blocked!
+    let rejectFirst!: (err: Error) => void
+    let resolveSecond!: (val: unknown) => void
+    let secondNonce = ""
+    sendMessageAsyncMock
+      .mockImplementationOnce(() => new Promise((_res, rej) => { rejectFirst = rej }))
+      .mockImplementationOnce((args: { nonce?: string }) => {
+        secondNonce = args.nonce ?? ""
+        return new Promise((res) => { resolveSecond = res })
+      })
+
+    submitComposer(view, "Slow reply #1", /Reply to Alli/i)
+    await waitFor(() => expect(needsYouTab().textContent).toContain("0"))
+
+    submitComposer(view, "Fast reply #2", /Reply to Alli/i)
+    await waitFor(() => expect(sendMessageAsyncMock).toHaveBeenCalledTimes(2))
+
+    await act(async () => {
+      const confirmedFast = {
+        id: "m_fast_2",
+        channelId: "ch1",
+        seq: 20,
+        type: "chat" as const,
+        authorId: "owner_1",
+        authorName: "Owner",
+        authorAvatar: "O",
+        content: "Fast reply #2",
+        replyToId: null,
+        attachments: [],
+        createdAt: "2026-12-22T01:06:00.000Z",
+        clientNonce: secondNonce,
+      }
+      registry.collections.messages.utils.writeUpsert(confirmedFast as never)
+      registry.runtime.messageStream.actions.dispatch(
+        { kind: "channel", id: "ch1", serverId: "s1" },
+        { type: "postAck", nonce: secondNonce, message: confirmedFast as never },
+      )
+      resolveSecond({ message: { id: "m_fast_2" } })
+      await Promise.resolve()
+    })
+    await act(async () => {
+      rejectFirst(new Error("late failure of reply #1"))
+      await Promise.resolve()
+    })
+    expect(needsYouTab().textContent).toContain("0")
+
+    // 2. P1-A / P1-1: Real useSendMessage calls args.assertCommand() AFTER POST 201 resolves -> throws AbortError
+    //    when ws.accessEpoch bumped mid-flight. Composer MUST keep unblocked (never restore) and invalidate botTasks!
+    client.setQueryData(communityKeys.botTasks(), { tasks: [blockedTask] })
+    await waitFor(() => expect(needsYouTab().textContent).toContain("1"))
+    let resolveStale!: (val: unknown) => void
+    let capturedAssertCommand: (() => void) | undefined
+    sendMessageAsyncMock.mockImplementationOnce(
+      (args: { assertCommand?: () => void }) => {
+        capturedAssertCommand = args.assertCommand
+        return new Promise((res) => { resolveStale = res }).then((val) => {
+          capturedAssertCommand?.()
+          return val
+        })
+      },
+    )
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries")
+    submitComposer(view, "Reply during access bump", /Reply to Alli/i)
+    await waitFor(() => expect(needsYouTab().textContent).toContain("0"))
+
+    await act(async () => {
+      // Bump ws accessEpoch while POST is in flight; post-201 assertCommand() throws AbortError just like origin.runWith
+      registry.runtime.ws.setState((prev) => ({ ...prev, accessEpoch: prev.accessEpoch + 1 }))
+      resolveStale({ message: { id: "m_stale_ok" } })
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({
+        queryKey: communityKeys.botTasks(),
+      }))
+    })
+    expect(needsYouTab().textContent).toContain("0")
+    invalidateSpy.mockRestore()
+    view.unmount()
+  })
+
+  it(
+    "optimistically unblocks at 0ms on in-sheet DecisionCard submit, rolls back, and preserves hold",
+    async () => {
+    const { client, registry, wrapper } = createTaskEnv()
+    const multiBlockerTask = makeTask({
+      id: "m_dc_1",
+      title: "Pick deployment window",
+      status: "blocked",
+      latestNote: "Waiting on Owner and Jordan",
+      blockedBy: [
+        { id: "owner_1", name: "Owner" },
+        { id: "other_1", name: "Jordan" },
+      ],
+      participants: [
+        makeParticipant("b1", "Alli", {
+          status: "blocked",
+          latestNote: "Waiting on Owner and Jordan",
+          blockedBy: [
+            { id: "owner_1", name: "Owner" },
+            { id: "other_1", name: "Jordan" },
+          ],
+        }),
+      ],
+    })
+    const holdTask = makeTask({
+      id: "m_hold_1",
+      title: "Deferred migration",
+      status: "hold",
+      latestNote: "Paused until next sprint",
+      holdBy: [{ id: "owner_1", name: "Owner" }],
+      participants: [
+        makeParticipant("b1", "Alli", {
+          status: "hold",
+          latestNote: "Paused until next sprint",
+          holdBy: [{ id: "owner_1", name: "Owner" }],
+        }),
+      ],
+    })
+    const decisionMsg = {
+      id: "m_ask_1",
+      channelId: "ch1",
+      type: "question" as const,
+      seq: 55,
+      authorId: "b1",
+      authorName: "Alli",
+      content: "",
+      createdAt: "2026-12-22T01:02:00.000Z",
+      decisionCard: {
+        kind: "decision_card" as const,
+        v: 1 as const,
+        assignees: [{ userId: "owner_1", name: "Owner", handle: "@Owner#0001" }],
+        respondedUserIds: [],
+        questions: [
+          {
+            id: "q1",
+            question: "Deploy tonight?",
+            multiSelect: false,
+            allowOther: false,
+            options: [
+              { id: "yes", label: "Yes, ship tonight", recommended: true },
+              { id: "no", label: "Wait until morning", recommended: false },
+            ],
+          },
+        ],
+      },
+    }
+
+    client.setQueryData(communityKeys.bots(), {
+      bots: [{ id: "b1", name: "Alli", isActive: true }],
+    })
+    client.setQueryData(communityKeys.botTasks(), { tasks: [multiBlockerTask, holdTask] })
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/bots/tasks/m_dc_1")) {
+        return makeDetailPage(multiBlockerTask, {
+          sourceMessage: makeChatMsg("m_dc_1", "Pick deployment window"),
+          replies: [decisionMsg],
+        })
+      }
+      if (url.includes("/bots/tasks/m_hold_1")) {
+        return makeDetailPage(holdTask, {
+          sourceMessage: makeChatMsg("m_hold_1", "Deferred migration"),
+        })
+      }
+      return client.getQueryData(communityKeys.botTasks()) ?? { tasks: [] }
+    })
+
+    function Harness({ messageId }: { messageId: string }) {
+      const { tasks } = useBotTasks({ enabled: true, eager: true })
+      return (
+        <div>
+          <TasksRailTriggerView tasks={tasks} viewerUserId="owner_1" onSelectTask={vi.fn()} />
+          <BotTasksOverview tasks={tasks} viewerUserId="owner_1" onSelectTask={vi.fn()} />
+          <TaskDetailSheet messageId={messageId} open onOpenChange={vi.fn()} />
+        </div>
+      )
+    }
+
+    const view = render(<Harness messageId="m_dc_1" />, { wrapper })
+    const option = await waitFor(() => view.getByText("Yes, ship tonight"))
+    const needsYouTab = () => view.getByRole("tab", { name: /Needs you/i, hidden: true })
+    const railGlyph = () => view.container.querySelector('[data-slot="rail-tasks-glyph"]') as HTMLElement
+
+    expect(needsYouTab().textContent).toContain("1")
+    expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked-by-you")
+
+    fireEvent.click(option)
+    const submitBtn = await waitFor(() => view.getByRole("button", { name: /Send answer/i }))
+
+    // 1. Pending Promise on DecisionCard submit -> 0ms clear from Needs you, reject rolls back!
+    let rejectDc!: (err: Error) => void
+    sendMessageAsyncMock.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectDc = reject }),
+    )
+    fireEvent.click(submitBtn)
+
+    // Before promise settles: Needs you is 0, LED shifts from blocked-by-you -> blocked (Jordan still waiting)
+    await waitFor(() => expect(sendMessageAsyncMock).toHaveBeenCalledWith(expect.objectContaining({
+      channelId: "ch1",
+      replyToId: "m_ask_1",
+      replyToSeq: 55,
+      unblockTaskMessageId: "m_dc_1",
+    })))
+    expect(needsYouTab().textContent).toContain("0")
+    expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked")
+
+    await act(async () => {
+      rejectDc(new Error("submit failed"))
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(needsYouTab().textContent).toContain("1")
+      expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked-by-you")
+    })
+
+    // 2. Resolve DecisionCard submit -> stays cleared from Needs you while keeping Jordan as blocker!
+    let resolveDc!: (val: unknown) => void
+    sendMessageAsyncMock.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveDc = resolve }),
+    )
+    fireEvent.click(view.getByRole("button", { name: /Send answer/i }))
+    await waitFor(() => {
+      expect(needsYouTab().textContent).toContain("0")
+      expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked")
+    })
+
+    await act(async () => {
+      resolveDc({ message: { id: "m_dc_reply_ok", replyToId: "m_ask_1" } })
+      await Promise.resolve()
+    })
+    expect(needsYouTab().textContent).toContain("0")
+    expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked")
+
+    // 2b. P1-A DecisionCard post-201 AbortError on mid-flight accessEpoch bump -> NEVER restores blocked-by-you, invalidates!
+    client.setQueryData(communityKeys.botTasks(), { tasks: [multiBlockerTask, holdTask] })
+    await waitFor(() => expect(needsYouTab().textContent).toContain("1"))
+    let resolveDcStale!: (val: unknown) => void
+    let dcAssertCommand: (() => void) | undefined
+    sendMessageAsyncMock.mockImplementationOnce(
+      (args: { assertCommand?: () => void }) => {
+        dcAssertCommand = args.assertCommand
+        return new Promise((res) => { resolveDcStale = res }).then((val) => {
+          dcAssertCommand?.()
+          return val
+        })
+      },
+    )
+    const dcInvalidateSpy = vi.spyOn(client, "invalidateQueries")
+    fireEvent.click(view.getByText("Yes, ship tonight"))
+    fireEvent.click(await waitFor(() => view.getByRole("button", { name: /Send answer/i })))
+    await waitFor(() => expect(needsYouTab().textContent).toContain("0"))
+
+    await act(async () => {
+      registry.runtime.ws.setState((prev) => ({ ...prev, accessEpoch: prev.accessEpoch + 1 }))
+      resolveDcStale({ message: { id: "m_dc_stale_ok", replyToId: "m_ask_1" } })
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(dcInvalidateSpy).toHaveBeenCalledWith(expect.objectContaining({
+        queryKey: communityKeys.botTasks(),
+      }))
+    })
+    expect(needsYouTab().textContent).toContain("0")
+    expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked")
+    dcInvalidateSpy.mockRestore()
+
+    // 3. Replying on a hold task never alters its hold status
+    view.rerender(<Harness messageId="m_hold_1" />)
+    await waitFor(() => expect(view.getByTestId("task-detail-m_hold_1")).toBeTruthy())
+    await waitFor(() => expect(view.getByTestId("mock-composer")).toBeTruthy())
+    sendMessageAsyncMock.mockResolvedValueOnce({ message: { id: "m_hold_reply" } })
+    submitComposer(view, "Just leaving a note", /Reply to Alli/i)
+    const cachedTasks = client.getQueryData<{ tasks: BotTask[] }>(communityKeys.botTasks())?.tasks ?? []
+    expect(cachedTasks.find((t) => t.messageId === "m_hold_1")?.status).toBe("hold")
+    view.unmount()
+
+    // 4. Unit edge cases on optimisticallyUnblockBotTaskForUser (guards & multi-participant dedup)
+    expect(optimisticallyUnblockBotTaskForUser(holdTask, "owner_1")).toBeNull()
+    expect(optimisticallyUnblockBotTaskForUser(multiBlockerTask, null)).toBeNull()
+    expect(optimisticallyUnblockBotTaskForUser(multiBlockerTask, "stranger")).toBeNull()
+    const multiParticipantTask = makeTask({
+      id: "m_mp_1",
+      status: "blocked",
+      blockedBy: [{ id: "owner_1", name: "Owner" }, { id: "other_1", name: "Jordan" }],
+      participants: [
+        makeParticipant("b1", "Alli", {
+          status: "blocked",
+          blockedBy: [{ id: "owner_1", name: "Owner" }, { id: "other_1", name: "Jordan" }],
+        }),
+        makeParticipant("b2", "Maia", {
+          status: "blocked",
+          blockedBy: [{ id: "other_1", name: "Jordan" }],
+        }),
+      ],
+    })
+    expect(optimisticallyUnblockBotTaskForUser(multiParticipantTask, "owner_1")).toMatchObject({
+      status: "blocked",
+      blockedBy: [{ id: "other_1", name: "Jordan" }],
+      participants: [
+        expect.objectContaining({ botId: "b1", status: "blocked", blockedBy: [{ id: "other_1", name: "Jordan" }] }),
+        expect.objectContaining({ botId: "b2", status: "blocked", blockedBy: [{ id: "other_1", name: "Jordan" }] }),
+      ],
+    })
   })
 })

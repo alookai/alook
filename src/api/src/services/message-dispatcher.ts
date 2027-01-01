@@ -11,6 +11,7 @@ import {
   type AgentWakeCommand,
   type AlookQueueTask,
   type HostCommand,
+  type UnreadNotice,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import type { ApiExecutionContextLike } from "./broadcast"
@@ -93,6 +94,7 @@ async function buildWakeCommandsForCandidates(
   },
   candidates: readonly ApiWakeCandidateRow[],
   prefetchedChannelRefPromise?: Promise<SharedChannelRefOutcome | null> | null,
+  taskAutoUnblockedByBotId?: ReadonlyMap<string, NonNullable<UnreadNotice["taskAutoUnblocked"]>>,
 ): Promise<{
   byMachine: Map<string, PreparedDirectWake[]>
   fallbackBotIds: string[]
@@ -205,6 +207,7 @@ async function buildWakeCommandsForCandidates(
         seq: core.message.seq,
         authorId: core.message.authorId,
         isMention: attentionSet.has(candidate.botUserId),
+        taskAutoUnblocked: taskAutoUnblockedByBotId?.get(candidate.botUserId),
       }).then((built) => ({ candidate, built })),
     ),
   )
@@ -227,6 +230,10 @@ async function dispatchDirectBotWakes(
   core: ApiCommittedMessageCore,
   candidates: readonly ApiWakeCandidateRow[],
   prefetchedChannelRefPromise?: Promise<SharedChannelRefOutcome | null> | null,
+  wakeOverrides?: Pick<
+    ApiCommittedMessageDispatchContext,
+    "taskAutoUnblockedByBotId" | "directWokenBotIdsOut"
+  >,
 ): Promise<number> {
   if (candidates.length === 0) return 0
 
@@ -249,6 +256,7 @@ async function dispatchDirectBotWakes(
     core,
     candidates,
     prefetchedChannelRefPromise,
+    wakeOverrides?.taskAutoUnblockedByBotId,
   )
   const fallbackBotIds = [...built.fallbackBotIds]
   if (built.channelRefFailed) {
@@ -268,6 +276,9 @@ async function dispatchDirectBotWakes(
           machineId,
           group.map((entry) => entry.command),
         )
+        if (wakeOverrides?.directWokenBotIdsOut) {
+          for (const entry of group) wakeOverrides.directWokenBotIdsOut.add(entry.botUserId)
+        }
         const auditWork = recordDirectWakeAudits(
           deps.db,
           deps.env,
@@ -359,6 +370,10 @@ function createCommittedMessageDispatchHandle(
 async function runCommittedMessageDispatch(
   deps: ApiDispatchDeps,
   handle: CommittedDispatchHandle,
+  wakeOverrides?: Pick<
+    ApiCommittedMessageDispatchContext,
+    "taskAutoUnblockedByBotId" | "directWokenBotIdsOut"
+  >,
 ): Promise<void> {
   const startedAt = Date.now()
   const contract = BUSINESS_SCHEMA_VERSION
@@ -374,6 +389,7 @@ async function runCommittedMessageDispatch(
       core,
       audience.eligibleWakeCandidates,
       resolvedSharedChannelRefPromise,
+      wakeOverrides,
     ),
   )
 
@@ -461,6 +477,7 @@ export interface ApiLocalWakeContext {
   dmOtherUserId?: string
   channelRef?: string
   authorResourceProfile?: ApiCommittedMessageCore["authorResourceProfile"]
+  taskAutoUnblockedByBotId?: ReadonlyMap<string, NonNullable<UnreadNotice["taskAutoUnblocked"]>>
 }
 
 function extractLocalWakeFrames(
@@ -565,6 +582,9 @@ export function buildLocalWakePrefetch(
       ...(input.dmOtherUserId ? { dmOtherUserId: input.dmOtherUserId } : {}),
       ...(input.channelRef ? { channelRef: input.channelRef } : {}),
       ...(input.authorResourceProfile ? { authorResourceProfile: input.authorResourceProfile } : {}),
+      ...(input.taskAutoUnblockedByBotId
+        ? { taskAutoUnblockedByBotId: input.taskAutoUnblockedByBotId }
+        : {}),
     },
   }
 }
@@ -627,6 +647,7 @@ export async function buildLocalMachineWakeCommands(
         },
         eligible,
         resolvedRef ? Promise.resolve({ ok: true as const, ref: resolvedRef }) : null,
+        localContext.taskAutoUnblockedByBotId,
       )
       return extractLocalWakeFrames(byMachine, verifiedLocalMachineId)
     }
@@ -756,7 +777,7 @@ export function dispatchCommittedMessage(
   committed?: ApiCommittedMessageDispatchContext,
 ): Promise<void> {
   const handle = createCommittedMessageDispatchHandle(deps.db, messageId, structural, committed, deps.env)
-  const work = runCommittedMessageDispatch(deps, handle).catch((err) => {
+  const work = runCommittedMessageDispatch(deps, handle, committed).catch((err) => {
     log.warn("committed_message_dispatch_failed", { messageId, err: String(err) })
   })
   deps.executionCtx?.waitUntil(work)

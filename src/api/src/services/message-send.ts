@@ -45,6 +45,7 @@ import {
   resolveMessageTarget,
   type ApiMessageTargetDescriptor,
 } from "./resolve-ref"
+import { autoUnblockTaskMarksOnHumanReply } from "./task-reply-auto-unblock"
 
 export { handleBotSend, sendBotForwardedMessage } from "./message-send-bot"
 export type { ApiMessageSendDeps } from "./message-send-bot-helpers"
@@ -154,10 +155,23 @@ export async function handleHumanSend(
     attachments?: unknown
     page?: unknown
     preserveReadState?: unknown
+    unblockTaskMessageId?: unknown
     ownerMessageAuth?: unknown
   }
   const clientNonce = typeof body?.nonce === "string" ? body.nonce : undefined
   const preserveReadState = body?.preserveReadState === true
+  let unblockTaskMessageId: string | undefined
+  if (body?.unblockTaskMessageId !== undefined) {
+    const trimmed =
+      typeof body.unblockTaskMessageId === "string" ? body.unblockTaskMessageId.trim() : ""
+    if (!trimmed || trimmed.length > 128) {
+      return Response.json(
+        { error: "invalid unblockTaskMessageId", code: "invalid_unblock_task_message_id" },
+        { status: 400 },
+      )
+    }
+    unblockTaskMessageId = trimmed
+  }
   let requestedPageId: string | undefined
   if (body?.page !== undefined) {
     const rawId =
@@ -653,13 +667,26 @@ export async function handleHumanSend(
     }
     return Response.json({ error: result.error }, { status: result.status })
   }
-  const prefetchedLocalBots = await localBotsPromise
+  const [prefetchedLocalBots, unblockResult] = await Promise.all([
+    localBotsPromise,
+    unblockTaskMessageId && !result.deduped
+      ? autoUnblockTaskMarksOnHumanReply(deps, {
+          userId,
+          replyChannelId: target.channelId,
+          replyChannel: effectiveResolvedChannel,
+          taskMessageId: unblockTaskMessageId,
+        })
+      : Promise.resolve(undefined),
+  ])
   const localWakePrefetch = buildLocalWakePrefetch(prefetchedLocalBots, effectiveResolvedChannel, {
     message: result.row,
     attentionIds: result.attentionIds,
     dmOtherUserId: target.kind === "dm" ? target.otherUserId : undefined,
     channelRef: target.kind !== "dm" ? resolved.value.canonicalRef : undefined,
     authorResourceProfile: result.authorResourceProfile,
+    ...(unblockResult?.wakeHintsByBotId.size
+      ? { taskAutoUnblockedByBotId: unblockResult.wakeHintsByBotId }
+      : {}),
   })
   const confirmationProfileScope = scopeForChannel(userId, {
     serverId: resolvedChannel?.serverId ?? null,
@@ -704,10 +731,21 @@ export async function handleHumanSend(
     result.deduped ? undefined : result.unarchivedForumTags,
   )
   const combinedBroadcast =
-    unarchiveBroadcast || result.broadcast
+    unarchiveBroadcast || result.broadcast || unblockResult
       ? async () => {
+          const directWokenBotIds = new Set<string>((localWakes ?? []).map((w) => w.agentId))
           if (unarchiveBroadcast) await unarchiveBroadcast()
-          if (result.broadcast) await result.broadcast()
+          if (result.broadcast) {
+            await result.broadcast(
+              unblockResult
+                ? {
+                    taskAutoUnblockedByBotId: unblockResult.wakeHintsByBotId,
+                    directWokenBotIdsOut: directWokenBotIds,
+                  }
+                : undefined,
+            )
+          }
+          if (unblockResult) await unblockResult.dispatchSideEffects(directWokenBotIds)
         }
       : undefined
   await scheduleDeferredBroadcast(deps.executionCtx, result.row.id, combinedBroadcast)

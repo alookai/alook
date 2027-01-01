@@ -108,6 +108,18 @@ export type TaskReplySendInput = {
   targetChannelId?: string
 }
 
+export type TaskDecisionCardSubmitInput = {
+  messageId: string
+  content: string
+  nonce: string
+  replyToSeq?: number
+  targetChannelId?: string
+}
+
+type TaskDecisionCardSubmitHandler = (
+  input: TaskDecisionCardSubmitInput,
+) => Promise<{ replyToId: string | null; queued?: boolean }>
+
 function isConfirmedTaskMessage(m: TaskDetailMsg): boolean {
   return (
     m.seq !== undefined
@@ -133,6 +145,7 @@ type TaskDetailMessageItemProps = {
   viewerUserId?: string
   canReply: boolean
   onSelectReply?: (message: TaskDetailMsg) => void
+  onSubmitDecisionCard?: TaskDecisionCardSubmitHandler
   onCopy: (message: TaskDetailMsg, selectedText?: string) => void
   onRetry?: (message: TaskDetailMsg) => void
   onDismiss?: (message: TaskDetailMsg) => void
@@ -150,6 +163,7 @@ const TaskDetailMessageItem = memo(function TaskDetailMessageItem({
   viewerUserId,
   canReply,
   onSelectReply,
+  onSubmitDecisionCard,
   onCopy,
   onRetry,
   onDismiss,
@@ -172,6 +186,18 @@ const TaskDetailMessageItem = memo(function TaskDetailMessageItem({
   const handleJump = useCallback(() => {
     if (replyToId) onJumpReply(replyToId)
   }, [onJumpReply, replyToId])
+  const handleSubmitDecisionCard = useCallback(
+    (decisionMessageId: string, content: string, nonce: string) =>
+      onSubmitDecisionCard!({
+        messageId: decisionMessageId,
+        content,
+        nonce,
+        ...(typeof message.seq === "number" && message.seq > 0 ? { replyToSeq: message.seq } : {}),
+        ...(message.channelId ? { targetChannelId: message.channelId } : {}),
+      }),
+    [message.channelId, message.seq, onSubmitDecisionCard],
+  )
+  const confirmed = isConfirmedTaskMessage(message)
 
   return (
     <div
@@ -184,7 +210,10 @@ const TaskDetailMessageItem = memo(function TaskDetailMessageItem({
         avatarSize={32}
         insetToolbar
         viewerUserId={viewerUserId}
-        onReply={canReply && onSelectReply && isConfirmedTaskMessage(message) ? handleReply : undefined}
+        onReply={canReply && onSelectReply && confirmed ? handleReply : undefined}
+        onSubmitDecisionCard={
+          canReply && onSubmitDecisionCard && confirmed ? handleSubmitDecisionCard : undefined
+        }
         onCopy={handleCopy}
         onRetry={message.failed && onRetry ? handleRetry : undefined}
         onDismiss={message.failed && onDismiss ? handleDismiss : undefined}
@@ -329,6 +358,7 @@ type TaskDetailViewProps = {
   initialReplyTarget?: TaskSelectedReply | null
   onJumpToMessage?: (task: BotTask) => void
   onAcceptSend?: (input: TaskReplySendInput) => boolean
+  onSubmitDecisionCard?: TaskDecisionCardSubmitHandler
   onRetryMessage?: (message: TaskDetailMsg) => void
   onDismissMessage?: (message: TaskDetailMsg) => void
   onPreviewImage?: (image: ImagePreview) => void
@@ -358,6 +388,7 @@ export function TaskDetailView({
   initialReplyTarget = null,
   onJumpToMessage,
   onAcceptSend,
+  onSubmitDecisionCard,
   onRetryMessage,
   onDismissMessage,
   onPreviewImage,
@@ -724,16 +755,16 @@ export function TaskDetailView({
                 containerAttributes={{ "data-slot": "task-timeline-list" }}
                 renderItem={(item) => {
                   if (item.kind === "message") {
-                    const itemCanReply = Boolean(
-                      canReply && onAcceptSend && isRepliableChannel(item.message.channelId),
-                    )
+                    const repliable = Boolean(canReply && isRepliableChannel(item.message.channelId))
+                    const itemCanReply = Boolean(repliable && onAcceptSend)
                     return (
                       <TaskDetailMessageItem
                         message={item.message}
                         isSource={item.isSource}
                         viewerUserId={viewerUserId ?? undefined}
-                        canReply={itemCanReply}
+                        canReply={repliable}
                         onSelectReply={itemCanReply ? handleSelectReply : undefined}
+                        onSubmitDecisionCard={repliable ? onSubmitDecisionCard : undefined}
                         onCopy={handleCopyMessage}
                         onRetry={onRetryMessage}
                         onDismiss={onDismissMessage}
