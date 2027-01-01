@@ -1,6 +1,7 @@
 import { appendBotAuditEvent, type AuditEvent } from "@/hooks/community/use-bot-audit-log"
 import { pruneBotTasksForRemovedBots } from "@/lib/community/bots/bot-cache-lifecycle"
 import {
+  deriveBotRuntimeState,
   filterLiveBotClones,
   isOwnedBotRuntimeOnline,
   isSyntheticCloneId,
@@ -178,7 +179,12 @@ function syncOwnedBotRuntimeSideEffects(
       finishBotSteerAck(entry.botId, { outcome: "error", errorCode: "bot_offline" })
       observeTaskDetailSteerSignal(queryClient, { kind: "offline", botId: entry.botId })
     } else {
-      const becameWorking = prev !== undefined && prev.state !== "working" && entry.state === "working"
+      const prevWorking = prev
+        ? deriveBotRuntimeState(null, null, prev, true, scopes).isWorking
+        : false
+      const becameWorking = Boolean(prev)
+        && !prevWorking
+        && deriveBotRuntimeState(null, null, entry, true, scopes).isWorking
       const prevClones = new Map(
         filterLiveBotClones(prev?.clones ?? [], scopes).map((clone) => [clone.id, clone.status] as const),
       )

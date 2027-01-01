@@ -28,7 +28,7 @@ import {
   resetOwnerSecurityBlocks,
   useOwnerSecurityBlocksSync,
 } from "@/lib/owner-auth/security-blocks"
-import { useMessageListSecurityBlockAlerts } from "../messages/list/message-list"
+import { useMessageListSecurityBlockAlerts } from "./use-message-list-security-block-alerts"
 import {
   OwnerMessageBlockedNotice,
   RecentSecurityBlocksSection,
