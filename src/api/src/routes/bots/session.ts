@@ -14,6 +14,7 @@ import {
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { flattenError } from "zod"
+import { apiError } from "../../middleware/api-error"
 import {
   requireCommunityActor,
   requireCookieHumanAuth,
@@ -64,12 +65,12 @@ export const botsSessionRoutes = new Hono<AppEnv>()
     try {
       raw = await c.req.raw.json()
     } catch {
-      return c.json({ error: "invalid JSON body" }, 400)
+      return apiError(c, 400, "invalid_json_body", "invalid JSON body")
     }
     const parsed = CommunityAgentNapRequestSchema.safeParse(raw)
     if (!parsed.success) {
       return c.json(
-        { error: "invalid nap request", details: flattenError(parsed.error) },
+        { error: "invalid nap request", code: "invalid_nap_request", details: flattenError(parsed.error) },
         400,
       )
     }
@@ -79,7 +80,7 @@ export const botsSessionRoutes = new Hono<AppEnv>()
       { route: "community/bots/me/nap:wake-context" },
     )
     if (wakeCtx.state !== "ready") {
-      return c.json({ error: wakeCtx.state }, 409)
+      return apiError(c, 409, "bot_not_ready", wakeCtx.state)
     }
 
     const config = makeRuntimeConfig({
@@ -97,7 +98,12 @@ export const botsSessionRoutes = new Hono<AppEnv>()
       handoff: parsed.data.handoff,
     })
     if (sent === 0) {
-      return c.json({ error: "This machine is offline — reconnect it to restart this bot." }, 409)
+      return apiError(
+        c,
+        409,
+        "machine_offline",
+        "This machine is offline — reconnect it to restart this bot.",
+      )
     }
 
     return c.json({ napped: true }, 200)
@@ -111,14 +117,14 @@ export const botsSessionRoutes = new Hono<AppEnv>()
       () => queries.communityBot.getBotOwnedBy(db, id, authUser.userId),
       { route: "community/bots/reset-session:bot" },
     )
-    if (!bot) return c.json({ error: "bot not found" }, 404)
-    if (!bot.machineId) return c.json({ error: "bot has no active binding" }, 409)
+    if (!bot) return apiError(c, 404, "bot_not_found", "bot not found")
+    if (!bot.machineId) return apiError(c, 409, "bot_no_binding", "bot has no active binding")
 
     const wakeCtx = await withD1Retry(
       () => queries.communityBot.getBotWakeContext(db, id),
       { route: "community/bots/reset-session:wake-context" },
     )
-    if (wakeCtx.state !== "ready") return c.json({ error: wakeCtx.state }, 409)
+    if (wakeCtx.state !== "ready") return apiError(c, 409, "bot_not_ready", wakeCtx.state)
 
     const config = makeRuntimeConfig({
       runtime: wakeCtx.runtime,
@@ -135,7 +141,7 @@ export const botsSessionRoutes = new Hono<AppEnv>()
       launchId: generateApiId(),
     })
     if (sent === 0) {
-      return c.json({ error: "bot is offline — bring it online before resetting" }, 409)
+      return apiError(c, 409, "bot_offline", "bot is offline — bring it online before resetting")
     }
 
     return c.json({ ok: true }, 200)
@@ -144,12 +150,12 @@ export const botsSessionRoutes = new Hono<AppEnv>()
     const authUser = c.get("humanAuth")!
     const input = await readBoundedJsonRequest(c.req.raw, PII_REQUEST_MAX_BYTES)
     const payload = PiiRequestSchema.safeParse(input.ok ? input.value : null)
-    if (!payload.success) return c.json({ error: "INVALID_PII_REQUEST" }, 400)
+    if (!payload.success) return apiError(c, 400, "invalid_pii_request", "invalid PII request")
 
     const db = getPrimaryDb(c.env.DB)
     const botId = c.req.param("id") ?? ""
     const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
-    if (!bot?.machineId) return c.json({ error: "BOT_NOT_FOUND" }, 404)
+    if (!bot?.machineId) return apiError(c, 404, "bot_not_found", "bot not found")
 
     const machine = await queries.communityMachine.getMachineByIdForUser(
       db,
@@ -157,7 +163,7 @@ export const botsSessionRoutes = new Hono<AppEnv>()
       bot.machineId,
     )
     if (!machine || machine.status !== "online") {
-      return c.json({ error: "MACHINE_OFFLINE" }, 409)
+      return apiError(c, 409, "machine_offline", "This machine is offline.")
     }
 
     const result = await pushMachineManageCommand(
@@ -169,7 +175,9 @@ export const botsSessionRoutes = new Hono<AppEnv>()
     )
     if (result.deliveryError) return c.json({ error: "PII_UNAVAILABLE" }, 503)
     if (result.sent === 0) {
-      return c.json({ error: result.unsupported > 0 ? "UPGRADE_REQUIRED" : "MACHINE_OFFLINE" }, 409)
+      return result.unsupported > 0
+        ? apiError(c, 409, "upgrade_required", "Update Alook on this machine.")
+        : apiError(c, 409, "machine_offline", "This machine is offline.")
     }
     return Response.json(
       { dispatched: true, requestId: payload.data.requestId },
@@ -180,20 +188,24 @@ export const botsSessionRoutes = new Hono<AppEnv>()
     const authUser = c.get("humanAuth")!
     const rate = await checkRateLimit(c.env, "community:local_triggers", authUser.userId)
     if (!rate.allowed) {
-      return c.json({ error: "RATE_LIMITED" }, 429, { "Retry-After": String(rate.retryAfterSec) })
+      return apiError(c, 429, "rate_limited", "Too many requests. Try again shortly.", undefined, {
+        "Retry-After": String(rate.retryAfterSec),
+      })
     }
     const input = await readBoundedJsonRequest(c.req.raw, LOCAL_TRIGGERS_REQUEST_MAX_BYTES)
     const payload = LocalTriggerRequestSchema.safeParse(input.ok ? input.value : null)
-    if (!payload.success) return c.json({ error: "INVALID_LOCAL_TRIGGERS_REQUEST" }, 400)
+    if (!payload.success) {
+      return apiError(c, 400, "invalid_local_triggers_request", "invalid local triggers request")
+    }
 
     const db = getPrimaryDb(c.env.DB)
     const botId = c.req.param("id") ?? ""
     const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
-    if (!bot?.machineId) return c.json({ error: "BOT_NOT_FOUND" }, 404)
+    if (!bot?.machineId) return apiError(c, 404, "bot_not_found", "bot not found")
 
     const op = payload.data.operation
     if (!bot.isActive && (op.action === "runNow" || (op.action === "setEnabled" && op.enabled))) {
-      return c.json({ error: "BOT_INACTIVE" }, 409)
+      return apiError(c, 409, "bot_inactive", "This bot is inactive.")
     }
 
     const machine = await queries.communityMachine.getMachineByIdForUser(
@@ -202,7 +214,7 @@ export const botsSessionRoutes = new Hono<AppEnv>()
       bot.machineId,
     )
     if (!machine || machine.status !== "online") {
-      return c.json({ error: "MACHINE_OFFLINE" }, 409)
+      return apiError(c, 409, "machine_offline", "This machine is offline.")
     }
 
     const waited = await waitForLocalTriggersOnMachine(c.env, machine.id, {
@@ -215,9 +227,9 @@ export const botsSessionRoutes = new Hono<AppEnv>()
     if (!waited.ok) {
       switch (waited.code) {
         case "machine_offline":
-          return c.json({ error: "MACHINE_OFFLINE" }, 409)
+          return apiError(c, 409, "machine_offline", "This machine is offline.")
         case "unsupported":
-          return c.json({ error: "UPGRADE_REQUIRED" }, 409)
+          return apiError(c, 409, "upgrade_required", "Update Alook on this machine.")
         case "timeout":
           return c.json({ error: "LOCAL_TRIGGERS_TIMEOUT" }, 504)
         case "unavailable":
@@ -240,6 +252,7 @@ export const botsSessionRoutes = new Hono<AppEnv>()
       return Response.json(
         {
           error: result.code,
+          code: result.code.toLowerCase(),
           ...(result.triggers ? { triggers: result.triggers } : {}),
         },
         { status, headers: { "Cache-Control": "no-store" } },
@@ -277,17 +290,17 @@ export const botsSessionRoutes = new Hono<AppEnv>()
           error
           instanceof queries.communityDiagnosticReport.DiagnosticReportTargetUnavailableError
         ) {
-          return c.json({ error: "diagnostic target unavailable" }, 404)
+          return apiError(c, 404, "diagnostic_target_unavailable", "diagnostic target unavailable")
         }
         throw error
       }
 
       const report = result.report
       if (result.kind === "rate_limited") {
-        return c.json({ error: "diagnostic report rate limited" }, 429)
+        return apiError(c, 429, "rate_limited", "diagnostic report rate limited")
       }
       if (result.kind === "same_nonce" && report.agentId !== agentId) {
-        return c.json({ error: "diagnostic nonce belongs to another bot" }, 409)
+        return apiError(c, 409, "diagnostic_nonce_conflict", "diagnostic nonce belongs to another bot")
       }
       if (report.status !== "pending") {
         return diagnosticEnvelope("accepted", report, nowMs, 200)
@@ -332,7 +345,9 @@ export const botsSessionRoutes = new Hono<AppEnv>()
         reportId: report.id,
         ownerUserId: authUser.userId,
       })
-      if (!authoritative) return c.json({ error: "diagnostic report not found" }, 404)
+      if (!authoritative) {
+        return apiError(c, 404, "diagnostic_report_not_found", "diagnostic report not found")
+      }
       return authoritative.status === "pending"
         ? diagnosticEnvelope("unknown", authoritative, nowMs, 202)
         : diagnosticEnvelope("accepted", authoritative, nowMs, 200)

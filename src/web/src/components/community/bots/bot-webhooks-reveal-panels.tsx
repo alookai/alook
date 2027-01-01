@@ -53,7 +53,10 @@ import { ChevronLeft, Play } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { useSyncUnsavedDirty } from "@/hooks/use-unsaved-close-guard"
-import { getErrorMessage } from "@/lib/api/client"
+import { community_bots_err_trigger_paused } from "#paraglide/messages/community_bots_err_trigger_paused"
+import { community_bots_err_wechat_upgrade } from "#paraglide/messages/community_bots_err_wechat_upgrade"
+import { community_machines_err_offline } from "#paraglide/messages/community_machines_err_offline"
+import { getErrorMessage, type FeatureErrorMap } from "@/lib/api/client"
 import { getWebhookProviderCopy } from "@/lib/community/bots/webhook-provider-copy"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
@@ -224,6 +227,12 @@ export function CredentialsReveal({
   )
 }
 
+const WECHAT_QR_ERROR_MAP: FeatureErrorMap = {
+  daemon_upgrade_required: () => community_bots_err_wechat_upgrade(),
+  machine_offline: () => community_machines_err_offline(),
+  trigger_paused: () => community_bots_err_trigger_paused(),
+}
+
 export function WeChatQrPanel({
   botId,
   webhook,
@@ -246,7 +255,7 @@ export function WeChatQrPanel({
       await onStartQr(webhook.id)
     } catch (cause) {
       if (!isAbortError(cause)) {
-        setStartError(getErrorMessage(cause, community_bots_webhook_err_wechat_qr()))
+        setStartError(getErrorMessage(cause, community_bots_webhook_err_wechat_qr(), WECHAT_QR_ERROR_MAP))
       }
     }
   }

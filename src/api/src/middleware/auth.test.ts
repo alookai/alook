@@ -308,7 +308,10 @@ describe("Hono community auth middleware", () => {
       testEnv,
     )
     expect(revoked.status).toBe(401)
-    await expect(revoked.json()).resolves.toEqual({ error: "runner key revoked or unrecognized" })
+    await expect(revoked.json()).resolves.toEqual({
+      error: "runner key revoked or unrecognized",
+      code: "runner_key_invalid",
+    })
 
     for (const botUser of [null, { isBot: false, deletedAt: null }, { isBot: true, deletedAt: "2026-12-01T00:00:00.000Z" }]) {
       q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
@@ -324,7 +327,10 @@ describe("Hono community auth middleware", () => {
         testEnv,
       )
       expect(res.status).toBe(401)
-      await expect(res.json()).resolves.toEqual({ error: "bot not found or inactive" })
+      await expect(res.json()).resolves.toEqual({
+        error: "bot not found or inactive",
+        code: "bot_auth_inactive",
+      })
     }
 
     for (const binding of [null, { machineId: "machine_other", isActive: true }]) {
@@ -341,7 +347,10 @@ describe("Hono community auth middleware", () => {
         testEnv,
       )
       expect(res.status).toBe(401)
-      await expect(res.json()).resolves.toEqual({ error: "bot binding mismatch" })
+      await expect(res.json()).resolves.toEqual({
+        error: "bot binding mismatch",
+        code: "bot_binding_mismatch",
+      })
     }
 
     q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
@@ -357,7 +366,10 @@ describe("Hono community auth middleware", () => {
       testEnv,
     )
     expect(inactiveRejected.status).toBe(401)
-    await expect(inactiveRejected.json()).resolves.toEqual({ error: "bot binding mismatch" })
+    await expect(inactiveRejected.json()).resolves.toEqual({
+      error: "bot binding mismatch",
+      code: "bot_binding_mismatch",
+    })
 
     expect(q.user.getUserInternal).not.toHaveBeenCalled()
     expect(q.communityBot.getBotBinding).not.toHaveBeenCalled()

@@ -4,6 +4,9 @@ import { community_bots_create_ask_bot } from "#paraglide/messages/community_bot
 import { community_bots_create_avatar_failed } from "#paraglide/messages/community_bots_create_avatar_failed"
 import { community_bots_create_bot_setup_hint } from "#paraglide/messages/community_bots_create_bot_setup_hint"
 import { community_bots_create_failed } from "#paraglide/messages/community_bots_create_failed"
+import { community_bots_err_id_conflict } from "#paraglide/messages/community_bots_err_id_conflict"
+import { community_bots_limit_reached_delete } from "#paraglide/messages/community_bots_limit_reached_delete"
+import { community_bots_model_hint_choose } from "#paraglide/messages/community_bots_model_hint_choose"
 import { community_bots_create_submit } from "#paraglide/messages/community_bots_create_submit"
 import { community_bots_create_success } from "#paraglide/messages/community_bots_create_success"
 import { community_bots_create_title } from "#paraglide/messages/community_bots_create_title"
@@ -25,7 +28,7 @@ import { isAbortError } from "@/lib/errors"
 import { useEffect, useMemo, useRef } from "react"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { toast } from "sonner"
-import { toastApiError } from "@/lib/api/client"
+import { toastApiError, type FeatureErrorMap } from "@/lib/api/client"
 import {
   isPresenceOnline,
   requiresExplicitModel,
@@ -77,6 +80,12 @@ type CreateBotBaseline = {
 /** First online (selectable) machine id, or "" if none. */
 export function firstOnlineMachineId(machines: MachineSummary[]): string {
   return machines.find((m) => isPresenceOnline(m.status))?.id ?? ""
+}
+
+const CREATE_BOT_ERROR_MAP: FeatureErrorMap = {
+  bot_id_conflict: () => community_bots_err_id_conflict(),
+  bot_limit_reached: () => community_bots_limit_reached_delete(),
+  bot_model_required: () => community_bots_model_hint_choose(),
 }
 
 export function CreateBotSheet({
@@ -375,7 +384,7 @@ export function CreateBotSheet({
       handleOpenChange(false)
     } catch (e) {
       if (isAbortError(e)) return
-      toastApiError(e, community_bots_create_failed(), assert)
+      toastApiError(e, community_bots_create_failed(), { assertActive: assert, map: CREATE_BOT_ERROR_MAP })
     } finally {
       submittingRef.current = false
       setSubmitting(false)

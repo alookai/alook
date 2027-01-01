@@ -2,6 +2,7 @@ import { mapWithConcurrency } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { OwnerSecurityInventoryPutSchema } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireCookieHumanAuth, requireHumanAuth } from "../../middleware/auth"
 import { pushOwnerRevocationListToMachine } from "../../services/bot-push"
 import { getPrimaryDb } from "../../services/db"
@@ -29,16 +30,21 @@ export const ownerSecurityRoutes = new Hono<AppEnv>()
     const authUser = c.get("humanAuth")!
     const rate = await checkRateLimit(c.env, "community:ownerSecurityWrite", authUser.userId)
     if (!rate.allowed) {
-      return c.json(
-        { error: "Too many security updates, please try again shortly" },
+      return apiError(
+        c,
         429,
+        "rate_limited",
+        "Too many security updates, please try again shortly",
+        undefined,
         rate.retryAfterSec ? { "Retry-After": String(rate.retryAfterSec) } : undefined,
       )
     }
     const [raw, err] = await parseJsonBody<unknown>(c.req.raw)
     if (err) return err
     const parsed = OwnerSecurityInventoryPutSchema.safeParse(raw)
-    if (!parsed.success) return c.json({ error: "invalid owner security inventory" }, 400)
+    if (!parsed.success) {
+      return apiError(c, 400, "invalid_owner_security_inventory", "invalid owner security inventory")
+    }
     const { revocationList, ownerAuth } = parsed.data
     if (
       (revocationList && revocationList.ownerUserId !== authUser.userId)
@@ -77,9 +83,12 @@ export const ownerSecurityRoutes = new Hono<AppEnv>()
     const authUser = c.get("humanAuth")!
     const rate = await checkRateLimit(c.env, "community:ownerSecurityWrite", authUser.userId)
     if (!rate.allowed) {
-      return c.json(
-        { error: "Too many security updates, please try again shortly" },
+      return apiError(
+        c,
         429,
+        "rate_limited",
+        "Too many security updates, please try again shortly",
+        undefined,
         rate.retryAfterSec ? { "Retry-After": String(rate.retryAfterSec) } : undefined,
       )
     }

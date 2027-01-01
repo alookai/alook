@@ -26,6 +26,7 @@ vi.mock("@/lib/alook-sdk", () => ({
   },
 }))
 
+import { ApiError } from "@/lib/errors"
 import { useTriggerRuntimeUpdate } from "./runtime-updates"
 
 function mountHook() {
@@ -85,5 +86,27 @@ describe("useTriggerRuntimeUpdate", () => {
       expect(await hook.result.current.triggerMachineUpdates("m1", ["claude", "codex"])).toBe(false)
     })
     expect(mocks.toastError).toHaveBeenCalledWith(m.community_bots_runtime_update_batch_failed())
+  })
+
+  it("maps runtime update domain error codes to localized messages", async () => {
+    setLocale("en", { reload: false })
+    const hook = mountHook()
+    const cases: Array<[string, () => string]> = [
+      ["daemon_upgrade_required", () => m.community_machines_err_daemon_upgrade()],
+      ["machine_offline", () => m.community_machines_err_offline()],
+      ["runtime_not_found", () => m.community_machines_err_runtime_not_found()],
+      ["runtime_update_unsupported", () => m.community_machines_err_runtime_update_unsupported()],
+      ["unsupported_runtime", () => m.community_machines_err_unsupported_runtime()],
+    ]
+    for (const [domainCode, expected] of cases) {
+      mocks.toastError.mockClear()
+      mocks.updateRuntime.mockRejectedValueOnce(
+        new ApiError("raw", 409, undefined, undefined, { domainCode }),
+      )
+      await act(async () => {
+        expect(await hook.result.current.triggerUpdate({ machineId: "m1", runtimeId: "claude" })).toBe(false)
+      })
+      expect(mocks.toastError).toHaveBeenCalledWith(expected())
+    }
   })
 })

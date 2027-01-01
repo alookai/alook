@@ -153,7 +153,9 @@ describe("community bots session, pii, and diagnostics routes", () => {
     const rateLimited = await postLt()
     expect(rateLimited.status).toBe(429)
     expect(rateLimited.headers.get("Retry-After")).toBe("42")
-    await expect(rateLimited.json()).resolves.toMatchObject({ error: { message: "RATE_LIMITED" } })
+    await expect(rateLimited.json()).resolves.toMatchObject({
+      error: { code: "rate_limited", domainCode: "rate_limited" },
+    })
 
     q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
     expect((await postLt()).status).toBe(404)
@@ -162,13 +164,15 @@ describe("community bots session, pii, and diagnostics routes", () => {
     q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "offline" })
     const offlineDb = await postLt()
     expect(offlineDb.status).toBe(409)
-    await expect(offlineDb.json()).resolves.toMatchObject({ error: { message: "MACHINE_OFFLINE" } })
+    await expect(offlineDb.json()).resolves.toMatchObject({ error: { domainCode: "machine_offline" } })
 
     q.communityMachine.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
 
     const unsupported = await postLt(undefined, { env: envWithWs({ ok: false, code: "unsupported" }, 409) })
     expect(unsupported.status).toBe(409)
-    await expect(unsupported.json()).resolves.toMatchObject({ error: { message: "UPGRADE_REQUIRED" } })
+    await expect(unsupported.json()).resolves.toMatchObject({
+      error: { domainCode: "upgrade_required" },
+    })
 
     const timedOut = await postLt(undefined, { env: envWithWs({ ok: false, code: "timeout" }, 504) })
     expect(timedOut.status).toBe(504)
@@ -239,11 +243,11 @@ describe("community bots session, pii, and diagnostics routes", () => {
 
     const enableRes = await postLt({ action: "setEnabled", triggerId: "lt_abcdef", enabled: true })
     expect(enableRes.status).toBe(409)
-    await expect(enableRes.json()).resolves.toMatchObject({ error: { message: "BOT_INACTIVE" } })
+    await expect(enableRes.json()).resolves.toMatchObject({ error: { domainCode: "bot_inactive" } })
 
     const runNowRes = await postLt({ action: "runNow", triggerId: "lt_abcdef" })
     expect(runNowRes.status).toBe(409)
-    await expect(runNowRes.json()).resolves.toMatchObject({ error: { message: "BOT_INACTIVE" } })
+    await expect(runNowRes.json()).resolves.toMatchObject({ error: { domainCode: "bot_inactive" } })
     expect(wsFetch).not.toHaveBeenCalled()
 
     for (const op of [
@@ -342,6 +346,122 @@ describe("community bots session, pii, and diagnostics routes", () => {
     await expect(offline.json()).resolves.toMatchObject({
       delivery: "accepted",
       report: { status: "failed", failureCode: "offline" },
+    })
+  })
+
+  it("emits canonical domain codes on nap, pii, and diagnostics 4xx failures", async () => {
+    const envWithWs = (body: unknown, status = 200) =>
+      makeApiEnv(SECRET, { wsFetch: vi.fn(async () => Response.json(body, { status })) })
+
+    const badNapJson = await req.bot("POST", "/api/community/bots/me/nap", {
+      bearer: "crk_valid",
+      headers: { "Content-Type": "application/json" },
+      rawBody: "{bad",
+    })
+    expect(badNapJson.status).toBe(400)
+    await expect(badNapJson.json()).resolves.toMatchObject({ code: "invalid_json_body" })
+
+    q.communityBot.getBotWakeContext.mockResolvedValueOnce({ state: "bot_inactive" })
+    const notReadyNap = await req.bot("POST", "/api/community/bots/me/nap", {
+      bearer: "crk_valid",
+      body: { handoff: "bye" },
+    })
+    expect(notReadyNap.status).toBe(409)
+    await expect(notReadyNap.json()).resolves.toMatchObject({ code: "bot_not_ready" })
+
+    q.communityBot.getBotWakeContext.mockResolvedValueOnce({
+      state: "ready",
+      runtime: "claude",
+      modelName: "opus",
+      reasoningEffort: null,
+      runtimeConfigRevision: 1,
+      name: "Bot",
+      discriminator: "0001",
+    })
+    const offlineNap = await req.bot("POST", "/api/community/bots/me/nap", {
+      bearer: "crk_valid",
+      body: { handoff: "bye" },
+      env: envWithWs({ sent: 0 }),
+    })
+    expect(offlineNap.status).toBe(409)
+    await expect(offlineNap.json()).resolves.toMatchObject({ code: "machine_offline" })
+
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1", machineId: "mach-1", isActive: true })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "offline" })
+    const piiDbOffline = await req.human("POST", "/api/community/bots/bot-1/pii", {
+      headers: { Origin: "https://alook.ai" },
+      body: { requestId: "r_1", operation: { action: "list" } },
+    })
+    expect(piiDbOffline.status).toBe(409)
+    await expect(piiDbOffline.json()).resolves.toMatchObject({ error: { domainCode: "machine_offline" } })
+
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
+    const piiUpgrade = await req.human("POST", "/api/community/bots/bot-1/pii", {
+      headers: { Origin: "https://alook.ai" },
+      body: { requestId: "r_2", operation: { action: "list" } },
+      env: envWithWs({ sent: 0, unsupported: 1 }),
+    })
+    expect(piiUpgrade.status).toBe(409)
+    await expect(piiUpgrade.json()).resolves.toMatchObject({ error: { domainCode: "upgrade_required" } })
+
+    const piiWsOffline = await req.human("POST", "/api/community/bots/bot-1/pii", {
+      headers: { Origin: "https://alook.ai" },
+      body: { requestId: "r_3", operation: { action: "list" } },
+      env: envWithWs({ sent: 0, unsupported: 0 }),
+    })
+    expect(piiWsOffline.status).toBe(409)
+    await expect(piiWsOffline.json()).resolves.toMatchObject({ error: { domainCode: "machine_offline" } })
+
+    const { DiagnosticReportTargetUnavailableError } = await import("@alook/shared/db").then(
+      (mod) => mod.queries.communityDiagnosticReport,
+    )
+    q.communityDiagnosticReport.createOrGetPendingDiagnosticReport.mockRejectedValueOnce(
+      new DiagnosticReportTargetUnavailableError(),
+    )
+    const diagUnavailable = await req.human("POST", "/api/community/bots/bot-1/diagnostics", {
+      body: { clientNonce: "diag_nonce_unavail_01" },
+    })
+    expect(diagUnavailable.status).toBe(404)
+    await expect(diagUnavailable.json()).resolves.toMatchObject({
+      error: { domainCode: "diagnostic_target_unavailable" },
+    })
+
+    const baseReport = {
+      id: "dbr_0002",
+      agentId: "bot-other",
+      machineId: "mach-1",
+      status: "pending",
+      fromMs: 0,
+      deadlineAt: Date.now() + 60_000,
+      completedAt: null,
+      failureCode: null,
+      objectKey: null,
+    }
+    q.communityDiagnosticReport.createOrGetPendingDiagnosticReport.mockResolvedValueOnce({
+      kind: "same_nonce",
+      report: baseReport,
+    })
+    const diagConflict = await req.human("POST", "/api/community/bots/bot-1/diagnostics", {
+      body: { clientNonce: "diag_nonce_conflict_01" },
+    })
+    expect(diagConflict.status).toBe(409)
+    await expect(diagConflict.json()).resolves.toMatchObject({
+      error: { domainCode: "diagnostic_nonce_conflict" },
+    })
+
+    q.communityDiagnosticReport.createOrGetPendingDiagnosticReport.mockResolvedValueOnce({
+      kind: "created",
+      report: { ...baseReport, agentId: "bot-1" },
+    })
+    q.communityDiagnosticReport.failPendingDiagnosticReport.mockResolvedValueOnce(null)
+    q.communityDiagnosticReport.getDiagnosticReportForOwner.mockResolvedValueOnce(null)
+    const diagMissing = await req.human("POST", "/api/community/bots/bot-1/diagnostics", {
+      body: { clientNonce: "diag_nonce_missing_01" },
+      env: envWithWs({ attempted: 0 }),
+    })
+    expect(diagMissing.status).toBe(404)
+    await expect(diagMissing.json()).resolves.toMatchObject({
+      error: { domainCode: "diagnostic_report_not_found" },
     })
   })
 })

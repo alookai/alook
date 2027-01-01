@@ -1,5 +1,6 @@
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createLogger } from "@alook/shared/logger"
+import { apiErrorResponse } from "./api-error"
 
 const log = createLogger({ service: "api-bot-auth" })
 
@@ -63,7 +64,7 @@ export async function resolveBotActor(
   if (!row) {
     return {
       kind: "error",
-      response: Response.json({ error: "runner key revoked or unrecognized" }, { status: 401 }),
+      response: apiErrorResponse(401, "runner_key_invalid", "runner key revoked or unrecognized"),
     }
   }
 
@@ -71,20 +72,20 @@ export async function resolveBotActor(
   if (!botUser || !botUser.isBot || botUser.deletedAt !== null) {
     return {
       kind: "error",
-      response: Response.json({ error: "bot not found or inactive" }, { status: 401 }),
+      response: apiErrorResponse(401, "bot_auth_inactive", "bot not found or inactive"),
     }
   }
 
   if (!binding || binding.machineId !== row.machineId) {
     return {
       kind: "error",
-      response: Response.json({ error: "bot binding mismatch" }, { status: 401 }),
+      response: apiErrorResponse(401, "bot_binding_mismatch", "bot binding mismatch"),
     }
   }
   if (!binding.isActive && !options.allowInactive) {
     return {
       kind: "error",
-      response: Response.json({ error: "bot binding mismatch" }, { status: 401 }),
+      response: apiErrorResponse(401, "bot_binding_mismatch", "bot binding mismatch"),
     }
   }
 
@@ -116,13 +117,17 @@ export async function resolveOwnedBotActor(
   if (!bot) {
     return {
       kind: "error",
-      response: Response.json({ error: "bot not found" }, { status: 404 }),
+      response: apiErrorResponse(404, "bot_not_found", "bot not found"),
     }
   }
   if (!bot.machineId || (!bot.isActive && !options.allowInactive)) {
     return {
       kind: "error",
-      response: Response.json({ error: "bot is inactive or has no machine binding" }, { status: 403 }),
+      response: apiErrorResponse(
+        403,
+        "bot_inactive_or_unbound",
+        "bot is inactive or has no machine binding",
+      ),
     }
   }
   return {

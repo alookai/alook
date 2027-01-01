@@ -1,6 +1,7 @@
 import { communityBotAvatarUrl, communityUserAvatarUrl, createLogger } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
 import { resolveAvatarMediaDelivery, uploadAndPublishBotAvatar } from "../../services/avatar-media"
@@ -9,7 +10,7 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { getConditionalMediaResponse } from "../../services/r2-conditional-media"
 import { checkRateLimit } from "../../services/rate-limit"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, rateLimitExceededResponse, tryGetExecutionCtx } from "../route-helpers"
+import { makeFanoutDeps, tryGetExecutionCtx } from "../route-helpers"
 
 const log = createLogger({ service: "api-community-bot-avatar-route" })
 
@@ -17,7 +18,7 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
   .get("/:id/avatar", requireHumanAuth(), async (c) => {
     const authUser = c.get("humanAuth")!
     const botId = c.req.param("id")
-    if (!botId) return c.json({ error: "missing bot id" }, 400)
+    if (!botId) return apiError(c, 400, "missing_bot_id", "missing bot id")
 
     const db = getDb(c.env.DB)
     const state = await withD1Retry(() => queries.communityBot.getLiveBotAvatar(db, botId), {
@@ -28,7 +29,7 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
       || (state.image !== communityBotAvatarUrl(botId)
         && state.image !== communityUserAvatarUrl(botId))
     ) {
-      return c.json({ error: "not found" }, 404)
+      return apiError(c, 404, "bot_avatar_not_found", "not found")
     }
     const isHidden = await withD1Retry(
       () =>
@@ -39,7 +40,7 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
       { route: "community/bots/avatar:visibility" },
     )
     if (isHidden) {
-      return c.json({ error: "not found" }, 404)
+      return apiError(c, 404, "bot_avatar_not_found", "not found")
     }
 
     const delivery = resolveAvatarMediaDelivery(
@@ -57,15 +58,22 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
       c.req.raw,
       { cacheControl: delivery.cacheControl },
     )
-    return response ?? c.json({ error: "not found" }, 404)
+    return response ?? apiError(c, 404, "bot_avatar_not_found", "not found")
   })
   .post("/:id/avatar", requireHumanAuth(), async (c) => {
     const authUser = c.get("humanAuth")!
     const botId = c.req.param("id")
-    if (!botId) return c.json({ error: "missing bot id" }, 400)
+    if (!botId) return apiError(c, 400, "missing_bot_id", "missing bot id")
     const rate = await checkRateLimit(c.env, "community:upload", authUser.userId)
     if (!rate.allowed) {
-      return rateLimitExceededResponse(rate.retryAfterSec, "Upload limit reached. Try again shortly.")
+      return apiError(
+        c,
+        429,
+        "rate_limited",
+        "Upload limit reached. Try again shortly.",
+        undefined,
+        { "Retry-After": String(rate.retryAfterSec) },
+      )
     }
 
     const db = getPrimaryDb(c.env.DB)

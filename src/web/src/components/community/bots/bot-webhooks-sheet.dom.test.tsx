@@ -2935,4 +2935,30 @@ describe("BotWebhooksSheet", () => {
     }))
     errHost.unmount()
   })
+
+  it("maps WeChatQrPanel domain codes to localized errors", async () => {
+    const { WeChatQrPanel } = await import("./bot-webhooks-reveal-panels")
+    const webhook = webhookItem({
+      id: "wh_wx",
+      name: "WeChat",
+      provider: "wechat",
+      category: "im",
+      transport: "daemon_poll",
+      connectionStatus: "setup_required",
+    })
+    const cases: Array<[string, () => string]> = [
+      ["trigger_paused", () => m.community_bots_err_trigger_paused()],
+      ["machine_offline", () => m.community_machines_err_offline()],
+      ["daemon_upgrade_required", () => m.community_bots_err_wechat_upgrade()],
+    ]
+    for (const [domainCode, expected] of cases) {
+      const onStartQr = vi.fn().mockRejectedValueOnce({ domainCode })
+      const view = render(
+        <WeChatQrPanel botId="bot_1" webhook={webhook} starting={false} onStartQr={onStartQr} onBack={vi.fn()} />,
+      )
+      fireEvent.click(view.getByTestId("bot-im-qr-generate"))
+      await waitFor(() => expect(view.getByRole("alert")).toHaveTextContent(expected()))
+      view.unmount()
+    }
+  })
 })

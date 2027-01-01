@@ -694,4 +694,24 @@ describe("EditBotSheet — current unhealthy runtime stays selectable (Alli #128
     expect(updateMutateAsync.mock.calls[0]![0]).not.toHaveProperty("description")
     toggleView.unmount()
   })
+
+  it("passes localized EDIT_BOT_ERROR_MAP resolvers to toastApiError on save failure", async () => {
+    useMachinesMock.mockReturnValue(HEALTHY_MACHINES)
+    updateMutateAsync.mockRejectedValueOnce({ domainCode: "bot_offline" })
+    const view = renderSheet()
+    fireEvent.click(view.getByTestId("set-name"))
+    await act(async () => { fireEvent.click(saveButton(view)) })
+    await flush()
+    const opts = toastApiError.mock.calls[0]?.[2] as {
+      map?: Record<string, (p?: Record<string, string>) => string>
+    }
+    expect(opts?.map?.bot_codex_variant_required?.()).toMatch(/Codex App or Codex CLI/i)
+    expect(opts?.map?.bot_model_required?.()).toMatch(/Choose a model before saving/i)
+    expect(opts?.map?.bot_not_bound?.()).toMatch(/not connected|isn't connected/i)
+    expect(opts?.map?.bot_offline?.()).toMatch(/offline/i)
+    expect(opts?.map?.bot_runtime_unavailable?.()).toMatch(/isn't available/i)
+    expect(opts?.map?.bot_runtime_unhealthy?.()).toMatch(/right now/i)
+    expect(opts?.map?.bot_thinking_effort_unsupported?.({ effort: "High" })).toMatch(/High/)
+    view.unmount()
+  })
 })

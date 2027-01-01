@@ -1,7 +1,9 @@
 import { canonicalCommunityUserImage } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireHumanAuth } from "../../middleware/auth"
+import { apiErrorResponse } from "../../services/api-error"
 import { parseAuditLogPayload } from "../../services/bot-lifecycle"
 import {
   parseBotNotificationLevelBody,
@@ -29,18 +31,25 @@ async function authorizeBotNotificationScope(
   | [null, Response]
 > {
   if (!botId || !scopeId) {
-    return [null, Response.json({ error: "missing scope id" }, { status: 400 })]
+    return [null, apiErrorResponse(400, "missing_scope_id", "missing scope id")]
   }
   const bot = await withD1Retry(() => queries.communityBot.getBotOwnedBy(db, botId, userId), {
     route: `community/bots/notifications/${kind}:bot`,
   })
   if (!bot) {
-    return [null, Response.json({ error: "bot not found" }, { status: 404 })]
+    return [null, apiErrorResponse(404, "bot_not_found", "bot not found")]
   }
   if (kind === "channel") {
     const access = await requireBotMessageSurfaceAccess(db, scopeId, bot.id)
     if (!access.ok) {
-      return [null, Response.json({ error: access.error }, { status: access.status })]
+      return [
+        null,
+        apiErrorResponse(
+          access.status,
+          access.status === 404 ? "channel_not_found" : "not_allowed",
+          access.error,
+        ),
+      ]
     }
     const serverId =
       access.value.surface === "dm" || access.value.surface === "group_dm"
@@ -50,7 +59,14 @@ async function authorizeBotNotificationScope(
   }
   const access = await requireServerMember(db, scopeId, bot.id)
   if (!access.ok) {
-    return [null, Response.json({ error: access.error }, { status: access.status })]
+    return [
+      null,
+      apiErrorResponse(
+        access.status,
+        access.status === 404 ? "server_not_found" : "not_allowed",
+        access.error,
+      ),
+    ]
   }
   return [{ botId: bot.id, scopeId, serverId: scopeId }, null]
 }
@@ -157,7 +173,7 @@ export const botsTelemetryAndNotificationRoutes = new Hono<AppEnv>()
         }),
       { route: "community/bots/audit-log:list" },
     )
-    if (rows === null) return c.json({ error: "bot not found" }, 404)
+    if (rows === null) return apiError(c, 404, "bot_not_found", "bot not found")
 
     const events = rows.map((row) => ({
       id: row.id,
@@ -184,7 +200,7 @@ export const botsTelemetryAndNotificationRoutes = new Hono<AppEnv>()
       () => queries.communityBot.getBotOwnedBy(db, botId, authUser.userId),
       { route: "community/bots/[id]/marks:bot" },
     )
-    if (!bot) return c.json({ error: "bot not found" }, 404)
+    if (!bot) return apiError(c, 404, "bot_not_found", "bot not found")
 
     const anchorScope = await withD1Retry(
       () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, authUser.userId),

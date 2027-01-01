@@ -117,7 +117,7 @@ describe("POST /api/community/machines/:id/accounts", () => {
     expect(res.headers.get("Cache-Control")).toContain("no-store")
     await expect(res.json()).resolves.toMatchObject({
       contractVersion: BUSINESS_SCHEMA_VERSION,
-      error: { code: "rate_limited", message: "RATE_LIMITED", retryable: true },
+      error: { code: "rate_limited", domainCode: "rate_limited", retryable: true },
     })
     expect(mockCheckRateLimit).toHaveBeenCalledWith(env, "community:machine_accounts", "u_owner")
     expect(wsFetch).not.toHaveBeenCalled()
@@ -143,7 +143,7 @@ describe("POST /api/community/machines/:id/accounts", () => {
       })
       expect(res.status).toBe(400)
       expect(res.headers.get("Cache-Control")).toBe("no-store")
-      await expect(res.json()).resolves.toEqual({ error: "INVALID_REQUEST", code: "INVALID_REQUEST" })
+      await expect(res.json()).resolves.toMatchObject({ code: "invalid_request" })
     }
 
     const oversized = await req.human("POST", "/api/community/machines/m_1/accounts", {
@@ -158,7 +158,7 @@ describe("POST /api/community/machines/:id/accounts", () => {
     expect(oversized.status).toBe(400)
     expect(oversized.headers.get("Cache-Control")).toContain("no-store")
     await expect(oversized.json()).resolves.toMatchObject({
-      error: { message: "INVALID_REQUEST" },
+      error: { domainCode: "invalid_request" },
     })
 
     const badJson = await req.human("POST", "/api/community/machines/m_1/accounts", {
@@ -189,7 +189,7 @@ describe("POST /api/community/machines/:id/accounts", () => {
     })
     expect(dbOffline.status).toBe(409)
     expect(dbOffline.headers.get("Cache-Control")).toBe("no-store")
-    await expect(dbOffline.json()).resolves.toEqual({ error: "MACHINE_OFFLINE", code: "MACHINE_OFFLINE" })
+    await expect(dbOffline.json()).resolves.toMatchObject({ code: "machine_offline" })
 
     const wsOffline = await directReq.human("POST", "/m_1/accounts", {
       headers: ORIGIN,
@@ -198,7 +198,7 @@ describe("POST /api/community/machines/:id/accounts", () => {
     })
     expect(wsOffline.status).toBe(409)
     expect(wsOffline.headers.get("Cache-Control")).toBe("no-store")
-    await expect(wsOffline.json()).resolves.toEqual({ error: "MACHINE_OFFLINE", code: "MACHINE_OFFLINE" })
+    await expect(wsOffline.json()).resolves.toMatchObject({ code: "machine_offline" })
 
     const legacyDaemon = await directReq.human("POST", "/m_1/accounts", {
       headers: ORIGIN,
@@ -207,9 +207,8 @@ describe("POST /api/community/machines/:id/accounts", () => {
     })
     expect(legacyDaemon.status).toBe(409)
     expect(legacyDaemon.headers.get("Cache-Control")).toBe("no-store")
-    await expect(legacyDaemon.json()).resolves.toEqual({
-      error: "DAEMON_UPDATE_REQUIRED",
-      code: "DAEMON_UPDATE_REQUIRED",
+    await expect(legacyDaemon.json()).resolves.toMatchObject({
+      code: "daemon_update_required",
     })
 
     const appLegacy = await req.human("POST", "/api/community/machines/m_1/accounts", {
@@ -221,7 +220,7 @@ describe("POST /api/community/machines/:id/accounts", () => {
     expect(appLegacy.headers.get("Cache-Control")).toContain("no-store")
     await expect(appLegacy.json()).resolves.toMatchObject({
       contractVersion: BUSINESS_SCHEMA_VERSION,
-      error: { code: "idempotency_conflict", message: "DAEMON_UPDATE_REQUIRED" },
+      error: { code: "idempotency_conflict", domainCode: "daemon_update_required" },
     })
 
     for (const wsFetch of [
@@ -237,7 +236,7 @@ describe("POST /api/community/machines/:id/accounts", () => {
       expect(res.status).toBe(503)
       expect(res.headers.get("Cache-Control")).toContain("no-store")
       await expect(res.json()).resolves.toMatchObject({
-        error: { message: "ACCOUNTS_UNAVAILABLE" },
+        error: { domainCode: "accounts_unavailable" },
       })
     }
   })

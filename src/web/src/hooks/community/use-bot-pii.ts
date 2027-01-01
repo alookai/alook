@@ -25,6 +25,7 @@ import {
   community_bots_pii_unavailable_uncertain,
 } from "#paraglide/messages/community_bots_pii_unavailable_uncertain"
 import { communityKeys } from "@/lib/query-keys"
+import { getErrorDomainCode, getErrorMessage, type FeatureErrorMap } from "@/lib/errors"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useMachineCommandRpc } from "./use-machine-command-rpc"
 import { isOwnerSignCancelled, withOwnerSign } from "@/lib/owner-auth/egress-stub"
@@ -42,17 +43,23 @@ export type BotPiiState = {
   triggeredFilters?: { id: string; name: string }[]
 }
 
-function piiFailureMessage(action: PiiOperation["action"], reason: "timeout" | "request", code?: string): string {
-  if (reason === "request" && code === "UPGRADE_REQUIRED") return community_bots_pii_error_upgrade()
-  if (reason === "request" && code === "MACHINE_OFFLINE") return community_bots_pii_error_offline_reload()
-  if (action === "preview") {
-    return reason === "timeout"
-      ? community_bots_pii_error_preview_timeout()
-      : community_bots_pii_error_preview_failed()
-  }
-  return action === "list"
-    ? community_bots_pii_error_load()
-    : community_bots_pii_error_confirm()
+const PII_ERROR_MAP: FeatureErrorMap = {
+  machine_offline: () => community_bots_pii_error_offline_reload(),
+  upgrade_required: () => community_bots_pii_error_upgrade(),
+}
+
+function piiFailureMessage(
+  action: PiiOperation["action"],
+  reason: "timeout" | "request",
+  error: unknown,
+  code?: string,
+): string {
+  const fallback = action === "preview"
+    ? (reason === "timeout" ? community_bots_pii_error_preview_timeout() : community_bots_pii_error_preview_failed())
+    : (action === "list" ? community_bots_pii_error_load() : community_bots_pii_error_confirm())
+  if (reason !== "request") return fallback
+  const target = code ? { domainCode: code } : error
+  return getErrorMessage(target, fallback, PII_ERROR_MAP)
 }
 
 export function useBotPii(botId: string, machineId: string, online: boolean) {
@@ -92,11 +99,18 @@ export function useBotPii(botId: string, machineId: string, online: boolean) {
         client.setQueryData<BotPiiState>(key, { requestId: "", status: "complete", snapshot: current.snapshot })
         return
       }
-      const code = error instanceof Error && error.message ? error.message : undefined
+      const domain =
+        getErrorDomainCode(error)
+        ?? (error instanceof Error && /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(error.message)
+          ? error.message.toLowerCase()
+          : undefined)
+      const code = domain
+        ? domain.toUpperCase()
+        : (error instanceof Error && error.message ? error.message : undefined)
       client.setQueryData<BotPiiState>(key, {
         ...current,
         status: "error",
-        error: piiFailureMessage(operation.action, reason, code),
+        error: piiFailureMessage(operation.action, reason, error, domain),
         errorCode: code,
         uncertain: operation.action === "setEnabled" || operation.action === "remove",
       })

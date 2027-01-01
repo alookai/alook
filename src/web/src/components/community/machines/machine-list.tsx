@@ -68,8 +68,7 @@ import { overlayLoad } from "@/lib/overlay-load"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { getErrorMessage, isOwnerSignCancelled } from "@/lib/api/client"
-import { isApiErrorCode } from "@/lib/errors"
+import { getErrorMessage, isOwnerSignCancelled, type FeatureErrorMap } from "@/lib/api/client"
 import { cn, getAppMode } from "@/lib/utils"
 import { machineName } from "@/lib/community/bots/machine-name"
 import { MachineCard } from "./machine-card"
@@ -427,9 +426,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     } catch (error) {
       try { assert() } catch { return }
       if ((error instanceof DOMException && error.name === "AbortError") || isOwnerSignCancelled(error)) return
-      toast.error(isApiErrorCode(error, "MACHINE_HAS_BOTS")
-        ? msg.community_machines_list_delete_has_bots()
-        : getErrorMessage(error, msg.community_machines_list_delete_error()))
+      const deleteErrorMap: FeatureErrorMap = {
+        machine_has_bots: () => msg.community_machines_list_delete_has_bots(),
+      }
+      toast.error(getErrorMessage(error, msg.community_machines_list_delete_error(), deleteErrorMap))
     }
   }
 
@@ -515,11 +515,16 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     } catch (error) {
       try { assert() } catch { return }
       if (!(error instanceof DOMException && error.name === "AbortError")) {
+        const controlErrorMap: FeatureErrorMap = {
+          daemon_upgrade_required: () => msg.community_machines_err_daemon_upgrade(),
+          machine_offline: () => msg.community_machines_err_offline(),
+        }
         toast.error(getErrorMessage(
           error,
           kind === "stop"
             ? msg.community_machines_list_disconnect_error()
             : msg.community_machines_list_restart_error(),
+          controlErrorMap,
         ))
       }
     } finally {

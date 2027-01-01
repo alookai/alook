@@ -1,6 +1,7 @@
 import { formatHandle, OwnerApprovalRequestError, readBoundedJsonRequest, WS_EVENTS } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { Context } from "hono"
+import { apiError } from "../middleware/api-error"
 import { getPrimaryDb } from "../services/db"
 import { broadcastToUserSafe } from "../services/fanout"
 import { dispatchCommittedMessage } from "../services/message-dispatcher"
@@ -105,7 +106,9 @@ export async function handleApprovalDecision<
   },
 ): Promise<Response> {
   const actor = c.get("actor")!
-  if (actor.kind !== "human" || actor.isBot) return c.json({ error: "Only the human owner can decide" }, 403)
+  if (actor.kind !== "human" || actor.isBot) {
+    return apiError(c, 403, "owner_decision_forbidden", "Only the human owner can decide")
+  }
   const [body, bodyErr] = await parseValidatedJsonBody(c.req.raw, config.schema)
   if (bodyErr) return bodyErr
 

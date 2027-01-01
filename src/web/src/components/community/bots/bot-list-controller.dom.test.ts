@@ -570,10 +570,17 @@ describe("useBotListController", () => {
     expect(mocks.toastApiError).not.toHaveBeenCalled()
 
     mocks.toastError.mockReset()
+    mocks.toastApiError.mockReset()
     mocks.planSummary = undefined
     render()
     await act(async () => { await latest.setBotActive(mocks.bots[0]!, false) })
-    expect(mocks.toastError).toHaveBeenCalledWith(
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      { status: 409, message: "BOT_ACTIVE_LIMIT_REACHED" },
+      "Couldn't make b1 inactive",
+      { map: { bot_active_limit_reached: expect.any(Function) } },
+    )
+    const activeMap = mocks.toastApiError.mock.calls[0]?.[2]?.map as Record<string, () => string>
+    expect(activeMap.bot_active_limit_reached()).toBe(
       "Active bot limit reached — deactivate another bot to activate this one.",
     )
   })
@@ -586,7 +593,11 @@ describe("useBotListController", () => {
 
     await act(async () => { await latest.setBotActive(mocks.bots[0]!, false) })
 
-    expect(mocks.toastApiError).toHaveBeenCalledWith(error, "Couldn't make b1 inactive")
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      error,
+      "Couldn't make b1 inactive",
+      { map: { bot_active_limit_reached: expect.any(Function) } },
+    )
     expect(mocks.toastError).not.toHaveBeenCalled()
     expect(latest.pendingActiveBotIds).toEqual(new Set())
   })
@@ -1150,19 +1161,26 @@ describe("useBotListController", () => {
       mocks.resetBot.mockRejectedValueOnce(error)
       select()
       await act(async () => { await latest.resetConfirmedBot() })
-      expect(mocks.toastApiError).toHaveBeenCalledWith(error, "Couldn't restart the bot")
+      expect(mocks.toastApiError).toHaveBeenCalledWith(
+        error,
+        "Couldn't restart the bot",
+        { map: { bot_offline: expect.any(Function) } },
+      )
       expect(mocks.toastError).not.toHaveBeenCalled()
       expect(latest.confirmReset).toBeNull()
     }
 
     vi.clearAllMocks()
-    mocks.resetBot.mockRejectedValueOnce({ status: 409, message: "runner OFFLINE" })
+    mocks.resetBot.mockRejectedValueOnce({ status: 409, domainCode: "bot_offline" })
     select()
     await act(async () => { await latest.resetConfirmedBot() })
-    expect(mocks.toastError).toHaveBeenCalledWith(
-      "Bot is offline — bring it online before restarting.",
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      { status: 409, domainCode: "bot_offline" },
+      "Couldn't restart the bot",
+      { map: { bot_offline: expect.any(Function) } },
     )
-    expect(mocks.toastApiError).not.toHaveBeenCalled()
+    const botResetMap = mocks.toastApiError.mock.calls[0]?.[2]?.map as Record<string, () => string>
+    expect(botResetMap.bot_offline()).toBe("Bot is offline — bring it online before restarting.")
     expect(latest.confirmReset).toBeNull()
   })
 
@@ -1196,19 +1214,23 @@ describe("useBotListController", () => {
       expect(mocks.toastApiError).toHaveBeenCalledWith(
         generic,
         "Couldn't restart the bots on this machine",
+        { map: { machine_offline: expect.any(Function) } },
       )
       expect(mocks.toastError).not.toHaveBeenCalled()
       expect(latest.confirmResetMachine).toBeNull()
     }
 
     vi.clearAllMocks()
-    mocks.resetMachine.mockRejectedValueOnce({ status: 409, message: "machine OFFLINE" })
+    mocks.resetMachine.mockRejectedValueOnce({ status: 409, domainCode: "machine_offline" })
     select()
     await act(async () => { await latest.resetConfirmedMachine() })
-    expect(mocks.toastError).toHaveBeenCalledWith(
-      "One is offline — bring it online before restarting.",
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      { status: 409, domainCode: "machine_offline" },
+      "Couldn't restart the bots on this machine",
+      { map: { machine_offline: expect.any(Function) } },
     )
-    expect(mocks.toastApiError).not.toHaveBeenCalled()
+    const machResetMap = mocks.toastApiError.mock.calls[0]?.[2]?.map as Record<string, () => string>
+    expect(machResetMap.machine_offline()).toBe("One is offline — bring it online before restarting.")
     expect(latest.confirmResetMachine).toBeNull()
   })
   it("recovers the real failed bots Query through the normal Retry button", async () => {

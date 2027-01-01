@@ -38,6 +38,7 @@ import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { type OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { recordAnalyticsEvent } from "./analytics"
+import { apiErrorResponse } from "./api-error"
 import { fanOutBotActivation } from "./bot-fanout"
 import { verifyBotAddedWriteOwnerAuth } from "./bot-owner-profile-auth"
 import { pushBotEventToMachine } from "./bot-push"
@@ -326,6 +327,7 @@ function botLimitReachedResponse(
   return Response.json(
     {
       error: "BOT_LIMIT_REACHED",
+      code: "BOT_LIMIT_REACHED",
       plan: capacity.plan.id,
       planDisplayName: capacity.plan.displayName,
       limit: capacity.limit,
@@ -367,7 +369,7 @@ export async function createBotFromValidatedBody(
 
   if (machineRes.status === "rejected") throw machineRes.reason
   const machine = machineRes.value
-  if (!machine) return Response.json({ error: "machine not found" }, { status: 404 })
+  if (!machine) return apiErrorResponse(404, "machine_not_found", "machine not found")
 
   const runtime = machine.availableRuntimes.find((r) => r.id === body.runtime)
   const modelName = body.model ?? null
@@ -445,7 +447,7 @@ export async function createBotFromValidatedBody(
         && error instanceof queries.communityBot.BotIdConflictError)
       || (error instanceof Error && (error as { code?: unknown }).code === "BOT_ID_CONFLICT")
     ) {
-      return Response.json({ error: "Bot ID already exists", code: "BOT_ID_CONFLICT" }, { status: 409 })
+      return apiErrorResponse(409, "bot_id_conflict", "Bot ID already exists")
     }
     if (!queries.communityBot.isBotEntitlementLimitError(error)) throw error
     const currentCapacity = await queries.productPlan.getBotCapacitySummary(db, userId)
@@ -532,6 +534,7 @@ export async function createBotForUser(
     return Response.json(
       {
         error: "validation error",
+        code: "validation_error",
         details: parsed.error.issues.map(
           (issue) => `${issue.path.map(String).join(".")}: ${issue.message}`,
         ),
@@ -541,7 +544,7 @@ export async function createBotForUser(
   }
   const body = parsed.data
   if (requiresExplicitModel(body.runtime) && !body.model?.trim()) {
-    return Response.json({ error: "Choose a model before saving" }, { status: 400 })
+    return apiErrorResponse(400, "bot_model_required", "Choose a model before saving")
   }
   return createBotFromValidatedBody(env, db, userId, body, options)
 }

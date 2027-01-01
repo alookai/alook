@@ -13,7 +13,7 @@ import {
   type MachineAccountsOperation,
 } from "@alook/shared"
 import { toast } from "sonner"
-import { ApiError } from "@/lib/errors"
+import { ApiError, getErrorDomainCode } from "@/lib/errors"
 import type { MachineWithOptionalCapabilities } from "@/lib/community/bots/runtime-updates"
 import {
   formatMachineAccountsError,
@@ -36,11 +36,12 @@ export function hasReactiveAccountsCapability(capabilities: readonly string[] | 
 }
 
 function extractApiErrorCode(error: unknown): string | undefined {
-  if (!(error instanceof Error)) return undefined
-  const structured = "code" in error && typeof error.code === "string" ? parseMachineAccountsErrorCode(error.code) : undefined
-  if (structured) return structured
-  const fromMessage = parseMachineAccountsErrorCode(error.message)
-  if (fromMessage) return fromMessage
+  const domain = parseMachineAccountsErrorCode(getErrorDomainCode(error))
+  if (domain) return domain
+  if (error instanceof Error) {
+    const fromMessage = parseMachineAccountsErrorCode(error.message)
+    if (fromMessage) return fromMessage
+  }
   if (error instanceof ApiError) {
     if (error.status === 429) return "RATE_LIMITED"
     if (error.status === 503) return "ACCOUNTS_UNAVAILABLE"

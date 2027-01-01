@@ -1,5 +1,6 @@
 import { NOTIFICATION_LEVEL_VALUES } from "@alook/shared"
 import type { Database } from "@alook/shared/db"
+import { apiErrorResponse } from "./api-error"
 import { requireMessageSurfaceAccess, type ApiMessageSurfaceAccess, type ApiPermissionResult } from "./permissions"
 
 export type ApiBotMessageSurfaceAccess =
@@ -27,14 +28,15 @@ export async function parseBotNotificationLevelBody(
   try {
     body = (await req.json()) as { level?: string }
   } catch {
-    return [null, Response.json({ error: "invalid request body" }, { status: 400 })]
+    return [null, apiErrorResponse(400, "invalid_request_body", "invalid request body")]
   }
   if (!body.level || !(NOTIFICATION_LEVEL_VALUES as readonly string[]).includes(body.level)) {
     return [
       null,
-      Response.json(
-        { error: `level must be one of: ${NOTIFICATION_LEVEL_VALUES.join(", ")}` },
-        { status: 400 },
+      apiErrorResponse(
+        400,
+        "invalid_notification_level",
+        `level must be one of: ${NOTIFICATION_LEVEL_VALUES.join(", ")}`,
       ),
     ]
   }

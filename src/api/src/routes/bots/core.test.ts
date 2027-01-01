@@ -1224,4 +1224,74 @@ describe("community bots core routes", () => {
     expect(teardownFrames).toHaveLength(1)
     expect(teardownFrames[0]?.ownerAuth).toBeUndefined()
   })
+
+  it("emits canonical lower_snake_case error codes on PATCH validation & config failures", async () => {
+    const owned = makeOwnedBot({ id: "bot-1", machineId: "mach-1", runtime: "claude", modelName: "opus" })
+
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(owned)
+    const codexRes = await patchBot("bot-1", { runtime: "codex" })
+    expect(codexRes.status).toBe(400)
+    await expect(codexRes.json()).resolves.toMatchObject({
+      error: { domainCode: "bot_codex_variant_required" },
+    })
+
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(owned)
+    const noModelRes = await patchBot("bot-1", { runtime: "opencode" })
+    expect(noModelRes.status).toBe(400)
+    await expect(noModelRes.json()).resolves.toMatchObject({
+      error: { domainCode: "bot_model_required" },
+    })
+
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(makeOwnedBot({ id: "bot-1", machineId: null }))
+    const unboundRes = await patchBot("bot-1", { model: "sonnet" })
+    expect(unboundRes.status).toBe(409)
+    await expect(unboundRes.json()).resolves.toMatchObject({ error: { domainCode: "bot_not_bound" } })
+
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(owned)
+    q.communityMachine.isBotOnline.mockResolvedValueOnce(false)
+    const offlineRes = await patchBot("bot-1", { model: "sonnet" })
+    expect(offlineRes.status).toBe(409)
+    await expect(offlineRes.json()).resolves.toMatchObject({ error: { domainCode: "bot_offline" } })
+
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(owned)
+    q.communityMachine.isBotOnline.mockResolvedValueOnce(true)
+    q.communityBot.getMachineForOwner.mockResolvedValueOnce(
+      makeMachine({ id: "mach-1", availableRuntimes: [{ id: "agy", status: "healthy" }] }),
+    )
+    const missingRtRes = await patchBot("bot-1", { model: "sonnet" })
+    expect(missingRtRes.status).toBe(400)
+    await expect(missingRtRes.json()).resolves.toMatchObject({
+      error: { domainCode: "bot_runtime_unavailable" },
+    })
+
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(owned)
+    q.communityMachine.isBotOnline.mockResolvedValueOnce(true)
+    q.communityBot.getMachineForOwner.mockResolvedValueOnce(
+      makeMachine({ id: "mach-1", availableRuntimes: [{ id: "claude", status: "unhealthy" }] }),
+    )
+    const unhealthyRtRes = await patchBot("bot-1", { model: "sonnet" })
+    expect(unhealthyRtRes.status).toBe(400)
+    await expect(unhealthyRtRes.json()).resolves.toMatchObject({
+      error: { domainCode: "bot_runtime_unhealthy" },
+    })
+
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(owned)
+    q.communityMachine.isBotOnline.mockResolvedValueOnce(true)
+    q.communityBot.getMachineForOwner.mockResolvedValueOnce(
+      makeMachine({ id: "mach-1", availableRuntimes: [{ id: "claude", status: "healthy" }] }),
+    )
+    q.communityBot.updateBot.mockResolvedValueOnce(makeUpdatedBot({ id: "bot-1" }))
+    q.communityBot.updateBotRuntimeConfig.mockResolvedValueOnce(null)
+    const conflictRes = await patchBot("bot-1", { model: "sonnet" })
+    expect(conflictRes.status).toBe(409)
+    await expect(conflictRes.json()).resolves.toMatchObject({
+      error: { domainCode: "bot_runtime_config_conflict" },
+    })
+
+    const createNoModel = await postBot({ name: "B", machineId: "mach-1", runtime: "opencode" })
+    expect(createNoModel.status).toBe(400)
+    await expect(createNoModel.json()).resolves.toMatchObject({
+      error: { domainCode: "bot_model_required" },
+    })
+  })
 })

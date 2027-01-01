@@ -14,7 +14,7 @@ import {
   type RuntimeLatestVersionsResponse,
 } from "@alook/shared"
 import { toast } from "sonner"
-import { getErrorMessage, isOwnerSignCancelled } from "@/lib/api/client"
+import { getErrorMessage, isOwnerSignCancelled, type FeatureErrorMap } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
 import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
@@ -158,6 +158,14 @@ export const latestRuntimeVersionsOptions = () =>
     retry: 1,
   })
 
+const RUNTIME_UPDATE_ERROR_MAP: FeatureErrorMap = {
+  daemon_upgrade_required: () => m.community_machines_err_daemon_upgrade(),
+  machine_offline: () => m.community_machines_err_offline(),
+  runtime_not_found: () => m.community_machines_err_runtime_not_found(),
+  runtime_update_unsupported: () => m.community_machines_err_runtime_update_unsupported(),
+  unsupported_runtime: () => m.community_machines_err_unsupported_runtime(),
+}
+
 export function useTriggerRuntimeUpdate() {
   const client = useQueryClient()
 
@@ -185,7 +193,9 @@ export function useTriggerRuntimeUpdate() {
       return true
     } catch (error) {
       if (isOwnerSignCancelled(error)) return false
-      toast.error(getErrorMessage(error, m.community_bots_runtime_update_start_failed()))
+      toast.error(
+        getErrorMessage(error, m.community_bots_runtime_update_start_failed(), RUNTIME_UPDATE_ERROR_MAP),
+      )
       return false
     }
   }, [client, postRuntimeUpdate])

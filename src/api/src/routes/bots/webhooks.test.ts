@@ -1432,4 +1432,17 @@ describe("community bots webhook and IM trigger routes", () => {
       ok: true, accountEmail: "owner@example.test", status: "connected", authType: "oauth",
     })
   })
+
+  it("emits wechat_qr_unsupported and qr_status_unsupported for non-WeChat triggers", async () => {
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1", machineId: "mach-1" })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValue(makeImRow("telegram"))
+
+    const qrRes = await req.human("POST", `${WH_PATH}/wh-1/im-qr`)
+    expect(qrRes.status).toBe(400)
+    await expect(qrRes.json()).resolves.toMatchObject({ error: { domainCode: "wechat_qr_unsupported" } })
+
+    const statusRes = await req.human("GET", `${WH_PATH}/wh-1/im-qr`)
+    expect(statusRes.status).toBe(400)
+    await expect(statusRes.json()).resolves.toMatchObject({ error: { domainCode: "qr_status_unsupported" } })
+  })
 })

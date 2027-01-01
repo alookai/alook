@@ -220,4 +220,36 @@ describe("community bots avatar routes", () => {
     expect(q.communityBot.getBotOwnedBy).not.toHaveBeenCalled()
     expect(put).not.toHaveBeenCalled()
   })
+
+  it("returns bot_avatar_not_found when GET /:id/avatar bot is missing, hidden, or has no local avatar", async () => {
+    const { bucket } = makeBucket()
+    const env = {
+      DB: {} as D1Database,
+      COMMUNITY_MEDIA: bucket,
+      BETTER_AUTH_SECRET: SECRET,
+    } as ApiEnv
+
+    q.communityBot.getLiveBotAvatar.mockResolvedValueOnce(null)
+    const missing = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/avatar",
+      { headers: { Cookie: makeCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
+      env,
+    )
+    expect(missing.status).toBe(404)
+    await expect(missing.json()).resolves.toMatchObject({ error: { domainCode: "bot_avatar_not_found" } })
+
+    q.communityBot.getLiveBotAvatar.mockResolvedValueOnce({
+      image: "/api/community/users/bot-1/avatar",
+      avatarVersion: 1,
+      avatarObjectKey: "bot-avatar/bot-1/objects/obj-1",
+    })
+    mockGetListBotVisible.mockResolvedValueOnce(true)
+    const hidden = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/avatar",
+      { headers: { Cookie: makeCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
+      env,
+    )
+    expect(hidden.status).toBe(404)
+    await expect(hidden.json()).resolves.toMatchObject({ error: { domainCode: "bot_avatar_not_found" } })
+  })
 })

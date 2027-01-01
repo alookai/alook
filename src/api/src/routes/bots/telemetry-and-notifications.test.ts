@@ -136,5 +136,23 @@ describe("community bots audit-log, marks, and notification override routes", ()
 
     expect((await req.human("PUT", "/api/community/bots/bot-1/notifications/server/srv-1", { body: { level: "mentions" } })).status).toBe(200)
     expect((await req.human("DELETE", "/api/community/bots/bot-1/notifications/server/srv-1")).status).toBe(204)
+
+    q.communityChannel.getChannel.mockResolvedValueOnce(null)
+    q.communityChannel.getChannelForMember.mockResolvedValueOnce(null)
+    const missingCh = await req.human("GET", "/api/community/bots/bot-1/notifications/channel/ch-missing")
+    expect(missingCh.status).toBe(404)
+    await expect(missingCh.json()).resolves.toMatchObject({ error: { domainCode: "channel_not_found" } })
+
+    q.communityMember.getMember.mockResolvedValueOnce(null)
+    const forbiddenSrv = await req.human("GET", "/api/community/bots/bot-1/notifications/server/srv-denied")
+    expect(forbiddenSrv.status).toBe(403)
+    await expect(forbiddenSrv.json()).resolves.toMatchObject({ error: { domainCode: "not_allowed" } })
+
+    const badJson = await req.human("PUT", "/api/community/bots/bot-1/notifications/channel/ch-1", {
+      headers: { "Content-Type": "application/json" },
+      rawBody: "{bad",
+    })
+    expect(badJson.status).toBe(400)
+    await expect(badJson.json()).resolves.toMatchObject({ error: { domainCode: "invalid_request_body" } })
   })
 })

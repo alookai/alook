@@ -3,7 +3,6 @@ import {
   isKnownRuntimeId,
   MACHINE_ACCOUNTS_REQUEST_MAX_BYTES,
   MachineAccountsRequestSchema,
-  type MachineAccountsErrorCode,
   makeRuntimeConfig,
   readBoundedJsonRequest,
   releaseVersionGte,
@@ -14,6 +13,7 @@ import { queries } from "@alook/shared/db"
 import { OwnerAuthEnvelopeSchema } from "@alook/shared/owner-auth"
 import { Hono, type Context } from "hono"
 import { z } from "zod"
+import { apiError } from "../../middleware/api-error"
 import { requireCookieHumanAuth, requireHumanAuth } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import {
@@ -40,25 +40,25 @@ const OptionalOwnerAuthFieldSchema = z.preprocess(
 type OwnedMachine = NonNullable<
   Awaited<ReturnType<typeof queries.communityMachine.getMachineByIdForUser>>
 >
-type ErrorBody = string | { error: string; code?: string }
-const toErrorBody = (body: ErrorBody) => (typeof body === "string" ? { error: body } : body)
-const accountsErr = (code: MachineAccountsErrorCode) => ({ error: code, code })
+type ErrorSpec = { code: string; message: string }
 
 async function resolveOnlineMachine(
   c: Context<AppEnv>,
-  offlineBody: ErrorBody = "This machine is offline.",
+  offlineError: ErrorSpec = { code: "machine_offline", message: "This machine is offline." },
   primary = false,
 ): Promise<{ machine: OwnedMachine; machineId: string } | { response: Response }> {
   const human = c.get("humanAuth")!
   const machineId = c.req.param("id")
-  if (!machineId) return { response: c.json({ error: "machine id is required" }, 400) }
+  if (!machineId) return { response: apiError(c, 400, "machine_id_required", "machine id is required") }
   const machine = await queries.communityMachine.getMachineByIdForUser(
     primary ? getPrimaryDb(c.env.DB) : getDb(c.env.DB),
     human.userId,
     machineId,
   )
-  if (!machine) return { response: c.json({ error: "machine not found" }, 404) }
-  if (machine.status !== "online") return { response: c.json(toErrorBody(offlineBody), 409) }
+  if (!machine) return { response: apiError(c, 404, "machine_not_found", "machine not found") }
+  if (machine.status !== "online") {
+    return { response: apiError(c, 409, offlineError.code, offlineError.message) }
+  }
   return { machine, machineId }
 }
 
@@ -66,17 +66,19 @@ function lifecycleCommandResponse(
   c: Context<AppEnv>,
   result: ApiMachineLifecyclePushResult,
   messages: {
-    deliveryError: ErrorBody
-    unsupported: { error: string; code?: string }
-    offline: ErrorBody
+    deliveryError: ErrorSpec
+    unsupported: ErrorSpec
+    offline: ErrorSpec
     ok?: { body: Record<string, unknown>; status?: 200 | 202 }
   },
 ): Response {
-  if (result.deliveryError) return c.json(toErrorBody(messages.deliveryError), 503)
+  if (result.deliveryError) {
+    return apiError(c, 503, messages.deliveryError.code, messages.deliveryError.message)
+  }
   if (result.sent === 0) {
     return result.unsupported > 0
-      ? c.json(messages.unsupported, 409)
-      : c.json(toErrorBody(messages.offline), 409)
+      ? apiError(c, 409, messages.unsupported.code, messages.unsupported.message)
+      : apiError(c, 409, messages.offline.code, messages.offline.message)
   }
   return c.json(messages.ok?.body ?? { dispatched: true }, messages.ok?.status ?? 200)
 }
@@ -85,7 +87,7 @@ export const machineControlRoutes = new Hono<AppEnv>()
   .post("/:id/reconnect", requireHumanAuth(), async (c) => {
     const human = c.get("humanAuth")!
     const id = c.req.param("id")
-    if (!id) return c.json({ error: "machine id is required" }, 400)
+    if (!id) return apiError(c, 400, "machine_id_required", "machine id is required")
     const db = getPrimaryDb(c.env.DB)
     const startedAt = Date.now()
 
@@ -102,14 +104,26 @@ export const machineControlRoutes = new Hono<AppEnv>()
       return c.json(buildMachinePairPayload(token, c.env), 200)
     } catch (err) {
       if (err instanceof queries.productPlan.MachineLimitReachedError) {
-        recordAnalyticsEvent(c.env, { kind: "operation", name: "machine.enroll", actorId: human.userId, surface: "paywall", target: err.capacity.plan.id, outcome: "error", errorCode: "machine_limit_reached", durationMs: Date.now() - startedAt })
-        return c.json({ error: "MACHINE_LIMIT_REACHED", machineCapacity: err.capacity }, 409)
+        recordAnalyticsEvent(c.env, {
+          kind: "operation",
+          name: "machine.enroll",
+          actorId: human.userId,
+          surface: "paywall",
+          target: err.capacity.plan.id,
+          outcome: "error",
+          errorCode: "machine_limit_reached",
+          durationMs: Date.now() - startedAt,
+        })
+        return c.json(
+          { error: "Machine limit reached.", code: "machine_limit_reached", machineCapacity: err.capacity },
+          409,
+        )
       }
       if (err instanceof queries.productPlan.ProductEntitlementUnavailableError) {
-        return c.json({ error: "MACHINE_LIMIT_UNAVAILABLE" }, 503)
+        return apiError(c, 503, "machine_limit_unavailable", "Machine limit service unavailable.")
       }
       if (err instanceof Error && /not owned by user/.test(err.message)) {
-        return c.json({ error: "machine not found" }, 404)
+        return apiError(c, 404, "machine_not_found", "machine not found")
       }
       throw err
     }
@@ -119,15 +133,21 @@ export const machineControlRoutes = new Hono<AppEnv>()
     if ("response" in resolved) return resolved.response
     const result = await pushMachineRefresh(c.env, resolved.machineId)
     return lifecycleCommandResponse(c, result, {
-      deliveryError: "Couldn't restart Alook on this machine. Try again.",
-      unsupported: { error: "Update Alook on this machine before using remote restart." },
-      offline: "This machine is offline.",
+      deliveryError: {
+        code: "machine_restart_failed",
+        message: "Couldn't restart Alook on this machine. Try again.",
+      },
+      unsupported: {
+        code: "daemon_upgrade_required",
+        message: "Update Alook on this machine before using remote restart.",
+      },
+      offline: { code: "machine_offline", message: "This machine is offline." },
     })
   })
   .post("/:id/reset-agents", requireHumanAuth(), async (c) => {
     const human = c.get("humanAuth")!
     const machineId = c.req.param("id")
-    if (!machineId) return c.json({ error: "machine id is required" }, 400)
+    if (!machineId) return apiError(c, 400, "machine_id_required", "machine id is required")
     const db = getDb(c.env.DB)
 
     const machine = await queries.communityMachine.getMachineByIdForUser(
@@ -135,7 +155,7 @@ export const machineControlRoutes = new Hono<AppEnv>()
       human.userId,
       machineId,
     )
-    if (!machine) return c.json({ error: "machine not found" }, 404)
+    if (!machine) return apiError(c, 404, "machine_not_found", "machine not found")
 
     const bots = await queries.communityBot.listBotsForMachine(db, machineId)
     if (bots.length === 0) return c.json({ dispatched: 0 }, 200)
@@ -155,9 +175,11 @@ export const machineControlRoutes = new Hono<AppEnv>()
 
     const { sent } = await pushBatchResetToMachine(c.env, machineId, resets)
     if (sent === 0) {
-      return c.json(
-        { error: "This machine is offline — reconnect it before resetting bots." },
+      return apiError(
+        c,
         409,
+        "machine_offline",
+        "This machine is offline — reconnect it before resetting bots.",
       )
     }
     return c.json({ dispatched: resets.length }, 200)
@@ -167,19 +189,30 @@ export const machineControlRoutes = new Hono<AppEnv>()
     if ("response" in resolved) return resolved.response
     const result = await pushMachineStop(c.env, resolved.machineId)
     return lifecycleCommandResponse(c, result, {
-      deliveryError: "Couldn't disconnect this machine. Try again.",
-      unsupported: { error: "Update Alook on this machine before disconnecting remotely." },
-      offline: "This machine is offline.",
+      deliveryError: {
+        code: "machine_disconnect_failed",
+        message: "Couldn't disconnect this machine. Try again.",
+      },
+      unsupported: {
+        code: "daemon_upgrade_required",
+        message: "Update Alook on this machine before disconnecting remotely.",
+      },
+      offline: { code: "machine_offline", message: "This machine is offline." },
     })
   })
   .post("/:id/update", requireHumanAuth(), async (c) => {
-    const offlineMessage = "This machine is offline — reconnect it before updating."
-    const resolved = await resolveOnlineMachine(c, offlineMessage)
+    const offlineError: ErrorSpec = {
+      code: "machine_offline",
+      message: "This machine is offline — reconnect it before updating.",
+    }
+    const resolved = await resolveOnlineMachine(c, offlineError)
     if ("response" in resolved) return resolved.response
     if (!releaseVersionGte(resolved.machine.daemonVersion, SELF_UPDATE_MIN_DAEMON_VERSION)) {
-      return c.json(
-        { error: "Update Alook on this machine manually before using remote updates." },
+      return apiError(
+        c,
         409,
+        "daemon_upgrade_required",
+        "Update Alook on this machine manually before using remote updates.",
       )
     }
     const [parsedBody, bodyErr] = await parseOptionalValidatedJsonBody(
@@ -190,8 +223,15 @@ export const machineControlRoutes = new Hono<AppEnv>()
     )
     if (bodyErr) return bodyErr
     const result = await pushMachineUpdate(c.env, resolved.machineId, parsedBody?.ownerAuth)
-    if (result.deliveryError) return c.json({ error: "Couldn't start the update on this machine. Try again." }, 503)
-    if (result.sent === 0) return c.json({ error: offlineMessage }, 409)
+    if (result.deliveryError) {
+      return apiError(
+        c,
+        503,
+        "machine_update_failed",
+        "Couldn't start the update on this machine. Try again.",
+      )
+    }
+    if (result.sent === 0) return apiError(c, 409, offlineError.code, offlineError.message)
     return c.json({ dispatched: true }, 200)
   })
   .post(
@@ -199,7 +239,7 @@ export const machineControlRoutes = new Hono<AppEnv>()
     async (c, next) => {
       const token = /^\s*Bearer\s+(\S+)/i.exec(c.req.raw.headers.get("Authorization") ?? "")?.[1]
       if (token && (token.startsWith("cmk_") || token.startsWith("crk_"))) {
-        return c.json({ error: "forbidden: owner human session required" }, 403)
+        return apiError(c, 403, "human_session_required", "forbidden: owner human session required")
       }
       await next()
     },
@@ -207,25 +247,30 @@ export const machineControlRoutes = new Hono<AppEnv>()
     async (c) => {
       const human = c.get("humanAuth")!
       if (human.user.isBot) {
-        return c.json({ error: "Bots can't update AI agents." }, 403)
+        return apiError(c, 403, "bots_cannot_update_runtimes", "Bots can't update AI agents.")
       }
       const runtimeId = c.req.param("runtimeId")
-      if (!c.req.param("id")) return c.json({ error: "machine id is required" }, 400)
+      if (!c.req.param("id")) return apiError(c, 400, "machine_id_required", "machine id is required")
       if (!runtimeId || !isKnownRuntimeId(runtimeId)) {
-        return c.json({ error: "Unsupported AI agent.", code: "UNSUPPORTED_RUNTIME" }, 400)
+        return apiError(c, 400, "unsupported_runtime", "Unsupported AI agent.")
       }
 
-      const offlineMessage = "This machine is offline — reconnect it before updating."
-      const resolved = await resolveOnlineMachine(c, offlineMessage)
+      const offlineError: ErrorSpec = {
+        code: "machine_offline",
+        message: "This machine is offline — reconnect it before updating.",
+      }
+      const resolved = await resolveOnlineMachine(c, offlineError)
       if ("response" in resolved) return resolved.response
       const runtime = resolved.machine.availableRuntimes.find((entry) => entry.id === runtimeId)
       if (!runtime) {
-        return c.json({ error: "This AI agent isn't installed on this machine.", code: "RUNTIME_NOT_FOUND" }, 404)
+        return apiError(c, 404, "runtime_not_found", "This AI agent isn't installed on this machine.")
       }
       if (runtime.updateCapability && runtime.updateCapability !== "supported") {
-        return c.json(
-          { error: "This AI agent can't be updated automatically.", code: "RUNTIME_UPDATE_UNSUPPORTED" },
+        return apiError(
+          c,
           409,
+          "runtime_update_unsupported",
+          "This AI agent can't be updated automatically.",
         )
       }
 
@@ -239,12 +284,15 @@ export const machineControlRoutes = new Hono<AppEnv>()
 
       const result = await pushMachineRuntimeUpdate(c.env, resolved.machineId, runtimeId, parsedBody?.ownerAuth)
       return lifecycleCommandResponse(c, result, {
-        deliveryError: "Couldn't start the AI agent update. Try again.",
-        unsupported: {
-          error: "Update Alook on this machine before updating AI agents remotely.",
-          code: "DAEMON_UPDATE_REQUIRED",
+        deliveryError: {
+          code: "runtime_update_failed",
+          message: "Couldn't start the AI agent update. Try again.",
         },
-        offline: offlineMessage,
+        unsupported: {
+          code: "daemon_upgrade_required",
+          message: "Update Alook on this machine before updating AI agents remotely.",
+        },
+        offline: offlineError,
       })
     },
   )
@@ -262,12 +310,18 @@ export const machineControlRoutes = new Hono<AppEnv>()
     async (c) => {
       const rate = await checkRateLimit(c.env, "community:machine_accounts", c.get("humanAuth")!.userId)
       if (!rate.allowed) {
-        return c.json(accountsErr("RATE_LIMITED"), 429, { "Retry-After": String(rate.retryAfterSec) })
+        return apiError(c, 429, "rate_limited", "Too many requests. Try again shortly.", undefined, {
+          "Retry-After": String(rate.retryAfterSec),
+        })
       }
       const input = await readBoundedJsonRequest(c.req.raw, MACHINE_ACCOUNTS_REQUEST_MAX_BYTES)
       const payload = MachineAccountsRequestSchema.safeParse(input.ok ? input.value : null)
-      if (!payload.success) return c.json(accountsErr("INVALID_REQUEST"), 400)
-      const resolved = await resolveOnlineMachine(c, accountsErr("MACHINE_OFFLINE"), true)
+      if (!payload.success) return apiError(c, 400, "invalid_request", "invalid machine accounts request")
+      const resolved = await resolveOnlineMachine(
+        c,
+        { code: "machine_offline", message: "This machine is offline." },
+        true,
+      )
       if ("response" in resolved) return resolved.response
       const result = await pushMachineManageCommand(
         c.env,
@@ -277,9 +331,12 @@ export const machineControlRoutes = new Hono<AppEnv>()
         { type: "accounts:manage", ...payload.data },
       )
       return lifecycleCommandResponse(c, result, {
-        deliveryError: accountsErr("ACCOUNTS_UNAVAILABLE"),
-        unsupported: accountsErr("DAEMON_UPDATE_REQUIRED"),
-        offline: accountsErr("MACHINE_OFFLINE"),
+        deliveryError: { code: "accounts_unavailable", message: "Accounts service unavailable." },
+        unsupported: {
+          code: "daemon_update_required",
+          message: "Update Alook on this machine to manage accounts.",
+        },
+        offline: { code: "machine_offline", message: "This machine is offline." },
         ok: { body: { dispatched: true, requestId: payload.data.requestId }, status: 202 },
       })
     },

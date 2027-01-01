@@ -14,7 +14,7 @@ import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 
 import { toast } from "sonner"
-import { toastApiError } from "@/lib/api/client"
+import { toastApiError, type FeatureErrorMap } from "@/lib/api/client"
 import { isApiErrorCode } from "@/lib/errors"
 import { removeCommunityParam } from "@/lib/community/navigation/community-route"
 import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
@@ -294,18 +294,18 @@ export function useBotListController(): BotListController {
     } catch (error) {
       try { assert() } catch { return }
       const status = (error as { status?: number } | undefined)?.status
-      if (status === 409 && isApiErrorCode(error, "BOT_ACTIVE_LIMIT_REACHED")) {
-        if (canShowLimit) {
-          setBillingOpen(true)
-        } else {
-          toast.error(m.community_bots_list_active_limit_error())
-        }
+      if (status === 409 && isApiErrorCode(error, "bot_active_limit_reached") && canShowLimit) {
+        setBillingOpen(true)
       } else {
+        const activeErrorMap: FeatureErrorMap = {
+          bot_active_limit_reached: () => m.community_bots_list_active_limit_error(),
+        }
         toastApiError(
           error,
           active
             ? m.community_bots_list_activate_failed({ name: bot.name })
             : m.community_bots_list_deactivate_failed({ name: bot.name }),
+          { map: activeErrorMap },
         )
       }
     }
@@ -534,13 +534,9 @@ export function useBotListController(): BotListController {
       toast.success(m.community_bots_list_restart_requested())
     } catch (e) {
       try { assert() } catch { return }
-      const status = (e as { status?: number } | undefined)?.status
-      const message = (e as { message?: string } | undefined)?.message ?? ""
-      if (status === 409 && message.toLowerCase().includes("offline")) {
-        toast.error(m.community_bots_list_restart_offline())
-      } else {
-        toastApiError(e, m.community_bots_list_restart_failed())
-      }
+      toastApiError(e, m.community_bots_list_restart_failed(), {
+        map: { bot_offline: () => m.community_bots_list_restart_offline() },
+      })
     } finally {
       try { assert(); setResetBotId((current) => current === id ? null : current) } catch {}
     }
@@ -561,13 +557,9 @@ export function useBotListController(): BotListController {
       )
     } catch (e) {
       try { assert() } catch { return }
-      const status = (e as { status?: number } | undefined)?.status
-      const message = (e as { message?: string } | undefined)?.message ?? ""
-      if (status === 409 && message.toLowerCase().includes("offline")) {
-        toast.error(m.community_bots_list_restart_machine_offline({ machine: name }))
-      } else {
-        toastApiError(e, m.community_bots_list_restart_machine_failed())
-      }
+      toastApiError(e, m.community_bots_list_restart_machine_failed(), {
+        map: { machine_offline: () => m.community_bots_list_restart_machine_offline({ machine: name }) },
+      })
     } finally {
       try { assert(); setConfirmResetMachine((current) => current === id ? null : current) } catch {}
     }

@@ -10,7 +10,7 @@ import { webSdk } from "@/lib/alook-sdk"
 import { isOwnerSignCancelled, withOwnerSign, type OwnerSignSpec } from "@/lib/owner-auth/egress-stub"
 import { resolveBotForOwnerSign } from "./resolve-bot-sign-meta"
 
-import { ApiError } from "@/lib/errors"
+import { ApiError, getErrorDomainCode } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import {
   DiagnosticReportFailureCodeSchema,
@@ -116,6 +116,14 @@ function isUiErrorCode(value: unknown): value is BugReportUiErrorCode {
 }
 
 export function createActionFromApiError(error: unknown): CreateBugReportFailureAction {
+  const domain = getErrorDomainCode(error)
+  if (domain === "rate_limited") return { type: "create_rejected", code: "rate_limited" }
+  if (domain === "diagnostic_target_unavailable") {
+    return { type: "create_rejected", code: "target_unavailable" }
+  }
+  if (domain === "diagnostic_nonce_conflict") {
+    return { type: "create_rejected", code: "nonce_conflict" }
+  }
   if (error instanceof ApiError) {
     if (error.isNetworkError || error.status === 0) {
       return { type: "create_rejected", code: "network_error" }
