@@ -2,7 +2,9 @@ import { createLogger } from "@alook/shared"
 import { type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
+import { apiError } from "../../middleware/api-error"
 import { handleRouteInternalError } from "../../middleware/error-handler"
+import { apiErrorResponse } from "../../services/api-error"
 import {
   runHumanAttachmentUpload,
   uploadAndPersistAttachment,
@@ -11,7 +13,6 @@ import { getPrimaryDb } from "../../services/db"
 import { checkRateLimit } from "../../services/rate-limit"
 import { resolveMessageTarget } from "../../services/resolve-ref"
 import type { AppEnv } from "../../types"
-import { rateLimitExceededResponse } from "../route-helpers"
 
 const log = createLogger({ service: "api-community-attachments-upload" })
 
@@ -54,14 +55,28 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           ])
           if (rateSettled.status === "rejected") throw rateSettled.reason
           if (!rateSettled.value.allowed) {
-            return rateLimitExceededResponse(rateSettled.value.retryAfterSec, UPLOAD_RATE_LIMIT_ERROR)
+            return apiErrorResponse(
+              429,
+              "rate_limited",
+              UPLOAD_RATE_LIMIT_ERROR,
+              undefined,
+              { "Retry-After": String(rateSettled.value.retryAfterSec) },
+            )
           }
           if (targetSettled.status === "rejected") throw targetSettled.reason
           if (targetSettled.value) return targetSettled.value
         } else {
           const rate = await rateLimitPromise
-          if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec, UPLOAD_RATE_LIMIT_ERROR)
-          if (target !== null) return c.json({ error: "missing target query param" }, 400)
+          if (!rate.allowed) {
+            return apiErrorResponse(
+              429,
+              "rate_limited",
+              UPLOAD_RATE_LIMIT_ERROR,
+              undefined,
+              { "Retry-After": String(rate.retryAfterSec) },
+            )
+          }
+          if (target !== null) return apiError(c, 400, "invalid_request", "missing target query param")
         }
         return await uploadAndPersistAttachment(
           c.req.raw,

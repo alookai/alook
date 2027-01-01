@@ -15,6 +15,7 @@ import {
   useRenameGroupDm,
 } from "@/hooks/community/use-group-dm-mutations"
 import { toastApiError } from "@/lib/api/client"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 import { ME_ROOT } from "@/lib/community/navigation/last-me-location"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { formatGroupDmDisplayName, type DM, type GroupDmMemberPreview, type Member } from "@/lib/community/models/people"
@@ -206,7 +207,7 @@ export function useGroupDmView({
     try {
       await renameGroupDm.mutateAsync(nextName || null)
     } catch (error) {
-      toastApiError(error, m.community_channels_group_rename_failed())
+      toastApiError(error, m.community_channels_group_rename_failed(), { map: CHANNEL_ERROR_MAP })
       throw error
     }
   }, [renameGroupDm])
@@ -217,7 +218,7 @@ export function useGroupDmView({
       toast(m.community_channels_group_left())
       exitGroup()
     } catch (error) {
-      toastApiError(error, m.community_channels_group_leave_failed())
+      toastApiError(error, m.community_channels_group_leave_failed(), { map: CHANNEL_ERROR_MAP })
       throw error
     }
   }, [currentUserId, exitGroup, removeGroupDmMember])
@@ -232,7 +233,7 @@ export function useGroupDmView({
       toast(m.community_channels_group_deleted())
       exitGroup()
     } catch (error) {
-      toastApiError(error, m.community_channels_group_delete_failed())
+      toastApiError(error, m.community_channels_group_delete_failed(), { map: CHANNEL_ERROR_MAP })
       throw error
     }
   }, [dissolveGroupDm, exitGroup])

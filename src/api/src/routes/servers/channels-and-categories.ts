@@ -20,8 +20,10 @@ import {
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
+import { apiErrorResponse } from "../../services/api-error"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { fanOutToServerMembers } from "../../services/fanout"
@@ -35,7 +37,6 @@ import {
   makeFanoutDeps,
   parseJsonBody,
   parseValidatedJsonBody,
-  rateLimitExceededResponse,
   rejectBotResponse,
   resolveServerAdminPrimary,
   resolveServerMemberRead,
@@ -56,12 +57,14 @@ const StrippedForumSidebarChannelSummarySchema = CommunityForumSidebarChannelSum
 
 async function requireOwnedCategoryAdmin(c: Context<AppEnv>) {
   const categoryId = c.req.param("catId")
-  if (!categoryId) return [null, Response.json({ error: "missing params" }, { status: 400 })] as const
+  if (!categoryId) {
+    return [null, apiErrorResponse(400, "invalid_request", "missing params")] as const
+  }
   const [ctx, err] = await resolveServerAdminPrimary(c, { missingError: "missing params" })
   if (err) return [null, err] as const
   const category = await queries.communityCategory.getCategory(ctx.db, categoryId)
   if (!category || category.serverId !== ctx.serverId) {
-    return [null, Response.json({ error: "category not found" }, { status: 404 })] as const
+    return [null, apiErrorResponse(404, "category_not_found", "category not found")] as const
   }
   return [{ serverId: ctx.serverId, categoryId, db: ctx.db, category }, null] as const
 }
@@ -86,14 +89,17 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
   .post("/:id/categories", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     if (actor.kind === "bot" && (!actor.ownerUserId || actor.ownerUserId === actor.userId)) {
-      return c.json({ error: "admin permission required" }, 403)
+      return apiError(c, 403, "admin_permission_required", "admin permission required")
     }
     const creatorId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
     const rate = await checkRateLimit(c.env, "community:spaceCreate", creatorId)
     if (!rate.allowed) {
-      return rateLimitExceededResponse(
-        rate.retryAfterSec,
+      return apiErrorResponse(
+        429,
+        "rate_limited",
         "Too many category or channel creations. Please try again later.",
+        undefined,
+        { "Retry-After": String(rate.retryAfterSec) },
       )
     }
 
@@ -103,11 +109,11 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
 
     if (actor.kind === "bot") {
       const pathServerId = c.req.param("id")
-      if (!pathServerId) return c.json({ error: "missing server id" }, 400)
+      if (!pathServerId) return apiError(c, 400, "invalid_request", "missing server id")
       db = getPrimaryDb(c.env.DB)
       const isResolve = pathServerId === "resolve"
       if (isResolve && !c.req.query("server")?.trim()) {
-        return c.json({ error: "missing server query param" }, 400)
+        return apiError(c, 400, "invalid_request", "missing server query param")
       }
       const target = await resolveBotServerCreateTarget(db, {
         ...(isResolve ? { serverHandle: c.req.query("server") } : { serverId: pathServerId }),
@@ -128,31 +134,40 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     if (!raw.ok) {
       if (raw.reason === "oversized") {
         await c.req.raw.body?.cancel?.().catch(() => undefined)
-        return c.json({ error: "request body too large" }, 413)
+        return apiError(c, 413, "payload_too_large", "request body too large")
       }
-      return c.json({ error: "invalid request body" }, 400)
+      return apiError(c, 400, "invalid_request", "invalid request body")
     }
     if (!raw.value || typeof raw.value !== "object" || Array.isArray(raw.value)) {
-      return c.json({ error: "invalid request body" }, 400)
+      return apiError(c, 400, "invalid_request", "invalid request body")
     }
     const body = raw.value as { name?: unknown; private?: unknown }
 
     if (!body.name || typeof body.name !== "string") {
-      return c.json({ error: "name is required" }, 400)
+      return apiError(c, 400, "category_name_required", "name is required")
     }
     const name = body.name.trim()
     if (!name || name.length > MAX_CATEGORY_NAME_LENGTH) {
-      return c.json({ error: `name must be 1-${MAX_CATEGORY_NAME_LENGTH} characters` }, 400)
+      return apiError(
+        c,
+        400,
+        "category_name_length",
+        `name must be 1-${MAX_CATEGORY_NAME_LENGTH} characters`,
+        { max: MAX_CATEGORY_NAME_LENGTH },
+      )
     }
     if (body.private !== undefined && typeof body.private !== "boolean") {
-      return c.json({ error: "private must be a boolean" }, 400)
+      return apiError(c, 400, "invalid_request", "private must be a boolean")
     }
 
     const categoryCount = await queries.communityCategory.countServerCategories(db, serverId)
     if (categoryCount >= MAX_CATEGORIES_PER_SERVER) {
-      return c.json(
-        { error: `category limit reached (max ${MAX_CATEGORIES_PER_SERVER} per server)` },
+      return apiError(
+        c,
         409,
+        "category_limit_reached",
+        `category limit reached (max ${MAX_CATEGORIES_PER_SERVER} per server)`,
+        { max: MAX_CATEGORIES_PER_SERVER },
       )
     }
 
@@ -166,7 +181,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       })
     } catch (err) {
       if (isUniqueConstraintError(err)) {
-        return c.json({ error: "a category with this name already exists" }, 409)
+        return apiError(c, 409, "category_name_exists", "a category with this name already exists")
       }
       throw err
     }
@@ -209,25 +224,25 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       || body.categoryIds.length === 0
       || !body.categoryIds.every((id): id is string => typeof id === "string")
     ) {
-      return c.json({ error: "categoryIds must be a non-empty array" }, 400)
+      return apiError(c, 400, "invalid_request", "categoryIds must be a non-empty array")
     }
     const categoryIds = body.categoryIds
     const unique = new Set(categoryIds)
     if (unique.size !== categoryIds.length) {
-      return c.json({ error: "categoryIds must be unique" }, 400)
+      return apiError(c, 400, "invalid_request", "categoryIds must be unique")
     }
 
     const categories = await queries.communityCategory.getCategoriesByIds(db, categoryIds)
     if (categories.length !== categoryIds.length) {
-      return c.json({ error: "one or more categories not found" }, 404)
+      return apiError(c, 404, "category_not_found", "one or more categories not found")
     }
     if (categories.some((cat) => cat.serverId !== serverId)) {
-      return c.json({ error: "category does not belong to this server" }, 400)
+      return apiError(c, 400, "category_wrong_server", "category does not belong to this server")
     }
 
     const updated = await queries.communityCategory.reorderCategories(db, serverId, categoryIds)
     if (updated.length !== categoryIds.length) {
-      return c.json({ error: "category order changed concurrently" }, 409)
+      return apiError(c, 409, "category_order_conflict", "category order changed concurrently")
     }
 
     await fanOutToServerMembers(makeFanoutDeps(c, db), serverId, {
@@ -248,16 +263,24 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
 
     const changes: { name?: string } = {}
     if (body.name !== undefined) {
-      if (typeof body.name !== "string") return c.json({ error: "name must be a string" }, 400)
+      if (typeof body.name !== "string") {
+        return apiError(c, 400, "invalid_category_name", "name must be a string")
+      }
       const trimmed = body.name.trim()
       if (!trimmed || trimmed.length > MAX_CATEGORY_NAME_LENGTH) {
-        return c.json({ error: `name must be 1-${MAX_CATEGORY_NAME_LENGTH} characters` }, 400)
+        return apiError(
+          c,
+          400,
+          "category_name_length",
+          `name must be 1-${MAX_CATEGORY_NAME_LENGTH} characters`,
+          { max: MAX_CATEGORY_NAME_LENGTH },
+        )
       }
       changes.name = trimmed
     }
 
     if (Object.keys(changes).length === 0) {
-      return c.json({ error: "no changes provided" }, 400)
+      return apiError(c, 400, "no_changes_provided", "no changes provided")
     }
 
     let updated
@@ -265,11 +288,11 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       updated = await queries.communityCategory.updateCategory(db, categoryId, changes)
     } catch (err) {
       if (isUniqueConstraintError(err)) {
-        return c.json({ error: "a category with this name already exists" }, 409)
+        return apiError(c, 409, "category_name_exists", "a category with this name already exists")
       }
       throw err
     }
-    if (!updated) return c.json({ error: "category not found" }, 404)
+    if (!updated) return apiError(c, 404, "category_not_found", "category not found")
 
     await fanOutToServerMembers(makeFanoutDeps(c, db), serverId, {
       type: WS_EVENTS.CATEGORY_UPDATE,
@@ -287,11 +310,11 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
 
     const hasChannels = await queries.communityCategory.hasChannels(db, categoryId)
     if (hasChannels) {
-      return c.json({ error: "Move or delete its channels first" }, 409)
+      return apiError(c, 409, "category_not_empty", "Move or delete its channels first")
     }
 
     const deleted = await queries.communityCategory.deleteCategory(db, categoryId)
-    if (!deleted) return c.json({ error: "category not found" }, 404)
+    if (!deleted) return apiError(c, 404, "category_not_found", "category not found")
 
     await fanOutToServerMembers(makeFanoutDeps(c, db), serverId, {
       type: WS_EVENTS.CATEGORY_DELETE,
@@ -343,7 +366,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       channelIds,
     )
     if (channels.length !== channelIds.length) {
-      return c.json({ error: "one or more server channels not found" }, 404)
+      return apiError(c, 404, "channel_not_found", "one or more server channels not found")
     }
     if (move) {
       const categories = await queries.communityCategory.listCategoriesByServer(db, serverId)
@@ -355,10 +378,12 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
         ? categories.find((category) => category.id === move.categoryId)
         : null
       if ((moving.categoryId && !source) || (move.categoryId && !target)) {
-        return c.json({ error: "category not found" }, 404)
+        return apiError(c, 404, "category_not_found", "category not found")
       }
       if (Boolean(source?.private) !== Boolean(target?.private)) {
-        return c.json({ error: "Can't move a channel across a public/private boundary" }, 400)
+        return apiError(
+          c, 400, "channel_privacy_boundary", "Can't move a channel across a public/private boundary",
+        )
       }
     }
 
@@ -376,7 +401,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
 
     if (actor.kind === "human") {
       const serverId = c.req.param("id")
-      if (!serverId) return c.json({ error: "missing server id" }, 400)
+      if (!serverId) return apiError(c, 400, "invalid_request", "missing server id")
       const canSidebarBatch =
         typeof (db as unknown as { select?: unknown })?.select === "function"
         && typeof queries.communityBatchSidebarReads?.listServerChannelsForServerMember === "function"
@@ -392,7 +417,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
           { route: "community/servers/channels:list" },
         )
         if (resolvedChannels === null) {
-          return c.json({ error: "not a member of this server" }, 403)
+          return apiError(c, 403, "not_server_member", "not a member of this server")
         }
         visibleChannels = resolvedChannels
       } else {
@@ -416,7 +441,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
         || search.get("activeWithin") !== FORUM_SIDEBAR_ACTIVE_WITHIN
         || search.get("include") !== "parentMessage"
       ) {
-        return c.json({ error: "invalid thread sidebar query" }, 400)
+        return apiError(c, 400, "invalid_request", "invalid thread sidebar query")
       }
       const rawLimit = search.get("limitPerParent")
       const limitPerParent = rawLimit && /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN
@@ -425,14 +450,16 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
         || limitPerParent < 1
         || limitPerParent > FORUM_SIDEBAR_MAX_PER_PARENT
       ) {
-        return c.json(
-          { error: `limitPerParent must be between 1 and ${FORUM_SIDEBAR_MAX_PER_PARENT}` },
+        return apiError(
+          c,
           400,
+          "invalid_request",
+          `limitPerParent must be between 1 and ${FORUM_SIDEBAR_MAX_PER_PARENT}`,
         )
       }
       const retainId = search.get("retainId")?.trim()
       if (search.has("retainId") && !retainId) {
-        return c.json({ error: "retainId is required" }, 400)
+        return apiError(c, 400, "invalid_request", "retainId is required")
       }
 
       const parentIds = visibleChannels
@@ -745,12 +772,13 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     const serverRef = c.req.query("server")
     const channelRef = c.req.query("channel")
     if (serverRef && channelRef) {
-      return c.json({ error: "server and channel query params are mutually exclusive" }, 400)
+      const msg = "server and channel query params are mutually exclusive"
+      return apiError(c, 400, "invalid_request", msg)
     }
     if (channelRef) {
       const parsedLimit = parseCliChannelListLimit(c.req.query("limit"))
       if (!parsedLimit.ok) {
-        return c.json({ error: "limit must be an integer between 1 and 100" }, 400)
+        return apiError(c, 400, "invalid_request", "limit must be an integer between 1 and 100")
       }
       const callerKind = actor.kind === "bot" ? "bot" : "human"
       const result = await listChildThreadsForCli(db, botUserId, channelRef, callerKind, parsedLimit.value)
@@ -760,7 +788,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       return c.json({ channels: result.channels }, 200)
     }
     if (!serverRef) {
-      return c.json({ error: "missing server or channel query param" }, 400)
+      return apiError(c, 400, "invalid_request", "missing server or channel query param")
     }
     if (serverRef === DM_SERVER) {
       const groups = await buildDmChannelGroups(db, botUserId)
@@ -771,7 +799,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       return c.json({ groups }, 200)
     }
     if (!parseNameAndTag(serverRef)) {
-      return c.json({ error: "invalid server handle, expected name#0042" }, 400)
+      return apiError(c, 400, "invalid_server_handle", "invalid server handle, expected name#0042")
     }
 
     const servers = await withD1Retry(
@@ -779,7 +807,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       { route: "community/servers/channels:bot-resolve" },
     )
     if (servers.length === 0) {
-      return c.json({ error: `server not found: ${serverRef}` }, 404)
+      return apiError(c, 404, "server_not_found", `server not found: ${serverRef}`)
     }
     const groups = await buildServerChannelGroups(db, servers[0]!, botUserId, { enrich: true })
     return c.json({ groups }, 200)
@@ -797,7 +825,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
   })
   .get("/:id/forum-counts", requireHumanAuth(), async (c) => {
     const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    if (!serverId) return apiError(c, 400, "invalid_request", "missing server id")
     const authUser = c.get("humanAuth")!
     const db = getDb(c.env.DB)
     let counts: Record<string, number>
@@ -814,7 +842,9 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
           ),
         { route: "community/servers/forum-counts:batched" },
       )
-      if (resolved === null) return c.json({ error: "not a member of this server" }, 403)
+      if (resolved === null) {
+        return apiError(c, 403, "not_server_member", "not a member of this server")
+      }
       counts = resolved
     } else {
       const auth = await requireServerMember(db, serverId, authUser.userId)

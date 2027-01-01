@@ -40,6 +40,8 @@ import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { cn } from "@/lib/utils"
 import { getErrorMessage, toastApiError } from "@/lib/api/client"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
+import { SERVER_ERROR_MAP } from "@/lib/community/servers/server-error-map"
 import { useRenameChannel } from "@/hooks/community/mutations"
 import { useServerAdminChannels, type AdminChannel } from "@/hooks/community/use-server-admin-channels"
 import {
@@ -152,7 +154,7 @@ export function ServerSettingsChannelsView({
     <div data-slot="community-settings-channels" data-testid={tid.settingsChannels} className={channels?.length === 0 ? "flex flex-1 flex-col gap-4" : "space-y-4"}>
       {isError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
-          <p>{getErrorMessage(error, m.community_settings_channels_refresh_error())}</p>
+          <p>{getErrorMessage(error, m.community_settings_channels_refresh_error(), SERVER_ERROR_MAP)}</p>
           <Button
             variant="ghost"
             className="min-w-11"
@@ -331,7 +333,11 @@ export function ServerSettingsChannels({ serverId, serverDefaultNotificationLeve
   const onSetDefault = useCallback((channelId: string, level: ChannelDefaultNotificationLevel | null) => {
     setPendingByChannelId((cur) => new Map(cur).set(channelId, level))
     void renameChannel.mutateAsync({ serverId, channelId, defaultNotificationLevel: level })
-      .catch((error) => toastApiError(error, m.community_settings_channels_notif_update_error()))
+      .catch((error) =>
+        toastApiError(error, m.community_settings_channels_notif_update_error(), {
+          map: CHANNEL_ERROR_MAP,
+        }),
+      )
       .finally(() => setPendingByChannelId((cur) => { if (!cur.has(channelId)) return cur; const next = new Map(cur); next.delete(channelId); return next }))
   }, [renameChannel, serverId, setPendingByChannelId])
   return (

@@ -19,6 +19,7 @@ vi.mock("@/lib/api/client", async (importOriginal) => ({
 vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: ownedBots.current }) }))
 vi.mock("./settings-shell.module.css", () => ({ default: { shell: "settings-shell" } }))
 
+import { SERVER_ERROR_MAP } from "@/lib/community/servers/server-error-map"
 import { SettingsMembers, SettingsNotifications } from "./server-settings"
 
 function myPreferencesResponse(memberOwnedBotIds: string[], serverId = "server") {
@@ -278,7 +279,11 @@ describe("Bot notification display and actual mutation admission", () => {
     await user.click(allRadio)
 
     await waitFor(() => {
-      expect(toast).toHaveBeenCalledWith(expect.any(ApiError), "Failed to update bot notifications")
+      expect(toast).toHaveBeenCalledWith(
+        expect.any(ApiError),
+        "Failed to update bot notifications",
+        { map: SERVER_ERROR_MAP },
+      )
     })
   })
 

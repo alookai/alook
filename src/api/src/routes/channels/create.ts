@@ -1,7 +1,9 @@
 import { communityChannelResourceFromStorage, readBoundedTextRequest } from "@alook/shared"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireCommunityActor } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
+import { apiErrorResponse } from "../../services/api-error"
 import {
   createDmForUser,
   createDmThreadForOwnerBot,
@@ -12,7 +14,7 @@ import { getPrimaryDb } from "../../services/db"
 import { withIdempotency } from "../../services/idempotency"
 import { checkRateLimit } from "../../services/rate-limit"
 import type { AppEnv } from "../../types"
-import { makeDispatchDeps, makeFanoutDeps, rateLimitExceededResponse } from "../route-helpers"
+import { makeDispatchDeps, makeFanoutDeps } from "../route-helpers"
 
 const CHANNEL_CREATE_BODY_MAX_BYTES = 256 * 1024
 
@@ -27,9 +29,9 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
     if (!raw.ok) {
       if (raw.reason === "oversized") {
         await c.req.raw.body?.cancel?.().catch(() => undefined)
-        return c.json({ error: "request body too large" }, 413)
+        return apiError(c, 413, "payload_too_large", "request body too large")
       }
-      return c.json({ error: "invalid request body" }, 400)
+      return apiError(c, 400, "invalid_request", "invalid request body")
     }
 
     let body: {
@@ -57,25 +59,30 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
       }
       body = parsed as typeof body
     } catch {
-      return c.json({ error: "invalid request body" }, 400)
+      return apiError(c, 400, "invalid_request", "invalid request body")
     }
 
     if (body.type === "text" || body.type === "forum" || body.type === undefined) {
       if (actor.kind === "human" && actor.isSdk) {
-        return c.json(
-          { error: "forbidden: creating server channels requires sign-in session" },
+        return apiError(
+          c,
           403,
+          "channel_create_requires_session",
+          "forbidden: creating server channels requires sign-in session",
         )
       }
       if (actor.kind === "bot" && (!actor.ownerUserId || actor.ownerUserId === actorUserId)) {
-        return c.json({ error: "admin permission required" }, 403)
+        return apiError(c, 403, "admin_permission_required", "admin permission required")
       }
       const creatorId = actor.kind === "bot" ? actor.ownerUserId : actorUserId
       const rate = await checkRateLimit(c.env, "community:spaceCreate", creatorId)
       if (!rate.allowed) {
-        return rateLimitExceededResponse(
-          rate.retryAfterSec,
+        return apiErrorResponse(
+          429,
+          "rate_limited",
           "Too many category or channel creations. Please try again later.",
+          undefined,
+          { "Retry-After": String(rate.retryAfterSec) },
         )
       }
     }
@@ -110,7 +117,7 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
           case "forum":
           case undefined: {
             if (actor.kind === "human" && (typeof body.serverId !== "string" || !body.serverId)) {
-              return Response.json({ error: "serverId is required" }, { status: 400 })
+              return apiErrorResponse(400, "invalid_request", "serverId is required")
             }
             const result = await createServerChannelForUser(fanoutDeps, {
               serverId: typeof body.serverId === "string" ? body.serverId : undefined,
@@ -158,9 +165,10 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
           }
           case "dm": {
             if (actor.kind === "bot") {
-              return Response.json(
-                { error: "forbidden: creating DMs is not available to bots" },
-                { status: 403 },
+              return apiErrorResponse(
+                403,
+                "forbidden",
+                "forbidden: creating DMs is not available to bots",
               )
             }
             const result = await createDmForUser({ db }, { actorUserId, peerUserId: body.userId })
@@ -180,13 +188,14 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
               )
             }
             if (actor.kind === "bot") {
-              return Response.json(
-                { error: "forbidden: creating channels is not available to bots" },
-                { status: 403 },
+              return apiErrorResponse(
+                403,
+                "forbidden",
+                "forbidden: creating channels is not available to bots",
               )
             }
             if (typeof body.messageId !== "string" || !body.messageId) {
-              return Response.json({ error: "messageId is required" }, { status: 400 })
+              return apiErrorResponse(400, "invalid_request", "messageId is required")
             }
             const result = await createThreadForUser(fanoutDeps, {
               messageId: body.messageId,
@@ -201,9 +210,10 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
             })
           }
           default:
-            return Response.json(
-              { error: "type must be one of 'text', 'forum', 'dm', 'thread'" },
-              { status: 400 },
+            return apiErrorResponse(
+              400,
+              "invalid_channel_type",
+              "type must be one of 'text', 'forum', 'dm', 'thread'",
             )
         }
       },

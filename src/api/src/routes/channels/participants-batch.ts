@@ -1,5 +1,6 @@
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
 import { getDb } from "../../services/db"
@@ -14,14 +15,14 @@ export const channelParticipantsBatchRoutes = new Hono<AppEnv>().post(
     try {
       body = (await c.req.raw.json()) as typeof body
     } catch {
-      return c.json({ error: "invalid request body" }, 400)
+      return apiError(c, 400, "invalid_request", "invalid request body")
     }
     const ids = Array.isArray(body.channelIds)
       ? [...new Set(body.channelIds.filter((id): id is string => typeof id === "string"))]
       : []
-    if (ids.length > 100) return c.json({ error: "too many ids" }, 400)
+    if (ids.length > 100) return apiError(c, 400, "invalid_request", "too many ids")
     if (typeof body.parentChannelId !== "string") {
-      return c.json({ error: "parentChannelId is required" }, 400)
+      return apiError(c, 400, "invalid_request", "parentChannelId is required")
     }
     const userId = c.get("humanAuth")!.userId
     const db = getDb(c.env.DB)
@@ -34,7 +35,9 @@ export const channelParticipantsBatchRoutes = new Hono<AppEnv>().post(
       ids,
       { includeArchived: parentChannel.type === "forum" },
     )
-    if (childThreads.length !== ids.length) return c.json({ error: "thread not found" }, 404)
+    if (childThreads.length !== ids.length) {
+      return apiError(c, 404, "thread_not_found", "thread not found")
+    }
     const limitPerChannel = body.limitPerChannel
     if (
       limitPerChannel !== undefined
@@ -43,7 +46,12 @@ export const channelParticipantsBatchRoutes = new Hono<AppEnv>().post(
         || limitPerChannel < 1
         || limitPerChannel > 10)
     ) {
-      return c.json({ error: "limitPerChannel must be an integer between 1 and 10" }, 400)
+      return apiError(
+        c,
+        400,
+        "invalid_request",
+        "limitPerChannel must be an integer between 1 and 10",
+      )
     }
     const rawParticipants =
       limitPerChannel === undefined

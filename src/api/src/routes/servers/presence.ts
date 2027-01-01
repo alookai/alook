@@ -1,6 +1,7 @@
 import { PRESENCE_MEMBER_CAP } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getDb } from "../../services/db"
 import { fetchServerOnlineUserIds } from "../../services/presence"
@@ -11,7 +12,7 @@ export const serverPresenceRoutes = new Hono<AppEnv>().get(
   requireHumanAuth(),
   async (c) => {
     const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    if (!serverId) return apiError(c, 400, "invalid_request", "missing server id")
     const userId = c.get("humanAuth")!.userId
 
     const db = getDb(c.env.DB)
@@ -33,7 +34,7 @@ export const serverPresenceRoutes = new Hono<AppEnv>().get(
         { status: 503, headers: { "Retry-After": "1" } },
       )
     }
-    if (!roster) return c.json({ error: "not a member of this server" }, 403)
+    if (!roster) return apiError(c, 403, "not_server_member", "not a member of this server")
 
     const roomOnlineIds =
       roster.humanUserIds.length > 0

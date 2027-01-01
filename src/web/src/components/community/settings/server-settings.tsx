@@ -51,6 +51,7 @@ import { useBots } from "@/hooks/community/use-bots"
 import { useHiddenOwnBotIds } from "@/hooks/community/use-hidden-own-bot-ids"
 import { HiddenBotBadge } from "../members/hidden-bot-badge"
 import { getErrorMessage, toastApiError } from "@/lib/api/client"
+import { SERVER_ERROR_MAP } from "@/lib/community/servers/server-error-map"
 import { ServerSettingsChannels } from "./server-settings-channels"
 import { SettingsNotifications } from "./server-settings-notifications"
 import { ServerSettingsAdminTheme, ServerSettingsPersonalAppearance } from "./server-settings-theme"
@@ -234,6 +235,7 @@ export function ServerSettings({
                   invitesKnown
                     ? msg.community_settings_server_invites_refresh_error()
                     : msg.community_settings_server_invites_load_error(),
+                  SERVER_ERROR_MAP,
                 )}</span>
                 <Button
                   variant="ghost"
@@ -322,7 +324,12 @@ function SettingsOverview({
         assert()
         toast.success(msg.community_settings_server_updated_toast())
       } catch {}
-    }, (error) => toastApiError(error, msg.community_settings_server_update_error(), assert))
+    }, (error) =>
+      toastApiError(error, msg.community_settings_server_update_error(), {
+        assertActive: assert,
+        map: SERVER_ERROR_MAP,
+      }),
+    )
   }
   return (
     <div className="w-full space-y-6">
@@ -526,6 +533,7 @@ export function SettingsMembers({
               known
                 ? msg.community_members_list_refresh_failed()
                 : msg.community_members_list_load_failed(),
+              SERVER_ERROR_MAP,
             )}
           </span>
           <Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>

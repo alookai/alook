@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared"
 import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import * as analyticsFoundation from "@/lib/analytics-foundation"
@@ -7,6 +9,7 @@ import { tid } from "@/lib/community/testids"
 import { ApiError } from "@/lib/errors"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 import { ArchivedForumPostNotice, ArchivedPostNotice } from "./archived-post-notice"
 
 const mockMutateAsync = vi.fn()
@@ -21,6 +24,7 @@ describe("ArchivedPostNotice & ArchivedForumPostNotice", () => {
   })
 
   afterEach(() => {
+    setLocale("en", { reload: false })
     vi.restoreAllMocks()
   })
 
@@ -60,7 +64,9 @@ describe("ArchivedPostNotice & ArchivedForumPostNotice", () => {
     ).toBeInTheDocument()
     fireEvent.click(screen.getByTestId(tid.archivedPostRestoreConfirm))
     expect(await screen.findByText("You don't have permission.")).toBeInTheDocument()
-    expect(toastSpy).toHaveBeenCalledWith(apiErr, "Couldn't restore post")
+    expect(toastSpy).toHaveBeenCalledWith(apiErr, "Couldn't restore post", {
+      map: CHANNEL_ERROR_MAP,
+    })
     expect(trackSpy).not.toHaveBeenCalled()
 
     // Second confirm succeeds -> valid analytics event emitted once and dialog closes cleanly.
@@ -76,6 +82,20 @@ describe("ArchivedPostNotice & ArchivedForumPostNotice", () => {
       target: "forum_post_restore",
     })
     expect(parseAnalyticsEvent(emittedEvent)).not.toBeNull()
+  })
+
+  it("renders localized zh-CN channel domain copy when restore fails with channel_archived", async () => {
+    setLocale("zh-CN", { reload: false })
+    vi.spyOn(apiClient, "toastApiError").mockImplementation(() => {})
+    const archivedErr = new ApiError("channel is archived", 403, undefined, undefined, {
+      domainCode: "channel_archived",
+    })
+    const onRestore = vi.fn<() => Promise<void>>().mockRejectedValueOnce(archivedErr)
+
+    render(<ArchivedPostNotice canRestore onRestore={onRestore} />)
+    fireEvent.click(screen.getByTestId(tid.archivedPostRestorePill))
+    fireEvent.click(await screen.findByTestId(tid.archivedPostRestoreConfirm))
+    expect(await screen.findByText(m.community_channels_err_archived())).toBeInTheDocument()
   })
 
   it("guards against same-frame double-click on Confirm with a synchronous restoringRef", async () => {

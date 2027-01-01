@@ -10,6 +10,7 @@ import {
 import { community_settings_bot_privacy_updated } from "#paraglide/messages/community_settings_bot_privacy_updated"
 import { webSdk } from "@/lib/alook-sdk"
 import { toastApiError } from "@/lib/api/client"
+import { SERVER_ERROR_MAP } from "@/lib/community/servers/server-error-map"
 import { communityKeys } from "@/lib/query-keys"
 import { invalidateChannelAddableMembersForServer } from "./use-channel-members"
 import { useCommunityMutationOrigin } from "./community-origin"
@@ -179,7 +180,9 @@ export function useServerPrivacyMutation() {
         return res
       })
       .catch((error) => {
-        toastApiError(error, community_settings_bot_privacy_update_failed())
+        toastApiError(error, community_settings_bot_privacy_update_failed(), {
+          map: SERVER_ERROR_MAP,
+        })
         return undefined
       })
       .finally(() => {

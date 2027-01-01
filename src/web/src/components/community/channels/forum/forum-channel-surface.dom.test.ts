@@ -7,6 +7,7 @@ import { setLocale } from "#paraglide/runtime"
 import { toastApiError } from "@/lib/api/client"
 import { ChannelHeader } from "../channel-header"
 import { CommunityPanel } from "../../shell/community-panel"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 import { ForumChannelSurface } from "./forum-channel-surface"
 import { ForumSurface } from "./forum-surface"
 import { ConversationActivityContext } from "@/contexts/view-activity"
@@ -466,7 +467,7 @@ describe("ForumChannelSurface ownership", () => {
       expect(vi.mocked(toastApiError)).toHaveBeenCalledWith(
         boom,
         m.community_channels_forum_update_tags_failed(),
-        expect.any(Function),
+        { assertActive: expect.any(Function), map: CHANNEL_ERROR_MAP },
       )
 
       forumProps.onDeletePost?.(post as never)
@@ -475,7 +476,7 @@ describe("ForumChannelSurface ownership", () => {
       expect(vi.mocked(toastApiError)).toHaveBeenCalledWith(
         boom,
         m.community_channels_forum_delete_post_failed(),
-        expect.any(Function),
+        { assertActive: expect.any(Function), map: CHANNEL_ERROR_MAP },
       )
 
       forumProps.onTogglePinPost?.(post as never)
@@ -486,7 +487,10 @@ describe("ForumChannelSurface ownership", () => {
         m.community_channels_forum_pin_post_failed(),
         expect.objectContaining({
           assertActive: expect.any(Function),
-          map: expect.objectContaining({ thread_pin_limit_reached: expect.any(Function) }),
+          map: expect.objectContaining({
+            ...CHANNEL_ERROR_MAP,
+            thread_pin_limit_reached: expect.any(Function),
+          }),
         }),
       )
       const pinMap = (
@@ -506,7 +510,10 @@ describe("ForumChannelSurface ownership", () => {
         m.community_channels_forum_unpin_post_failed(),
         expect.objectContaining({
           assertActive: expect.any(Function),
-          map: expect.objectContaining({ thread_pin_limit_reached: expect.any(Function) }),
+          map: expect.objectContaining({
+            ...CHANNEL_ERROR_MAP,
+            thread_pin_limit_reached: expect.any(Function),
+          }),
         }),
       )
     } finally {

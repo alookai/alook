@@ -2,8 +2,10 @@ import { COMMUNITY_RESOURCE_CONTRACT_VERSION, isDmRef, isGroupDm, isThread, MAX_
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { resolveAndAuthorize } from "@alook/shared/messaging-kernel"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { createActorEgress, projectServerCliMembers } from "../../services/actor-egress"
+import { apiErrorResponse } from "../../services/api-error"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { fanOutDroppedBotState, fanOutToUsers } from "../../services/fanout"
 import { postGroupDmSystemMessage, validateGroupDmInvitees } from "../../services/group-dm"
@@ -67,8 +69,8 @@ async function handleBotChannelMember(
   url: URL,
 ): Promise<Response> {
   const ref = url.searchParams.get("ref")
-  if (!ref) return Response.json({ error: "channel ref required" }, { status: 400 })
-  if (isDmRef(ref)) return Response.json({ error: DM_REF_UNSUPPORTED_ERROR }, { status: 400 })
+  if (!ref) return apiErrorResponse(400, "invalid_request", "channel ref required")
+  if (isDmRef(ref)) return apiErrorResponse(400, "dm_ref_unsupported", DM_REF_UNSUPPORTED_ERROR)
 
   const resolved = await resolveTargetForMember(db, botUserId, ref, {
     createDmIfMissing: false,
@@ -79,7 +81,7 @@ async function handleBotChannelMember(
     return Response.json({ error: resolved.message }, { status: resolved.error })
   }
   if (resolved.kind === "dm") {
-    return Response.json({ error: DM_REF_UNSUPPORTED_ERROR }, { status: 400 })
+    return apiErrorResponse(400, "dm_ref_unsupported", DM_REF_UNSUPPORTED_ERROR)
   }
 
   const channelId = resolved.channelId
@@ -217,7 +219,9 @@ export const channelMembersRoutes = new Hono<AppEnv>()
         : typeof body.userId === "string"
           ? [body.userId]
           : []
-      if (rawIds.length === 0) return c.json({ error: "userId or userIds is required" }, 400)
+      if (rawIds.length === 0) {
+        return apiError(c, 400, "invalid_request", "userId or userIds is required")
+      }
       const validation = await validateGroupDmInvitees(db, userId, rawIds)
       if (!validation.ok) return c.json({ error: validation.error }, validation.status)
 
@@ -257,6 +261,8 @@ export const channelMembersRoutes = new Hono<AppEnv>()
         return c.json(
           {
             error: "group_full",
+            code: "group_full",
+            params: { max: MAX_GROUP_DM_MEMBERS },
             maxMembers: MAX_GROUP_DM_MEMBERS,
             addedUserIds: addRes.addedUserIds,
             fullUserIds: addRes.fullUserIds,
@@ -272,24 +278,28 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     }
 
     if (isThread(channel.type) || channel.parentMessageId) {
-      return c.json(
-        { error: "threads inherit their parent's members — add participants instead" },
+      return apiError(
+        c,
         400,
+        "thread_members_inherited",
+        "threads inherit their parent's members — add participants instead",
       )
     }
     if (!access.isPrivate) {
-      return c.json({ error: "channel is not in a private category" }, 400)
+      return apiError(c, 400, "channel_not_private", "channel is not in a private category")
     }
 
     const [body, bodyErr] = await parseJsonBody<{ userId?: string }>(c.req.raw)
     if (bodyErr) return bodyErr
     const targetUserId = body.userId
     if (!targetUserId || typeof targetUserId !== "string") {
-      return c.json({ error: "userId is required" }, 400)
+      return apiError(c, 400, "invalid_request", "userId is required")
     }
 
     const targetMember = await queries.communityMember.getMember(db, channel.serverId!, targetUserId)
-    if (!targetMember) return c.json({ error: "user is not a member of this server" }, 400)
+    if (!targetMember) {
+      return apiError(c, 400, "not_server_member", "user is not a member of this server")
+    }
 
     if (channel.serverId) {
       const restrictedBots = await queries.communityMember.findRestrictedBotsForPrivateChannelAdd(
@@ -302,11 +312,11 @@ export const channelMembersRoutes = new Hono<AppEnv>()
         },
       )
       if (restrictedBots.has(targetUserId)) {
-        return c.json(
-          {
-            error: "This bot's owner only allows adding it to private channels they are in",
-          },
+        return apiError(
+          c,
           403,
+          "bot_private_channel_restricted",
+          "This bot's owner only allows adding it to private channels they are in",
         )
       }
     }
@@ -350,28 +360,34 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     const isGroup = isGroupDm(channel.type)
 
     if (isThread(channel.type) || channel.parentMessageId) {
-      return c.json(
-        { error: "threads inherit their parent's members — remove participants instead" },
+      return apiError(
+        c,
         400,
+        "thread_members_inherited",
+        "threads inherit their parent's members — remove participants instead",
       )
     }
     if (channel.type === "dm") {
-      return c.json({ error: "direct messages cannot be left" }, 400)
+      return apiError(c, 400, "dm_cannot_leave", "direct messages cannot be left")
     }
     if (!isGroup && !access.value.isPrivate) {
-      return c.json(
-        { error: "public channels cannot be left independently — leave the server instead" },
+      return apiError(
+        c,
         400,
+        "public_channel_cannot_leave",
+        "public channels cannot be left independently — leave the server instead",
       )
     }
     const isSelf = targetUserId === actor.userId
     if (channel.creatorId === targetUserId && !isSelf) {
-      return c.json(
-        { error: isGroup ? "can't remove the group owner" : "can't remove the channel creator" },
+      return apiError(
+        c,
         400,
+        isGroup ? "cannot_remove_group_owner" : "cannot_remove_channel_creator",
+        isGroup ? "can't remove the group owner" : "can't remove the channel creator",
       )
     }
-    if (!isSelf && !access.value.isCreator) return c.json({ error: "forbidden" }, 403)
+    if (!isSelf && !access.value.isCreator) return apiError(c, 403, "forbidden", "forbidden")
 
     let cascadedBots: Array<{ userId: string; name: string }> = []
     if (!isGroup && access.value.isPrivate && channel.serverId) {
@@ -404,16 +420,18 @@ export const channelMembersRoutes = new Hono<AppEnv>()
       },
     )
     if (result.status === "last-human") {
-      return c.json(
-        {
-          error: isGroup
-            ? "You are the last remaining member of this group — delete the group instead"
-            : "You are the last remaining member of this private channel — delete the channel instead",
-        },
+      return apiError(
+        c,
         isGroup ? 400 : 409,
+        isGroup ? "group_last_member" : "channel_last_member",
+        isGroup
+          ? "You are the last remaining member of this group — delete the group instead"
+          : "You are the last remaining member of this private channel — delete the channel instead",
       )
     }
-    if (result.status === "not-found") return c.json({ error: "member not found" }, 404)
+    if (result.status === "not-found") {
+      return apiError(c, 404, "member_not_found", "member not found")
+    }
 
     const [targetUsers, recipients, latestChannel] = await Promise.all([
       isGroup || (result.removedBotUserIds && result.removedBotUserIds.length > 0)
@@ -506,17 +524,19 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     const { channelId, db, access } = ctx
     const fanoutDeps = makeFanoutDeps(c, db)
     const channel = access.channel
-    if (!isThread(channel.type)) return c.json({ error: "not a thread" }, 400)
+    if (!isThread(channel.type)) return apiError(c, 400, "not_a_thread", "not a thread")
 
     const [body, bodyErr] = await parseJsonBody<{ userId?: string }>(c.req.raw)
     if (bodyErr) return bodyErr
     const targetUserId = body.userId
     if (!targetUserId || typeof targetUserId !== "string") {
-      return c.json({ error: "userId is required" }, 400)
+      return apiError(c, 400, "invalid_request", "userId is required")
     }
 
     const parentId = channel.parentChannelId
-    if (!parentId) return c.json({ error: "thread has no parent channel" }, 400)
+    if (!parentId) {
+      return apiError(c, 400, "thread_missing_parent", "thread has no parent channel")
+    }
     let hasParentMembership: boolean
     if (channel.serverId && access.isPrivate) {
       // Anti-oracle guard (R2-P0-1): check private-parent `access` membership directly without
@@ -561,7 +581,12 @@ export const channelMembersRoutes = new Hono<AppEnv>()
       ).ok
     }
     if (!hasParentMembership) {
-      return c.json({ error: "user is not a member of the parent channel" }, 400)
+      return apiError(
+        c,
+        400,
+        "user_not_in_parent_channel",
+        "user is not a member of the parent channel",
+      )
     }
 
     const created = await queries.communityThread.addThreadParticipant(db, {
@@ -598,18 +623,20 @@ export const channelMembersRoutes = new Hono<AppEnv>()
 
     const access = await requireChannelAccess(db, channelId, actor.userId)
     if (!access.ok) return c.json({ error: access.error }, access.status)
-    if (!isThread(access.value.channel.type)) return c.json({ error: "not a thread" }, 400)
+    if (!isThread(access.value.channel.type)) {
+      return apiError(c, 400, "not_a_thread", "not a thread")
+    }
 
     const isSelf = targetUserId === actor.userId
     const isUnitCreator = access.value.channel.creatorId === actor.userId
-    if (!isSelf && !isUnitCreator) return c.json({ error: "forbidden" }, 403)
+    if (!isSelf && !isUnitCreator) return apiError(c, 403, "forbidden", "forbidden")
 
     const removed = await queries.communityChannel.deleteThreadParticipantWithCreatorHandoff(
       db,
       channelId,
       targetUserId,
     )
-    if (!removed) return c.json({ error: "participant not found" }, 404)
+    if (!removed) return apiError(c, 404, "participant_not_found", "participant not found")
     const remaining = await queries.communityMembersResolver.resolveChannelContentRecipientUserIds(
       db,
       channelId,

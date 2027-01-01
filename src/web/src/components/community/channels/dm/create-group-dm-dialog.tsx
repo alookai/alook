@@ -55,6 +55,7 @@ import { useBots } from "@/hooks/community/use-bots"
 import { useCreateGroupDm, useInviteGroupDmMembers } from "@/hooks/community/use-group-dm-mutations"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { toastApiError } from "@/lib/api/client"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 import { tid } from "@/lib/community/testids"
 import type { Presence } from "@/lib/community/models/people"
 import { toast } from "sonner"
@@ -194,6 +195,7 @@ export function CreateGroupDmDialog({
     } catch (err) {
       toastApiError(err, m.community_channels_group_create_failed(), {
         map: {
+          ...CHANNEL_ERROR_MAP,
           group_dm_invitee_not_allowed: () => community_shell_err_group_dm_invitee_not_allowed(),
           group_dm_member_limit_reached: (p) =>
             community_shell_err_group_dm_member_limit({

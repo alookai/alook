@@ -9,6 +9,7 @@ import { useUpdatePostTags } from "@/hooks/community/mutations/forum"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 import { tid } from "@/lib/community/testids"
 import { getErrorMessage, isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
@@ -43,8 +44,8 @@ export function ArchivedPostNotice({
     } catch (err) {
       if (!isAbortError(err)) {
         const fallback = m.community_channels_archived_post_restore_error()
-        toastApiError(err, fallback)
-        setError(getErrorMessage(err, fallback))
+        toastApiError(err, fallback, { map: CHANNEL_ERROR_MAP })
+        setError(getErrorMessage(err, fallback, CHANNEL_ERROR_MAP))
       }
     } finally {
       restoringRef.current = false

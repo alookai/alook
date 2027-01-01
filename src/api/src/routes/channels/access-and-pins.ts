@@ -1,8 +1,10 @@
 import { canManageServer, CommunityResourceWsEventSchema, evaluateChannelCapability, isChannelPermission, isGroupDm, isHiddenServerBotRow, isThread, isUniqueConstraintError, normalizeChannelPostingPolicy, resolveChannelPermission, WS_EVENTS } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
+import { apiErrorResponse } from "../../services/api-error"
 import {
   readCommunityResourceBundle,
   type ApiPrefetchedBundleChannel,
@@ -39,9 +41,10 @@ async function resolveTopLevelPolicyManagerPrimary(
   if (!channel.serverId || channel.parentChannelId || isGroupDm(channel.type) || isThread(channel.type)) {
     return [
       null,
-      Response.json(
-        { error: `${unsupportedLabel} are only supported on top-level server channels` },
-        { status: 400 },
+      apiErrorResponse(
+        400,
+        "top_level_server_channel_only",
+        `${unsupportedLabel} are only supported on top-level server channels`,
       ),
     ] as const
   }
@@ -56,7 +59,10 @@ async function resolveTopLevelPolicyManagerPrimary(
     },
   )
   if (!canManage) {
-    return [null, Response.json({ error: "admin permission required" }, { status: 403 })] as const
+    return [
+      null,
+      apiErrorResponse(403, "admin_permission_required", "admin permission required"),
+    ] as const
   }
   return [
     {
@@ -76,13 +82,19 @@ async function requirePinnableChannelAdmin(c: Context<AppEnv>, db: Database, cha
     requireChannelAccess(db, channelId, userId),
   ])
   if (!channel || !["text", "forum", "thread", "dm", "group_dm"].includes(channel.type ?? "")) {
-    return { ok: false as const, response: c.json({ error: "channel not found" }, 404) }
+    return {
+      ok: false as const,
+      response: apiError(c, 404, "channel_not_found", "channel not found"),
+    }
   }
   if (!access.ok) return { ok: false as const, response: c.json({ error: access.error }, access.status) }
   const pinnable = requirePinnableSurface(channel.type)
   if (!pinnable.ok) return { ok: false as const, response: c.json({ error: pinnable.error }, pinnable.status) }
   if (!canManageServer(access.value.member.role)) {
-    return { ok: false as const, response: c.json({ error: "admin permission required" }, 403) }
+    return {
+      ok: false as const,
+      response: apiError(c, 403, "admin_permission_required", "admin permission required"),
+    }
   }
   return { ok: true as const, channel, access: access.value }
 }
@@ -146,18 +158,34 @@ async function validateTargetMemberForGrant(
   adminError: string,
 ) {
   const [targetMember] = await queries.communityMember.getMembersByUserIds(db, channel.serverId, [targetUserId])
-  if (!targetMember) return { ok: false as const, response: c.json({ error: "user is not a member of this server" }, 404) }
+  if (!targetMember) {
+    return {
+      ok: false as const,
+      response: apiError(c, 404, "not_server_member", "user is not a member of this server"),
+    }
+  }
   const targetIsBot = Boolean(targetMember.userIsBot)
   const targetIsVisibleBot = targetIsBot && !isHiddenServerBotRow(targetMember)
   if (!targetIsVisibleBot && canManageServer(targetMember.role)) {
-    return { ok: false as const, response: c.json({ error: adminError }, 400) }
+    return {
+      ok: false as const,
+      response: apiError(c, 400, "admin_already_has_write", adminError),
+    }
   }
   if (isPrivate) {
     const hasAccess =
       channel.creatorId === targetUserId
       || (await queries.communityChannel.isChannelMember(db, channel.id, targetUserId, "access"))
     if (!hasAccess) {
-      return { ok: false as const, response: c.json({ error: "user does not have access to this private channel" }, 400) }
+      return {
+        ok: false as const,
+        response: apiError(
+          c,
+          400,
+          "user_lacks_private_channel_access",
+          "user does not have access to this private channel",
+        ),
+      }
     }
   }
   return { ok: true as const, targetIsBot, targetIsVisibleBot }
@@ -170,7 +198,7 @@ async function handleDeletePermissionOrPoster(
   const targetUserId = c.req.param("userId")
   const [guard, guardErr] = await resolveTopLevelPolicyManagerPrimary(c, mode)
   if (guardErr) return guardErr
-  if (!targetUserId) return c.json({ error: "missing user id" }, 400)
+  if (!targetUserId) return apiError(c, 400, "invalid_request", "missing user id")
   const { db, access, channel } = guard
   const fanoutDeps = makeFanoutDeps(c, db)
 
@@ -189,9 +217,11 @@ async function handleDeletePermissionOrPoster(
     ...(mode === "posters" ? { onlyRelation: "poster" as const } : {}),
   })
   if (!cleared.removed) {
-    return c.json(
-      { error: mode === "posters" ? "poster grant not found" : "permission override not found" },
+    return apiError(
+      c,
       404,
+      mode === "posters" ? "poster_grant_not_found" : "permission_override_not_found",
+      mode === "posters" ? "poster grant not found" : "permission override not found",
     )
   }
 
@@ -254,7 +284,12 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
 
     const anchor = access.anchor
     if (!anchor.serverId || isGroupDm(anchor.type)) {
-      return c.json({ error: "permissions are only supported on server channels" }, 400)
+      return apiError(
+        c,
+        400,
+        "server_channel_only",
+        "permissions are only supported on server channels",
+      )
     }
 
     const state = await queries.communityChannel.listServerChannelPermissionStates(
@@ -286,14 +321,19 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const targetUserId = c.req.param("userId")
     const [guard, guardErr] = await resolveTopLevelPolicyManagerPrimary(c, "permissions")
     if (guardErr) return guardErr
-    if (!targetUserId) return c.json({ error: "missing user id" }, 400)
+    if (!targetUserId) return apiError(c, 400, "invalid_request", "missing user id")
     const { userId, db, access, channel } = guard
     const fanoutDeps = makeFanoutDeps(c, db)
 
     const [body, bodyErr] = await parseJsonBody<{ permission?: unknown }>(c.req.raw)
     if (bodyErr) return bodyErr
     if (!isChannelPermission(body.permission)) {
-      return c.json({ error: "permission must be 'write', 'read', or 'none'" }, 400)
+      return apiError(
+        c,
+        400,
+        "invalid_channel_permission",
+        "permission must be 'write', 'read', or 'none'",
+      )
     }
 
     const target = await validateTargetMemberForGrant(
@@ -358,7 +398,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
   )
   .get("/:id/pins", requireHumanAuth(), async (c) => {
     const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
+    if (!channelId) return apiError(c, 400, "invalid_request", "missing channel id")
     const userId = c.get("humanAuth")!.userId
 
     const db = getDb(c.env.DB)
@@ -391,7 +431,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
   })
   .post("/:id/pins", requireHumanAuth(), async (c) => {
     const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
+    if (!channelId) return apiError(c, 400, "invalid_request", "missing channel id")
     const userId = c.get("humanAuth")!.userId
 
     const db = getPrimaryDb(c.env.DB)
@@ -401,11 +441,11 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
 
     const [body, bodyErr] = await parseJsonBody<{ messageId?: string }>(c.req.raw)
     if (bodyErr) return bodyErr
-    if (!body.messageId) return c.json({ error: "missing messageId" }, 400)
+    if (!body.messageId) return apiError(c, 400, "invalid_request", "missing messageId")
 
     const target = await queries.communityMessage.getMessage(db, body.messageId)
     if (!target || target.channelId !== channelId || target.deletedAt) {
-      return c.json({ error: "message not found" }, 404)
+      return apiError(c, 404, "message_not_found", "message not found")
     }
 
     let pin
@@ -416,7 +456,9 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
         pinnedBy: userId,
       })
     } catch (e: unknown) {
-      if (isUniqueConstraintError(e)) return c.json({ error: "message already pinned" }, 409)
+      if (isUniqueConstraintError(e)) {
+        return apiError(c, 409, "message_already_pinned", "message already pinned")
+      }
       throw e
     }
 
@@ -431,7 +473,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
   .delete("/:id/pins/:messageId", requireHumanAuth(), async (c) => {
     const channelId = c.req.param("id")
     const messageId = c.req.param("messageId")
-    if (!channelId || !messageId) return c.json({ error: "missing params" }, 400)
+    if (!channelId || !messageId) return apiError(c, 400, "invalid_request", "missing params")
     const userId = c.get("humanAuth")!.userId
 
     const db = getPrimaryDb(c.env.DB)
@@ -456,7 +498,12 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
 
     const anchor = access.anchor
     if (!anchor.serverId || isGroupDm(anchor.type)) {
-      return c.json({ error: "posters are only supported on server channels" }, 400)
+      return apiError(
+        c,
+        400,
+        "server_channel_only",
+        "posters are only supported on server channels",
+      )
     }
 
     const rows = await queries.communityChannel.listChannelPosters(db, anchor.id, anchor.serverId)
@@ -477,7 +524,7 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     if (bodyErr) return bodyErr
 
     const targetUserId = typeof body.userId === "string" ? body.userId.trim() : ""
-    if (!targetUserId) return c.json({ error: "userId is required" }, 400)
+    if (!targetUserId) return apiError(c, 400, "invalid_request", "userId is required")
 
     const target = await validateTargetMemberForGrant(
       c, db, channel, access.isPrivate, targetUserId,

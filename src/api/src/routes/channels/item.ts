@@ -29,6 +29,7 @@ import {
 import { advanceCursor } from "@alook/shared/messaging-kernel"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import {
   readCommunityForumRows,
@@ -96,14 +97,14 @@ function parseChildActivityCursor(
 export const channelItemRoutes = new Hono<AppEnv>()
   .get("/:id", requireHumanAuth(), async (c) => {
     const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
+    if (!channelId) return apiError(c, 400, "invalid_request", "missing channel id")
     const userId = c.get("humanAuth")!.userId
 
     const db = getDb(c.env.DB)
     const auth = await requireMessageSurfaceAccess(db, channelId, userId)
     if (!auth.ok) return c.json({ error: auth.error }, auth.status)
     const channel = auth.value.channel
-    if (!channel) return c.json({ error: "not found" }, 404)
+    if (!channel) return apiError(c, 404, "channel_not_found", "not found")
     const [archivedPost, canCommunicateRaw, pinnedAt, dmOwnedBot] = await Promise.all([
       channel.archived ? readArchivedForumPost(db, userId, channel) : Promise.resolve(true),
       auth.value.surface === "dm"
@@ -156,30 +157,28 @@ export const channelItemRoutes = new Hono<AppEnv>()
 
     if (isAgentActor(actor)) {
       if (parentIsForum) {
-        return c.json({ error: "forum posts cannot be renamed" }, 400)
+        return apiError(c, 400, "forum_post_cannot_rename", "forum posts cannot be renamed")
       }
       if (
         !isSideThread
         || (access.value.anchor.type !== "text" && !isGroupDm(access.value.anchor.type) && access.value.anchor.type !== "dm")
       ) {
-        return c.json({ error: "only side threads can be renamed" }, 400)
+        return apiError(c, 400, "only_side_threads_renameable", "only side threads can be renamed")
       }
       if (channel.archived || access.value.anchor.archived) {
-        return c.json({ error: "channel is archived" }, 403)
+        return apiError(c, 403, "channel_archived", "channel is archived")
       }
       if (!access.value.canWrite) {
-        return c.json(
-          { error: formatAccessDeniedError(access.value.writeBlockedReason, "This channel is read-only") },
-          403,
-        )
+        const msg = formatAccessDeniedError(access.value.writeBlockedReason, "This channel is read-only")
+        return apiError(c, 403, "channel_read_only", msg)
       }
     } else if (!access.value.canManage) {
-      return c.json({ error: "forbidden" }, 403)
+      return apiError(c, 403, "forbidden", "forbidden")
     }
 
     const isGroup = isGroupDm(channel.type)
     if (!["text", "forum", "thread", "dm", "group_dm"].includes(channel.type ?? "")) {
-      return c.json({ error: "channel not found" }, 404)
+      return apiError(c, 404, "channel_not_found", "channel not found")
     }
     const [body, bodyErr] = await parseJsonBody<{
       name?: unknown
@@ -191,19 +190,17 @@ export const channelItemRoutes = new Hono<AppEnv>()
     }>(c.req.raw)
     if (bodyErr) return bodyErr
     if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return c.json({ error: "invalid request body" }, 400)
+      return apiError(c, 400, "invalid_request", "invalid request body")
     }
     if (isAgentActor(actor)) {
       const extraKeys = Object.keys(body).filter((key) => key !== "name")
       if (extraKeys.length > 0) {
-        return c.json({ error: "bots may only rename side threads" }, 403)
+        return apiError(c, 403, "bot_only_rename_side_thread", "bots may only rename side threads")
       }
-      if (body.name === undefined) {
-        return c.json({ error: "name is required" }, 400)
-      }
+      if (body.name === undefined) return apiError(c, 400, "channel_name_required", "name is required")
     }
     if (parentIsForum && body.name !== undefined) {
-      return c.json({ error: "forum posts cannot be renamed" }, 400)
+      return apiError(c, 400, "forum_post_cannot_rename", "forum posts cannot be renamed")
     }
 
     const changes: {
@@ -220,41 +217,50 @@ export const channelItemRoutes = new Hono<AppEnv>()
         if (!parsedName.ok) return c.json({ error: parsedName.error }, parsedName.status)
         changes.name = parsedName.value
       } else {
-        if (typeof body.name !== "string") return c.json({ error: "name must be a string" }, 400)
+        if (typeof body.name !== "string") {
+          return apiError(c, 400, "invalid_channel_name", "name must be a string")
+        }
         const trimmed = body.name.trim()
         const maxNameLength = isThread(channel.type) ? MAX_THREAD_NAME_LENGTH : MAX_CHANNEL_NAME_LENGTH
         if (!trimmed || trimmed.length > maxNameLength) {
-          return c.json({ error: `name must be 1-${maxNameLength} characters` }, 400)
+          return apiError(
+            c, 400, "channel_name_length", `name must be 1-${maxNameLength} characters`, { max: maxNameLength },
+          )
         }
         if (isThread(channel.type)) {
           changes.name = trimmed
         } else {
           const normalized = slugify(trimmed)
-          if (!normalized) return c.json({ error: "name is required" }, 400)
+          if (!normalized) return apiError(c, 400, "channel_name_required", "name is required")
           changes.name = normalized
         }
       }
     }
     if (!isGroup && body.topic !== undefined) {
-      if (typeof body.topic !== "string") return c.json({ error: "topic must be a string" }, 400)
+      if (typeof body.topic !== "string") {
+        return apiError(c, 400, "invalid_channel_topic", "topic must be a string")
+      }
       if (body.topic.length > MAX_CHANNEL_TOPIC_LENGTH) {
-        return c.json({ error: `topic must be ≤ ${MAX_CHANNEL_TOPIC_LENGTH} characters` }, 400)
+        const msg = `topic must be ≤ ${MAX_CHANNEL_TOPIC_LENGTH} characters`
+        return apiError(c, 400, "channel_topic_too_long", msg, { max: MAX_CHANNEL_TOPIC_LENGTH })
       }
       changes.topic = body.topic
     }
     if (!isGroup && body.categoryId !== undefined) {
-      if (!isAdmin) return c.json({ error: "admin permission required" }, 403)
+      if (!isAdmin) return apiError(c, 403, "admin_permission_required", "admin permission required")
       let targetPrivate = false
       if (body.categoryId !== null) {
         const category = await queries.communityCategory.getCategory(db, body.categoryId)
         if (!category || category.serverId !== channel.serverId) {
-          return c.json({ error: "category not found" }, 404)
+          return apiError(c, 404, "category_not_found", "category not found")
         }
         targetPrivate = !!category.private
       }
       const currentPrivate = access.value.isPrivate
       if (targetPrivate !== currentPrivate) {
-        return c.json({ error: "Can't move a channel across a public/private boundary" }, 400)
+        return apiError(
+          c, 400, "channel_privacy_boundary", "Can't move a channel across a public/private boundary",
+        )
       }
       changes.categoryId = body.categoryId
     }
@@ -271,25 +277,31 @@ export const channelItemRoutes = new Hono<AppEnv>()
       )
     if (body.postingPolicy !== undefined) {
       if (isGroup || isThread(channel.type) || !channel.serverId || channel.parentChannelId) {
-        return c.json({ error: "postingPolicy is only supported on top-level server channels" }, 400)
+        const msg = "postingPolicy is only supported on top-level server channels"
+        return apiError(c, 400, "top_level_server_channel_only", msg)
       }
       if (!isChannelPostingPolicy(body.postingPolicy)) {
-        return c.json({ error: "postingPolicy must be 'everyone' or 'admins_only'" }, 400)
+        return apiError(
+          c, 400, "invalid_posting_policy", "postingPolicy must be 'everyone' or 'admins_only'",
+        )
       }
-      if (!canManagePolicy()) return c.json({ error: "admin permission required" }, 403)
+      if (!canManagePolicy()) {
+        return apiError(c, 403, "admin_permission_required", "admin permission required")
+      }
       changes.postingPolicy = body.postingPolicy
     }
     if (body.botDefaultPermission !== undefined) {
       if (isGroup || isThread(channel.type) || !channel.serverId || channel.parentChannelId) {
-        return c.json(
-          { error: "botDefaultPermission is only supported on top-level server channels" },
-          400,
-        )
+        const msg = "botDefaultPermission is only supported on top-level server channels"
+        return apiError(c, 400, "top_level_server_channel_only", msg)
       }
       if (!isChannelBotDefaultPermission(body.botDefaultPermission)) {
-        return c.json({ error: "botDefaultPermission must be 'write', 'read', or 'none'" }, 400)
+        const msg = "botDefaultPermission must be 'write', 'read', or 'none'"
+        return apiError(c, 400, "invalid_channel_permission", msg)
       }
-      if (!canManagePolicy()) return c.json({ error: "admin permission required" }, 403)
+      if (!canManagePolicy()) {
+        return apiError(c, 403, "admin_permission_required", "admin permission required")
+      }
       changes.botDefaultPermission = body.botDefaultPermission
     }
     if (body.defaultNotificationLevel !== undefined) {
@@ -300,23 +312,21 @@ export const channelItemRoutes = new Hono<AppEnv>()
         || channel.parentChannelId
         || (channel.type !== "text" && channel.type !== "forum")
       ) {
-        return c.json(
-          { error: "defaultNotificationLevel is only supported on top-level server channels" },
-          400,
-        )
+        const msg = "defaultNotificationLevel is only supported on top-level server channels"
+        return apiError(c, 400, "top_level_server_channel_only", msg)
       }
       if (!isNullableChannelDefaultNotificationLevel(body.defaultNotificationLevel)) {
-        return c.json(
-          { error: "defaultNotificationLevel must be 'all', 'mentions', 'nothing', or null" },
-          400,
-        )
+        const msg = "defaultNotificationLevel must be 'all', 'mentions', 'nothing', or null"
+        return apiError(c, 400, "invalid_notification_level", msg)
       }
-      if (!canManagePolicy()) return c.json({ error: "admin permission required" }, 403)
+      if (!canManagePolicy()) {
+        return apiError(c, 403, "admin_permission_required", "admin permission required")
+      }
       changes.defaultNotificationLevel = body.defaultNotificationLevel
     }
 
     if (Object.keys(changes).length === 0) {
-      return c.json({ error: "no changes provided" }, 400)
+      return apiError(c, 400, "no_changes_provided", "no changes provided")
     }
 
     const previousDefaultNotif = channel.defaultNotificationLevel ?? null
@@ -362,11 +372,11 @@ export const channelItemRoutes = new Hono<AppEnv>()
       }
     } catch (err) {
       if (isUniqueConstraintError(err)) {
-        return c.json({ error: "a channel with this name already exists" }, 409)
+        return apiError(c, 409, "channel_name_exists", "a channel with this name already exists")
       }
       throw err
     }
-    if (!updated) return c.json({ error: "channel not found" }, 404)
+    if (!updated) return apiError(c, 404, "channel_not_found", "channel not found")
 
     if (shouldAdvanceChannelDefaultNotif && channel.serverId) {
       const revisions =
@@ -500,21 +510,23 @@ export const channelItemRoutes = new Hono<AppEnv>()
       const botId = isBot ? actor.userId : (dmPeer?.otherUserId ?? "")
       const ownedBot = !isBot && dmPeer ? await queries.communityBot.getBotOwnedBy(db, botId, ownerId) : null
       if (!dmPeer || (isBot ? (!actor.isActive || dmPeer.otherUserId !== ownerId) : !ownedBot?.isActive)) {
-        return c.json({ error: "forbidden: owner/owned active bot DM only" }, 403)
+        return apiError(c, 403, "forbidden", "forbidden: owner/owned active bot DM only")
       }
       if (await queries.communityFriendship.isBlocked(db, ownerId, botId)) {
-        return c.json({ error: "blocked" }, 403)
+        return apiError(c, 403, "blocked", "blocked")
       }
       dmParticipants = [ownerId, botId]
       if (!isBot && ownedBot?.machineId) {
         sidechatDeleteTarget = { botId, machineId: ownedBot.machineId }
       }
     } else {
-      if (actor.kind === "bot") return c.json({ error: "forbidden: bots cannot delete channels" }, 403)
-      if (isChildThread && isForum(parentType)) {
-        return c.json({ error: "delete the forum opener message instead" }, 409)
+      if (actor.kind === "bot") {
+        return apiError(c, 403, "forbidden", "forbidden: bots cannot delete channels")
       }
-      if (!access.canManage) return c.json({ error: "forbidden" }, 403)
+      if (isChildThread && isForum(parentType)) {
+        return apiError(c, 409, "forum_delete_opener_instead", "delete the forum opener message instead")
+      }
+      if (!access.canManage) return apiError(c, 403, "forbidden", "forbidden")
     }
 
     const audience = dmParticipants
@@ -526,7 +538,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       channelId,
       serverId: channel.serverId,
     })
-    if (!result.deleted) return c.json({ error: "channel not found" }, 404)
+    if (!result.deleted) return apiError(c, 404, "channel_not_found", "channel not found")
 
     const execCtx = tryGetExecutionCtx(c)
     await cleanupOrEnqueueCommunityMedia(db, c.env.COMMUNITY_MEDIA, execCtx, {
@@ -565,9 +577,9 @@ export const channelItemRoutes = new Hono<AppEnv>()
 
     if (access.channel.type === "dm") {
       const peer = await queries.communityDm.getDMPeer(db, channelId, userId)
-      if (!peer) return c.json({ error: "forbidden" }, 403)
+      if (!peer) return apiError(c, 403, "forbidden", "forbidden")
       const blocked = await queries.communityFriendship.isBlocked(db, userId, peer.otherUserId)
-      if (blocked) return c.json({ error: "blocked" }, 403)
+      if (blocked) return apiError(c, 403, "blocked", "blocked")
     }
 
     const { value, stale } = await readOrStale<{ userIds: string[]; truncated: boolean }>(
@@ -602,7 +614,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
   })
   .put("/:id/read", requireHumanAuth(), async (c) => {
     const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
+    if (!channelId) return apiError(c, 400, "invalid_request", "missing channel id")
     const userId = c.get("humanAuth")!.userId
 
     const db = getPrimaryDb(c.env.DB)
@@ -637,7 +649,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
           undefined,
         ]
     if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-    if (lastReadMessageId === null) return c.json({ error: "invalid read target" }, 400)
+    if (lastReadMessageId === null) return apiError(c, 400, "invalid_request", "invalid read target")
 
     const message =
       prefetchedMessage !== undefined
@@ -645,7 +657,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
         : await withD1Retry(() => queries.communityMessage.getMessage(db, lastReadMessageId), {
             route: "community/channel-read:message",
           })
-    if (!message) return c.json({ error: "message not found" }, 404)
+    if (!message) return apiError(c, 404, "message_not_found", "message not found")
     if (message.channelId !== channelId) {
       const targetAccess = await withD1Retry(
         () => requireMessageSurfaceAccess(db, message.channelId, userId),
@@ -657,7 +669,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
           targetAccess.status,
         )
       }
-      return c.json({ error: "message not in channel" }, 400)
+      return apiError(c, 400, "message_not_in_channel", "message not in channel")
     }
     const target = {
       id: message.id,
@@ -710,7 +722,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
   })
   .get("/:id/threads", requireHumanAuth(), async (c) => {
     const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
+    if (!channelId) return apiError(c, 400, "invalid_request", "missing channel id")
     const userId = c.get("humanAuth")!.userId
     const params = new URL(c.req.url).searchParams
 
@@ -719,7 +731,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
     const access = await requireMessageSurfaceAccess(db, channelId, userId)
     if (!access.ok) return c.json({ error: access.error }, access.status)
     const channel = access.value.channel
-    if (!channel) return c.json({ error: "not found" }, 404)
+    if (!channel) return apiError(c, 404, "channel_not_found", "not found")
     const isOwnedBotDm = channel.type === "dm" && access.value.surface === "dm"
       && Boolean(await queries.communityBot?.getBotOwnedBy?.(db, access.value.dm.otherUserId, userId))
     if (channel.type === "dm" && !isOwnedBotDm) {
@@ -735,13 +747,16 @@ export const channelItemRoutes = new Hono<AppEnv>()
 
     const rawTag = params.get("tag")
     const tag = rawTag?.trim().toLowerCase()
-    if (rawTag !== null && !tag) return c.json({ error: "tag is required" }, 400)
+    if (rawTag !== null && !tag) return apiError(c, 400, "forum_tag_required", "tag is required")
     if (tag && tag.length > MAX_FORUM_TAG_LENGTH) {
-      return c.json({ error: `tag must be ≤ ${MAX_FORUM_TAG_LENGTH} characters` }, 400)
+      const msg = `tag must be ≤ ${MAX_FORUM_TAG_LENGTH} characters`
+      return apiError(c, 400, "forum_tag_too_long", msg, { max: MAX_FORUM_TAG_LENGTH })
     }
 
     const order = params.get("order")
-    if (order !== null && order !== "createdAt") return c.json({ error: "invalid order" }, 400)
+    if (order !== null && order !== "createdAt") {
+      return apiError(c, 400, "invalid_request", "invalid order")
+    }
 
     const includes = new Set(
       (params.get("include") ?? "")
@@ -751,7 +766,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
     )
     const allowedIncludes = new Set(["parentMessage", "firstMessage", "tags", "participants"])
     if ([...includes].some((value) => !allowedIncludes.has(value))) {
-      return c.json({ error: "invalid include" }, 400)
+      return apiError(c, 400, "invalid_request", "invalid include")
     }
 
     let threads: Array<
@@ -763,16 +778,16 @@ export const channelItemRoutes = new Hono<AppEnv>()
     let hasMore = false
     let nextCursor: string | undefined
     if (order === "createdAt") {
-      if (!isForum(channel.type)) return c.json({ error: "not a forum" }, 400)
+      if (!isForum(channel.type)) return apiError(c, 400, "not_a_forum", "not a forum")
       if (archived === true) {
-        return c.json({ error: "createdAt order only supports active threads" }, 400)
+        return apiError(c, 400, "invalid_request", "createdAt order only supports active threads")
       }
       const pageSize = parseBoundedInt(params.get("limit"), 50, 100)
       const cursor = parseForumCreatedAtCursor(params.get("cursor"), {
         parentChannelId: channelId,
         tag: tag ?? null,
       })
-      if (cursor === null) return c.json({ error: "invalid cursor" }, 400)
+      if (cursor === null) return apiError(c, 400, "invalid_cursor", "invalid cursor")
 
       const page = await readCommunityForumRows(db, channelId, {
         userId,
@@ -800,7 +815,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
     } else {
       const pageSize = parseBoundedInt(params.get("limit"), 100, 200)
       const cursor = parseChildActivityCursor(params.get("cursor"))
-      if (cursor === null) return c.json({ error: "invalid cursor" }, 400)
+      if (cursor === null) return apiError(c, 400, "invalid_cursor", "invalid cursor")
 
       const shouldReadPins = Boolean(
         channel.serverId && archived !== true && tag !== FORUM_ARCHIVE_TAG,
