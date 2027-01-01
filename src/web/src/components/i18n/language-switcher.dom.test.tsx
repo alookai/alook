@@ -68,8 +68,9 @@ afterEach(() => {
 })
 
 async function openMenu(trigger: HTMLElement) {
+  fireEvent.pointerDown(trigger)
   fireEvent.click(trigger)
-  await act(async () => {})
+  return screen.findByRole("radiogroup")
 }
 
 describe("LanguageSwitcherButton", () => {
@@ -84,8 +85,7 @@ describe("LanguageSwitcherButton", () => {
     expect(trigger).toHaveAccessibleName("Language")
     expect(trigger).toHaveTextContent("English")
 
-    await openMenu(trigger)
-    const list = screen.getByRole("radiogroup", { name: "Display language" })
+    const list = await openMenu(trigger)
     expect(list.querySelectorAll('hr, [data-slot="separator"]')).toHaveLength(0)
 
     const options = screen.getAllByRole("radio")
@@ -146,6 +146,19 @@ describe("LanguageSwitcherButton", () => {
       target: "zh-cn",
       outcome: "ok",
     }))
+
+    // Clicking trigger again while open closes cleanly without double-reopening
+    await openMenu(trigger)
+    fireEvent.pointerDown(trigger)
+    fireEvent.click(trigger)
+    await act(async () => {})
+    expect(screen.queryByRole("radiogroup")).toBeNull()
+
+    // Clicking outside dismisses the open popover
+    await openMenu(trigger)
+    fireEvent.pointerDown(document.body)
+    await act(async () => {})
+    expect(screen.queryByRole("radiogroup")).toBeNull()
 
     // Selecting Auto clears both localStorage and explicit cookie override
     state.applyLocaleCalls.length = 0

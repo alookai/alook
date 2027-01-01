@@ -2186,6 +2186,16 @@
     ],
     "reason": "UserSettings mounts the original AppearanceSettings controls. Theme selection is local; operating-system resolution requires separate runtime evidence."
   },
+  "src/web/src/components/i18n/language-switcher-menu.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-language-settings--english-light",
+        "region": "UserSettings header: lazy-loaded zero-divider locale popover menu"
+      }
+    ],
+    "reason": "Mounted lazily by LanguageSwitcherButton and LandingLanguageToggle upon user interaction."
+  },
   "src/web/src/components/i18n/language-switcher.tsx": {
     "kind": "composition",
     "examples": [

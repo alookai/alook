@@ -140,10 +140,13 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
       flushSync(() => {
         trigger.click()
       })
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-
-      const popover = document.querySelector<HTMLElement>("[data-alook-language-popover]")!
+      let popover: HTMLElement | null = null
+      for (let i = 0; i < 40 && !popover; i += 1) {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+        popover = document.querySelector<HTMLElement>("[data-alook-language-popover]")
+      }
       expect(popover).not.toBeNull()
+      popover = popover!
       expect(popover.querySelectorAll('hr, [data-slot="separator"]')).toHaveLength(0)
       expect(popover.scrollWidth).toBeLessThanOrEqual(popover.clientWidth + 1)
 

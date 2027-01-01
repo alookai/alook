@@ -10250,13 +10250,27 @@
       "reason": "Session-to-LandingPage adapter has no independent painted content. The actual LandingPage is mounted by Public pages/Home; real session/redirect acceptance is outside this component preview."
     },
     {
+      "source": "src/web/src/components/i18n/language-switcher-menu.tsx",
+      "application": "Web",
+      "candidates": [
+        "LanguageSwitcherMenu"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-language-settings--english-light",
+          "region": "UserSettings header: lazy-loaded zero-divider locale popover menu"
+        }
+      ],
+      "reason": "Mounted lazily by LanguageSwitcherButton and LandingLanguageToggle upon user interaction."
+    },
+    {
       "source": "src/web/src/components/i18n/language-switcher.tsx",
       "application": "Web",
       "candidates": [
         "LandingLanguageToggle",
-        "LanguageOptionList",
         "LanguageSwitcherButton",
-        "LanguageSwitcherPopover"
+        "LazyLanguageSwitcherMenu"
       ],
       "kind": "composition",
       "examples": [

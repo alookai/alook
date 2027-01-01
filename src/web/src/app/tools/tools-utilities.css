@@ -32,6 +32,7 @@
 @source "../../components/home/public-site-header.tsx";
 @source "../../components/icons/animated-icon.tsx";
 @source "../../components/i18n/language-switcher.tsx";
+@source "../../components/i18n/language-switcher-menu.tsx";
 @source "../../components/layout/github-outbound-link.tsx";
 @source "../../components/layout/public-layout.tsx";
 @source "../../components/marketing/directory-shell.tsx";
