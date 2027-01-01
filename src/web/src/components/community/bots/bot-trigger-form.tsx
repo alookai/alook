@@ -486,13 +486,13 @@ export function BotTriggerForm({
 
         <div className="flex justify-end gap-2">
           <Button
-            type="button" variant="ghost" className={control}
+            type="button" variant="ghost"
             onClick={() => requestLeave("cancel")} disabled={pending}
           >
             {m.common_action_cancel()}
           </Button>
           <Button
-            type="submit" className={control} data-testid={tid.botWebhookSubmit}
+            type="submit" data-testid={tid.botWebhookSubmit}
             disabled={pending || (Boolean(webhook) && !dirty)}
           >
             {pending ? m.community_settings_saving()

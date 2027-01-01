@@ -89,7 +89,7 @@ export function BotTriggerProviderChooser({
           type="button"
           variant="ghost"
           size="sm"
-          className="-ml-2 h-11 gap-1 text-muted-foreground hover:text-foreground sm:h-7"
+          className="-ml-2 h-7 gap-1 text-muted-foreground hover:text-foreground"
           onClick={onCancel}
         >
           <ChevronLeft className="size-4" aria-hidden />
