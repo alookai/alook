@@ -4,19 +4,29 @@ import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
 import { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe } from "@/lib/business-schema-lifecycle"
 import { subscribeAutoReloadBlockerChanges } from "@/lib/service-worker/auto-reload-guard"
+import {
+  clearComposerDraft,
+  readComposerDraft,
+} from "@/lib/community/messages/composer-draft"
+import {
+  readComposerAttachmentSession,
+  resetComposerAttachmentSessionsForTest,
+} from "@/lib/community/messages/composer-attachment-session"
+import type { SendAttachment } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { InboxReplyComposer } from "./inbox-reply-composer"
 
 const mocks = vi.hoisted(() => ({
   hasRegistry: true,
   composerProps: null as Record<string, unknown> | null,
+  restoreDraft: vi.fn(),
   server: vi.fn(),
   serverMembers: vi.fn(),
   channelMembers: vi.fn(),
 }))
 
 vi.mock("@/lib/community-db/projections", () => ({
-  useOptionalCommunityDbRegistry: () => (mocks.hasRegistry ? {} : null),
+  useOptionalCommunityDbRegistry: () => (mocks.hasRegistry ? { accountId: "u_me" } : null),
 }))
 
 vi.mock("@/hooks/community/use-servers", () => ({
@@ -32,8 +42,11 @@ vi.mock("@/hooks/community/use-channel-members", () => ({
 }))
 
 vi.mock("../../messages/composer/composer", () => ({
-  Composer: React.forwardRef(function StubComposer(props: Record<string, unknown>, _ref) {
+  Composer: React.forwardRef(function StubComposer(props: Record<string, unknown>, ref) {
     mocks.composerProps = props
+    React.useImperativeHandle(ref, () => ({
+      restoreDraft: mocks.restoreDraft,
+    }))
     return React.createElement("div", { "data-testid": "stub-inbox-composer" })
   }),
   preloadComposer: vi.fn(async () => undefined),
@@ -52,6 +65,9 @@ const sampleAccessMembers = [
 beforeEach(() => {
   mocks.hasRegistry = true
   mocks.composerProps = null
+  mocks.restoreDraft.mockReset()
+  resetComposerAttachmentSessionsForTest()
+  clearComposerDraft("u_me:inbox/ch_pub")
   mocks.server.mockReset().mockReturnValue({
     server: null,
     isError: false,
@@ -356,5 +372,49 @@ describe("InboxReplyComposer mention roster resolution", () => {
     )
     expect(mocks.serverMembers).toHaveBeenLastCalledWith("s1")
     replyView.unmount()
+  })
+
+  it("restores text and attachments on send failure whether mounted or unmounted", async () => {
+    const attachment: SendAttachment = {
+      file: new File(["bytes"], "snap.png", { type: "image/png" }),
+      width: 800,
+      height: 600,
+    }
+
+    // Mounted failure calls ComposerHandle.restoreDraft
+    const onSendMounted = vi.fn().mockRejectedValueOnce(new Error("upload failed"))
+    const mountedView = render(makeChannelComposer({ onSend: onSendMounted }))
+    const acceptMounted = mocks.composerProps?.onAcceptSend as (
+      markdown: string,
+      attachments?: SendAttachment[],
+    ) => boolean
+    await act(async () => {
+      expect(acceptMounted("Keep this reply", [attachment])).toBe(true)
+      await Promise.resolve()
+    })
+    expect(mocks.restoreDraft).toHaveBeenCalledWith("Keep this reply", [attachment])
+    mountedView.unmount()
+
+    // Unmounted failure restores text draft + attachment session for next Inbox open
+    let rejectUnmounted!: (err: Error) => void
+    const onSendUnmounted = vi.fn(() => new Promise<void>((_res, rej) => { rejectUnmounted = rej }))
+    const unmountedView = render(makeChannelComposer({ onSend: onSendUnmounted }))
+    const acceptUnmounted = mocks.composerProps?.onAcceptSend as (
+      markdown: string,
+      attachments?: SendAttachment[],
+    ) => boolean
+    act(() => {
+      expect(acceptUnmounted("Recover after close", [attachment])).toBe(true)
+    })
+    unmountedView.unmount()
+    await act(async () => {
+      rejectUnmounted(new Error("network lost"))
+      await Promise.resolve()
+    })
+    expect(readComposerDraft("u_me:inbox/ch_pub")).toEqual({
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Recover after close" }] }],
+    })
+    expect(readComposerAttachmentSession("u_me:inbox/ch_pub").map((e) => e.file)).toEqual([attachment.file])
   })
 })

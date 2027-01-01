@@ -112,17 +112,29 @@ describe("useUploadFile timeout and transient retry", () => {
     const batches = await Promise.all(sendBeacon.mock.calls.map(async (call) => JSON.parse(await (call[1] as Blob).text()) as { events: Array<Record<string, unknown>> }))
     expect(batches.flatMap((b) => b.events)).toContainEqual(expect.objectContaining({ name: "attachment.upload", outcome: "timeout", errorCode: "timeout" }))
 
-    // Large file (5 MiB > 2 MiB -> 30s + 20s = 50s timeout): stays alive past 31s and NEVER blind-retries on TimeoutError
+    // Large file (5 MiB -> 30s + 20s = 50s timeout): stays alive past 31s, retries once on TimeoutError and recovers
     api.mockReset()
-    api.mockImplementation(stallUntilAbort)
+    api.mockImplementationOnce(stallUntilAbort).mockResolvedValueOnce(okResult)
     let largeSettled = false
-    const failLarge = result.current.mutateAsync({ target: { channelId: "ch_1" }, file: sizedFile(5 * 1024 * 1024) })
-    const settledLarge = expect(failLarge).rejects.toMatchObject({ name: "TimeoutError" }).finally(() => { largeSettled = true })
+    const recoverLarge = result.current.mutateAsync({ target: { channelId: "ch_1" }, file: sizedFile(5 * 1024 * 1024) })
+      .finally(() => { largeSettled = true })
     await act(async () => { await vi.advanceTimersByTimeAsync(40_000) })
     expect(largeSettled).toBe(false)
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
-    await settledLarge
-    expect(api).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000 + 350) })
+    await expect(recoverLarge).resolves.toEqual(okResult)
+    expect(api).toHaveBeenCalledTimes(2)
+
+    // Large file (4 MiB PNG -> 46s timeout) timing out twice fails with TimeoutError after 2 attempts
+    api.mockReset()
+    api.mockImplementation(stallUntilAbort)
+    const failLargeTwice = result.current.mutateAsync({
+      target: { channelId: "ch_1" },
+      file: sizedFile(4 * 1024 * 1024),
+    })
+    const settledLargeTwice = expect(failLargeTwice).rejects.toMatchObject({ name: "TimeoutError" })
+    await act(async () => { await vi.advanceTimersByTimeAsync(46_000 + 350 + 46_000) })
+    await settledLargeTwice
+    expect(api).toHaveBeenCalledTimes(2)
   })
 
   it("reports cancelled (not timeout) when the account origin retires concurrently with an upload timeout", async () => {

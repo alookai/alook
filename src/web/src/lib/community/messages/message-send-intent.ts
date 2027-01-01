@@ -2,6 +2,7 @@ import {
   community_messages_composer_attach_failed,
 } from "#paraglide/messages/community_messages_composer_attach_failed"
 import { isBuiltinMemeUrl } from "@alook/shared"
+import { isMobile } from "@alook/shared/mode"
 import {
   cancelAnalyticsTimer,
   peekAnalyticsTimerToken,
@@ -84,6 +85,46 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
   return nonce
 }
 
+export function canMarkOutboxScopeFailed(
+  runtime: CommunityRuntime,
+  scope: MessageStreamScope,
+): boolean {
+  if (!runtime.lifecycle.get().active) return false
+  const serverId = scope.kind === "channel" ? scope.serverId : null
+  return !runtime.ws.actions.isChannelAccessRevoked(scope.id, serverId)
+}
+
+function uploadConcurrencyLimit(): number {
+  if (isMobile()) return 1
+  if (
+    typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(pointer: coarse)").matches
+  ) {
+    return 1
+  }
+  return 2
+}
+
+async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const runWorker = async () => {
+    while (nextIndex < items.length) {
+      const idx = nextIndex
+      nextIndex += 1
+      results[idx] = await worker(items[idx]!, idx)
+    }
+  }
+  const workerCount = Math.min(Math.max(1, concurrency), items.length)
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()))
+  return results
+}
+
 export async function prepareMessageIntent<Target extends UploadFileArgs["target"]>({
   runtime, scope, nonce, assertOwner, assertActive, assertCommand, uploadFileAsync, target,
 }: {
@@ -124,19 +165,34 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
     }
   }
   if (payload.localUploads.length > 0 && !uploadedAttachments) {
-    const results = await Promise.all(
-      payload.localUploads.map((upload): Promise<UploadFileResult | null> => {
-        if (upload.existingAttachmentId) {
-          return Promise.resolve({
-            id: upload.existingAttachmentId,
+    const results = await runWithConcurrency(
+      payload.localUploads,
+      uploadConcurrencyLimit(),
+      async (upload, index): Promise<UploadFileResult | null> => {
+        const settledId = upload.uploadedAttachmentId ?? upload.existingAttachmentId
+        if (settledId) {
+          return {
+            id: settledId,
             filename: upload.file.name,
             contentType: upload.file.type,
             size: upload.file.size,
-            ...(upload.hasThumbnail ? { hasThumbnail: true } : {}),
+            ...(upload.uploadedHasThumbnail || upload.hasThumbnail ? { hasThumbnail: true } : {}),
             width: upload.width,
             height: upload.height,
             ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
-          })
+          }
+        }
+        const recordUploaded = (uploaded: UploadFileResult): UploadFileResult => {
+          if (canMarkOutboxScopeFailed(runtime, scope)) {
+            streamStore.dispatch(scope, {
+              type: "uploadFileSettled",
+              nonce,
+              index,
+              attachmentId: uploaded.id,
+              hasThumbnail: uploaded.hasThumbnail,
+            })
+          }
+          return uploaded
         }
         if (upload.builtinMemeSlug) {
           return uploadFileAsync({
@@ -148,7 +204,7 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
             width: upload.width,
             height: upload.height,
             ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
-          }).catch((error) => {
+          }).then(recordUploaded, (error) => {
             toastApiError(error, community_messages_composer_attach_failed(), assertUi)
             return null
           })
@@ -160,9 +216,11 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
             if (!res.ok) throw new Error(`HTTP ${res.status}`)
             const bytes = await res.arrayBuffer()
             if (bytes.byteLength === 0) throw new Error("Empty attachment")
-            file = new File([bytes], file.name, { type: file.type || res.headers.get("content-type") || "application/octet-stream" })
+            file = new File([bytes], file.name, {
+              type: file.type || res.headers.get("content-type") || "application/octet-stream",
+            })
           }
-          return await uploadFileAsync({
+          const uploaded = await uploadFileAsync({
             assertActive,
             assertCommand,
             target,
@@ -172,15 +230,18 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
             height: upload.height,
             ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
           })
+          return recordUploaded(uploaded)
         })().catch((error) => {
           toastApiError(error, community_messages_composer_attach_failed(), assertUi)
           return null
         })
-      }),
+      },
     )
     if (results.some((result) => result === null)) {
+      if (canMarkOutboxScopeFailed(runtime, scope)) {
+        streamStore.dispatch(scope, { type: "uploadFailed", nonce })
+      }
       try { assertOwner() } catch (error) { return { ok: false as const, error: messageSendError(error) } }
-      streamStore.dispatch(scope, { type: "uploadFailed", nonce })
       return { ok: false as const, error: new Error("Failed to attach file") }
     }
     uploadedAttachments = zipUploadResultsWithDimensions(
@@ -188,7 +249,9 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
       [...payload.localUploads],
     )
     try { assert() } catch (error) {
-      try { assertOwner(); streamStore.dispatch(scope, { type: "uploadFailed", nonce }) } catch {}
+      if (canMarkOutboxScopeFailed(runtime, scope)) {
+        streamStore.dispatch(scope, { type: "uploadFailed", nonce })
+      }
       return { ok: false as const, error: messageSendError(error) }
     }
     streamStore.dispatch(scope, {

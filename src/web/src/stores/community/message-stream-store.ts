@@ -9,9 +9,15 @@ import {
   emptyMessageOverlay,
   type MessageStreamScope,
   type NewOutboxIntent,
+  type OutboxIntent,
   type OutboxRetryPayload,
   type CanonicalMessage,
 } from "@/lib/community/messages/message-stream"
+
+export type MessageOutboxPersistence = {
+  save: (scope: MessageStreamScope, intent: OutboxIntent) => void
+  remove: (channelId: string, nonce: string) => void
+}
 
 type ScopeEntry = { scope: MessageStreamScope; state: MessageOverlayIds }
 
@@ -35,8 +41,13 @@ function executeEffects(effects: ReturnType<typeof reduceMessageOverlay>["effect
   for (const effect of effects) scheduleBlobUrlRevoke(effect.url)
 }
 
-export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<string, CanonicalMessage>, "get"> = () => new Map()) {
-  return createStore({ entries: new Map<string, ScopeEntry>() as ReadonlyMap<string, ScopeEntry>, nextOrdinal: 1 }, ({ setState, get }): Omit<MessageStreamStoreState, "entries" | "nextOrdinal"> => ({
+export function createMessageStreamStore(
+  readMessages: () => Pick<ReadonlyMap<string, CanonicalMessage>, "get"> = () => new Map(),
+  persistence?: MessageOutboxPersistence,
+) {
+  return createStore(
+    { entries: new Map<string, ScopeEntry>() as ReadonlyMap<string, ScopeEntry>, nextOrdinal: 1 },
+    ({ setState, get }): Omit<MessageStreamStoreState, "entries" | "nextOrdinal"> => ({
 
   accept: (scope, intent) => {
     const key = messageScopeKey(scope)
@@ -51,6 +62,8 @@ export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<st
     entries.set(key, { scope, state: transition.state })
     setState((state) => ({ ...state, ...{ entries, nextOrdinal: current.nextOrdinal + 1 } }))
     executeEffects(transition.effects)
+    const saved = transition.state.outboxByNonce.get(intent.nonce)
+    if (saved) persistence?.save(scope, saved)
     notifyAutoReloadBlockerChanged()
     return true
   },
@@ -59,7 +72,9 @@ export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<st
     const key = messageScopeKey(scope)
     const current = get()
     const overlay = current.entries.get(key)?.state ?? EMPTY_STORED
-    const applied = event.type === "postAck" ? { type: "wsMessage" as const, message: { ...event.message, clientNonce: event.nonce } } : event
+    const applied = event.type === "postAck"
+      ? { type: "wsMessage" as const, message: { ...event.message, clientNonce: event.nonce } }
+      : event
     const transition = reduceMessageOverlay(overlay, applied, readMessages())
     if (transition.state !== overlay) {
       const outboxChanged = transition.state.outboxByNonce !== overlay.outboxByNonce
@@ -69,8 +84,21 @@ export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<st
       } else {
         entries.set(key, { scope, state: transition.state })
       }
-      setState((state) => ({ ...state, ...{ entries } }))
-      if (outboxChanged) notifyAutoReloadBlockerChanged()
+      const nextOrdinal = event.type === "hydrateFailed"
+        ? Math.max(current.nextOrdinal, event.intent.localOrdinal + 1)
+        : current.nextOrdinal
+      setState((state) => ({ ...state, entries, nextOrdinal }))
+      if (outboxChanged) {
+        if (persistence && event.type !== "hydrateFailed") {
+          for (const nonce of overlay.outboxByNonce.keys()) {
+            if (!transition.state.outboxByNonce.has(nonce)) persistence.remove(scope.id, nonce)
+          }
+          for (const [nonce, nextIntent] of transition.state.outboxByNonce) {
+            if (overlay.outboxByNonce.get(nonce) !== nextIntent) persistence.save(scope, nextIntent)
+          }
+        }
+        notifyAutoReloadBlockerChanged()
+      }
     }
     executeEffects(transition.effects)
   },
@@ -86,10 +114,14 @@ export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<st
     const entry = current.entries.get(key)
     if (!entry) return
     const hadOutbox = entry.state.outboxByNonce.size > 0
+    const removedNonces = [...entry.state.outboxByNonce.keys()]
     const transition = reduceMessageOverlay(entry.state, { type: "clear" })
     const entries = new Map(current.entries)
     entries.delete(key)
     setState((state) => ({ ...state, ...{ entries } }))
+    if (persistence) {
+      for (const nonce of removedNonces) persistence.remove(scope.id, nonce)
+    }
     if (hadOutbox) notifyAutoReloadBlockerChanged()
     executeEffects(transition.effects)
   },
@@ -98,16 +130,25 @@ export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<st
     const current = get()
     const entries = new Map(current.entries)
     const effects: ReturnType<typeof reduceMessageOverlay>["effects"] = []
+    const removedItems: Array<{ channelId: string; nonce: string }> = []
     let changed = false
     let hadOutbox = false
     for (const [key, entry] of current.entries) {
       if (entry.scope.kind !== "channel" || entry.scope.serverId !== serverId) continue
-      if (entry.state.outboxByNonce.size > 0) hadOutbox = true
+      if (entry.state.outboxByNonce.size > 0) {
+        hadOutbox = true
+        for (const nonce of entry.state.outboxByNonce.keys()) {
+          removedItems.push({ channelId: entry.scope.id, nonce })
+        }
+      }
       effects.push(...reduceMessageOverlay(entry.state, { type: "clear" }).effects)
       entries.delete(key)
       changed = true
     }
     if (changed) setState((state) => ({ ...state, ...{ entries } }))
+    if (persistence) {
+      for (const item of removedItems) persistence.remove(item.channelId, item.nonce)
+    }
     if (hadOutbox) notifyAutoReloadBlockerChanged()
     executeEffects(effects)
   },

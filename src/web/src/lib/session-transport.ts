@@ -100,6 +100,39 @@ function attachBodyAbortCleanup(response: Response, cleanup: () => void): Respon
   return response
 }
 
+function isAbortableUploadBody(body: BodyInit | null | undefined): boolean {
+  if (body == null || typeof body === "string") return false
+  return (
+    (typeof FormData !== "undefined" && body instanceof FormData)
+    || (typeof Blob !== "undefined" && body instanceof Blob)
+    || (typeof ReadableStream !== "undefined" && body instanceof ReadableStream)
+    || body instanceof ArrayBuffer
+    || ArrayBuffer.isView(body)
+  )
+}
+
+function isTimeoutAbortReason(reason: unknown): boolean {
+  return Boolean(
+    reason
+    && typeof reason === "object"
+    && "name" in reason
+    && (reason as { name?: unknown }).name === "TimeoutError",
+  )
+}
+
+function abortErrOrHeadersPath(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  origin: string,
+): { isAuthPath: boolean; hasUploadBody: boolean } {
+  const url = new URL(input instanceof Request ? input.url : String(input), origin)
+  const body = init?.body !== undefined ? init.body : (input instanceof Request ? input.body : undefined)
+  return {
+    isAuthPath: url.pathname.startsWith("/api/auth/"),
+    hasUploadBody: isAbortableUploadBody(body),
+  }
+}
+
 export function createSessionTransport(nativeFetch: typeof fetch, origin: string) {
   const pending = new Set<Promise<void>>()
   let activeLease: { key: symbol; released: Promise<void>; release: () => void } | undefined
@@ -127,6 +160,7 @@ export function createSessionTransport(nativeFetch: typeof fetch, origin: string
     if (activeLease !== undefined && activeLease.key !== lease) { finish?.(); return Promise.reject(aborted()) }
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
     if (signal?.aborted) { finish?.(); return Promise.reject(signal.reason) }
+    const { isAuthPath, hasUploadBody } = abortErrOrHeadersPath(input, init, origin)
     const wire = new AbortController()
     let receivedHeaders = false
     let rejectCaller: (reason: unknown) => void = () => {}
@@ -140,7 +174,9 @@ export function createSessionTransport(nativeFetch: typeof fetch, origin: string
     const onAbort = () => {
       clearTimer()
       rejectCaller(signal?.reason)
-      if (receivedHeaders) wire.abort(signal?.reason)
+      if (receivedHeaders || (!isAuthPath && (hasUploadBody || isTimeoutAbortReason(signal?.reason)))) {
+        wire.abort(signal?.reason)
+      }
     }
     signal?.addEventListener("abort", onAbort, { once: true })
     if (timeoutMs !== undefined) {

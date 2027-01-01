@@ -10,18 +10,15 @@ import { toastApiError } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
 import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { uploadFormWithVideoThumbFallback, type UploadFileResult } from "@/lib/community/media/attachment-upload"
-import {
-  type ActiveViewGuard,
-  type SendDmMessageArgs,
-  type SendMessageArgs,
-  type SendMessageResult,
+import type {
+  ActiveViewGuard, SendDmMessageArgs, SendMessageArgs, SendMessageResult,
 } from "@/lib/community/messages/message-send-input"
 import { appendContiguousTailMessageToWindow } from "@/lib/community/messages/message-reconcile"
 import type { CanonicalMessage, MessageStreamScope } from "@/lib/community/messages/message-stream"
+import { canMarkOutboxScopeFailed } from "@/lib/community/messages/message-send-intent"
 import { projectPostedMessage, type PostedMessage } from "@/lib/community/messages/message-wire"
 import {
-  preloadCanonicalMessageSignContext,
-  resolveCanonicalMessageSignSpec,
+  preloadCanonicalMessageSignContext, resolveCanonicalMessageSignSpec,
 } from "@/lib/community/messages/owner-message-sign-context"
 import type { SendAttachment } from "@/lib/community/models/message"
 import { seedCreatedThreadEntry } from "@/lib/community/navigation/conversation-entry"
@@ -36,42 +33,25 @@ import type { FirstHumanMessageConversationType } from "@/lib/product-analytics-
 import { communityKeys } from "@/lib/query-keys"
 import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 import {
-  applySoftDeletedMessageToDb,
-  captureCommunityLiveSnapshotToken,
-  clearAttentionOptimistically,
-  commitAttentionOptimisticSnapshot,
-  commitConfirmedAttentionScopeRead,
-  commitDecisionCardRespondedOptimistically,
-  completeCommunityPublication,
-  markDecisionCardDismissedOptimistically,
-  markDecisionCardRespondedOptimistically,
-  publishCommunityCreatedChannel,
-  publishCommunityMessages,
-  removeAttentionItemsOptimistically,
-  restoreAttentionOptimisticDomains,
-  restoreAttentionOptimisticSnapshot,
-  restoreDecisionCardDismissedOptimistically,
-  restoreDecisionCardRespondedOptimistically,
-  type AttentionDomain,
-  type AttentionIntent,
-  type AttentionScopeOptimisticSnapshot,
-  type DecisionCardDismissOptimisticSnapshot,
-  type DecisionCardResponderOptimisticSnapshot,
+  applySoftDeletedMessageToDb, captureCommunityLiveSnapshotToken, clearAttentionOptimistically,
+  commitAttentionOptimisticSnapshot, commitConfirmedAttentionScopeRead, commitDecisionCardRespondedOptimistically,
+  completeCommunityPublication, markDecisionCardDismissedOptimistically, markDecisionCardRespondedOptimistically,
+  publishCommunityCreatedChannel, publishCommunityMessages, removeAttentionItemsOptimistically,
+  restoreAttentionOptimisticDomains, restoreAttentionOptimisticSnapshot,
+  restoreDecisionCardDismissedOptimistically, restoreDecisionCardRespondedOptimistically,
+  type AttentionDomain, type AttentionIntent, type AttentionScopeOptimisticSnapshot,
+  type DecisionCardDismissOptimisticSnapshot, type DecisionCardResponderOptimisticSnapshot,
 } from "@/lib/community-db/sync"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { beginOptimisticInboxReplyClear } from "@/hooks/community/inbox-read-reservation"
 import { reconcileAccountAttention } from "@/hooks/community/use-account-attention"
 import {
-  getForumSidebarBase,
-  hasForumSidebarThread,
-  invalidateForumSidebarBaseExact,
-  isForumSidebarParent,
-  patchForumSidebarActivityExact,
+  getForumSidebarBase, hasForumSidebarThread, invalidateForumSidebarBaseExact,
+  isForumSidebarParent, patchForumSidebarActivityExact,
 } from "@/hooks/community/use-forum-sidebar-threads"
 import {
-  clearNativeSystemNotificationsForViewer,
-  type RequestNativeConversationDismissal,
+  clearNativeSystemNotificationsForViewer, type RequestNativeConversationDismissal,
 } from "@/hooks/community/use-native-system-notifications"
 
 function sendMessageScope(input: SendMessageArgs | SendDmMessageArgs): MessageStreamScope {
@@ -291,10 +271,19 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       })
     },
     onError: (error, args) => {
-      try { origin.assert(args.original); args.assertCommand?.() } catch { return }
       const scope = sendMessageScope(args)
-      const stream = getCommunityRuntime(queryClient).messageStream.actions
+      const runtime = getCommunityRuntime(queryClient)
+      const stream = runtime.messageStream.actions
       const nonce = args.nonce ?? ""
+      try {
+        origin.assert(args.original)
+        args.assertCommand?.()
+      } catch {
+        if ((scope.kind === "dm" || args.nonce) && canMarkOutboxScopeFailed(runtime, scope)) {
+          stream.dispatch(scope, { type: "postFail", nonce })
+        }
+        return
+      }
       if (scope.kind === "dm" && error instanceof ApiError && error.status === 403 && isBlocked(error.message)) {
         stream.dispatch(scope, { type: "terminalReject", nonce })
         try { args.assertActive?.() } catch { return }

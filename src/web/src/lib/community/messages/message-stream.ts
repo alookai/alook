@@ -35,7 +35,7 @@ export type OutboxRetryPayload = Readonly<{
   analyticsOperation?: MessageSendAnalyticsOperation
 }>
 
-type OutboxIntent = Omit<NewOutboxIntent, "message"> & {
+export type OutboxIntent = Omit<NewOutboxIntent, "message"> & {
   message: Msg
   status: "pending" | "failed"
   uploadStatus: "none" | "pending" | "settled" | "failed"
@@ -58,6 +58,13 @@ export type MessageOverlayTransition = {
 
 export type MessageOverlayEvent =
   | { type: "submit"; intent: NewOutboxIntent }
+  | {
+      type: "hydrateFailed"
+      intent: NewOutboxIntent
+      uploadStatus: "none" | "settled" | "failed"
+      settledAttachments?: Msg["attachments"]
+    }
+  | { type: "uploadFileSettled"; nonce: string; index: number; attachmentId: string; hasThumbnail?: boolean }
   | { type: "uploadSettled"; nonce: string; attachments: Msg["attachments"] }
   | { type: "uploadFailed"; nonce: string }
   | { type: "postAck"; nonce: string; message: CanonicalMessage }
@@ -326,6 +333,65 @@ export function reduceMessageOverlay(
       })
       return { state: { ...state, outboxByNonce }, effects: [] }
     }
+
+    case "hydrateFailed": {
+      if (state.outboxByNonce.has(event.intent.nonce)) {
+        return {
+          state,
+          effects: revokeEffects({
+            nonce: event.intent.nonce,
+            tempId: event.intent.tempId,
+            localOrdinal: event.intent.localOrdinal,
+            localUploads: event.intent.localUploads,
+            status: "failed",
+            uploadStatus: event.uploadStatus,
+            message: {
+              ...event.intent.message,
+              id: event.intent.tempId,
+              clientNonce: event.intent.nonce,
+              failed: true,
+            },
+          }),
+        }
+      }
+      const outboxByNonce = new Map(state.outboxByNonce)
+      const attachments = event.settledAttachments ?? localUploadAttachments(event.intent.localUploads)
+      const message: Msg = {
+        ...event.intent.message,
+        id: event.intent.tempId,
+        clientNonce: event.intent.nonce,
+        failed: true,
+        ...(attachments !== undefined ? { attachments } : {}),
+      }
+      delete message.seq
+      outboxByNonce.set(event.intent.nonce, {
+        nonce: event.intent.nonce,
+        tempId: event.intent.tempId,
+        localOrdinal: event.intent.localOrdinal,
+        localUploads: event.intent.localUploads.map((upload) => ({ ...upload })),
+        status: "failed",
+        uploadStatus: event.uploadStatus,
+        message,
+        mentionType: event.intent.mentionType,
+        ...(event.intent.analyticsOperation ? { analyticsOperation: event.intent.analyticsOperation } : {}),
+      })
+      return { state: { ...state, outboxByNonce }, effects: [] }
+    }
+
+    case "uploadFileSettled":
+      return updateIntent(state, event.nonce, (intent) => {
+        if (event.index < 0 || event.index >= intent.localUploads.length) return intent
+        const nextUploads = intent.localUploads.map((upload, idx) => (
+          idx === event.index
+            ? {
+                ...upload,
+                uploadedAttachmentId: event.attachmentId,
+                ...(event.hasThumbnail ? { uploadedHasThumbnail: true } : {}),
+              }
+            : upload
+        ))
+        return { ...intent, localUploads: nextUploads }
+      })
 
     case "uploadSettled":
       return updateIntent(state, event.nonce, (intent) => ({

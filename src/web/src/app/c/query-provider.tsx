@@ -57,8 +57,9 @@ import {
   clearHtmlPreviewSandboxUnavailable,
   clearKnownLoadedHtmlPreviewUrls,
 } from "@/lib/community/media/html-preview-policy"
-import { invalidateGenUiSourceMemoryCache, warmGenUiMemorySources } from "@/lib/community/media/genui-source-cache"
+import { warmGenUiMemorySources, invalidateGenUiSourceMemoryCache } from "@/lib/community/media/genui-source-cache"
 import { warmVideoMemoryDimensions } from "@/lib/community/media/video-preview-cache"
+import { hydratePersistedMessageOutbox } from "@/lib/community/messages/outbox-persistence"
 import { mediaCache } from "@/lib/media-cache"
 import { hydratePartnerThemeTokenCache } from "@/lib/theme/partner-theme-token-cache"
 import { clearDesktopOwnerAuthCaches, rememberActiveOwnerUserId } from "@/lib/owner-auth/egress-stub"
@@ -204,6 +205,7 @@ function ScopedQueryProvider({
     try {
       await communityDb.preload()
       restoreConversationDisplayWindows(communityDb, input)
+      if (userId) void hydratePersistedMessageOutbox(communityDb).catch(() => undefined)
     } catch (error: unknown) {
       if (!isAbortError(error)) console.error("Community collection preload failed", error)
     }

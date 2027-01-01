@@ -2,7 +2,11 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { MentionType } from "@alook/shared"
 import type { SendAttachment } from "../composer/composer"
 import type { ReplyTarget, Viewer } from "./message-channel-controller-types"
-import { acceptMessageIntent, prepareMessageIntent } from "@/lib/community/messages/message-send-intent"
+import {
+  acceptMessageIntent,
+  canMarkOutboxScopeFailed,
+  prepareMessageIntent,
+} from "@/lib/community/messages/message-send-intent"
 import {
   cancelBotReplyTtftForNonce,
   failBotReplyTtftForNonce,
@@ -63,7 +67,9 @@ export async function runAcceptedMessageIntent({
     assert()
   } catch {
     cancelBotReplyTtftForNonce(nonce)
-    try { assertOwner(); runtime.messageStream.actions.dispatch(messageScope, { type: "postFail", nonce }) } catch {}
+    if (canMarkOutboxScopeFailed(runtime, messageScope)) {
+      runtime.messageStream.actions.dispatch(messageScope, { type: "postFail", nonce })
+    }
     return
   }
   try {

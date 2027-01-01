@@ -298,9 +298,12 @@ function analyzeIdbCacheModule(sf: ts.SourceFile, fileRel: string | null): IdbIs
 
       const hasAccountClaim = txCalls.has("readPersistedAccountClaim")
       const hasChannelFence = txCalls.has("channelFenceKey") && txCalls.has("isPersistedChannelFences")
-      const hasChannelGuard =
-        (fnCalls.has("attachmentChannelIdFromUrl") || txCalls.has("attachmentChannelIdFromUrl"))
-        && !moduleSummary.hasEmptyChannelFallback
+      const hasChannelGuard = (
+        fnCalls.has("attachmentChannelIdFromUrl")
+        || txCalls.has("attachmentChannelIdFromUrl")
+        || fnCalls.has("validateNonEmptyChannelId")
+        || txCalls.has("validateNonEmptyChannelId")
+      ) && !moduleSummary.hasEmptyChannelFallback
 
       if (cbSummary.hasStoreWrite) {
         writeOperations.push({
@@ -400,6 +403,7 @@ describe("IndexedDB account isolation contract", () => {
       expect.arrayContaining([
         "lib/community/media/attachment-channel-preview-cache.ts",
         "lib/community/media/video-preview-cache.ts",
+        "lib/community/messages/outbox-persistence.ts",
       ]),
     )
     for (const delegatedRel of [

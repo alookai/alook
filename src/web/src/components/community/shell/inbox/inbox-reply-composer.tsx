@@ -1,6 +1,6 @@
 "use client"
 
-import { forwardRef, useCallback, useContext, useMemo, useState, type ReactNode } from "react"
+import { forwardRef, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react"
 import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
 import { usePreloadWhen } from "@/hooks/use-preload-when"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
@@ -13,6 +13,12 @@ import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-
 import { isAbortError } from "@/lib/errors"
 import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 import type { MentionContext } from "@/lib/community/messages/mention-extension"
+import { appendComposerAttachmentSession } from "@/lib/community/messages/composer-attachment-session"
+import {
+  buildPlainTextComposerDoc,
+  readComposerDraft,
+  writeComposerDraft,
+} from "@/lib/community/messages/composer-draft"
 import type { InboxChannelReplyOptions, InboxMessageReplyTarget } from "@/lib/community/models/inbox"
 import type { SendAttachment } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
@@ -82,6 +88,14 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
     const [replyCommitSeq, setReplyCommitSeq] = useState(0)
     useFinishAnalyticsTimerOnPaint("inbox.reply_optimistic", replyCommitSeq > 0, String(replyCommitSeq))
     const registry = useOptionalCommunityDbRegistry()
+    const composerRef = useRef<ComposerHandle | null>(null)
+    const bindComposerRef = useCallback((handle: ComposerHandle | null) => {
+      composerRef.current = handle
+      if (typeof ref === "function") ref(handle)
+      else if (ref) ref.current = handle
+    }, [ref])
+    const draftKey = channelId ? `inbox/${channelId}` : undefined
+    const scopedDraftKey = registry?.accountId && draftKey ? `${registry.accountId}:${draftKey}` : undefined
     const activateRoster = useCallback(() => {
       setRosterActivated(true)
     }, [])
@@ -139,7 +153,21 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
         void runWithAutoReloadBlocker(() => onSend(markdown, nonce, hasOptions ? options : undefined))
           .catch((error) => {
             if (!isAbortError(error)) {
-              setErrorMessage(formatInlineReplyError(error))
+              const activeComposer = composerRef.current
+              if (activeComposer) {
+                setErrorMessage(formatInlineReplyError(error))
+                activeComposer.restoreDraft(markdown, attachments)
+              } else if (scopedDraftKey) {
+                if (markdown && !readComposerDraft(scopedDraftKey)) {
+                  writeComposerDraft(scopedDraftKey, buildPlainTextComposerDoc(markdown))
+                }
+                if (attachments && attachments.length > 0) {
+                  appendComposerAttachmentSession(
+                    scopedDraftKey,
+                    attachments.map((att, idx) => ({ draftId: `inbox-retry-${nonce}-${idx}`, file: att.file })),
+                  )
+                }
+              }
             }
           })
           .finally(() => {
@@ -149,7 +177,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
           })
         return true
       },
-      [onCancelReply, onSend, replyingTo?.id, replyingTo?.seq],
+      [onCancelReply, onSend, replyingTo?.id, replyingTo?.seq, scopedDraftKey],
     )
 
     const composerReplyingTo = useMemo(() => (
@@ -161,7 +189,6 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
           }
         : undefined
     ), [replyingTo])
-    const draftKey = channelId ? `inbox/${channelId}` : undefined
     usePreloadWhen(true, preloadComposer)
 
     return (
@@ -175,7 +202,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
           className={cn("flex min-w-0 flex-col gap-1.5", className)}
         >
           <Composer
-            ref={ref}
+            ref={bindComposerRef}
             mode="chat"
             sendContract="accepted"
             channel={channel}

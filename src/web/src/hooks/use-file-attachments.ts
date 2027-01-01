@@ -340,7 +340,12 @@ export function useFileAttachments(draftSessionScope?: string) {
     if (files.some((file) => file.preparationFailed)) throw new Error("Attachment preparation failed");
     return files;
   }, [client, key, protocol]);
-  const handleFileSelect = useCallback((event: React.ChangeEvent<HTMLInputElement>) => { if (event.target.files) void addPendingFiles(Array.from(event.target.files)).catch(() => undefined); event.target.value = ""; }, [addPendingFiles]);
+  const handleFileSelect = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+    if (event.target.files) {
+      void addPendingFiles(Array.from(event.target.files), { materialize: true }).catch(() => undefined);
+    }
+    event.target.value = "";
+  }, [addPendingFiles]);
   const removePendingFile = useCallback((index: number) => {
     const state = protocol.get(), removed = state.files[index];
     const queued = new Map(state.queued);

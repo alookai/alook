@@ -126,6 +126,7 @@ function makeAccountChannelCacheKeyMatcher(prefix: string) {
 export const isHtmlPreviewHeightCacheKey = makeAccountChannelCacheKeyMatcher("alook:html-preview-height:")
 export const isHtmlPreviewSourceCacheKey = makeAccountChannelCacheKeyMatcher("alook:html-preview-source:")
 export const isGenUiSourceCacheKey = makeAccountChannelCacheKeyMatcher("alook:genui-source:")
+export const isMessageOutboxCacheKey = makeAccountChannelCacheKeyMatcher("alook:outbox:")
 
 export type PersistedAccountEligibility = {
   device: string
@@ -208,6 +209,7 @@ export async function clearAccountRows(store: IDBObjectStore, userId: string | n
           || isHtmlPreviewHeightCacheKey(cursor.key, userId)
           || isHtmlPreviewSourceCacheKey(cursor.key, userId)
           || isGenUiSourceCacheKey(cursor.key, userId)
+          || isMessageOutboxCacheKey(cursor.key, userId)
         )
       ) {
         store.delete(cursor.primaryKey)

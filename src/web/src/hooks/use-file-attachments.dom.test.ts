@@ -128,6 +128,29 @@ describe("useFileAttachments — DOM drop ownership", () => {
     expect(prepareCommunityImageMock).toHaveBeenCalledTimes(2)
   })
 
+  it("materializes file-picker selections eagerly so bytes survive transient picker handle invalidation", async () => {
+    prepareCommunityImageMock.mockResolvedValue(null)
+    const hook = await renderCapture("server/picker-channel")
+    const originalBytes = new Uint8Array([10, 20, 30, 40])
+    const selected = new File([originalBytes], "ios-photo.jpg", { type: "image/jpeg" })
+    const arrayBufferSpy = vi.spyOn(selected, "arrayBuffer")
+    const target = { files: [selected], value: "ios-photo.jpg" }
+
+    act(() => {
+      hook.current.handleFileSelect({ target } as unknown as React.ChangeEvent<HTMLInputElement>)
+    })
+    await act(async () => {
+      await hook.current.awaitPendingFiles()
+    })
+
+    expect(arrayBufferSpy).toHaveBeenCalledTimes(1)
+    const materialized = hook.current.pendingFiles[0]?.file
+    expect(materialized).toBeDefined()
+    expect(materialized).not.toBe(selected)
+    expect(new Uint8Array(await materialized!.arrayBuffer())).toEqual(originalBytes)
+    expect(readComposerAttachmentSession("server/picker-channel")[0]?.file).toBe(materialized)
+  })
+
   it("keeps oversize DOM drops out of pending state and shows the existing error", async () => {
     prepareCommunityImageMock.mockResolvedValue(null)
     const hook = await renderCapture(undefined)
