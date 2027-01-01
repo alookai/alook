@@ -243,6 +243,8 @@ targets:
       - path: AlookLiveActivityExtension/AlookHomeWidgetViews.swift
       - path: AlookLiveActivityExtension/PrivacyInfo.xcprivacy
         buildPhase: resources
+      - path: AlookLiveActivityExtension/Caveat-Bold.ttf
+        buildPhase: resources
       - path: ../../plugins/mobile-push/ios/Sources/AlookLiveStatusAttributes.swift
       - path: ../../plugins/mobile-push/ios/Sources/AlookHomeWidgetStore.swift
       - path: ../../plugins/mobile-push/ios/Sources/AlookLiveAvatarCache.swift
@@ -252,6 +254,8 @@ targets:
         CFBundleDisplayName: Alook
         CFBundleShortVersionString: 26.12.3102
         CFBundleVersion: "1"
+        UIAppFonts:
+          - Caveat-Bold.ttf
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:

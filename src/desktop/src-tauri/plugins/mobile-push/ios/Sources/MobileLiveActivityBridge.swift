@@ -177,10 +177,7 @@ final class MobileLiveActivityBridge: @unchecked Sendable {
   #if canImport(ActivityKit)
   @available(iOS 16.2, *)
   private func applyActivityState(viewerUserId: String, state: AlookLiveStatusContentState) async {
-    let shouldEnd = viewerUserId.isEmpty
-      || state.phase == "ended"
-      || (state.liveCount == 0 && state.tasksCount == 0 && state.needsYouCount == 0)
-    if shouldEnd {
+    if alookLiveActivityShouldEnd(viewerUserId: viewerUserId, state: state) {
       await endActiveActivities(finalState: state)
       return
     }

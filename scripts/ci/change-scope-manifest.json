@@ -1023,6 +1023,15 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/ios-live-activity-contract.test.ts",
+      "prefixes": [
+        "src/desktop/src-tauri/gen/apple/",
+        "src/desktop/src-tauri/plugins/mobile-push/ios/",
+        "src/shared/src/community/bot-activity-presets.ts",
+        "src/shared/src/community/mobile-live-status.ts"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/native-oauth-desktop.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/"

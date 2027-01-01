@@ -730,6 +730,133 @@ final class MobilePushPluginTests: XCTestCase {
     XCTAssertEqual(alookLiveStatusSanitizedSubtitle("Needs DB sign-off"), "Needs DB sign-off")
   }
 
+  func testLiveActivityRedesignFilteringComboBandsAndZeroStateDismiss() {
+    XCTAssertEqual(alookLiveActivityBrandFontName, "Caveat-Bold")
+    XCTAssertEqual(
+      alookLiveActivityRunningWords,
+      ["Cooking", "Thinking", "Tinkering", "Building", "Crafting"]
+    )
+    XCTAssertFalse(alookLiveActivityRunningWords.contains("Working"))
+    XCTAssertEqual(alookLiveActivityRunningWord(revision: 0), "Cooking")
+    XCTAssertEqual(alookLiveActivityRunningWord(revision: 1), "Thinking")
+    XCTAssertEqual(alookLiveActivityRunningWord(revision: 4), "Crafting")
+    XCTAssertEqual(alookLiveActivityRunningWord(revision: 5), "Cooking")
+    XCTAssertTrue(alookLiveActivityRunningWords.contains(alookLiveActivityRunningWord(revision: -3)))
+    XCTAssertTrue(alookLiveActivityRunningWords.contains(alookLiveActivityRunningWord(revision: Int64.min)))
+
+    XCTAssertEqual(alookLiveActivityComboBand(for: -1), .calm)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 0), .calm)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 3), .calm)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 4), .charged)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 8), .charged)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 9), .ignition)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 11), .ignition)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 12), .solar)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 14), .solar)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 15), .surge)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 17), .surge)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 18), .supercharge)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 19), .supercharge)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 20), .liftoff)
+    XCTAssertEqual(alookLiveActivityComboBand(for: 99), .liftoff)
+
+    let nowMs: Int64 = 1_767_000_000_000
+    let mixedState = AlookLiveStatusContentState(
+      version: 1,
+      revision: 2,
+      updatedAtMs: nowMs,
+      liveCount: 6,
+      tasksCount: 3,
+      needsYouCount: 1,
+      tasksGlyphState: "blocked_by_you",
+      phase: "active",
+      liveBots: [AlookLiveStatusBot(id: "b1", name: "Alli", avatarUrl: nil)],
+      items: [
+        AlookLiveStatusRow(
+          kind: "needs_you",
+          title: "Alli",
+          subtitle: "Approve prod deploy",
+          deepLink: "/c/channels/s1/c1?seq=9",
+          accent: "amber",
+          updatedAtMs: nowMs
+        ),
+        AlookLiveStatusRow(
+          kind: "task",
+          title: "Cecilia",
+          subtitle: "Drafting release notes",
+          deepLink: "/c/channels/s1/c2?seq=4",
+          accent: "green",
+          updatedAtMs: nowMs
+        ),
+        AlookLiveStatusRow(
+          kind: "live_bot",
+          title: "Maia",
+          subtitle: "2 active",
+          deepLink: "/c/me/bots",
+          accent: "green",
+          updatedAtMs: nowMs
+        ),
+      ]
+    )
+    let blockedOnly = alookLiveActivityBlockedByYouItems(mixedState)
+    XCTAssertEqual(blockedOnly.count, 1)
+    XCTAssertEqual(blockedOnly.first?.title, "Alli")
+    XCTAssertFalse(alookLiveActivityShouldEnd(viewerUserId: "u1", state: mixedState))
+
+    let ordinaryTasksOnly = AlookLiveStatusContentState(
+      version: 1,
+      revision: 3,
+      updatedAtMs: nowMs,
+      liveCount: 0,
+      tasksCount: 2,
+      needsYouCount: 0,
+      tasksGlyphState: "running",
+      phase: "active",
+      liveBots: [],
+      items: [
+        AlookLiveStatusRow(
+          kind: "task",
+          title: "Cecilia",
+          subtitle: "Running",
+          deepLink: "/c/channels/s1/c2?seq=4",
+          accent: "green",
+          updatedAtMs: nowMs
+        ),
+      ]
+    )
+    XCTAssertTrue(alookLiveActivityBlockedByYouItems(ordinaryTasksOnly).isEmpty)
+    XCTAssertTrue(alookLiveActivityShouldEnd(viewerUserId: "u1", state: ordinaryTasksOnly))
+
+    let workingOnly = AlookLiveStatusContentState(
+      version: 1,
+      revision: 4,
+      updatedAtMs: nowMs,
+      liveCount: 14,
+      tasksCount: 0,
+      needsYouCount: 0,
+      tasksGlyphState: "idle",
+      phase: "active",
+      liveBots: [],
+      items: []
+    )
+    XCTAssertFalse(alookLiveActivityShouldEnd(viewerUserId: "u1", state: workingOnly))
+    XCTAssertTrue(alookLiveActivityShouldEnd(viewerUserId: "", state: workingOnly))
+
+    let blockedZeroWorking = AlookLiveStatusContentState(
+      version: 1,
+      revision: 5,
+      updatedAtMs: nowMs,
+      liveCount: 0,
+      tasksCount: 1,
+      needsYouCount: 1,
+      tasksGlyphState: "blocked_by_you",
+      phase: "active",
+      liveBots: [],
+      items: []
+    )
+    XCTAssertFalse(alookLiveActivityShouldEnd(viewerUserId: "u1", state: blockedZeroWorking))
+  }
+
   func testLiveStatusDeepLinkTrustedMediaAndRevisionGuard() {
     XCTAssertTrue(alookIsValidLiveStatusDeepLink("/c/me/bots"))
     XCTAssertTrue(alookIsValidLiveStatusDeepLink(alookOpenTasksPanelDeepLink))
