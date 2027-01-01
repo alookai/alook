@@ -358,6 +358,13 @@ export class LocalCloneRuntime {
     return this.supervisor().hasWorkingClones(agentId);
   }
 
+  hasAnyBusyClones(): boolean {
+    return this.supervisor().workingCloneOwnerIds().length > 0
+      || this.inFlightPreopens.size > 0
+      || this.inFlightSteerBatches.size > 0
+      || this.inFlightRuntimeHydrations.size > 0;
+  }
+
   workingCloneAgentIds(): string[] {
     return this.supervisor().workingCloneOwnerIds();
   }

@@ -110,6 +110,10 @@ export class RuntimeUpdater {
 
   constructor(private readonly deps: RuntimeUpdaterDeps) {}
 
+  isBusy(): boolean {
+    return this.inFlight.size > 0;
+  }
+
   private checkCancelled(runtimeId: BuiltinBackendId): boolean {
     if (!this.deps.stopSignal?.aborted) return false;
     this.deps.logger?.warn("runtime update cancelled", { runtimeId });

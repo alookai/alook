@@ -18,7 +18,11 @@ import { ALOOK_TOKEN_REDACTION_RE } from "../util/security.js";
 import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
 import { readDaemonVersion } from "../version.js";
 import {
-  classifyManagedSlotError, classifyManagedSlotExitOutput, prepareManagedSlotUpdate, resolveManagedRoot,
+  classifyManagedSlotError,
+  classifyManagedSlotExitOutput,
+  prepareManagedSlotUpdate,
+  resolveManagedRoot,
+  type PreparedManagedSlotReady,
 } from "./managed-slot-update.js";
 import {
   envWithNodeDirOnPath,
@@ -27,7 +31,7 @@ import {
   type NpmLaunchFileProbe,
 } from "./npm-launch.js";
 
-export { envWithNodeDirOnPath, resolveNpmLaunchCommand, type NpmLaunchFileProbe };
+export { envWithNodeDirOnPath, resolveNpmLaunchCommand, type NpmLaunchFileProbe, type DaemonUpdateStatusCode };
 
 const UPDATE_INTENT_SCHEMA_VERSION = 1;
 const UPDATE_LOG_MAX_BYTES = 512 * 1024;
@@ -425,10 +429,19 @@ function signalHelperProcess(
   } catch {}
 }
 
-export function createDaemonSelfUpdateHandler(
+export interface DaemonSelfUpdateController {
+  triggerManual: () => void;
+  isInFlight: () => boolean;
+  applyPreparedManagedSlot: (
+    prepared: PreparedManagedSlotReady,
+    onFinished?: (result: { ok: boolean; code?: DaemonUpdateStatusCode }) => void,
+  ) => boolean;
+}
+
+export function createDaemonSelfUpdateController(
   context: DaemonSelfUpdateContext,
   deps: SelfUpdateDeps = {},
-): () => void {
+): DaemonSelfUpdateController {
   let updateInFlight: ChildProcess | null = null;
   let preparingLaunch = false;
   let activePrepareId: string | null = null;
@@ -541,6 +554,8 @@ export function createDaemonSelfUpdateHandler(
       env: NodeJS.ProcessEnv;
       envOverrides: Record<string, string | undefined>;
       suppressStartedStatus?: boolean;
+      suppressStatus?: boolean;
+      onFinished?: (result: { ok: boolean; code?: DaemonUpdateStatusCode }) => void;
       remainingTimeoutMs?: number;
     },
     npmRemainingTimeoutMs?: number,
@@ -618,7 +633,18 @@ export function createDaemonSelfUpdateHandler(
           }, helperKillGraceMs);
           childKillTimer.unref?.();
         }
-        reportTimeoutFailure(attempt, requestId);
+        if (managedLaunch?.suppressStatus) {
+          removeIntentIfMatches(context.baseDir, context.machineId, requestId);
+          appendUpdateLog(
+            context.baseDir,
+            context.machineId,
+            "helper_timeout",
+            { attempt, timeoutMs: helperTimeoutMs },
+          );
+          managedLaunch.onFinished?.({ ok: false, code: "helper_timeout" });
+        } else {
+          reportTimeoutFailure(attempt, requestId);
+        }
       }, effectiveTimeoutMs);
       timeoutTimer.unref?.();
 
@@ -656,16 +682,23 @@ export function createDaemonSelfUpdateHandler(
           npmUpdateDeadlineMs = null;
           return;
         }
+        const reportFailure = (code: DaemonUpdateStatusCode): void => {
+          if (managedLaunch?.suppressStatus) {
+            managedLaunch.onFinished?.({ ok: false, code });
+            return;
+          }
+          emitStatus({ phase: "failed", code });
+        };
         if (failureOverride) {
           npmUpdateDeadlineMs = null;
-          emitStatus({ phase: "failed", code: failureOverride.code });
+          reportFailure(failureOverride.code);
           return;
         }
         const exitCode = typeof fields.code === "number" ? fields.code : null;
         const signal = fields.signal ?? null;
         if (signal !== null || exitCode !== 0 || attemptOutput.includes('"event":"replacement_not_newer"')) {
           npmUpdateDeadlineMs = null;
-          emitStatus({ phase: "failed", code: classifyExitOutput(attemptOutput) });
+          reportFailure(classifyExitOutput(attemptOutput));
           return;
         }
         // Hold single-flight briefly for an in-flight SIGTERM before surfacing silent exit-0 as failure.
@@ -684,7 +717,7 @@ export function createDaemonSelfUpdateHandler(
             machineId: context.machineId,
             attempt,
           });
-          emitStatus({ phase: "failed", code: classifyExitOutput(attemptOutput) });
+          reportFailure(classifyExitOutput(attemptOutput));
         }, DEFAULT_SILENT_EXIT_GRACE_MS);
         silentExitGraceTimer.unref?.();
       };
@@ -822,7 +855,70 @@ export function createDaemonSelfUpdateHandler(
     }
   };
 
-  return () => {
-    if (retryTimer === null) launchAttempt(0);
+  const applyPreparedManagedSlot = (
+    prepared: PreparedManagedSlotReady,
+    onFinished?: (result: { ok: boolean; code?: DaemonUpdateStatusCode }) => void,
+  ): boolean => {
+    if (deps.stopSignal?.aborted || hasActiveHelper() || retryTimer !== null) return false;
+    const platform = deps.npmLaunchPlatform ?? process.platform;
+    const baseEnv = deps.npmLaunchEnv ?? process.env;
+    const installSource = resolveDaemonInstallSource({ explicit: context.installSource, env: baseEnv });
+    if (installSource !== "managed-slot") throw new Error("managed-slot install source required");
+    const current = readDaemonOwnership(readPidFile(pidfilePathById(context.baseDir, context.machineId)));
+    if (!current || !sameDaemonOwnership(current, context)) {
+      throw new Error("daemon ownership changed before update launch");
+    }
+    if (!fs.existsSync(prepared.nextEntryPath)) throw new Error("prepared managed slot entrypoint missing");
+    const runningVersion = context.daemonVersion ?? readDaemonVersion();
+    const requestId = crypto.randomUUID();
+    writePrivateJsonAtomic(intentPath(context.baseDir, context.machineId), {
+      schemaVersion: UPDATE_INTENT_SCHEMA_VERSION,
+      requestId,
+      priorVersion: runningVersion,
+      targetVersion: prepared.nextVersion,
+      minSecurityVersion: prepared.minSecurityVersion,
+      manifestTimestamp: prepared.manifestTimestamp,
+      publishedAt: prepared.publishedAt,
+      ...current,
+    });
+    try {
+      spawnPreparedAttempt(0, platform, null, requestId, undefined, {
+        file: deps.npmLaunchNodePath ?? process.execPath,
+        args: [
+          "--use-system-ca", prepared.nextEntryPath, "daemon", "replace",
+          "--id", context.machineId, "--base-dir", context.baseDir, "--request-id", requestId,
+        ],
+        env: baseEnv,
+        envOverrides: {
+          ALOOK_INSTALL_SOURCE: "managed-slot",
+          ALOOK_MANAGED_ROOT: prepared.managedRoot,
+          ALOOK_DAEMON_SLOT_ID: prepared.nextVersion,
+        },
+        suppressStartedStatus: true,
+        suppressStatus: true,
+        onFinished,
+        remainingTimeoutMs: helperTimeoutMs,
+      });
+      return true;
+    } catch (error) {
+      removeIntentIfMatches(context.baseDir, context.machineId, requestId);
+      appendUpdateLog(context.baseDir, context.machineId, "helper_spawn_failed", { error });
+      throw error;
+    }
   };
+
+  return {
+    triggerManual: () => {
+      if (retryTimer === null) launchAttempt(0);
+    },
+    isInFlight: () => hasActiveHelper() || retryTimer !== null,
+    applyPreparedManagedSlot,
+  };
+}
+
+export function createDaemonSelfUpdateHandler(
+  context: DaemonSelfUpdateContext,
+  deps: SelfUpdateDeps = {},
+): () => void {
+  return createDaemonSelfUpdateController(context, deps).triggerManual;
 }

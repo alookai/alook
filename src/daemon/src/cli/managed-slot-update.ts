@@ -527,13 +527,65 @@ function rollbackManagedSlotPointerUnlocked(args: { managedRoot: string; failedV
   return rolled;
 }
 export const rollbackManagedSlotPointer = (args: { managedRoot: string; failedVersion: string; livePriorVersion: string }, timeoutMs = DEFAULT_LOCK_TIMEOUT_MS) => withManagedCurrentLock(args.managedRoot, () => rollbackManagedSlotPointerUnlocked(args), timeoutMs);
-export async function prepareManagedSlotUpdate(options: {
-  managedRoot: string; runningVersion: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; nodePath?: string;
-  fetchFn?: typeof fetch; publicKeys?: readonly string[]; signal?: AbortSignal; timeoutMs?: number; idleTimeoutMs?: number;
-  detectProxy?: (platform: NodeJS.Platform, opts: { signal?: AbortSignal }) => Record<string, string> | Promise<Record<string, string>>;
-  skipHealthCheck?: boolean;
-}): Promise<{ status: "ready" | "not_newer"; nextVersion?: string; nextEntryPath?: string; minSecurityVersion?: string; manifestTimestamp?: number; publishedAt?: string; managedRoot: string }> {
-  const { managedRoot, runningVersion, env = process.env, platform = process.platform, fetchFn, publicKeys = DAEMON_MINISIGN_PUBLIC_KEYS, signal, nodePath, skipHealthCheck, detectProxy } = options;
+export interface PreparedManagedSlotReady {
+  status: "ready";
+  nextVersion: string;
+  nextEntryPath: string;
+  minSecurityVersion: string;
+  manifestTimestamp: number;
+  publishedAt: string;
+  managedRoot: string;
+}
+
+export type ManagedSlotManifestCheckResult =
+  | { status: "not_newer"; managedRoot: string }
+  | {
+    status: "available";
+    nextVersion: string;
+    minSecurityVersion: string;
+    manifestTimestamp: number;
+    publishedAt: string;
+    managedRoot: string;
+  };
+
+interface ManagedManifestFetchOptions {
+  managedRoot: string;
+  runningVersion: string;
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  fetchFn?: typeof fetch;
+  publicKeys?: readonly string[];
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  idleTimeoutMs?: number;
+  detectProxy?: (
+    platform: NodeJS.Platform,
+    opts: { signal?: AbortSignal },
+  ) => Record<string, string> | Promise<Record<string, string>>;
+}
+
+async function withVerifiedManagedManifest<T>(
+  options: ManagedManifestFetchOptions,
+  run: (ctx: {
+    cur: ManagedCurrentPointer;
+    manifest: SignedDaemonManifest;
+    trusted: ReturnType<typeof verifyMinisignBytes>;
+    isNewer: boolean;
+    fetchBytes: (url: string, maxBytes: number, budgetMs?: number) => Promise<Buffer>;
+    remainingMs: () => number;
+    totalCtrl: AbortController;
+  }) => Promise<T>,
+): Promise<T> {
+  const {
+    managedRoot,
+    runningVersion,
+    env = process.env,
+    platform = process.platform,
+    fetchFn,
+    publicKeys = DAEMON_MINISIGN_PUBLIC_KEYS,
+    signal,
+    detectProxy,
+  } = options;
   const cur = readManagedCurrentPointer(managedRoot);
   if (!cur || !cur.nodeVersion) throw new Error("managed runtime current.json missing or lacks nodeVersion");
   const totalTimeoutMs = options.timeoutMs ?? DEFAULT_MANAGED_TOTAL_TIMEOUT_MS;
@@ -543,19 +595,36 @@ export async function prepareManagedSlotUpdate(options: {
   const onOuterAbort = () => totalCtrl.abort(signal?.reason);
   if (signal?.aborted) onOuterAbort();
   else signal?.addEventListener("abort", onOuterAbort, { once: true });
-  const totalTimer = setTimeout(() => totalCtrl.abort(Object.assign(new Error(`managed slot update timed out after ${totalTimeoutMs}ms`), { name: "TimeoutError", code: "ETIMEDOUT" })), Math.max(1, totalTimeoutMs));
+  const totalTimer = setTimeout(() => totalCtrl.abort(Object.assign(
+    new Error(`managed slot update timed out after ${totalTimeoutMs}ms`),
+    { name: "TimeoutError", code: "ETIMEDOUT" },
+  )), Math.max(1, totalTimeoutMs));
   totalTimer.unref?.();
   try {
     const remainingMs = () => Math.max(1, totalDeadline - Date.now());
     const rawChan = env.ALOOK_RELEASE_CHANNEL?.trim().toLowerCase();
-    const channel: "stable" | "prerelease" = rawChan === "prerelease" || (rawChan !== "stable" && runningVersion.includes("-")) ? "prerelease" : "stable";
+    const channel: "stable" | "prerelease" =
+      rawChan === "prerelease" || (rawChan !== "stable" && runningVersion.includes("-"))
+        ? "prerelease"
+        : "stable";
     const baseUrl = (env.ALOOK_RELEASE_BASE_URL?.trim() || "https://releases.alook.ai").replace(/\/+$/, "");
     const allowLocal = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(baseUrl);
     const manifestFile = channel === "prerelease" ? "manifest-prerelease.json" : "manifest.json";
     const manifestUrl = `${baseUrl}/daemon/${manifestFile}`;
-    const proxyConfig = fetchFn ? undefined : await resolveManagedProxyConfig({ env, platform, signal: totalCtrl.signal, detectProxy });
+    const proxyConfig = fetchFn
+      ? undefined
+      : await resolveManagedProxyConfig({ env, platform, signal: totalCtrl.signal, detectProxy });
     const fetchBytes = (url: string, maxBytes: number, budgetMs = remainingMs()) => fetchManagedSlotBytes({
-      initialUrl: url, maxBytes, allowLocal, fetchFn, proxyConfig, env, platform, signal: totalCtrl.signal, timeoutMs: Math.min(budgetMs, remainingMs()), idleTimeoutMs,
+      initialUrl: url,
+      maxBytes,
+      allowLocal,
+      fetchFn,
+      proxyConfig,
+      env,
+      platform,
+      signal: totalCtrl.signal,
+      timeoutMs: Math.min(budgetMs, remainingMs()),
+      idleTimeoutMs,
     });
     const manifestBytes = await fetchBytes(manifestUrl, 256 * 1024);
     const sigText = (await fetchBytes(`${manifestUrl}.minisig`, 4096)).toString("utf8");
@@ -563,9 +632,12 @@ export async function prepareManagedSlotUpdate(options: {
     const manifest = JSON.parse(manifestBytes.toString("utf8")) as SignedDaemonManifest;
     const { daemon } = manifest;
     if (
-      manifest.schemaVersion !== 1 || manifest.channel !== channel || !parseReleaseVersion(daemon.version) || !parseReleaseVersion(daemon.minSecurityVersion)
-      || daemon.tag !== `daemon-v${daemon.version}` || !/^[0-9a-f]{64}$/.test(daemon.sha256) || !Number.isSafeInteger(daemon.sizeBytes) || daemon.sizeBytes <= 0 || daemon.sizeBytes > SLOT_MAX_BYTES
-      || trusted.version !== daemon.version || trusted.minSecurityVersion !== daemon.minSecurityVersion || !releaseVersionGte(daemon.version, daemon.minSecurityVersion)
+      manifest.schemaVersion !== 1 || manifest.channel !== channel
+      || !parseReleaseVersion(daemon.version) || !parseReleaseVersion(daemon.minSecurityVersion)
+      || daemon.tag !== `daemon-v${daemon.version}` || !/^[0-9a-f]{64}$/.test(daemon.sha256)
+      || !Number.isSafeInteger(daemon.sizeBytes) || daemon.sizeBytes <= 0 || daemon.sizeBytes > SLOT_MAX_BYTES
+      || trusted.version !== daemon.version || trusted.minSecurityVersion !== daemon.minSecurityVersion
+      || !releaseVersionGte(daemon.version, daemon.minSecurityVersion)
     ) throw new Error("invalid daemon release manifest");
     if (trusted.timestamp < cur.highestManifestTimestamp) {
       throw slotErr("downgrade_rejected", "manifest timestamp downgrade rejected");
@@ -576,7 +648,59 @@ export async function prepareManagedSlotUpdate(options: {
     if (!releaseVersionGte(daemon.version, cur.minSecurityVersion)) {
       throw slotErr("downgrade_rejected", "manifest violates minSecurityVersion floor");
     }
-    if (daemon.version === runningVersion || !releaseVersionGte(daemon.version, runningVersion) || !releaseVersionGte(daemon.version, cur.currentSlot)) return { status: "not_newer", managedRoot };
+    const isNewer = daemon.version !== runningVersion
+      && releaseVersionGte(daemon.version, runningVersion)
+      && releaseVersionGte(daemon.version, cur.currentSlot);
+    return await run({ cur, manifest, trusted, isNewer, fetchBytes, remainingMs, totalCtrl });
+  } finally {
+    clearTimeout(totalTimer);
+    signal?.removeEventListener("abort", onOuterAbort);
+  }
+}
+
+export async function checkManagedSlotUpdateAvailable(
+  options: ManagedManifestFetchOptions,
+): Promise<ManagedSlotManifestCheckResult> {
+  return withVerifiedManagedManifest(options, async ({ manifest, trusted, isNewer }) => {
+    if (!isNewer) return { status: "not_newer", managedRoot: options.managedRoot };
+    const { daemon } = manifest;
+    return {
+      status: "available",
+      nextVersion: daemon.version,
+      minSecurityVersion: daemon.minSecurityVersion,
+      manifestTimestamp: trusted.timestamp,
+      publishedAt: manifest.publishedAt || new Date().toISOString(),
+      managedRoot: options.managedRoot,
+    };
+  });
+}
+
+export async function prepareManagedSlotUpdate(options: ManagedManifestFetchOptions & {
+  nodePath?: string;
+  skipHealthCheck?: boolean;
+}): Promise<{
+  status: "ready" | "not_newer";
+  nextVersion?: string;
+  nextEntryPath?: string;
+  minSecurityVersion?: string;
+  manifestTimestamp?: number;
+  publishedAt?: string;
+  managedRoot: string;
+}> {
+  const {
+    managedRoot,
+    env = process.env,
+    platform = process.platform,
+    publicKeys = DAEMON_MINISIGN_PUBLIC_KEYS,
+    signal,
+    nodePath,
+    skipHealthCheck,
+  } = options;
+  return withVerifiedManagedManifest(
+    options,
+    async ({ manifest, trusted, isNewer, fetchBytes, remainingMs, totalCtrl }) => {
+    if (!isNewer) return { status: "not_newer", managedRoot };
+    const { daemon } = manifest;
     const fallbackUrl = daemon.fallbackUrl ?? daemon.url;
     const fallbackSigUrl = daemon.fallbackSigUrl ?? daemon.sigUrl;
     const hasFallback = fallbackUrl !== daemon.url || fallbackSigUrl !== daemon.sigUrl;
@@ -609,7 +733,13 @@ export async function prepareManagedSlotUpdate(options: {
         await new Promise<void>((resolve, reject) => execFile(
           nodePath ?? process.execPath,
           ["--use-system-ca", path.join(staged.stageDir, "dist", "cli", "index.js"), "--version"],
-          { env: sanitizeChildEnv(env), timeout: 10_000, maxBuffer: 64 * 1024, windowsHide: true, signal: totalCtrl.signal },
+          {
+            env: sanitizeChildEnv(env),
+            timeout: 10_000,
+            maxBuffer: 64 * 1024,
+            windowsHide: true,
+            signal: totalCtrl.signal,
+          },
           (err, stdout) => {
             if (err) {
               const aborted = totalCtrl.signal.aborted || err.name === "AbortError" || err.code === "ABORT_ERR";
@@ -621,14 +751,25 @@ export async function prepareManagedSlotUpdate(options: {
           },
         ));
       }
-      const publishedDir = await publishStagedManagedSlot({ managedRoot, version: daemon.version, stageDir: staged.stageDir, stagedHashes: staged.stagedHashes, platform });
-      return { status: "ready", nextVersion: daemon.version, nextEntryPath: path.join(publishedDir, "dist", "cli", "index.js"), minSecurityVersion: daemon.minSecurityVersion, manifestTimestamp: trusted.timestamp, publishedAt: manifest.publishedAt || new Date().toISOString(), managedRoot };
+      const publishedDir = await publishStagedManagedSlot({
+        managedRoot,
+        version: daemon.version,
+        stageDir: staged.stageDir,
+        stagedHashes: staged.stagedHashes,
+        platform,
+      });
+      return {
+        status: "ready",
+        nextVersion: daemon.version,
+        nextEntryPath: path.join(publishedDir, "dist", "cli", "index.js"),
+        minSecurityVersion: daemon.minSecurityVersion,
+        manifestTimestamp: trusted.timestamp,
+        publishedAt: manifest.publishedAt || new Date().toISOString(),
+        managedRoot,
+      };
     } catch (err) {
       safeRmStageDir(staged.stageDir);
       throw err;
     }
-  } finally {
-    clearTimeout(totalTimer);
-    signal?.removeEventListener("abort", onOuterAbort);
-  }
+  });
 }

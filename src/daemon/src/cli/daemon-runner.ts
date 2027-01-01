@@ -27,11 +27,15 @@ import { createLogger, type Logger } from "../logger.js";
 import { UnknownRuntimeError } from "../manager/agent-router.js";
 import { createRotatingFileSink, type RotatingFileSink } from "../util/rotating-file-sink.js";
 import {
-  createDaemonSelfUpdateHandler,
+  createDaemonSelfUpdateController,
   peekLastUpdateStatusMarker,
   removeLastUpdateStatusMarker,
   type DaemonUpdateStatusEvent,
 } from "./daemon-self-update.js";
+import {
+  clearAutoUpdateCircuitBreaker,
+  ManagedSlotAutoUpdateScheduler,
+} from "../daemon/auto-update-scheduler.js";
 import { OwnerTrustStore } from "../auth/owner-trust-store.js";
 import { cleanupOwnStaleDaemonLogs, purgeDeletedMachineStorageDetailed } from "./daemon-storage-cleanup.js";
 import {
@@ -86,6 +90,7 @@ export interface PreparedDaemon {
   ownerToken: string;
   startedAt: string;
   nativeRebindSecret?: string;
+  autoUpdate?: boolean;
 }
 
 export interface DaemonReadyReceipt {
@@ -447,7 +452,12 @@ export async function runPreparedDaemon(
     await new Promise((resolve) => setTimeout(resolve, delayMs));
   };
 
+  let autoUpdateScheduler: ManagedSlotAutoUpdateScheduler | null = null;
+  let unsubscribeActivity: (() => void) | null = null;
   const stopDaemon = async (): Promise<void> => {
+    autoUpdateScheduler?.stop();
+    unsubscribeActivity?.();
+    unsubscribeActivity = null;
     if (process.env.NODE_ENV === "test" && process.env.ALOOK_DAEMON_TEST_STOP_REJECT === "1") {
       throw new Error("test teardown failed cmk_B0_FATAL_SECRET");
     }
@@ -541,23 +551,28 @@ export async function runPreparedDaemon(
 
   const reportUpdateStatus = (status: DaemonUpdateStatusEvent): boolean =>
     Boolean(daemon?.reportMachineUpdateStatus({ type: "machine_update_status", ...status }));
+  const selfUpdateController = createDaemonSelfUpdateController({
+    machineId: prepared.machineId,
+    baseDir: prepared.baseDir,
+    pid: process.pid,
+    startedAt: prepared.startedAt,
+    ownerToken: prepared.ownerToken,
+    installSource,
+    daemonVersion: prepared.daemonVersion,
+    ...(prepared.nativeRebindSecret ? { nativeRebindSecret: prepared.nativeRebindSecret } : {}),
+  }, {
+    logger: log,
+    stopSignal: shutdownAbort.signal,
+    onStatus: (status) => { reportUpdateStatus(status); },
+  });
 
   try {
     logDaemonStartup(log, prepared);
-    const handleSelfUpdate = createDaemonSelfUpdateHandler({
-      machineId: prepared.machineId,
-      baseDir: prepared.baseDir,
-      pid: process.pid,
-      startedAt: prepared.startedAt,
-      ownerToken: prepared.ownerToken,
-      installSource,
-      daemonVersion: prepared.daemonVersion,
-      ...(prepared.nativeRebindSecret ? { nativeRebindSecret: prepared.nativeRebindSecret } : {}),
-    }, {
-      logger: log,
-      stopSignal: shutdownAbort.signal,
-      onStatus: (status) => { reportUpdateStatus(status); },
-    });
+    const handleSelfUpdate = (): void => {
+      try { clearAutoUpdateCircuitBreaker(prepared.daemonDir); } catch {}
+      autoUpdateScheduler?.clearManifestCache();
+      selfUpdateController.triggerManual();
+    };
     daemon = await createDaemon({
       machineId: prepared.machineId,
       ...(prepared.ownerUserId ? { ownerUserId: prepared.ownerUserId } : {}),
@@ -688,6 +703,29 @@ export async function runPreparedDaemon(
   }
 
   logDaemonUp(log, daemon.proxyUrl, prepared.wsUrl);
+  const scheduler = new ManagedSlotAutoUpdateScheduler({
+    enabled: prepared.autoUpdate === true,
+    daemonDir: prepared.daemonDir,
+    runningVersion: prepared.daemonVersion,
+    installSource,
+    platform: process.platform,
+    foreground: opts.foreground,
+    ...(prepared.nativeRebindSecret ? { nativeRebindSecret: prepared.nativeRebindSecret } : {}),
+    ...(prepared.startupReceiptPath ? { startupReceiptPath: prepared.startupReceiptPath } : {}),
+    env: process.env,
+    getBusyReason: () => {
+      if (selfUpdateController.isInFlight()) return "busy_manual_update";
+      return daemon?.getAutoUpdateBusyReason() ?? null;
+    },
+    applyPreparedSlot: (ready, onFinished) =>
+      selfUpdateController.applyPreparedManagedSlot(ready, onFinished),
+    onOpTelemetry: (event) => daemon?.recordOpTelemetry(event),
+    flushTelemetry: () => daemon?.flushOpTelemetry(),
+    logger: log.child("auto-update"),
+  });
+  autoUpdateScheduler = scheduler;
+  unsubscribeActivity = daemon.onOperationalActivity?.(() => scheduler.observeActivity()) ?? null;
+  scheduler.start();
   setImmediate(() => {
     try { cleanupOwnStaleDaemonLogs({ baseDir: prepared.baseDir, machineId: prepared.machineId }); } catch {}
     void flushPendingCrashMarker({

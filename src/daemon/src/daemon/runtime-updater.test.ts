@@ -241,8 +241,10 @@ describe("RuntimeUpdater", () => {
       }) as unknown as typeof spawn,
     });
 
+    expect(updater.isBusy()).toBe(false);
     const first = updater.handleCommand({ type: "machine:update_runtime", runtimeId: "claude" });
     await vi.waitFor(() => expect(activeChildren.has("claude")).toBe(true));
+    expect(updater.isBusy()).toBe(true);
 
     // Duplicate while running is dropped without spawning.
     await updater.handleCommand({ type: "machine:update_runtime", runtimeId: "claude" });

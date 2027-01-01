@@ -92,6 +92,8 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
     .option("--install-source <source>", "daemon install source (npm or managed-slot)")
     .option("--owner-pubkey <b64url>", "pin Ed25519 owner root public key locally on first start")
     .option("--owner-handle <handle>", "pin owner Alook handle (e.g. name#1234) locally on first start")
+    .option("--auto-update", "enable opt-in headless Linux managed-slot idle auto-updates")
+    .option("--no-auto-update", "disable opt-in managed-slot auto-updates")
     .option("--foreground", "run in the current process and tee daemon logs to the terminal")
     .action(async function (this: Command) {
       const localOpts = this.opts();
@@ -108,6 +110,7 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
       const { daemonStart, daemonStartById } = await import("./daemon-start.js");
       const ownerPubKey = localOpts.ownerPubKey as string | undefined;
       const ownerHandle = localOpts.ownerHandle as string | undefined;
+      const autoUpdate = typeof localOpts.autoUpdate === "boolean" ? localOpts.autoUpdate : undefined;
       if (id) {
         await daemonStartById({
           id,
@@ -117,6 +120,7 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
           ...(launchOpts.installSource ? { installSource: launchOpts.installSource } : {}),
           ...(ownerPubKey ? { ownerPubKey } : {}),
           ...(ownerHandle ? { ownerHandle } : {}),
+          ...(autoUpdate !== undefined ? { autoUpdate } : {}),
         });
         return;
       }
@@ -126,6 +130,7 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
         ...launchOpts,
         ...(ownerPubKey ? { ownerPubKey } : {}),
         ...(ownerHandle ? { ownerHandle } : {}),
+        ...(autoUpdate !== undefined ? { autoUpdate } : {}),
         foreground: localOpts.foreground === true,
       });
     });

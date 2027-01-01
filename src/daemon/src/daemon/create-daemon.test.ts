@@ -6893,4 +6893,99 @@ describe("local triggers daemon lifecycle wiring", () => {
       expect(discoverModels).toHaveBeenCalledExactlyOnceWith("opencode");
     });
   });
+
+  it("reports live auto-update busyness, operational activity, and op telemetry flush", async () => {
+    let releaseRefresh!: () => void;
+    const refreshPending = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    let releaseDiag!: () => void;
+    const diagPending = new Promise<void>((resolve) => { releaseDiag = resolve; });
+    let releaseIm!: () => void;
+    const imPending = new Promise<void>((resolve) => { releaseIm = resolve; });
+    const imSpy = vi.spyOn(
+      (await import("../im/im-connector-manager.js")).ImConnectorManager.prototype,
+      "handleCommand",
+    ).mockImplementationOnce(() => imPending);
+
+    let activeSession: DaemonFakeSession | null = null;
+    const botId = "bot_auto_activity_1";
+    await withDaemon({
+      machineKey: "cmk_auto_busy_probe",
+      machineId: "cm_auto_busy_probe",
+      fetch: {
+        bots: [{ id: botId, name: "Bot", discriminator: "1234", runtime: "codex", isActive: true }],
+        runnerKey: "runner_auto_busy",
+      },
+      sessionFactory: async () => {
+        activeSession = daemonFakeSession({ emitTurnStarted: true });
+        return activeSession;
+      },
+      handleRefresh: () => refreshPending,
+      handleDiagnosticCommand: () => diagPending,
+    }, async ({ daemon, ws, frames, event }) => {
+      expect(daemon.getAutoUpdateBusyReason()).toBeNull();
+      let activityCount = 0;
+      const unsubscribe = daemon.onOperationalActivity(() => { activityCount += 1; });
+
+      // 1. machine:refresh RPC marks busy_rpc and bumps activity on start & finish.
+      ws.emit("message", JSON.stringify({ type: "machine:refresh" }));
+      await vi.waitFor(() => expect(daemon.getAutoUpdateBusyReason()).toBe("busy_rpc"));
+      expect(activityCount).toBeGreaterThanOrEqual(1);
+      releaseRefresh();
+      await vi.waitFor(() => expect(daemon.getAutoUpdateBusyReason()).toBeNull());
+
+      // 2. diagnostics:collect RPC marks busy_rpc and bumps activity on start & finish.
+      const beforeDiag = activityCount;
+      ws.emit("message", JSON.stringify({
+        type: "diagnostics:collect",
+        reportId: "dbr_auto_diag_1",
+        agentId: botId,
+        fromMs: 1_700_000_000_000,
+        deadlineAt: 1_700_087_000_000,
+      }));
+      await vi.waitFor(() => expect(daemon.getAutoUpdateBusyReason()).toBe("busy_rpc"));
+      expect(activityCount).toBeGreaterThan(beforeDiag);
+      releaseDiag();
+      await vi.waitFor(() => expect(daemon.getAutoUpdateBusyReason()).toBeNull());
+
+      // 3. imConnectorManager.handleCommand marks busy_rpc and bumps activity on start & finish.
+      const beforeIm = activityCount;
+      ws.emit("message", JSON.stringify({
+        type: "im:qr_start",
+        requestId: "req_im_busy_1",
+        botId,
+        triggerId: "trg_im_busy_1",
+        provider: "wechat",
+      }));
+      await vi.waitFor(() => expect(daemon.getAutoUpdateBusyReason()).toBe("busy_rpc"));
+      expect(imSpy).toHaveBeenCalledTimes(1);
+      expect(activityCount).toBeGreaterThan(beforeIm);
+      releaseIm();
+      await vi.waitFor(() => expect(daemon.getAutoUpdateBusyReason()).toBeNull());
+
+      // 4. Bot workload start and finish reset operational activity for 5m idle dwell.
+      const beforeWake = activityCount;
+      event(botId, "ping", { launchId: "launch-auto-1" });
+      await vi.waitFor(() => expect(activeSession).not.toBeNull());
+      await vi.waitFor(() => expect(daemon.getAutoUpdateBusyReason()).toBe("busy_agent"));
+      const duringTurn = activityCount;
+      expect(duringTurn).toBeGreaterThan(beforeWake);
+      await activeSession!.fire("runtime_event", { kind: "turn_end" });
+      await vi.waitFor(() => expect(daemon.getAutoUpdateBusyReason()).toBeNull());
+      expect(activityCount).toBeGreaterThan(duringTurn);
+
+      const countBeforeUnsub = activityCount;
+      unsubscribe();
+
+      daemon.recordOpTelemetry({
+        kind: "operation",
+        name: "daemon.auto_update",
+        surface: "managed_slot_poller",
+        target: "up_to_date",
+        outcome: "ok",
+      });
+      daemon.flushOpTelemetry();
+      await vi.waitFor(() => expect(frames().some((f) => f.type === "machine_telemetry")).toBe(true));
+      expect(activityCount).toBe(countBeforeUnsub);
+    });
+  });
 });

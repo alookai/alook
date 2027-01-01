@@ -16,6 +16,7 @@ export interface LocalTriggerManagerOptions {
   canDeliverScheduledWake?: (agentId: string) => boolean;
   deliverWake: (agentId: string, message: { id: string; text: string }) => boolean | Promise<boolean>;
   onActiveCountChange?: (activeCount: number) => void;
+  onActivity?: () => void;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
   log?: { info(m: string, f?: Record<string, unknown>): void; warn(m: string, f?: Record<string, unknown>): void };
   now?: () => number;
@@ -415,11 +416,13 @@ export class LocalTriggerManager {
       agentId, triggerId, kind: "scheduled", abortController: ac, promise: runPromise,
     };
     this.activeRuns.add(activeRun);
+    this.options.onActivity?.();
     slot.inFlight = runPromise;
     try {
       await runPromise;
     } finally {
       this.activeRuns.delete(activeRun);
+      this.options.onActivity?.();
       if (slot.inFlight === runPromise) slot.inFlight = null;
       if (slot.running && !slot.timer && !this.stopping && this.hasRecord(agentId, triggerId)) {
         const delayMs = slot.pendingImmediate ? 0 : this.computeDelayMs(record.intervalSec);
@@ -803,11 +806,17 @@ export class LocalTriggerManager {
       promise: runPromise,
     };
     this.activeRuns.add(activeRun);
+    this.options.onActivity?.();
     try {
       return await runPromise;
     } finally {
       this.activeRuns.delete(activeRun);
+      this.options.onActivity?.();
     }
+  }
+
+  inFlightRunCount(): number {
+    return this.activeRuns.size;
   }
 
   async stopForAgent(agentId: string): Promise<void> {

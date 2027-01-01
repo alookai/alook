@@ -31,6 +31,8 @@ import type { MemoryReminderOptions } from "../memory/size-reminder.js";
 import type { RuntimeReprobeOptions, RuntimeSelfHealOptions } from "./runtime-self-heal.js";
 import type { OwnerAuthEnvelope } from "@alook/shared/owner-auth";
 import type { OwnerTrustStore } from "../auth/owner-trust-store.js";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
+import type { AutoUpdateBusyReason } from "./auto-update-scheduler.js";
 
 export type DaemonBot = {
   id: string;
@@ -261,6 +263,10 @@ export interface RunningDaemon {
    */
   onOpen(hook: () => void): void;
   reportMachineUpdateStatus(frame: MachineUpdateStatusFrame): boolean;
+  getAutoUpdateBusyReason(): Exclude<AutoUpdateBusyReason, "busy_manual_update"> | null;
+  recordOpTelemetry(event: DaemonOpEvent): void;
+  flushOpTelemetry(): void;
+  onOperationalActivity(listener: () => void): () => void;
   proxyUrl: string;
   installSource: DaemonInstallSource;
   localBridge?: {

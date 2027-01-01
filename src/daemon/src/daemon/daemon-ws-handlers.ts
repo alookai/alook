@@ -169,6 +169,9 @@ export interface RegisterDaemonWsHandlersDeps {
   protectedTransferDirs?: TransferProtectedDirs;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
   recordPiiTelemetry?: (event: { outcome: "blocked" | "timeout" | "error"; code?: string }) => void;
+  onRpcStart?: () => void;
+  onRpcEnd?: () => void;
+  onActivity?: () => void;
   revocationSyncRetryDelaysMs?: readonly number[];
   revocationRefreshIntervalMs?: number;
   computerController?: ComputerProxyController;
@@ -285,6 +288,20 @@ export function registerDaemonWsHandlers(
 
   let imCommandGeneration = 0;
   let needsAuthoritativeImResync = false;
+  const trackRpcOp = <T>(fn: () => Promise<T> | T): Promise<T> => {
+    deps.onActivity?.();
+    deps.onRpcStart?.();
+    try {
+      return Promise.resolve(fn()).finally(() => {
+        deps.onRpcEnd?.();
+        deps.onActivity?.();
+      });
+    } catch (err) {
+      deps.onRpcEnd?.();
+      deps.onActivity?.();
+      return Promise.reject(err);
+    }
+  };
 
   const imTriggersReconciler = createStateReconciler({
     stopSignal: deps.stopSignal,
@@ -432,7 +449,7 @@ export function registerDaemonWsHandlers(
     }
     if (command.type !== "machine:tunnel_req") return;
     const reqSignal = deps.stopSignal.aborted ? deps.stopSignal : tunnelAbort.signal;
-    void handleRemoteComputerTunnelReq(command, {
+    void trackRpcOp(() => handleRemoteComputerTunnelReq(command, {
       selfMachineId, e2eeKey, peerKeyPinStore: resolvePinStore(), replayGuard: resolveReplayGuard(),
       computerController: remoteComputerController, piiProxy: localPiiStore, serverBaseUrl: opts.serverUrl,
       hasLocalBot: botSync.hasBot, isAllowedRemoteBot: (id) => botSync.isAllowedRemoteBot(id),
@@ -453,7 +470,7 @@ export function registerDaemonWsHandlers(
       signal: reqSignal,
       protectedDirs: deps.protectedTransferDirs,
       logWarn: (msg, fields) => log.warn(msg, fields),
-    }).then(
+    })).then(
       (res) => channel.reportMachineTunnelRes(res),
       (err) => {
         log.warn("machine tunnel rpc failed", {
@@ -535,7 +552,8 @@ export function registerDaemonWsHandlers(
         const baseCeiling = pickImCeilingFields(base);
         const ceiling = merged ?? (delta ? applyImDeltaToCeiling(baseCeiling, delta) : baseCeiling);
         const nextConfig = { botId: command.botId, triggerId: command.triggerId, ...ceiling };
-        void imConnectorManager.handleCommand({ type: "im:config_sync", action: "upsert", ...nextConfig })
+        const upsertCmd = { type: "im:config_sync" as const, action: "upsert" as const, ...nextConfig };
+        void trackRpcOp(() => imConnectorManager.handleCommand(upsertCmd))
           .then(() => {
             if (!merged && deps.ownerIngress?.isPinned()) deps.ownerIngress.recordAuthorizedImPolicy(nextConfig);
           })
@@ -543,7 +561,7 @@ export function registerDaemonWsHandlers(
       }
       return WS_CONTROL_COMMAND_CONSUMED;
     }
-    void imConnectorManager.handleCommand(command).then(() => {
+    void trackRpcOp(() => imConnectorManager.handleCommand(command)).then(() => {
       if (command.type !== "im:config_sync") return;
       if (command.action === "delete") {
         deps.ownerIngress?.removeAuthorizedImPolicy(command.botId, command.triggerId);
@@ -562,7 +580,7 @@ export function registerDaemonWsHandlers(
   channel.onCommand((command) => {
     if (command.type !== "accounts:manage") return;
     if (deps.isStopping()) return WS_CONTROL_COMMAND_CONSUMED;
-    void (async () => {
+    void trackRpcOp(async () => {
       if (!deps.accountsService) {
         replyAccounts(command.requestId, { revision: 0, pools: [] }, {
           code: "ACCOUNTS_UNAVAILABLE", message: "Account management is unavailable on this daemon",
@@ -582,7 +600,7 @@ export function registerDaemonWsHandlers(
           });
         }
       }
-    })();
+    });
     return WS_CONTROL_COMMAND_CONSUMED;
   });
   channel.onCommand((command) => {
@@ -591,7 +609,7 @@ export function registerDaemonWsHandlers(
       replyPii(command.botId, command.requestId, { status: "error", code: "PII_BOT_NOT_FOUND" });
       return WS_CONTROL_COMMAND_CONSUMED;
     }
-    void (async () => {
+    void trackRpcOp(async () => {
       try {
         const fence = botSync.writeFence?.capture(command.botId);
         const bots = await botSync.listMyBotsHttp(true);
@@ -608,7 +626,7 @@ export function registerDaemonWsHandlers(
       } catch {
         replyPii(command.botId, command.requestId, { status: "error", code: "PII_UNAVAILABLE" });
       }
-    })();
+    });
     return WS_CONTROL_COMMAND_CONSUMED;
   });
   channel.onCommand((command) => {
@@ -617,7 +635,7 @@ export function registerDaemonWsHandlers(
       replyTriggers(command.botId, command.requestId, { status: "error", code: "BOT_NOT_FOUND" });
       return WS_CONTROL_COMMAND_CONSUMED;
     }
-    void (async () => {
+    void trackRpcOp(async () => {
       try {
         if (!deps.localTriggers) {
           replyTriggers(command.botId, command.requestId, { status: "error", code: "TRIGGER_UNAVAILABLE" });
@@ -652,7 +670,7 @@ export function registerDaemonWsHandlers(
       } catch {
         replyTriggers(command.botId, command.requestId, { status: "error", code: "TRIGGER_UNAVAILABLE" });
       }
-    })();
+    });
     return WS_CONTROL_COMMAND_CONSUMED;
   });
   channel.onCommand((command) => {
@@ -663,7 +681,8 @@ export function registerDaemonWsHandlers(
         const found = localClones?.runtime.store.findByOwnerDmChannelId(command.botId, command.channelId);
         if (found && !found.deleted) {
           const delOpts = { preserveOwnerDm: true, clearOwnerDm: true };
-          void localClones!.runtime.deleteClone(command.botId, found.record.handle, delOpts).catch((err) => {
+          const handle = found.record.handle;
+          void trackRpcOp(() => localClones!.runtime.deleteClone(command.botId, handle, delOpts)).catch((err) => {
             log.warn("failed to soft-delete clone on sidechat deletion", {
               botId: command.botId, channelId: command.channelId, handle: found.record.handle,
               error: err instanceof Error ? err.message : String(err),
@@ -676,14 +695,16 @@ export function registerDaemonWsHandlers(
         deps.getLocalClones?.()?.runtime.syncOwnerDmThreadTitle?.(command.botId, command.channelId, command.name);
         return WS_CONTROL_COMMAND_CONSUMED;
       case "machine:refresh":
-        void opts.handleRefresh?.().catch(() => { log.warn("machine refresh failed"); });
+        void trackRpcOp(() => Promise.resolve(opts.handleRefresh?.())).catch(() => {
+          log.warn("machine refresh failed");
+        });
         return WS_CONTROL_COMMAND_CONSUMED;
       case "machine:update_runtime": {
         const handler = opts.handleRuntimeUpdate
           ? () => opts.handleRuntimeUpdate!(command)
           : deps.runtimeUpdater ? () => deps.runtimeUpdater!.handleCommand(command) : null;
         if (handler) {
-          void Promise.resolve(handler()).catch((err) => {
+          void trackRpcOp(() => Promise.resolve(handler())).catch((err) => {
             log.warn("runtime update command failed", {
               runtimeId: command.runtimeId, error: err instanceof Error ? err.message : String(err),
             });
@@ -699,7 +720,9 @@ export function registerDaemonWsHandlers(
   channel.onCommand(createMachineStopCommandListener(opts.onStopRequested));
   // Diagnostics likewise claims its machine-level command before bot/router.
   channel.onCommand(createDiagnosticsCommandListener({
-    handleDiagnosticCommand: opts.handleDiagnosticCommand,
+    handleDiagnosticCommand: opts.handleDiagnosticCommand
+      ? (command) => trackRpcOp(() => opts.handleDiagnosticCommand!(command))
+      : undefined,
     reportDiagnosticFailure: opts.reportDiagnosticFailure,
   }));
   // Local reminder bookkeeping observes real desired-watermark advances even
@@ -708,6 +731,7 @@ export function registerDaemonWsHandlers(
   channel.onWakeDesiredAdvance((cmd) => {
     recovery.bumpServerWakeEpoch(cmd.agentId);
     selfSleepScheduler?.observeMessage();
+    deps.onActivity?.();
     deps.getFollowWatchdog()?.observeIncomingChannelMessage(cmd.agentId, cmd.unreadNotice.channel);
   });
   channel.onCommand((cmd) => {

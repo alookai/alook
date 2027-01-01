@@ -84,6 +84,7 @@ export interface DaemonManagerOptionsDeps {
   botSync: DaemonBotSyncController;
   localClones?: LocalCloneRuntime;
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
+  onOperationalActivity?: () => void;
   diagnosticTrace: DiagnosticFsmTrace;
   onRuntimeRawLine?: (agentId: string, line: string) => void;
   resolveAccountEnv?: ResolveAccountEnvFn;
@@ -184,6 +185,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       const manager = deps.getManager();
       const hasBot = deps.botSync.hasBot(ownerAgentId);
       selfSleepScheduler?.observeWorkloadActivity(workloadId, state === "running");
+      deps.onOperationalActivity?.();
       const isMainIdle = kind === "main" && state === "idle";
       if (isMainIdle) {
         inboxAckBeacons.clearActiveTurn(ownerAgentId);

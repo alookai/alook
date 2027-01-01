@@ -6,6 +6,7 @@ import * as zlib from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assertManagedSlotRollbackAllowed,
+  checkManagedSlotUpdateAvailable,
   commitManagedSlotPointer,
   DAEMON_MINISIGN_PUBLIC_KEYS,
   DIR_RENAME_RETRY_DELAYS_MS,
@@ -946,5 +947,78 @@ describe("managed-slot-update", () => {
       manifestTimestamp: 1766000900,
       publishedAt: "2026-12-30T00:00:00.000Z",
     })).rejects.toMatchObject({ code: "downgrade_rejected" });
+  });
+
+  it("checkManagedSlotUpdateAvailable verifies signed manifest without downloading the tarball", async () => {
+    const kp = generateMinisignKeypair();
+    const version = "0.1.130";
+    const baseUrl = "https://releases.alook.ai";
+    const tarUrl = `${baseUrl}/daemon/v${version}/alook-daemon-${version}.tar.gz`;
+    const manifestObj = {
+      schemaVersion: 1,
+      channel: "stable",
+      publishedAt: "2027-01-01T00:00:00.000Z",
+      daemon: {
+        version,
+        minSecurityVersion: "0.1.112",
+        tag: `daemon-v${version}`,
+        url: tarUrl,
+        sigUrl: `${tarUrl}.minisig`,
+        sha256: "a".repeat(64),
+        sizeBytes: 1024,
+      },
+    };
+    const manifestBuf = Buffer.from(JSON.stringify(manifestObj), "utf8");
+    const manifestSig = signMinisign(
+      manifestBuf,
+      kp,
+      `timestamp:1766001000\tfile:manifest.json\tversion:${version}\tmin_security_version:0.1.112\thashed`,
+    );
+    const root = makeTempDir("manifest-precheck");
+    seedManagedCurrentJson(root, { currentSlot: "0.1.114", minSecurityVersion: "0.1.112" });
+    const fetchedUrls: string[] = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      if (url.endsWith("/manifest.json")) return new Response(manifestBuf, { status: 200 });
+      if (url.endsWith("/manifest.json.minisig")) return new Response(manifestSig, { status: 200 });
+      throw new Error(`unexpected tarball download: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const available = await checkManagedSlotUpdateAvailable({
+      managedRoot: root,
+      runningVersion: "0.1.114",
+      env: { ALOOK_RELEASE_BASE_URL: baseUrl, ALOOK_RELEASE_CHANNEL: "stable" },
+      fetchFn: mockFetch,
+      publicKeys: [kp.publicKeyB64],
+    });
+    expect(available).toEqual({
+      status: "available",
+      nextVersion: version,
+      minSecurityVersion: "0.1.112",
+      manifestTimestamp: 1766001000,
+      publishedAt: "2027-01-01T00:00:00.000Z",
+      managedRoot: root,
+    });
+    expect(fetchedUrls.every((u) => !u.endsWith(".tar.gz"))).toBe(true);
+
+    const upToDate = await checkManagedSlotUpdateAvailable({
+      managedRoot: root,
+      runningVersion: version,
+      env: { ALOOK_RELEASE_BASE_URL: baseUrl, ALOOK_RELEASE_CHANNEL: "stable" },
+      fetchFn: mockFetch,
+      publicKeys: [kp.publicKeyB64],
+    });
+    expect(upToDate).toEqual({ status: "not_newer", managedRoot: root });
+
+    // Fail closed when current.json is absent.
+    const emptyRoot = makeTempDir("manifest-precheck-empty");
+    await expect(checkManagedSlotUpdateAvailable({
+      managedRoot: emptyRoot,
+      runningVersion: "0.1.114",
+      env: { ALOOK_RELEASE_BASE_URL: baseUrl, ALOOK_RELEASE_CHANNEL: "stable" },
+      fetchFn: mockFetch,
+      publicKeys: [kp.publicKeyB64],
+    })).rejects.toThrow(/missing or lacks nodeVersion/);
   });
 });

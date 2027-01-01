@@ -33,6 +33,7 @@ import {
   DEFAULT_RETRY_DELAYS_MS,
   DEFAULT_SILENT_EXIT_GRACE_MS,
   appendUpdateLog,
+  createDaemonSelfUpdateController,
   createDaemonSelfUpdateHandler,
   envWithNodeDirOnPath,
   lastUpdateStatusPath,
@@ -1924,5 +1925,93 @@ describe("daemon self-update lifecycle", () => {
     expect(fs.existsSync(intentFile)).toBe(false);
     expect(proxyStatuses).toEqual([{ phase: "failed", code: "helper_timeout" }]);
     expect(fs.readFileSync(logPath, "utf8")).toContain('"stage":"proxy_detect"');
+  });
+
+  it("applyPreparedManagedSlot spawns silent helper, tracks isInFlight, and reports failure via callback", async () => {
+    vi.useFakeTimers();
+    const owner = writePid();
+    await withManagedRoot("auto-apply-ctrl-", async (managedRoot) => {
+      const nextEntryPath = writePriorSlotEntry(managedRoot, "1.2.0");
+      const prepared = {
+        status: "ready" as const,
+        nextVersion: "1.2.0",
+        nextEntryPath,
+        minSecurityVersion: "0.0.1",
+        manifestTimestamp: 1766000200,
+        publishedAt: "2027-01-01T00:00:00Z",
+        managedRoot,
+      };
+      const statuses: DaemonUpdateStatusEvent[] = [];
+      const children: Array<ReturnType<typeof fakeChild>> = [];
+      const spawnProcess = vi.fn(() => {
+        const c = fakeChild(90_000 + children.length);
+        children.push(c);
+        return c;
+      });
+      const ctrl = new AbortController();
+      testStopControllers.push(ctrl);
+      const controller = createDaemonSelfUpdateController({
+        machineId,
+        baseDir,
+        pid: owner.pid,
+        startedAt: owner.startedAt,
+        ownerToken: owner.ownerToken,
+        installSource: "managed-slot",
+        daemonVersion: "1.1.0",
+      }, {
+        spawnProcess: asSpawn(spawnProcess),
+        npmLaunchNodePath: "/usr/bin/node",
+        npmLaunchEnv: { PATH: "/usr/bin", ALOOK_MANAGED_ROOT: managedRoot },
+        npmLaunchPlatform: "linux",
+        helperTimeoutMs: 2_000,
+        stopSignal: ctrl.signal,
+        onStatus: (s) => statuses.push(s),
+      });
+
+      expect(controller.isInFlight()).toBe(false);
+      const results: Array<{ ok: boolean; code?: string }> = [];
+      expect(controller.applyPreparedManagedSlot(prepared, (r) => results.push(r))).toBe(true);
+      expect(controller.isInFlight()).toBe(true);
+      // Concurrent apply while in-flight returns false cleanly.
+      expect(controller.applyPreparedManagedSlot(prepared)).toBe(false);
+      expect(statuses).toEqual([]);
+
+      // Non-zero exit invokes onFinished callback without emitting WS machine_update_status.
+      children[0]!.emit("exit", 1, null);
+      expect(controller.isInFlight()).toBe(false);
+      expect(statuses).toEqual([]);
+      expect(results).toEqual([{ ok: false, code: "update_failed" }]);
+
+      // Timeout invokes onFinished with helper_timeout and removes intent.
+      expect(controller.applyPreparedManagedSlot(prepared, (r) => results.push(r))).toBe(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(results.at(-1)).toEqual({ ok: false, code: "helper_timeout" });
+      expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
+
+      // Synchronous spawn throw cleans up intent and rethrows.
+      spawnProcess.mockImplementationOnce(() => {
+        throw Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
+      });
+      expect(() => controller.applyPreparedManagedSlot(prepared)).toThrow(/ENOENT/);
+      expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
+
+      // Guardrails: missing entrypoint, ownership mismatch, and non-managed-slot throw cleanly.
+      expect(() => controller.applyPreparedManagedSlot({
+        ...prepared,
+        nextEntryPath: path.join(managedRoot, "slots", "9.9.9", "dist", "cli", "index.js"),
+      })).toThrow(/entrypoint missing/);
+      writePid("different-owner-token");
+      expect(() => controller.applyPreparedManagedSlot(prepared)).toThrow(/ownership changed/);
+      writePid(owner.ownerToken);
+      const npmCtrl = createDaemonSelfUpdateController({
+        machineId,
+        baseDir,
+        pid: owner.pid,
+        startedAt: owner.startedAt,
+        ownerToken: owner.ownerToken,
+        installSource: "npm",
+      }, { stopSignal: ctrl.signal });
+      expect(() => npmCtrl.applyPreparedManagedSlot(prepared)).toThrow(/managed-slot install source required/);
+    });
   });
 });

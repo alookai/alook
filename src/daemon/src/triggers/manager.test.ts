@@ -562,17 +562,24 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
     "enforces single-flight overlap skip, 5-failure auto-pause without waking bot, and recovery on start",
     { timeout: SUBPROC_TIMEOUT },
     async () => {
-      const { root, manager, wakes, logs } = createSandbox();
+      const activityEvents: number[] = [];
+      const { root, manager, wakes, logs } = createSandbox({
+        onActivity: () => activityEvents.push(manager.inFlightRunCount()),
+      });
       const mSlow = join(root, "slow-sf");
       const slow = manager.add("bot_sf", {
         name: "slow", intervalSec: 60,
         source: markedSrc(mSlow, "  await new Promise((r) => setTimeout(r, 250));\n  return null;"),
       });
       manager.start("bot_sf", slow.id);
+      expect(manager.inFlightRunCount()).toBe(0);
+      expect(activityEvents).toEqual([]);
       const storeRef = (manager as unknown as { store: LocalTriggerStore }).store;
       const origSave = storeRef.saveRegistry.bind(storeRef);
       const first = manager.runScheduledTick("bot_sf", slow.id);
       await waitForFile(mSlow);
+      expect(manager.inFlightRunCount()).toBe(1);
+      expect(activityEvents).toEqual([1]);
       // P1: skippedOverlaps persist failure must not reject background tick
       storeRef.saveRegistry = () => {
         throw new Error("overlap-ebusy");
@@ -580,6 +587,10 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
       await expect(manager.runScheduledTick("bot_sf", slow.id)).resolves.toBeUndefined();
       storeRef.saveRegistry = origSave;
       await first;
+      expect(manager.inFlightRunCount()).toBe(0);
+      expect(activityEvents).toEqual([1, 0]);
+      await manager.test("bot_sf", { source: NOOP_SRC });
+      expect(activityEvents).toEqual([1, 0, 1, 0]);
       expect(detailOf(manager, "bot_sf", slow.id).skippedOverlaps).toBe(1);
       expect(logs.some((l) => l.msg === "local_trigger_persist_failed")).toBe(true);
 
