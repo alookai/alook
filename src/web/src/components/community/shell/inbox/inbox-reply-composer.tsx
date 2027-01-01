@@ -97,7 +97,8 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
     }, [ref])
     const draftKey = channelId ? `inbox/${channelId}` : undefined
     const scopedDraftKey = registry?.accountId && draftKey ? `${registry.accountId}:${draftKey}` : undefined
-    const activeScopeRef = useLatestRef(scopedDraftKey)
+    const scopeKey = scopedDraftKey ?? draftKey
+    const activeScopeRef = useLatestRef(scopeKey)
     const activateRoster = useCallback(() => {
       setRosterActivated(true)
     }, [])
@@ -166,7 +167,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
           .catch((error) => {
             if (isAbortError(error) || !isSameSession()) return
             const activeComposer = composerRef.current
-            const sameScope = activeScopeRef.current === scopedDraftKey
+            const sameScope = activeScopeRef.current === scopeKey
             let restored = false
             if (activeComposer && sameScope) {
               setErrorMessage(formatInlineReplyError(error))
@@ -191,7 +192,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
           })
         return true
       },
-      [activeScopeRef, onCancelReply, onSend, registry, replyingTo?.id, replyingTo?.seq, scopedDraftKey],
+      [activeScopeRef, onCancelReply, onSend, registry, replyingTo?.id, replyingTo?.seq, scopeKey, scopedDraftKey],
     )
 
     const composerReplyingTo = useMemo(() => (

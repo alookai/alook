@@ -509,6 +509,25 @@ describe("InboxReplyComposer mention roster resolution", () => {
         expect(mocks.restoreDraft).toHaveBeenCalledWith("Original failed", [videoAtt])
         expect(readComposerAttachmentSession("u_me:inbox/ch_pub").map((e) => e.file)).toEqual([videoAtt.file])
         busyView.unmount()
+
+        // 4. Null registry (standalone render): switching channelId still guards against cross-channel corruption
+        mocks.hasRegistry = false
+        mocks.restoreDraft.mockReset().mockReturnValue(true)
+        let rejectStandalone!: (err: Error) => void
+        const onSendStandalone = vi.fn(() => new Promise<void>((_res, rej) => { rejectStandalone = rej }))
+        const standaloneView = render(makeChannelComposer({ channelId: "ch_pub", onSend: onSendStandalone }))
+        const acceptStandalone = mocks.composerProps?.onAcceptSend as (markdown: string) => boolean
+        act(() => {
+          expect(acceptStandalone("Standalone reply")).toBe(true)
+        })
+        standaloneView.rerender(makeChannelComposer({ channelId: "ch_other", onSend: onSendStandalone }))
+        await act(async () => {
+          rejectStandalone(new Error("network drop"))
+          await Promise.resolve()
+        })
+        expect(mocks.restoreDraft).not.toHaveBeenCalled()
+        expect(standaloneView.queryByRole("alert")).toBeNull()
+        standaloneView.unmount()
       } finally {
         URL.revokeObjectURL = origRevoke
       }

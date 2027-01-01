@@ -15,7 +15,6 @@ import {
 } from "@/lib/persisted-account-identity"
 import { isMessageOutboxCacheKey } from "@/lib/persisted-account-store"
 import { cacheTransaction } from "@/lib/query-cache-store"
-import { messageScopeKey } from "@/stores/community/message-stream-store"
 
 const CACHE_PREFIX = "alook:outbox:"
 const PREFIX = `${CACHE_PREFIX}v1:`
@@ -48,13 +47,15 @@ type AccountOwnerAccess = {
 }
 
 let storageResetEpoch = 0
-let nextOpVersion = 0
+let nextOpOrder = 0
 const opVersions = new Map<string, number>()
+const activeOpCounts = new Map<string, number>()
 const opQueues = new Map<string, Promise<unknown>>()
 
 registerAccountStorageResetListener(() => {
   storageResetEpoch += 1
   opVersions.clear()
+  activeOpCounts.clear()
 })
 
 function validateNonEmptyChannelId(channelId: string): string | undefined {
@@ -77,12 +78,27 @@ function channelFromKey(key: string): string | undefined {
   return parsed?.channelId ? validateNonEmptyChannelId(parsed.channelId) : undefined
 }
 
-function enqueueOp<T>(opKey: string, version: number, run: () => Promise<T>): Promise<T> {
+function retainOp(opKey: string, epoch: number): () => void {
+  activeOpCounts.set(opKey, (activeOpCounts.get(opKey) ?? 0) + 1)
+  let released = false
+  return () => {
+    if (released || epoch !== storageResetEpoch) return
+    released = true
+    const remaining = (activeOpCounts.get(opKey) ?? 1) - 1
+    if (remaining <= 0) {
+      activeOpCounts.delete(opKey)
+      opVersions.delete(opKey)
+    } else {
+      activeOpCounts.set(opKey, remaining)
+    }
+  }
+}
+
+function enqueueOp<T>(opKey: string, run: () => Promise<T>): Promise<T> {
   const prev = opQueues.get(opKey) ?? Promise.resolve()
   const task = prev.catch(() => undefined).then(run)
   const tracked = task.finally(() => {
     if (opQueues.get(opKey) === tracked) opQueues.delete(opKey)
-    if (opVersions.get(opKey) === version) opVersions.delete(opKey)
   })
   opQueues.set(opKey, tracked)
   return task
@@ -136,28 +152,38 @@ function stripTransientAttachments(message: Msg, uploadStatus: OutboxIntent["upl
   return rest
 }
 
+function serializeUploadMeta(
+  upload: SendAttachment,
+  bytes: ArrayBuffer,
+  expectedSize: number,
+  thumbnailBytes?: ArrayBuffer,
+): PersistedOutboxUpload {
+  const { file, thumbnailBlob, previewObjectUrl, thumbnailObjectUrl, ...meta } = upload
+  const preservedPreview = nonBlobUrl(previewObjectUrl)
+  const preservedThumb = nonBlobUrl(thumbnailObjectUrl)
+  return {
+    ...meta,
+    bytes,
+    name: file.name,
+    type: file.type,
+    lastModified: file.lastModified,
+    expectedSize,
+    ...(preservedPreview ? { previewObjectUrl: preservedPreview } : {}),
+    ...(preservedThumb ? { thumbnailObjectUrl: preservedThumb } : {}),
+    ...(thumbnailBytes ? { thumbnailBytes, thumbnailType: thumbnailBlob?.type ?? "" } : {}),
+  }
+}
+
 async function serializeUploads(uploads: readonly SendAttachment[]): Promise<PersistedOutboxUpload[]> {
   const out: PersistedOutboxUpload[] = []
-  for (const { file, thumbnailBlob, previewObjectUrl, thumbnailObjectUrl, ...meta } of uploads) {
-    const bytes = await file.arrayBuffer()
-    if (bytes.byteLength !== file.size) throw new Error("Attachment byte length mismatch")
-    const thumbnailBytes = thumbnailBlob ? await thumbnailBlob.arrayBuffer() : undefined
-    if (thumbnailBlob && thumbnailBytes && thumbnailBytes.byteLength !== thumbnailBlob.size) {
+  for (const upload of uploads) {
+    const bytes = await upload.file.arrayBuffer()
+    if (bytes.byteLength !== upload.file.size) throw new Error("Attachment byte length mismatch")
+    const thumbnailBytes = upload.thumbnailBlob ? await upload.thumbnailBlob.arrayBuffer() : undefined
+    if (upload.thumbnailBlob && thumbnailBytes && thumbnailBytes.byteLength !== upload.thumbnailBlob.size) {
       throw new Error("Thumbnail byte length mismatch")
     }
-    const preservedPreview = nonBlobUrl(previewObjectUrl)
-    const preservedThumb = nonBlobUrl(thumbnailObjectUrl)
-    out.push({
-      ...meta,
-      bytes,
-      name: file.name,
-      type: file.type,
-      lastModified: file.lastModified,
-      expectedSize: file.size,
-      ...(preservedPreview ? { previewObjectUrl: preservedPreview } : {}),
-      ...(preservedThumb ? { thumbnailObjectUrl: preservedThumb } : {}),
-      ...(thumbnailBytes ? { thumbnailBytes, thumbnailType: thumbnailBlob?.type ?? "" } : {}),
-    })
+    out.push(serializeUploadMeta(upload, bytes, upload.file.size, thumbnailBytes))
   }
   return out
 }
@@ -217,66 +243,123 @@ function restoreUploads(uploads: readonly PersistedOutboxUpload[], createUrls: b
   })
 }
 
+function buildRecord(
+  owner: PersistedPreviewOwner,
+  scope: MessageStreamScope,
+  intent: OutboxIntent,
+  localUploads: PersistedOutboxUpload[],
+  now: number,
+): PersistedOutboxRecord {
+  return {
+    version: 1,
+    owner,
+    scope,
+    nonce: intent.nonce,
+    tempId: intent.tempId,
+    localOrdinal: intent.localOrdinal,
+    message: stripTransientAttachments(intent.message, intent.uploadStatus),
+    uploadStatus: intent.uploadStatus,
+    ...(intent.mentionType ? { mentionType: intent.mentionType } : {}),
+    ...(intent.analyticsOperation ? { analyticsOperation: intent.analyticsOperation } : {}),
+    localUploads,
+    savedAt: now,
+  }
+}
+
 export async function savePersistedOutboxIntent(
   accountId: string | null,
   scope: MessageStreamScope,
   intent: OutboxIntent,
   isLive?: () => boolean,
+  metadataOnly = false,
 ): Promise<boolean> {
   const channelId = accountId ? validateNonEmptyChannelId(scope.id) : undefined
   if (!accountId || !channelId || !intent.nonce) return false
   const epoch = storageResetEpoch
   const opKey = keyFor(accountId, channelId, intent.nonce)
-  const version = ++nextOpVersion
-  opVersions.set(opKey, version)
-  const stillCurrent = () => epoch === storageResetEpoch && opVersions.get(opKey) === version && (!isLive || isLive())
-  const clearVersion = () => { if (opVersions.get(opKey) === version) opVersions.delete(opKey) }
+  const myOrder = ++nextOpOrder
+  const release = retainOp(opKey, epoch)
+  const stillCurrent = () =>
+    epoch === storageResetEpoch && (opVersions.get(opKey) ?? 0) <= myOrder && (!isLive || isLive())
+  const commitVersion = () => { opVersions.set(opKey, Math.max(opVersions.get(opKey) ?? 0, myOrder)) }
 
-  let localUploads: PersistedOutboxUpload[]
   try {
-    if (!stillCurrent()) { clearVersion(); return false }
-    localUploads = await serializeUploads(intent.localUploads)
-  } catch {
-    clearVersion()
-    return false
-  }
-  if (!stillCurrent()) { clearVersion(); return false }
-
-  return enqueueOp(opKey, version, async () => {
     if (!stillCurrent()) return false
-    try {
-      return await cacheTransaction("readwrite", async (store) => {
-        if (!stillCurrent()) return false
-        const access = await readOutboxAccountOwner(store, accountId)
-        if (!access || access.fences.get(channelId)?.deleted || !stillCurrent()) return false
-        const now = Date.now()
-        await scanAccountRecords(store, accountPrefixFor(accountId), (cursor) => {
-          if (cursor.key !== opKey && isExpired((cursor.value as { savedAt?: unknown } | null)?.savedAt, now)) {
-            store.delete(cursor.primaryKey)
-          }
-        })
-        if (!stillCurrent()) return false
-        const record: PersistedOutboxRecord = {
-          version: 1,
-          owner: ownerForChannel(access, channelId),
-          scope,
-          nonce: intent.nonce,
-          tempId: intent.tempId,
-          localOrdinal: intent.localOrdinal,
-          message: stripTransientAttachments(intent.message, intent.uploadStatus),
-          uploadStatus: intent.uploadStatus,
-          ...(intent.mentionType ? { mentionType: intent.mentionType } : {}),
-          ...(intent.analyticsOperation ? { analyticsOperation: intent.analyticsOperation } : {}),
-          localUploads,
-          savedAt: now,
+    const settledHasAttachments = intent.uploadStatus === "settled"
+      && intent.message.attachments?.length === intent.localUploads.length
+
+    if (metadataOnly || settledHasAttachments) {
+      const patchResult = await enqueueOp(opKey, async (): Promise<"saved" | "aborted" | "missing"> => {
+        if (!stillCurrent()) return "aborted"
+        try {
+          return await cacheTransaction("readwrite", async (store) => {
+            const validChannelId = validateNonEmptyChannelId(channelId)
+            if (!validChannelId || !stillCurrent()) return "aborted"
+            const access = await readOutboxAccountOwner(store, accountId)
+            if (!access || access.fences.get(validChannelId)?.deleted || !stillCurrent()) return "aborted"
+            const now = Date.now()
+            const owner = ownerForChannel(access, validChannelId)
+            const existing = parseStoredRecord(await promisifyRequest<unknown>(store.get(opKey)), owner, now)
+            if (!stillCurrent()) return "aborted"
+            if (existing && existing.localUploads.length === intent.localUploads.length) {
+              const patchedUploads = existing.localUploads.map((stored, idx) => {
+                const cur = intent.localUploads[idx]!
+                return {
+                  ...stored,
+                  ...(cur.uploadedAttachmentId ? { uploadedAttachmentId: cur.uploadedAttachmentId } : {}),
+                  ...(cur.uploadedHasThumbnail ? { uploadedHasThumbnail: true } : {}),
+                }
+              })
+              store.put(buildRecord(owner, scope, intent, patchedUploads, now), opKey)
+              commitVersion()
+              return "saved"
+            }
+            if (settledHasAttachments) {
+              const metaUploads = intent.localUploads.map((u) => serializeUploadMeta(u, new ArrayBuffer(0), 0))
+              store.put(buildRecord(owner, scope, intent, metaUploads, now), opKey)
+              commitVersion()
+              return "saved"
+            }
+            return "missing"
+          })
+        } catch {
+          return "aborted"
         }
-        store.put(record, opKey)
-        return true
       })
-    } catch {
-      return false
+      if (patchResult !== "missing") return patchResult === "saved"
     }
-  })
+
+    if (!stillCurrent()) return false
+    const localUploads = await serializeUploads(intent.localUploads)
+    if (!stillCurrent()) return false
+
+    return await enqueueOp(opKey, async () => {
+      if (!stillCurrent()) return false
+      try {
+        return await cacheTransaction("readwrite", async (store) => {
+          if (!stillCurrent()) return false
+          const access = await readOutboxAccountOwner(store, accountId)
+          if (!access || access.fences.get(channelId)?.deleted || !stillCurrent()) return false
+          const now = Date.now()
+          await scanAccountRecords(store, accountPrefixFor(accountId), (cursor) => {
+            if (cursor.key !== opKey && isExpired((cursor.value as { savedAt?: unknown } | null)?.savedAt, now)) {
+              store.delete(cursor.primaryKey)
+            }
+          })
+          if (!stillCurrent()) return false
+          store.put(buildRecord(ownerForChannel(access, channelId), scope, intent, localUploads, now), opKey)
+          commitVersion()
+          return true
+        })
+      } catch {
+        return false
+      }
+    })
+  } catch {
+    return false
+  } finally {
+    release()
+  }
 }
 
 export async function deletePersistedOutboxIntent(
@@ -286,14 +369,20 @@ export async function deletePersistedOutboxIntent(
 ): Promise<void> {
   const validChannel = accountId ? validateNonEmptyChannelId(channelId) : undefined
   if (!accountId || !validChannel || !nonce) return
+  const epoch = storageResetEpoch
   const opKey = keyFor(accountId, validChannel, nonce)
-  const version = ++nextOpVersion
-  opVersions.set(opKey, version)
-  await enqueueOp(opKey, version, async () => {
-    try {
-      await cacheTransaction("readwrite", async (store) => { store.delete(opKey) })
-    } catch {}
-  })
+  const myOrder = ++nextOpOrder
+  const release = retainOp(opKey, epoch)
+  opVersions.set(opKey, myOrder)
+  try {
+    await enqueueOp(opKey, async () => {
+      try {
+        await cacheTransaction("readwrite", async (store) => { store.delete(opKey) })
+      } catch {}
+    })
+  } finally {
+    release()
+  }
 }
 
 function hasConfirmedCanonicalNonce(
@@ -359,8 +448,7 @@ export async function hydratePersistedMessageOutbox(registry: CommunityDbRegistr
       staleKeys.push(keyFor(accountId, record.scope.id, record.nonce))
       continue
     }
-    const existing = registry.runtime.messageStream.get().entries.get(messageScopeKey(record.scope))
-    if (existing?.state.outboxByNonce.has(record.nonce)) continue
+    if (registry.runtime.messageStream.actions.getRetryPayload(record.scope, record.nonce)) continue
     const uploadStatus = record.uploadStatus === "settled"
       ? "settled"
       : record.localUploads.length === 0 ? "none" : "failed"

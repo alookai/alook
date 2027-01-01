@@ -15,7 +15,7 @@ import {
 } from "@/lib/community/messages/message-stream"
 
 type MessageOutboxPersistence = {
-  save: (scope: MessageStreamScope, intent: OutboxIntent) => void
+  save: (scope: MessageStreamScope, intent: OutboxIntent, metadataOnly?: boolean) => void
   remove: (channelId: string, nonce: string) => void
 }
 
@@ -93,8 +93,10 @@ export function createMessageStreamStore(
           for (const nonce of overlay.outboxByNonce.keys()) {
             if (!transition.state.outboxByNonce.has(nonce)) persistence.remove(scope.id, nonce)
           }
-          for (const [nonce, nextIntent] of transition.state.outboxByNonce) {
-            if (overlay.outboxByNonce.get(nonce) !== nextIntent) persistence.save(scope, nextIntent)
+          if (event.type === "uploadFileSettled" || event.type === "uploadSettled") {
+            for (const [nonce, nextIntent] of transition.state.outboxByNonce) {
+              if (overlay.outboxByNonce.get(nonce) !== nextIntent) persistence.save(scope, nextIntent, true)
+            }
           }
         }
         notifyAutoReloadBlockerChanged()

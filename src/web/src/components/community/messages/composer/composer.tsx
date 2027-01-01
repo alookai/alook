@@ -193,8 +193,7 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
             if (activeHandleRef.current && editorReadyRef.current) {
               return activeHandleRef.current.restoreDraft(text, attachments)
             }
-            invokeOrQueue((handle) => { handle.restoreDraft(text, attachments) }, false)
-            return true
+            return false
           },
           isEmpty: () => activeHandleRef.current ? activeHandleRef.current.isEmpty() : true,
           openFilePicker: () => {

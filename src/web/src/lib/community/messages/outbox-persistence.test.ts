@@ -3,6 +3,7 @@ import { QueryClient } from "@tanstack/react-query"
 import { get, keys, set } from "idb-keyval"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
+import { presentMessageAttachment } from "@/lib/community/media/attachment-presentation"
 import { acceptMessageIntent, prepareMessageIntent } from "@/lib/community/messages/message-send-intent"
 import { materializeIntent } from "@/lib/community/messages/message-stream"
 import { resolveCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
@@ -498,5 +499,85 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
       conversationRef: "/Lab#1234/general",
       replyToRef: "#41",
     })
+  })
+
+  it(
+    "preserves in-flight save #1 on save #2 read error and patches upload settlements without re-reading File bytes",
+    async () => {
+    await qualifyAccount(accountId)
+    const scope = { kind: "channel" as const, id: channelId, serverId }
+
+    // (a) Failing save #2 (arrayBuffer rejects) must NOT cancel an in-flight save #1
+    let releaseSave1!: (buf: ArrayBuffer) => void
+    const file1 = new File([new Uint8Array([7, 8, 9])], "first.jpg", { type: "image/jpeg" })
+    vi.spyOn(file1, "arrayBuffer").mockImplementation(
+      () => new Promise<ArrayBuffer>((resolve) => { releaseSave1 = resolve }),
+    )
+    const brokenFile2 = new File([new Uint8Array([1, 2, 3])], "broken.jpg", { type: "image/jpeg" })
+    vi.spyOn(brokenFile2, "arrayBuffer").mockRejectedValueOnce(new DOMException("Revoked handle", "NotReadableError"))
+
+    const baseIntent = {
+      nonce: "non_cancel_nonce",
+      tempId: "temp_nc",
+      localOrdinal: 1,
+      status: "pending" as const,
+      uploadStatus: "pending" as const,
+      message: { id: "temp_nc", type: "chat" as const, authorId: accountId, content: "keep me" },
+    }
+    const save1 = savePersistedOutboxIntent(accountId, scope, { ...baseIntent, localUploads: [{ file: file1 }] })
+    const save2 = savePersistedOutboxIntent(accountId, scope, { ...baseIntent, localUploads: [{ file: brokenFile2 }] })
+    expect(await save2).toBe(false)
+    releaseSave1(new Uint8Array([7, 8, 9]).buffer)
+    expect(await save1).toBe(true)
+    const savedKeys = (await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))
+    expect(savedKeys).toHaveLength(1)
+
+    // (b) uploadFileSettled and uploadSettled patch IDB metadata in-place without re-reading file.arrayBuffer()
+    const reg = await makeRegistry(accountId)
+    const photo = new File([new Uint8Array([1, 2, 3, 4])], "photo.png", { type: "image/png" })
+    const readSpy = vi.spyOn(photo, "arrayBuffer")
+    const nonce = acceptMessageIntent(reg.runtime, scope, {
+      content: "in-place patch",
+      author: { id: accountId, name: "Bryan", avatar: "B" },
+      attachments: [{ file: photo }],
+    })!
+    await vi.waitFor(async () => {
+      const k = (await keys(storage.cacheStore)).filter((x) => isMessageOutboxCacheKey(x, accountId))
+      expect(k).toHaveLength(2)
+    })
+    expect(readSpy).toHaveBeenCalledTimes(1)
+
+    reg.runtime.messageStream.actions.dispatch(scope, {
+      type: "uploadFileSettled",
+      nonce,
+      index: 0,
+      attachmentId: "att_inplace_1",
+      hasThumbnail: true,
+    })
+    reg.runtime.messageStream.actions.dispatch(scope, {
+      type: "uploadSettled",
+      nonce,
+      attachments: [presentMessageAttachment({
+        id: "att_inplace_1",
+        name: "photo.png",
+        url: `/api/community/channels/${channelId}/attachments/att_inplace_1`,
+        contentType: "image/png",
+        sizeBytes: 4,
+      })],
+    })
+    // uploadFailed / postFail / retry must also not trigger extra file.arrayBuffer() reads
+    reg.runtime.messageStream.actions.dispatch(scope, { type: "postFail", nonce })
+    reg.runtime.messageStream.actions.dispatch(scope, { type: "retry", nonce })
+
+    await vi.waitFor(async () => {
+      const all = (await keys(storage.cacheStore)).filter((x) => String(x).endsWith(`:${nonce}`))
+      const rec = await get<{ uploadStatus?: string; localUploads?: Array<{ uploadedAttachmentId?: string }> }>(
+        all[0]!,
+        storage.cacheStore,
+      )
+      expect(rec?.uploadStatus).toBe("settled")
+      expect(rec?.localUploads?.[0]?.uploadedAttachmentId).toBe("att_inplace_1")
+    })
+    expect(readSpy).toHaveBeenCalledTimes(1)
   })
 })
