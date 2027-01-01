@@ -50,6 +50,11 @@ function waitSocketReady<T extends net.Socket | tls.TLSSocket>(
   mapError: (err: Error | null) => Error,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      safeDestroy(sock);
+      reject(abortError(signal.reason));
+      return;
+    }
     let settled = false;
     const cleanup = () => {
       sock.removeListener(readyEvent, onReady);
@@ -154,7 +159,12 @@ class TunnelHandshakeReader {
     this.socket.removeListener("end", this.onClose);
     this.signal.removeEventListener("abort", this.onAbort);
     this.socket.pause();
-    if (unshiftLeftover && this.buf.length > 0) {
+    if (
+      unshiftLeftover
+      && this.buf.length > 0
+      && !this.socket.readableEnded
+      && !this.socket.destroyed
+    ) {
       const leftover = this.buf;
       this.buf = Buffer.alloc(0);
       this.socket.unshift(leftover);
@@ -262,6 +272,7 @@ function upgradeToTls(
   signal: AbortSignal,
   ca?: string | Buffer,
 ): Promise<tls.TLSSocket> {
+  if (signal.aborted) return Promise.reject(abortError(signal.reason));
   const tlsSock = tls.connect({
     ...(underlying ? { socket: underlying } : { host: endpoint.host, port: endpoint.port }),
     servername: net.isIP(endpoint.host) ? undefined : endpoint.host,
@@ -315,12 +326,16 @@ export async function connectTlsWithSystemProxy(
     proxySocket = await waitSocketReady(raw, isHttps ? "secureConnect" : "connect", ac.signal, (err) =>
       proxyError(err ? "Proxy connection failed" : "Proxy connection closed"),
     );
+    const guardProxyError = () => {};
+    proxySocket.on("error", guardProxyError);
+    if (ac.signal.aborted) throw abortError(ac.signal.reason);
     if (proxyUrl.protocol === "http:" || proxyUrl.protocol === "https:") {
       await handshakeHttpConnect(proxySocket, proxyUrl, endpoint, ac.signal);
     } else {
       await handshakeSocks5(proxySocket as net.Socket, proxyUrl, endpoint, ac.signal);
     }
     const tlsSocket = await upgradeToTls(proxySocket, endpoint, ac.signal, options?.ca);
+    proxySocket.removeListener("error", guardProxyError);
     proxySocket = null;
     return tlsSocket;
   } catch (err) {

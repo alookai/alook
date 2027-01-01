@@ -746,6 +746,34 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       const proxyFailRes = await proxyFailConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop");
       expect(proxyFailRes).toMatchObject({ ok: false, code: "connection_failed" });
       if (!proxyFailRes.ok) expect(proxyFailRes.error).toContain("system proxy");
+
+      // Post-connect IMAP failure closes socket immediately instead of hanging on LOGOUT
+      const writtenCmds: string[] = [];
+      let stalledStream: PassThrough | null = null;
+      const { connector: closeOnFailConn } = makeConnector("state-close-on-fail", {
+        triggerId: "bwh_close_fail",
+        botId: "bot_close_fail",
+        allowedSenders: [],
+        imapConnect: async () => {
+          const s = new PassThrough();
+          stalledStream = s;
+          const orig = s.write.bind(s);
+          s.write = ((chunk: unknown, ..._rest: unknown[]) => {
+            const text = String(chunk);
+            writtenCmds.push(text);
+            if (text.includes("LOGIN ")) orig("+ ready\r\n");
+            else if (text.includes("owner@example.test")) orig("+ ready\r\n");
+            else if (text.includes("abcdefghijklmnop")) orig("A0001 NO [AUTHENTICATIONFAILED] bad\r\n");
+            return true;
+          }) as typeof s.write;
+          orig("* OK ready\r\n");
+          return s;
+        },
+      });
+      const closeOnFailRes = await closeOnFailConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop");
+      expect(closeOnFailRes).toMatchObject({ ok: false, code: "invalid_credentials" });
+      expect(writtenCmds.some((c) => c.includes("LOGOUT"))).toBe(false);
+      expect(stalledStream!.destroyed).toBe(true);
       failConn.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
       await expect(failConn.pollOnce()).rejects.toThrow();
       expect(failConn.getAccountSummary().status).toBe("error");

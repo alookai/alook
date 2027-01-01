@@ -80,6 +80,7 @@ async function startHttpProxy(
 interface Socks5ServerOpts {
   requireAuth?: { user: string; pass: string };
   replyAtyp?: 0x01 | 0x03 | 0x04;
+  fragmentReplyOneByte?: boolean;
   overrideGreeting?: Buffer;
   overrideAuthReply?: Buffer;
   overrideConnectReply?: Buffer;
@@ -163,6 +164,7 @@ async function startSocks5Proxy(targetTlsPort: number, opts: Socks5ServerOpts = 
         capturedHosts.push(host);
         capturedPorts.push(port);
         stage = "done";
+        client.pause();
         client.removeListener("data", onData);
         if (opts.overrideConnectReply) {
           client.write(opts.overrideConnectReply);
@@ -175,10 +177,26 @@ async function startSocks5Proxy(targetTlsPort: number, opts: Socks5ServerOpts = 
             : replyAtyp === 0x04
               ? Buffer.concat([Buffer.from([0x04]), Buffer.alloc(16), Buffer.from([0x1f, 0x90])])
               : Buffer.from([0x01, 127, 0, 0, 1, 0x1f, 0x90]);
-          client.write(Buffer.concat([Buffer.from([0x05, 0x00, 0x00]), bnd]));
-          if (buf.length > 0) upstream.write(buf);
-          client.pipe(upstream);
-          upstream.pipe(client);
+          const replyBuf = Buffer.concat([Buffer.from([0x05, 0x00, 0x00]), bnd]);
+          const finishPipe = () => {
+            if (buf.length > 0) upstream.write(buf);
+            client.pipe(upstream);
+            upstream.pipe(client);
+          };
+          if (opts.fragmentReplyOneByte) {
+            let idx = 0;
+            const writeNext = () => {
+              if (client.destroyed) return;
+              client.write(replyBuf.subarray(idx, idx + 1));
+              idx += 1;
+              if (idx < replyBuf.length) setTimeout(writeNext, 2);
+              else finishPipe();
+            };
+            writeNext();
+          } else {
+            client.write(replyBuf);
+            finishPipe();
+          }
         });
         upstream.on("error", () => client.destroy());
         client.on("close", () => upstream.destroy());
@@ -236,6 +254,35 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
       // Send HTTP 200 coalesced with non-TLS bytes to exercise leftover unshift before TLS upgrade
       client.write("HTTP/1.1 200 Connection Established\r\n\r\nNOT_TLS_BYTES");
     });
+    const coalescedFinProxy = await startHttpProxy(tlsServer.port, (_req, client) => {
+      // Coalesced trailer + immediate FIN must reject cleanly without ERR_STREAM_UNSHIFT_AFTER_END_EVENT
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\nTRAILER");
+      client.end();
+    });
+    const http10Proxy = await startHttpProxy(tlsServer.port, (_req, client) => {
+      const upstream = net.connect(tlsServer.port, "127.0.0.1", () => {
+        client.write("HTTP/1.0 200 Connection established\r\n\r\n");
+        client.pipe(upstream);
+        upstream.pipe(client);
+      });
+      upstream.on("error", () => client.destroy());
+      client.on("close", () => upstream.destroy());
+    });
+    let abortOnHandshakeAc: AbortController | null = null;
+    let abortHandshakeClosed = false;
+    let resolveAbortHandshakeClosed!: () => void;
+    const abortHandshakeClosedP = new Promise<void>((r) => {
+      resolveAbortHandshakeClosed = r;
+    });
+    const abortOnHandshakeProxy = await startHttpProxy(tlsServer.port, (_req, client) => {
+      client.once("close", () => {
+        abortHandshakeClosed = true;
+        resolveAbortHandshakeClosed();
+      });
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n", () => {
+        abortOnHandshakeAc?.abort();
+      });
+    });
     const badStatusProxy = await startHttpProxy(tlsServer.port, (_req, client) => {
       client.end("GARBAGE\r\n\r\n");
     });
@@ -267,6 +314,17 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
       });
       expect(await httpsReader.readLine(2_000)).toBe("* OK Mock Gmail TLS");
       httpsSock.destroy();
+
+      // 2b. HTTP/1.0 200 Connection established proxy response
+      const http10Sock = await connectHardcodedTls(IMAP_EP, 5_000, {
+        env: { HTTPS_PROXY: `http://127.0.0.1:${http10Proxy.port}` },
+        ca: gmailCert.cert,
+      });
+      const http10Reader = new BoundedSocketReader(http10Sock, {
+        label: "TEST", maxBufferBytes: 4096, maxLineBytes: 1024,
+      });
+      expect(await http10Reader.readLine(2_000)).toBe("* OK Mock Gmail TLS");
+      http10Sock.destroy();
 
       // 3. Strict TLS verification is never bypassed through proxy (untrusted CA rejects)
       await expect(connectHardcodedTls(IMAP_EP, 5_000, {
@@ -300,8 +358,15 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
       const coalescedErr = await connectHardcodedTls(IMAP_EP, 5_000, {
         env: { HTTPS_PROXY: `http://127.0.0.1:${coalescedProxy.port}` },
       }).catch((e) => e);
-      // Must fail during TLS parsing of the unshifted bytes, NOT during proxy CONNECT
+      // Must fail during TLS parsing of the unshifted bytes, NOT during proxy CONNECT or timeout
       expect((coalescedErr as { code?: string })?.code).not.toBe("proxy_error");
+      expect((coalescedErr as { code?: string })?.code).not.toBe("timeout");
+
+      const coalescedFinErr = await connectHardcodedTls(IMAP_EP, 5_000, {
+        env: { HTTPS_PROXY: `http://127.0.0.1:${coalescedFinProxy.port}` },
+      }).catch((e) => e);
+      expect(coalescedFinErr).toBeInstanceOf(Error);
+      expect((coalescedFinErr as { code?: string })?.code).not.toBe("ERR_STREAM_UNSHIFT_AFTER_END_EVENT");
 
       await expect(connectHardcodedTls(IMAP_EP, 5_000, {
         env: { HTTPS_PROXY: `http://127.0.0.1:${badStatusProxy.port}` },
@@ -328,10 +393,19 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
       });
       setTimeout(() => midAc.abort(), 30);
       await expect(midP).rejects.toMatchObject({ code: "ABORT_ERR" });
+
+      abortOnHandshakeAc = new AbortController();
+      await expect(connectHardcodedTls(IMAP_EP, 5_000, {
+        env: { HTTPS_PROXY: `http://127.0.0.1:${abortOnHandshakeProxy.port}` },
+        signal: abortOnHandshakeAc.signal,
+      })).rejects.toMatchObject({ code: "ABORT_ERR" });
+      await abortHandshakeClosedP;
+      expect(abortHandshakeClosed).toBe(true);
     } finally {
       await Promise.all([
         plainProxy.close(), httpsProxy.close(), errProxy.close(), hugeHeaderProxy.close(),
-        floodProxy.close(), coalescedProxy.close(), badStatusProxy.close(), closeProxy.close(), hangProxy.close(),
+        floodProxy.close(), coalescedProxy.close(), coalescedFinProxy.close(), http10Proxy.close(),
+        abortOnHandshakeProxy.close(), badStatusProxy.close(), closeProxy.close(), hangProxy.close(),
       ]);
     }
   });
@@ -340,6 +414,7 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
     const noAuthV4 = await startSocks5Proxy(tlsServer.port, { replyAtyp: 0x01 });
     const noAuthDomain = await startSocks5Proxy(tlsServer.port, { replyAtyp: 0x03 });
     const noAuthV6 = await startSocks5Proxy(tlsServer.port, { replyAtyp: 0x04 });
+    const fragmentedSocks = await startSocks5Proxy(tlsServer.port, { replyAtyp: 0x01, fragmentReplyOneByte: true });
     const authProxy = await startSocks5Proxy(tlsServer.port, { requireAuth: { user: "alice", pass: "s3cr3t" } });
     const badVerProxy = await startSocks5Proxy(tlsServer.port, { overrideGreeting: Buffer.from([0x04, 0x00]) });
     const forceAuthProxy = await startSocks5Proxy(tlsServer.port, { overrideGreeting: Buffer.from([0x05, 0x02]) });
@@ -354,8 +429,8 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
     const closeSocks = await startSocks5Proxy(tlsServer.port, { closeEarly: true });
 
     try {
-      // 1. No-auth SOCKS5 + ATYP 0x03 domain name resolution + IPv4/domain/IPv6 BND.ADDR replies
-      for (const proxy of [noAuthV4, noAuthDomain, noAuthV6]) {
+      // 1. No-auth SOCKS5 + ATYP 0x03 domain name resolution + IPv4/domain/IPv6 + 1-byte fragmented reply
+      for (const proxy of [noAuthV4, noAuthDomain, noAuthV6, fragmentedSocks]) {
         const sock = await connectHardcodedTls(IMAP_EP, 5_000, {
           env: { ALL_PROXY: `socks5h://127.0.0.1:${proxy.port}` },
           ca: gmailCert.cert,
@@ -387,10 +462,13 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
       expect(String(badPwErr.message)).not.toContain("wrongpass");
       expect(String(badPwErr.message)).not.toContain("alice");
 
-      // 3. Protocol error paths + oversized creds + timeout + premature close
+      // 3. Protocol error paths + oversized ASCII & UTF-8 creds + timeout + premature close
       await expect(connectHardcodedTls(IMAP_EP, 5_000, {
         env: { ALL_PROXY: `socks5h://${"u".repeat(256)}:pw@127.0.0.1:${authProxy.port}` },
       })).rejects.toMatchObject({ code: "proxy_error" });
+      await expect(connectHardcodedTls(IMAP_EP, 5_000, {
+        env: { ALL_PROXY: `socks5h://${encodeURIComponent("中".repeat(86))}:pw@127.0.0.1:${authProxy.port}` },
+      })).rejects.toMatchObject({ code: "proxy_error", message: expect.stringContaining("protocol limit") });
       await expect(connectHardcodedTls(IMAP_EP, 5_000, {
         env: { ALL_PROXY: `socks5h://127.0.0.1:${badVerProxy.port}` },
       })).rejects.toMatchObject({ code: "proxy_error" });
@@ -414,7 +492,7 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
       })).rejects.toMatchObject({ code: "proxy_error" });
     } finally {
       await Promise.all([
-        noAuthV4.close(), noAuthDomain.close(), noAuthV6.close(), authProxy.close(),
+        noAuthV4.close(), noAuthDomain.close(), noAuthV6.close(), fragmentedSocks.close(), authProxy.close(),
         badVerProxy.close(), forceAuthProxy.close(), rejectMethodProxy.close(),
         refusedConnectProxy.close(), badAtypProxy.close(), hangSocks.close(), closeSocks.close(),
       ]);

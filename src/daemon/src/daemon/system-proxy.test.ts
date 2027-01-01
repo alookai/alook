@@ -327,6 +327,13 @@ describe("detectSystemProxy and env helpers", () => {
     expect(matchesNoProxy("imap.gmail.com", 993, "imap.gmail.com:465")).toBe(false);
     expect(matchesNoProxy("10.0.0.1", 993, "0.0.1")).toBe(false);
     expect(matchesNoProxy("[2001:db8::1]", 993, "[2001:db8::1]:993")).toBe(true);
+    expect(matchesNoProxy("2001:db8::1", 993, "2001:db8::1")).toBe(true);
+    expect(matchesNoProxy("[2001:db8::1]", 993, "2001:db8::1")).toBe(true);
+    expect(matchesNoProxy("2001:db8::2", 993, "2001:db8::1")).toBe(false);
+    expect(matchesNoProxy("imap.gmail.com.", 993, "gmail.com")).toBe(true);
+    expect(matchesNoProxy("imap.gmail.com", 993, "*.gmail.com.")).toBe(true);
+    expect(matchesNoProxy("imap.gmail.com.", 993, "imap.gmail.com.:993")).toBe(true);
+    expect(matchesNoProxy("imap.gmail.com.", 465, "imap.gmail.com.:993")).toBe(false);
 
     // Priority: HTTPS_PROXY > ALL_PROXY > HTTP_PROXY; skips unsupported schemes and invalid URLs
     const p1 = await resolveSystemProxyUrl(
@@ -359,15 +366,18 @@ describe("detectSystemProxy and env helpers", () => {
 
     // Falls back to detect callback when no explicit env is set, and respects detected NO_PROXY
     const detect = vi.fn(async () => ({ ALL_PROXY: "socks5h://127.0.0.1:1080", NO_PROXY: "smtp.gmail.com:465" }));
-    expect((await resolveSystemProxyUrl({ host: "imap.gmail.com", port: 993 }, { env: {}, detect }))?.href)
-      .toBe("socks5h://127.0.0.1:1080");
+    const liveAc = new AbortController();
+    expect((await resolveSystemProxyUrl(
+      { host: "imap.gmail.com", port: 993 },
+      { env: {}, signal: liveAc.signal, detect },
+    ))?.href).toBe("socks5h://127.0.0.1:1080");
     expect(await resolveSystemProxyUrl({ host: "smtp.gmail.com", port: 465 }, { env: {}, detect })).toBeNull();
     expect(detect).toHaveBeenCalledTimes(2);
 
-    // Detect errors and aborted signals fail safely to null
+    // Detect errors (with and without AbortSignal) and aborted signals fail safely to null
     expect(await resolveSystemProxyUrl(
       { host: "imap.gmail.com", port: 993 },
-      { env: {}, detect: async () => { throw new Error("boom"); } },
+      { env: {}, signal: liveAc.signal, detect: async () => { throw new Error("boom"); } },
     )).toBeNull();
 
     const ac = new AbortController();

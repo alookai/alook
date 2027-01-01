@@ -57,19 +57,23 @@ export function mergeNoProxyEnv(...rawLists: readonly (string | undefined)[]): s
 const stripHostBrackets = (host: string): string =>
   host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 
+const stripTrailingDot = (value: string): string =>
+  isIP(value) === 0 && value.endsWith(".") ? value.slice(0, -1) : value;
+
 export function matchesNoProxy(hostname: string, port: number, noProxyRaw?: string): boolean {
-  const host = stripHostBrackets(hostname.trim().toLowerCase());
+  const host = stripTrailingDot(stripHostBrackets(hostname.trim().toLowerCase()));
   if (host === "localhost" || host === "::1" || (isIPv4(host) && host.startsWith("127."))) return true;
   if (!noProxyRaw) return false;
   return noProxyRaw.split(",").some((rawEntry) => {
     const entry = rawEntry.trim().toLowerCase();
     if (!entry || entry === "<local>") return false;
     if (entry === "*") return true;
+    if (isIPv6(entry)) return host === entry;
     const m = entry.startsWith("[")
       ? /^(\[[^\]]+\])(?::(\d+))?$/.exec(entry)
       : /^([^:]+)(?::(\d+))?$/.exec(entry);
     if (!m || (m[2] && Number(m[2]) !== port)) return false;
-    const norm = stripHostBrackets(m[1]!).replace(/^\*\./, "").replace(/^\./, "");
+    const norm = stripTrailingDot(stripHostBrackets(m[1]!).replace(/^\*\./, "").replace(/^\./, ""));
     return Boolean(norm && (host === norm || (isIP(host) === 0 && host.endsWith(`.${norm}`))));
   });
 }
@@ -266,6 +270,10 @@ function parseTunnelProxyUrl(raw: string | undefined): URL | null {
 
 function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(signal.reason ?? new Error("aborted"));
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason ?? new Error("aborted"));
     signal.addEventListener("abort", onAbort, { once: true });

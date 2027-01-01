@@ -325,15 +325,18 @@ export class GmailConnector {
     };
 
     const imap = this.imapClient({ timeoutMs: EMAIL_CONNECT_VERIFY_TIMEOUT_MS });
+    let imapOk = false;
     try {
       await imap.connect();
       await imap.login(email, appPassword);
       await imap.selectMailbox(this.folderOrLabel);
+      imapOk = true;
     } catch (err) {
       this.recordError("connect", err, "imap");
       return fail(err);
     } finally {
-      await imap.logout();
+      if (imapOk) await imap.logout();
+      else imap.close();
     }
     if (this.stopped) {
       return { ok: false, code: "connection_failed", error: "Email connector stopped during verification." };
