@@ -3108,7 +3108,6 @@
   "community_machines_protection_tip_unpinned": "請從你的主電腦重新連接這台電腦以啟用裝置保護。",
   "community_machines_protection_tip_update": "請更新這台電腦以啟用裝置保護。",
   "community_machines_ready_for_bots_suffix": "— 新增一個或多個 Bot。",
-  "community_machines_rebind_copy_action": "複製指令",
   "community_machines_rebind_desc": "更換主電腦後需要重新連結。複製指令在這台電腦的終端機執行即可恢復。",
   "community_machines_rebind_title": "這台電腦上的機器人暫時收不到訊息",
   "community_machines_refresh_dialog_desc": "重新啟動這台電腦上的 Alook 以偵測新的 Agent 或登入狀態變更，Bot 會自動重新連線。",

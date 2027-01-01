@@ -31,7 +31,9 @@ import {
 } from "#paraglide/messages/community_machines_protection_tip_update"
 import { community_machines_accounts_dialog_title } from "#paraglide/messages/community_machines_accounts_dialog_title"
 import { community_machines_action_restart } from "#paraglide/messages/community_machines_action_restart"
-import { community_machines_rebind_copy_action } from "#paraglide/messages/community_machines_rebind_copy_action"
+import {
+  community_machines_pair_copy_command_tooltip,
+} from "#paraglide/messages/community_machines_pair_copy_command_tooltip"
 import { community_machines_rebind_desc } from "#paraglide/messages/community_machines_rebind_desc"
 import { community_machines_rebind_title } from "#paraglide/messages/community_machines_rebind_title"
 import { community_machines_runtime_error_detail } from "#paraglide/messages/community_machines_runtime_error_detail"
@@ -549,7 +551,9 @@ function MachineCardBody({
               onClick={() => void copyRebindCommand()}
             >
               {copiedRebindCommand ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}
-              <span>{copiedRebindCommand ? common_state_copied() : community_machines_rebind_copy_action()}</span>
+              <span>
+                {copiedRebindCommand ? common_state_copied() : community_machines_pair_copy_command_tooltip()}
+              </span>
             </Button>
           )}
         >

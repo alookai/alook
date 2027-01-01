@@ -3108,7 +3108,6 @@
   "community_machines_protection_tip_unpinned": "기기 보호를 사용하려면 메인 컴퓨터에서 이 머신을 다시 연결하세요.",
   "community_machines_protection_tip_update": "기기 보호를 사용하려면 이 머신을 업데이트하세요.",
   "community_machines_ready_for_bots_suffix": "— Bot을 하나 이상 추가해 보세요.",
-  "community_machines_rebind_copy_action": "명령어 복사",
   "community_machines_rebind_desc": "메인 컴퓨터를 변경해 다시 연결해야 해요. 명령어를 복사해 이 컴퓨터의 터미널에서 실행해 주세요.",
   "community_machines_rebind_title": "이 컴퓨터의 봇이 아직 답장할 수 없어요",
   "community_machines_refresh_dialog_desc": "새 에이전트나 로그인 변경 사항을 감지하기 위해 이 머신의 Alook을 다시 시작해요. Bot은 자동으로 다시 연결돼요.",

@@ -423,7 +423,7 @@ describe("restored machine observations", () => {
       expect(view.getByText(m.community_machines_rebind_title())).toBeInTheDocument()
       expect(view.getByText(m.community_machines_rebind_desc())).toBeInTheDocument()
 
-      fireEvent.click(view.getByRole("button", { name: m.community_machines_rebind_copy_action() }))
+      fireEvent.click(view.getByRole("button", { name: m.community_machines_pair_copy_command_tooltip() }))
       await act(async () => { await Promise.resolve() })
       expect(writeText).toHaveBeenCalledWith(
         `npx --yes @alook/daemon@latest daemon trust-owner --id cm_linux_1 -- ${pubKey}`,

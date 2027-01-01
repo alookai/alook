@@ -3108,7 +3108,6 @@
   "community_machines_protection_tip_unpinned": "Reconnect this machine from your main computer to enable device protection.",
   "community_machines_protection_tip_update": "Update this machine to enable device protection.",
   "community_machines_ready_for_bots_suffix": "— add one or more bots.",
-  "community_machines_rebind_copy_action": "Copy command",
   "community_machines_rebind_desc": "You replaced your main computer. Copy and run this command on this computer to reconnect.",
   "community_machines_rebind_title": "Bots here can't reply yet",
   "community_machines_refresh_dialog_desc": "Restarts Alook on this machine to detect new agents or sign-in changes. Bots reconnect automatically.",
