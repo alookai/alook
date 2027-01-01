@@ -5,7 +5,6 @@ import {
   isAccessMode,
   makeRuntimeConfig,
   normalizeAccessMode,
-  readBoundedJsonRequest,
   resolveModelConfig,
   SERVER_SETUP_BODY_MAX_BYTES,
   ServerSetupDecisionSchema,
@@ -27,12 +26,14 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe, fanOutDroppedBotState } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import { createCommunityMessage } from "../../services/message-create"
-import { dispatchCommittedMessage } from "../../services/message-dispatcher"
+import {
+  handleApprovalDecision,
+  handleApprovalSubmit,
+} from "../owner-approval-routes"
 import { requireServerMember } from "../../services/permissions"
 import {
   completeServerSetupApproval,
   ensureBotServerMember,
-  formatServerSetupFailure,
   onboardingGettingReadyMessage,
   onboardingPromptWithSpace,
 } from "../../services/server-domain"
@@ -41,94 +42,45 @@ import {
   makeDispatchDeps,
   makeFanoutDeps,
   parseJsonBody,
-  requireBotActor,
   resolveServerAdminPrimary,
   resolveServerMemberRead,
 } from "../route-helpers"
 
 export const serverSetupRequestRoutes = new Hono<AppEnv>()
-  .post("/setup-requests", requireCommunityActor(), async (c) => {
-    const gate = requireBotActor(c.get("actor")!)
-    if (!gate.ok) return gate.response
-    const actor = gate.bot
-
-    const raw = await readBoundedJsonRequest(c.req.raw, SERVER_SETUP_BODY_MAX_BYTES)
-    if (!raw.ok && raw.reason === "oversized") {
-      return c.json(
-        { error: "Server setup request is too large", code: "REQUEST_TOO_LARGE" },
-        413,
-      )
-    }
-    const parsed = ServerSetupSubmitSchema.safeParse(raw.ok ? raw.value : null)
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0]
-      const field = issue?.path.at(-1)
-      return c.json(
-        {
-          error: issue?.message ?? "Invalid server setup proposal",
-          code:
-            field === "reason" && issue?.code === "too_small"
-              ? "REASON_REQUIRED"
-              : "INVALID_PROPOSAL",
-          field,
-        },
-        400,
-      )
-    }
-
-    const db = getPrimaryDb(c.env.DB)
-    try {
-      const result = await queries.communityServerSetup.submitServerSetupRequest(
-        db,
-        actor.ownerUserId,
-        actor.userId,
-        parsed.data,
-      )
-      if (result.isNew) {
-        await dispatchCommittedMessage(makeDispatchDeps(c, db), result.row.messageId)
-      }
-      const targetRef = parsed.data.targetChannelId
-        ? await queries.communityAgentInbox?.resolveUnreadNoticeChannel?.(db, { channelId: result.row.channelId }, actor.userId) : null
-      const owner = targetRef ? null : await queries.user.getUserPublic(db, actor.ownerUserId)
-      const channelCount = result.row.spec.categories.reduce(
-        (sum, category) => sum + category.channels.length,
-        0,
-      )
-      return c.json(
-        {
-          kind: "server_setup_request",
-          requestId: result.row.id,
-          status: result.row.status,
-          serverName: result.row.spec.name,
-          channelCount,
-          memberCount: result.row.spec.members.length,
-          cardMessageId: result.row.messageId,
-          dmRef: targetRef ?? (owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null),
-          hint: "Your owner must approve this request in DM before the server is created.",
-        },
-        result.isNew ? 201 : 200,
-      )
-    } catch (error) {
-      return formatServerSetupFailure(error)
-    }
-  })
-  .patch(
-    "/setup-requests/:id",
-    requireCommunityActor(),
-    async (c, next) => {
-      const actor = c.get("actor")!
-      if (actor.kind !== "human" || actor.isBot) {
-        return c.json({ error: "Only the human owner can decide" }, 403)
-      }
-      await next()
-    },
-    validateJson(ServerSetupDecisionSchema),
-    async (c) => {
-      const actor = c.get("actor")!
-      const requestId = c.req.param("id")
-      const body = c.req.valid("json")
-      const db = getPrimaryDb(c.env.DB)
-      try {
+  .post("/setup-requests", requireCommunityActor(), (c) =>
+    handleApprovalSubmit(c, {
+      maxBytes: SERVER_SETUP_BODY_MAX_BYTES,
+      tooLargeError: "Server setup request is too large",
+      invalidProposalError: "Invalid server setup proposal",
+      schema: ServerSetupSubmitSchema,
+      getTargetChannelId: (input) => input.targetChannelId,
+      submit: (db, actor, input) =>
+        queries.communityServerSetup.submitServerSetupRequest(
+          db,
+          actor.ownerUserId,
+          actor.userId,
+          input,
+        ),
+      formatResponse: (row, dmRef) => ({
+        kind: "server_setup_request",
+        requestId: row.id,
+        status: row.status,
+        serverName: row.spec.name,
+        channelCount: row.spec.categories.reduce((sum, category) => sum + category.channels.length, 0),
+        memberCount: row.spec.members.length,
+        cardMessageId: row.messageId,
+        dmRef,
+        hint: "Your owner must approve this request in DM before the server is created.",
+      }),
+    }),
+  )
+  .patch("/setup-requests/:id", requireCommunityActor(), (c) =>
+    handleApprovalDecision(c, {
+      schema: ServerSetupDecisionSchema,
+      awaitBroadcast: true,
+      getCurrent: (db, requestId, ownerId) =>
+        queries.communityServerSetup.getServerSetupRequest(db, requestId, { ownerId }),
+      execute: async (ctx, db, actor, requestId, body) => {
         const result = await queries.communityServerSetup.decideServerSetupRequest(
           db,
           actor.userId,
@@ -136,38 +88,23 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
           body.decision,
         )
         const serverSetup = queries.communityServerSetup.projectServerSetupRequest(result.row)
-        const fanoutDeps = makeFanoutDeps(c, db)
         if (result.changed && result.row.status === "approved" && result.row.result) {
           await completeServerSetupApproval(
-            fanoutDeps,
+            makeFanoutDeps(ctx, db),
             actor.userId,
             result.row.requesterId,
             result.row.result,
             result.joinedMembers,
           )
         }
-        if (result.changed) {
-          await broadcastToUserSafe(fanoutDeps, actor.userId, {
-            type: WS_EVENTS.MESSAGE_UPDATED,
-            channelId: result.row.channelId,
-            messageId: result.row.messageId,
-            serverSetup,
-          })
+        return {
+          row: result.row,
+          changed: result.changed,
+          wsUpdate: { serverSetup },
+          responseBody: { serverSetup },
         }
-        return c.json({ serverSetup }, 200)
-      } catch (error) {
-        if (error instanceof queries.communityServerSetup.ServerSetupError) {
-          const current = await queries.communityServerSetup.getServerSetupRequest(db, requestId, {
-            ownerId: actor.userId,
-          })
-          return formatServerSetupFailure(error, {
-            requestId,
-            ...(current ? { status: current.status } : {}),
-          })
-        }
-        return formatServerSetupFailure(error)
-      }
-    },
+      },
+    }),
   )
 
 type ServerOwnedBotPreference = Awaited<

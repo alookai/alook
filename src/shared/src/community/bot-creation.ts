@@ -5,6 +5,7 @@ import { requiresExplicitModel, validateRuntimeModelFormat } from "./bot-model"
 import type { CommunityMachineRuntime } from "../schemas"
 import { CommunityBotCreateRequestSchema } from "../schemas"
 import { OwnerAuthEnvelopeSchema } from "../contracts/owner-auth-contract"
+import { OwnerApprovalRequestError, OwnerApprovalStatusSchema } from "./owner-approval"
 
 export const BOT_CREATION_MAX_ITEMS = 20
 export const BOT_CREATION_BODY_MAX_BYTES = 131072
@@ -51,7 +52,7 @@ export const BotCreationItemSchema = BotCreationProposalSchema.extend({
 
 export const BotCreationPayloadSchema = z.strictObject({
   requestId: z.string(),
-  status: z.enum(["pending", "approved", "declined"]),
+  status: OwnerApprovalStatusSchema,
   requesterId: z.string(),
   ownerUserId: z.string(),
   createdAt: z.string(),
@@ -74,9 +75,7 @@ export type BotCreationSubmit = z.infer<typeof BotCreationSubmitSchema>
 export type BotCreationItem = z.infer<typeof BotCreationItemSchema>
 export type BotCreationPayload = z.infer<typeof BotCreationPayloadSchema>
 
-export class BotCreationError extends Error {
-  constructor(public code: string, message: string, public status = 400, public details: Record<string, unknown> = {}) { super(message) }
-}
+export class BotCreationError extends OwnerApprovalRequestError {}
 
 export function resolveBotCreationConfiguration(machine: { id: string; status: string }, runtime: CommunityMachineRuntime | undefined, bot: Pick<BotCreationProposal, "backendId" | "model" | "reasoningEffort">) {
   if (machine.status !== "online") throw new BotCreationError("MACHINE_OFFLINE", "Target machine is offline", 409, { machineId: machine.id })

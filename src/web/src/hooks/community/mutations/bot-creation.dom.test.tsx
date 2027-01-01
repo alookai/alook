@@ -66,6 +66,21 @@ describe("bot creation owner decision", () => {
     expect(state.registry.collections.messages.get("message-1")?.botCreation?.status).toBe("pending")
   })
 
+  it("invalidates bot surfaces when approval resolves after an async pending re-render", async () => {
+    const state = await owner()
+    let resolve!: (value: unknown) => void
+    api.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
+    let pending!: Promise<unknown>
+    act(() => { pending = state.view.result.current.mutateAsync(input) })
+    await waitFor(() => expect(state.view.result.current.isPending).toBe(true))
+    await act(async () => {
+      resolve({ botCreation: approved() })
+      await pending
+    })
+    expect(state.client.getQueryState(communityKeys.bots())?.isInvalidated).toBe(true)
+    expect(state.client.getQueryState(communityKeys.machines())?.isInvalidated).toBe(false)
+  })
+
   it("preserves a newer WS resolution and a late snapshot cannot revert it", async () => {
     const state = await owner()
     let resolve!: (value: unknown) => void

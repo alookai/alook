@@ -147,6 +147,7 @@
 @source "../components/community/social/bot-parallel-tasks-list.tsx";
 @source "../components/community/social/bot-working-badge.tsx";
 @source "../components/community/social/community-invite-card.tsx";
+@source "../components/community/social/owner-approval-card-shell.tsx";
 @source "../components/community/social/profile-card.tsx";
 @source "../components/community/social/server-setup-request-card.tsx";
 @source "../components/community/social/status-presets.ts";

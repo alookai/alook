@@ -1,4 +1,6 @@
 import {
+  BOT_CREATION_BODY_MAX_BYTES,
+  BotCreationError,
   DEFAULT_BOT_IM_CONFIG,
 } from "@alook/shared"
 
@@ -44,8 +46,10 @@ const q = vi.hoisted(() => ({
     createOrGetDM: vi.fn(),
   },
   communityBotWebhook: {
+    allowBotImTriggerSender: vi.fn(),
     createBotWebhook: vi.fn(),
     createEmailSendApprovalDmCard: vi.fn(),
+    deleteBotWebhook: vi.fn(),
     getBotWebhookById: vi.fn(),
     updateBotWebhook: vi.fn(),
     getLatestDeliveryForWebhook: vi.fn(),
@@ -801,5 +805,139 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     await expect(stripeRes.json()).resolves.toMatchObject({
       webhook: { id: "wh-stripe-1", instruction: "Keep existing instruction", hasSigningSecret: true },
     })
+  })
+
+  it("handles oversized/invalid submits, approval error formatting, delete, and allow_sender approvals", async () => {
+    const oversized = await req.bot("POST", "/api/community/bots/creation-requests", {
+      bearer: "crk_runner",
+      headers: { "Content-Type": "application/json" },
+      rawBody: `"${"x".repeat(BOT_CREATION_BODY_MAX_BYTES + 16)}"`,
+    })
+    expect(oversized.status).toBe(413)
+    await expect(oversized.json()).resolves.toMatchObject({ code: "REQUEST_TOO_LARGE" })
+
+    const missingReason = await req.bot("POST", "/api/community/bots/creation-requests", {
+      bearer: "crk_runner",
+      body: {
+        requestId: "req-no-reason",
+        bots: [{ name: "Helper", machineId: "mach-1", backendId: "claude", reason: "" }],
+      },
+    })
+    expect(missingReason.status).toBe(400)
+    await expect(missingReason.json()).resolves.toMatchObject({ code: "REASON_REQUIRED", itemIndex: 1 })
+
+    q.communityBotTriggerRequest.submitBotTriggerRequest.mockResolvedValueOnce({
+      isNew: true,
+      row: {
+        id: "tr-sub-1",
+        status: "pending",
+        messageId: "msg-tr-sub-1",
+        spec: { action: "delete", provider: "github", targetName: "GH", targetTriggerId: "wh-del-1" },
+      },
+    })
+    const trSubmit = await req.bot("POST", "/api/community/bots/trigger-requests", {
+      bearer: "crk_runner",
+      body: { requestId: "tr-sub-1", action: "delete", targetTriggerId: "wh-del-1", reason: "Retire hook" },
+    })
+    expect(trSubmit.status).toBe(201)
+    await expect(trSubmit.json()).resolves.toMatchObject({ requestId: "tr-sub-1", targetTriggerId: "wh-del-1" })
+
+    q.communityBotCreation.decideCreationRequest.mockRejectedValueOnce(
+      new BotCreationError("BOT_LIMIT_REACHED", "Not enough bot slots", 409, { available: 0 }),
+    )
+    q.communityBotCreation.getCreationRequest.mockResolvedValueOnce({ id: "cr-err", status: "pending" })
+    const limitErr = await req.human("PATCH", "/api/community/bots/creation-requests/cr-err", {
+      body: { decision: "decline" },
+    })
+    expect(limitErr.status).toBe(409)
+    await expect(limitErr.json()).resolves.toMatchObject({
+      error: { message: "Not enough bot slots" },
+    })
+    expect(q.communityBotCreation.getCreationRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      "cr-err",
+      { ownerId: "owner-1" },
+    )
+
+    // Trigger delete approval
+    const delRow = {
+      id: "tr-del-1",
+      requesterId: "bot-1",
+      channelId: "dm-1",
+      messageId: "msg-tr-del-1",
+      spec: { action: "delete", provider: "github", targetName: "GH", targetTriggerId: "wh-del-1" },
+    }
+    q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({
+      kind: "claimed",
+      decisionNonce: "nonce-del-1",
+      row: delRow,
+    })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(makeStoredWebhook({ id: "wh-del-1" }))
+    q.communityBotWebhook.deleteBotWebhook.mockResolvedValueOnce(true)
+    q.communityBotTriggerRequest.finalizeBotTriggerRequestApproval.mockResolvedValueOnce({
+      changed: true,
+      row: delRow,
+    })
+    q.communityBotTriggerRequest.projectBotTriggerRequest.mockReturnValueOnce({
+      id: "tr-del-1",
+      status: "approved",
+    })
+    const delApproved = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-del-1", {
+      body: { decision: "approve" },
+    })
+    expect(delApproved.status).toBe(200)
+    await expect(delApproved.json()).resolves.toMatchObject({ deleted: true })
+
+    // Trigger allow_sender approval
+    const allowRow = {
+      id: "tr-allow-1",
+      requesterId: "bot-1",
+      channelId: "dm-1",
+      messageId: "msg-tr-allow-1",
+      spec: {
+        action: "allow_sender",
+        provider: "telegram",
+        targetName: "TG",
+        targetTriggerId: "wh-tg-1",
+        allowSender: { senderId: "sender-42" },
+      },
+    }
+    const tgHook = makeStoredWebhook({
+      id: "wh-tg-1",
+      name: "TG",
+      provider: "telegram",
+      category: "im",
+      config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "allowlist", allowedSenders: [] },
+    })
+    q.communityBotTriggerRequest.claimBotTriggerRequestForApproval.mockResolvedValueOnce({
+      kind: "claimed",
+      decisionNonce: "nonce-allow-1",
+      row: allowRow,
+    })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot-1", machineId: "mach-1" })
+    q.communityBotWebhook.allowBotImTriggerSender.mockResolvedValueOnce({
+      ok: true,
+      added: true,
+      webhook: {
+        ...tgHook,
+        config: { ...tgHook.config, allowedSenders: ["sender-42"] },
+      },
+    })
+    q.communityBotWebhook.getLatestDeliveryForWebhook.mockResolvedValueOnce(null)
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce(ONLINE_MACHINE)
+    q.communityBotTriggerRequest.finalizeBotTriggerRequestApproval.mockResolvedValueOnce({
+      changed: true,
+      row: allowRow,
+    })
+    q.communityBotTriggerRequest.projectBotTriggerRequest.mockReturnValueOnce({
+      id: "tr-allow-1",
+      status: "approved",
+    })
+    const allowApproved = await req.human("PATCH", "/api/community/bots/trigger-requests/tr-allow-1", {
+      body: { decision: "approve" },
+    })
+    expect(allowApproved.status).toBe(200)
+    await expect(allowApproved.json()).resolves.toMatchObject({ added: true })
   })
 })
