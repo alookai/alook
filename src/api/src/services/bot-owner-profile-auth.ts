@@ -6,7 +6,7 @@ import {
   type OwnerSecurityInventory,
   type OwnerSignedPayload,
 } from "@alook/shared/owner-auth"
-import { fetchUserOwnerSecurity } from "../routes/machines/owner-security"
+import { fetchUserOwnerSecurity } from "./owner-security"
 import type { ApiEnv } from "../types"
 import { recordAnalyticsEvent } from "./analytics"
 import type { ApiWsDoEnv } from "./ws-do-client"
@@ -78,7 +78,7 @@ export async function verifyBotProfileWriteOwnerAuth(input: {
   const fetched = await fetchUserOwnerSecurity<{
     inventory?: OwnerSecurityInventory
     revocationList?: OwnerRevocationList | null
-  }>(input.env as ApiEnv, input.ownerUserId, "inventory")
+  }>(input.env, input.ownerUserId, "inventory")
   if (!fetched.ok) {
     if (input.ownerSigEnforced) {
       record("rejected", "error", "owner_inventory_unavailable")

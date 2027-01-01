@@ -30,6 +30,7 @@ import {
   isOwnedBotAvatarObjectKey,
   scheduleCommunityMediaCleanup,
 } from "../../services/media-cleanup"
+import { fetchUserOwnerSecurity } from "../../services/owner-security"
 import { checkRateLimit } from "../../services/rate-limit"
 import type { ApiEnv, AppEnv } from "../../types"
 import {
@@ -39,7 +40,6 @@ import {
   runBoundedTasks,
   tryGetExecutionCtx,
 } from "../route-helpers"
-import { fetchUserOwnerSecurity } from "./owner-security"
 
 const DeleteMachineBodySchema = z.object({
   cascade: z.boolean().optional(),
