@@ -130,6 +130,72 @@ describe("createPiSessionDependencies — buildSpawnEnv", () => {
 });
 
 describe("createPiSessionDependencies — createAgentSession", () => {
+  it("starts a session with the same registry and auth storage used for model selection on registry-only SDKs", async () => {
+    const fake = fakeSdk();
+    const sdk = await fake.loader();
+    const authStorage = { setRuntimeApiKey: vi.fn() };
+    const model = { provider: "google", id: "gemini-2.5-pro" };
+    const modelRegistry = { find: vi.fn(() => model), getAvailable: () => [] };
+    const createRegistry = vi.fn(() => modelRegistry);
+    const ctx = baseCtx({
+      config: { runtimeConfig: piConfig({ provider: { kind: "builtin", providerId: "google", apiKey: "test-key" } }) },
+    });
+    const deps = createPiSessionDependencies(ctx, async () => ({
+      ...sdk,
+      ModelRuntime: undefined,
+      AuthStorage: { create: () => authStorage },
+      ModelRegistry: { create: createRegistry },
+    }));
+
+    await deps.createAgentSession({ cwd: ctx.workingDirectory, model: "google/gemini-2.5-pro", spawnEnv: {} });
+
+    expect(createRegistry).toHaveBeenCalledExactlyOnceWith(authStorage);
+    expect(authStorage.setRuntimeApiKey).toHaveBeenCalledExactlyOnceWith("google", "test-key");
+    expect(modelRegistry.find).toHaveBeenCalledExactlyOnceWith("google", "gemini-2.5-pro");
+    const options = fake.createAgentSession.mock.calls[0][0];
+    expect(options.model).toBe(model);
+    expect(options.authStorage).toBe(authStorage);
+    expect(options.modelRegistry).toBe(modelRegistry);
+    expect(options).not.toHaveProperty("modelRuntime");
+  });
+
+  it("rejects an SDK with neither ModelRuntime nor the registry pair before starting a session", async () => {
+    const fake = fakeSdk();
+    const ctx = baseCtx();
+    const deps = createPiSessionDependencies(ctx, async () => ({
+      ...await fake.loader(),
+      ModelRuntime: undefined,
+      AuthStorage: undefined,
+      ModelRegistry: undefined,
+    }));
+
+    await expect(deps.createAgentSession({ cwd: ctx.workingDirectory, spawnEnv: {} })).rejects.toThrow(
+      "Pi SDK is missing ModelRuntime or the AuthStorage and ModelRegistry pair",
+    );
+    expect(fake.createAgentSession).not.toHaveBeenCalled();
+  });
+
+  it("keeps the SDK default model and user credentials when neither is overridden", async () => {
+    const fake = fakeSdk();
+    const authStorage = { setRuntimeApiKey: vi.fn() };
+    const modelRegistry = { find: vi.fn(), getAvailable: () => [] };
+    const ctx = baseCtx();
+    const deps = createPiSessionDependencies(ctx, async () => ({
+      ...await fake.loader(),
+      ModelRuntime: undefined,
+      AuthStorage: { create: () => authStorage },
+      ModelRegistry: { create: () => modelRegistry },
+    }));
+
+    await deps.createAgentSession({ cwd: ctx.workingDirectory, spawnEnv: {} });
+
+    expect(authStorage.setRuntimeApiKey).not.toHaveBeenCalled();
+    expect(modelRegistry.find).not.toHaveBeenCalled();
+    expect(fake.createAgentSession).toHaveBeenCalledWith(expect.objectContaining({
+      authStorage, modelRegistry, model: undefined,
+    }));
+  });
+
   it("waits for native runtime creation before credential, model or session access", async () => {
     const fake = fakeSdk();
     let release!: (runtime: PiModelRuntime) => void;
@@ -156,9 +222,16 @@ describe("createPiSessionDependencies — createAgentSession", () => {
     fake.createModelRuntime.mockRejectedValue(failure);
     const ctx = baseCtx();
 
-    await expect(createPiSessionDependencies(ctx, fake.loader).createAgentSession({
+    const createAuth = vi.fn();
+    const load = async () => ({
+      ...await fake.loader(),
+      AuthStorage: { create: createAuth },
+      ModelRegistry: { create: vi.fn() },
+    });
+    await expect(createPiSessionDependencies(ctx, load).createAgentSession({
       cwd: ctx.workingDirectory, model: "google/gemini-2.5-pro", spawnEnv: {},
     })).rejects.toBe(failure);
+    expect(createAuth).not.toHaveBeenCalled();
     expect(fake.getModel).not.toHaveBeenCalled();
     expect(fake.createAgentSession).not.toHaveBeenCalled();
   });

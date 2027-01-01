@@ -226,8 +226,8 @@ export class PiDriver implements BackendAdapter {
         this.loadSdk().then(async (sdk) => {
           const modelRuntime = sdk.ModelRegistry && sdk.AuthStorage
             ? sdk.ModelRegistry.create(sdk.AuthStorage.create())
-            : await sdk.ModelRuntime.create();
-          return parsePiModelCatalog(await modelRuntime.getAvailable());
+            : await sdk.ModelRuntime?.create();
+          return modelRuntime ? parsePiModelCatalog(await modelRuntime.getAvailable()) : undefined;
         }),
         new Promise<undefined>((resolve) => {
           timer = setTimeout(() => resolve(undefined), PI_MODEL_PROBE_TIMEOUT_MS);
