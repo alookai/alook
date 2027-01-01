@@ -185,6 +185,52 @@ describe("owner-security-blocks contract & bounded ring", () => {
     const r2 = mergeOwnerSecurityBlockRing(r1.items, first, { nowMs: BASE_NOW + 5_000 })
     expect(r2.changed).toBe(false)
     expect(r2.items[0]).toMatchObject({ eventId: "blk_same", count: 3, occurredAt: BASE_NOW + 2_000 })
+
+    // P0-1: cross-machine eventId collision does NOT overwrite another machine's entry
+    const crossMachine = mergeOwnerSecurityBlockRing(
+      r1.items,
+      makeEvent({ eventId: "blk_same", machineId: "cm_2", count: 99, occurredAt: BASE_NOW + 3_000 }),
+      { nowMs: BASE_NOW + 5_000 },
+    )
+    expect(crossMachine.changed).toBe(true)
+    expect(crossMachine.items).toHaveLength(2)
+    expect(crossMachine.items.find((i) => i.machineId === "cm_1")?.count).toBe(3)
+    expect(crossMachine.items.find((i) => i.machineId === "cm_2")?.count).toBe(99)
+  })
+
+  it("P0-1: enforces max-min fair per-machine eviction across 3 machines so spam cannot evict healthy machines below floor(50/M)", () => {
+    const stepMs = OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000
+    const all: OwnerSecurityBlockEvent[] = []
+    // Machine B (15 older alerts) and Machine C (10 older alerts)
+    for (let i = 1; i <= 15; i += 1) {
+      all.push(makeEvent({ eventId: `blk_b_${i}`, machineId: "cm_b", occurredAt: BASE_NOW + i * stepMs }))
+    }
+    for (let i = 1; i <= 10; i += 1) {
+      all.push(makeEvent({ eventId: `blk_c_${i}`, machineId: "cm_c", occurredAt: BASE_NOW + i * stepMs }))
+    }
+    // Machine A spams 60 newer multi-window alerts
+    for (let i = 1; i <= 60; i += 1) {
+      all.push(makeEvent({ eventId: `blk_a_${i}`, machineId: "cm_a", occurredAt: BASE_NOW + (20 + i) * stepMs }))
+    }
+    const latestNow = BASE_NOW + 85 * stepMs
+    const pruned = pruneOwnerSecurityBlockRing(all, { nowMs: latestNow })
+    expect(pruned).toHaveLength(OWNER_SECURITY_BLOCK_RING_MAX_ITEMS)
+    expect(pruned.filter((i) => i.machineId === "cm_b")).toHaveLength(15)
+    expect(pruned.filter((i) => i.machineId === "cm_c")).toHaveLength(10)
+    expect(pruned.filter((i) => i.machineId === "cm_a")).toHaveLength(25)
+
+    // Balanced 3-machine flood (30 each = 90 total) -> every machine retains >= floor(50 / 3) = 16 slots
+    const heavy: OwnerSecurityBlockEvent[] = []
+    for (const m of ["cm_x", "cm_y", "cm_z"] as const) {
+      for (let i = 1; i <= 30; i += 1) {
+        heavy.push(makeEvent({ eventId: `blk_${m}_${i}`, machineId: m, occurredAt: BASE_NOW + i * stepMs }))
+      }
+    }
+    const fair = pruneOwnerSecurityBlockRing(heavy, { nowMs: BASE_NOW + 35 * stepMs })
+    expect(fair).toHaveLength(OWNER_SECURITY_BLOCK_RING_MAX_ITEMS)
+    for (const m of ["cm_x", "cm_y", "cm_z"] as const) {
+      expect(fair.filter((i) => i.machineId === m).length).toBeGreaterThanOrEqual(Math.floor(50 / 3))
+    }
   })
 
   it("maps internal error codes cleanly to user-facing hints without leaking raw codes", () => {

@@ -12,6 +12,7 @@ import {
 const STORAGE_KEY = "owner_security_blocks_v1"
 const AUTH_MACHINE_HEADER = "x-alook-authenticated-machine-id"
 const MAX_INGEST_BYTES = 16 * 1024
+const LIVE_INGEST_BACKDATE_WINDOW_MS = 60_000
 
 function isOwnerBrowserSocket(ws: WebSocket, ownerUserId: string): boolean {
   if (!isWebSocketOpen(ws)) return false
@@ -91,7 +92,7 @@ export async function handleOwnerSecurityBlockFrame(
   }
   try {
     const stub = context.env.WS_DO.get(context.env.WS_DO.idFromName(`user:${identity.userId}`))
-    await stub.fetch(new Request("http://internal/internal/owner-security/blocks/ingest", {
+    const res = await stub.fetch(new Request("http://internal/internal/owner-security/blocks/ingest", {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -100,6 +101,7 @@ export async function handleOwnerSecurityBlockFrame(
       },
       body: JSON.stringify({ item: valid.data.item }),
     }))
+    await res.body?.cancel().catch(() => {})
   } catch (err) {
     context.log.warn("owner_security_block_forward_failed", { machineId: identity.machineId, err: String(err) })
   }
@@ -135,10 +137,9 @@ export async function handleOwnerSecurityBlocksInternalFetch(
   const ownerUserId = request.headers.get("x-alook-owner-user-id")?.trim() || ""
   if (!ownerUserId) return Response.json({ error: "missing owner user id" }, { status: 400 })
 
-  const now = Date.now()
-  const current = (await loadStoredBlocks(context, now)) ?? { items: [], clearedBefore: 0, dirty: false }
-
   if (isClear) {
+    const now = Date.now()
+    const current = (await loadStoredBlocks(context, now)) ?? { items: [], clearedBefore: 0, dirty: false }
     const clearedBefore = Math.max(current.clearedBefore, now)
     await saveOrDeleteBlocks(context, { items: [], clearedBefore })
     const sent = broadcastToOwnerBrowsers(context, ownerUserId, {
@@ -158,7 +159,13 @@ export async function handleOwnerSecurityBlocksInternalFetch(
   if (!parsed.success) return Response.json({ error: "invalid owner security block event" }, { status: 400 })
   if (parsed.data.machineId !== authMachineId) return Response.json({ error: "machineId mismatch" }, { status: 403 })
 
-  const clamped: OwnerSecurityBlockEvent = { ...parsed.data, occurredAt: Math.min(parsed.data.occurredAt, now) }
+  // Keep zero non-storage awaits between loadStoredBlocks and saveOrDeleteBlocks (DO input-gate atomicity).
+  const now = Date.now()
+  const current = (await loadStoredBlocks(context, now)) ?? { items: [], clearedBefore: 0, dirty: false }
+  const clamped: OwnerSecurityBlockEvent = {
+    ...parsed.data,
+    occurredAt: Math.min(now, Math.max(parsed.data.occurredAt, now - LIVE_INGEST_BACKDATE_WINDOW_MS)),
+  }
   const merged = mergeOwnerSecurityBlockRing(current.items, clamped, { nowMs: now, clearedBefore: current.clearedBefore })
   if (merged.changed || current.dirty) {
     await saveOrDeleteBlocks(context, { items: merged.items, clearedBefore: current.clearedBefore })

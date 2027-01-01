@@ -315,6 +315,43 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
       const botAlert = items.find((i) => i.category === "bot_settings");
       expect(botAlert?.count).toBe(50);
       expect(botAlert?.targetLabel).toBeUndefined(); // unverified server names never stored
+
+      // R2 P1-2: reject spoofy DM handles, double-# refs, and bidi/invisible chars in channelRef
+      const badRefs = [
+        "/.dm/Click-evil.example",
+        "/.dm/gus#1813##1",
+        "/.dm/gus\u202e#1813",
+        "/Alook#5620/gen\u202eeral",
+      ];
+      for (let i = 0; i < badRefs.length; i += 1) {
+        now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
+        gw.verifyInboxMessages(
+          [{
+            seq: `#${i + 1}`,
+            channel: badRefs[i]!,
+            sender: "@gus#1813",
+            content: { text: "bad ref" },
+            time: new Date(now).toISOString(),
+            relation: "owner",
+          }],
+          { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" },
+        );
+        expect(gw.listSecurityBlocks().items[0]?.channelRef).toBeUndefined();
+      }
+      // Valid canonical server channel ref is preserved
+      now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
+      gw.verifyInboxMessages(
+        [{
+          seq: "#99",
+          channel: "/Alook#5620/general",
+          sender: "@gus#1813",
+          content: { text: "valid ref" },
+          time: new Date(now).toISOString(),
+          relation: "owner",
+        }],
+        { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" },
+      );
+      expect(gw.listSecurityBlocks().items[0]?.channelRef).toBe("/Alook#5620/general");
     } finally {
       tmp.cleanup();
     }

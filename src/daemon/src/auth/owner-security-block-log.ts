@@ -2,13 +2,14 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { LOCAL_SERVER, parseRef } from "@alook/shared";
+import { DM_SERVER, GROUP_SERVER, LOCAL_SERVER, parseRef } from "@alook/shared";
 import {
   OWNER_SECURITY_BLOCK_TTL_MS, OwnerSecurityBlockRingStateSchema,
   mapOwnerSecurityBlockHint, mergeOwnerSecurityBlockRing, pruneOwnerSecurityBlockRing,
   type OwnerSecurityBlockCategory, type OwnerSecurityBlockEvent, type OwnerSecurityBlockRingState,
 } from "@alook/shared/owner-security-blocks";
 import { readPrivateRegularFile, writePrivateJsonAtomic } from "../cli/private-json-file.js";
+import { isSafeAlookHandle, isSafeRefSegment } from "./owner-crypto-journal.js";
 
 export const OWNER_SECURITY_BLOCKS_FILENAME = "owner-security-blocks.json";
 const MAX_DISK_BYTES = 64 * 1024;
@@ -28,7 +29,9 @@ function sanitizeChannelRef(raw: string | undefined): string | undefined {
   if (!s || s.length > 160 || UNSAFE_REF_RE.test(s)) return undefined;
   try {
     const p = parseRef(s);
-    return p.server === LOCAL_SERVER || !p.channel || p.seq !== undefined ? undefined : s;
+    if (p.server === LOCAL_SERVER || !p.channel || p.seq !== undefined) return undefined;
+    if (p.server === DM_SERVER) return !p.channel.startsWith("@") && isSafeAlookHandle(p.channel) ? s : undefined;
+    return isSafeRefSegment(p.channel) && (p.server === GROUP_SERVER || isSafeRefSegment(p.server)) ? s : undefined;
   } catch {
     return undefined;
   }

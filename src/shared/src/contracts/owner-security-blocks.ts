@@ -87,10 +87,25 @@ export function pruneOwnerSecurityBlockRing(
   const clearedBefore = opts?.clearedBefore ?? 0
   const maxItems = Math.max(1, opts?.maxItems ?? OWNER_SECURITY_BLOCK_RING_MAX_ITEMS)
   const cutoffMs = nowMs - Math.max(0, opts?.ttlMs ?? OWNER_SECURITY_BLOCK_TTL_MS)
-  return items
+  const kept = items
     .filter((i) => i.occurredAt >= cutoffMs && (clearedBefore <= 0 || i.occurredAt > clearedBefore))
     .sort(compareDesc)
-    .slice(0, maxItems)
+  if (kept.length <= maxItems) return kept
+  const counts = new Map<string, number>()
+  for (const i of kept) counts.set(i.machineId, (counts.get(i.machineId) ?? 0) + 1)
+  while (kept.length > maxItems) {
+    let maxCount = 0
+    for (const c of counts.values()) if (c > maxCount) maxCount = c
+    for (let idx = kept.length - 1; idx >= 0; idx -= 1) {
+      const m = kept[idx]!.machineId
+      if (counts.get(m) === maxCount) {
+        kept.splice(idx, 1)
+        counts.set(m, maxCount - 1)
+        break
+      }
+    }
+  }
+  return kept
 }
 
 export function mergeOwnerSecurityBlockRing(
@@ -111,7 +126,7 @@ export function mergeOwnerSecurityBlockRing(
 
   for (const raw of Array.isArray(incoming) ? incoming : [incoming]) {
     if (raw.occurredAt < cutoffMs || (clearedBefore > 0 && raw.occurredAt <= clearedBefore)) continue
-    const byId = next.findIndex((e) => e.eventId === raw.eventId)
+    const byId = next.findIndex((e) => e.eventId === raw.eventId && e.machineId === raw.machineId)
     if (byId !== -1) {
       const cur = next[byId]!
       const updated: OwnerSecurityBlockEvent = {
@@ -152,6 +167,8 @@ export function mergeOwnerSecurityBlockRing(
 
   const finalItems = pruneOwnerSecurityBlockRing(next, { nowMs, clearedBefore, maxItems, ttlMs })
   const changed = JSON.stringify(finalItems) !== JSON.stringify(base)
-  const survived = lastMerged ? finalItems.find((i) => i.eventId === lastMerged!.eventId) : undefined
+  const survived = lastMerged
+    ? finalItems.find((i) => i.eventId === lastMerged!.eventId && i.machineId === lastMerged!.machineId)
+    : undefined
   return { items: finalItems, changed, ...(survived ? { mergedItem: survived } : {}) }
 }

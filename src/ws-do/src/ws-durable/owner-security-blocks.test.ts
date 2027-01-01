@@ -205,6 +205,44 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot, expiry & re
     for (const item of stored.items) {
       expect(item.occurredAt).toBeLessThanOrEqual(afterNow);
     }
+
+    // R2 P0-1: 54-frame backdated burst (>5m in the past) is clamped to [now - 60s, now] and coalesces in-place!
+    for (let i = 1; i <= 54; i += 1) {
+      await ingest(
+        "cm_evil_backdate",
+        makeBlockItem({
+          eventId: `blk_bd_${i}`,
+          machineId: "cm_evil_backdate",
+          category: "message",
+          hint: "unexpected",
+          occurredAt: now - i * 6 * 60_000,
+        }),
+      );
+    }
+    const storedAfterBd = (await storage.get(STORAGE_KEY)) as { items: OwnerSecurityBlockEvent[]; clearedBefore: number };
+    const bdItems = storedAfterBd.items.filter((i) => i.machineId === "cm_evil_backdate");
+    expect(bdItems).toHaveLength(1);
+    expect(bdItems[0]?.count).toBe(54);
+    expect(bdItems[0]!.occurredAt).toBeGreaterThanOrEqual(now - 60_000);
+    expect(storedAfterBd.items.some((i) => i.eventId === "blk_healthy_b")).toBe(true);
+
+    // R2 P0-1: Cross-machine eventId collision cannot overwrite Machine B's entry
+    await ingest(
+      "cm_evil_a",
+      makeBlockItem({
+        eventId: "blk_healthy_b",
+        machineId: "cm_evil_a",
+        category: "message",
+        hint: "device_reapproval",
+        count: 999,
+        occurredAt: Date.now(),
+      }),
+    );
+    const storedAfterCollision = (await storage.get(STORAGE_KEY)) as {
+      items: OwnerSecurityBlockEvent[];
+      clearedBefore: number;
+    };
+    expect(storedAfterCollision.items.find((i) => i.machineId === "cm_healthy_b")?.count).toBe(1);
   });
 
   it("persists bounded ring in User DO, broadcasts owner-only, snapshots on reconnect, clears, and expires clearedBefore after 7d", async () => {
