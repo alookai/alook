@@ -346,9 +346,14 @@ describe("CLI page upload --dashboard", () => {
     const pageCover = vi.fn(async () => ({ id: "page_game_1", etag: '"cov"' }));
     setApiForTesting({ attachmentUpload, pageCreate, pageUpdate, pageCover } as unknown as ServerApi);
     const { setLocalPageCoverCapturerForTesting } = await import("./cli-page-commands");
-    setLocalPageCoverCapturerForTesting(async () => ({
-      data: new Uint8Array([137, 80, 78, 71]), contentType: "image/png", type: "game", width: 1280, height: 800,
+    const capturer = vi.fn(async () => ({
+      data: new Uint8Array([137, 80, 78, 71]),
+      contentType: "image/png" as const,
+      type: "game",
+      width: 1280,
+      height: 800,
     }));
+    setLocalPageCoverCapturerForTesting(capturer);
 
     const gameDir = await fsp.mkdtemp(join(tmpdir(), "alook-game-cli-"));
     try {
@@ -384,14 +389,37 @@ describe("CLI page upload --dashboard", () => {
       expect(String((await runCliJson(["page", "write", "--id", "page_game_1", "--dir", gameDir])).error))
         .toContain("not supported by current API client");
 
-      // End-to-end page preview --players 2 CLI command when local browser is available
-      const { findLocalBrowser } = await import("./page-local-preview");
-      if (findLocalBrowser()) {
-        await fsp.writeFile(join(gameDir, "index.html"), "<!doctype html><body><h1>Duel</h1></body>", "utf8");
-        const outPng = join(gameDir, "preview-2p.png");
-        const prev = await runCliJson(["page", "preview", "--dir", gameDir, "--out", outPng, "--players", "2"]);
-        expect(prev).toMatchObject({ success: { path: outPng, width: 1280, height: 800 } });
-      }
+      // Deterministic page preview CLI wiring (--players 2 and default --players 1) via capturer override
+      capturer.mockClear();
+      const outPng2p = join(gameDir, "preview-2p.png");
+      const prev2p = await runCliJson(["page", "preview", "--dir", gameDir, "--out", outPng2p, "--players", "2"]);
+      expect(capturer).toHaveBeenLastCalledWith(gameDir, { players: 2 });
+      expect(prev2p).toEqual({
+        success: {
+          path: outPng2p,
+          type: "game",
+          contentType: "image/png",
+          bytes: 4,
+          width: 1280,
+          height: 800,
+        },
+      });
+      expect(Array.from(await fsp.readFile(outPng2p))).toEqual([137, 80, 78, 71]);
+
+      const outPng1p = join(gameDir, "preview-1p.png");
+      const prev1p = await runCliJson(["page", "preview", "--dir", gameDir, "--out", outPng1p]);
+      expect(capturer).toHaveBeenLastCalledWith(gameDir, { players: 1 });
+      expect(prev1p).toEqual({
+        success: {
+          path: outPng1p,
+          type: "game",
+          contentType: "image/png",
+          bytes: 4,
+          width: 1280,
+          height: 800,
+        },
+      });
+      expect(Array.from(await fsp.readFile(outPng1p))).toEqual([137, 80, 78, 71]);
     } finally {
       setLocalPageCoverCapturerForTesting(null);
       await fsp.rm(gameDir, { recursive: true, force: true });

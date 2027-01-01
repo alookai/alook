@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -115,6 +115,67 @@ export function findLocalBrowser(
     if (exists(candidate)) return candidate;
   }
   return null;
+}
+
+const activePreviewChildren = new Set<ChildProcess>();
+
+export interface PreviewChildExitKillDeps {
+  platform?: NodeJS.Platform;
+  killProcess?: (pid: number, signal?: NodeJS.Signals | number) => boolean;
+  spawnSyncImpl?: typeof spawnSync;
+  env?: NodeJS.ProcessEnv;
+}
+
+export function killPreviewChildOnExit(
+  child: Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "kill">,
+  deps: PreviewChildExitKillDeps = {},
+): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (!Number.isSafeInteger(child.pid) || (child.pid ?? 0) <= 1) return;
+  const pid = child.pid!;
+  const platform = deps.platform ?? process.platform;
+  if (platform === "win32") {
+    try {
+      const runSync = deps.spawnSyncImpl ?? spawnSync;
+      runSync("taskkill", ["/pid", String(pid), "/T", "/F"], {
+        env: sanitizeChildEnv(deps.env ?? process.env),
+        windowsHide: true,
+        stdio: "ignore",
+        timeout: 2_000,
+      });
+    } catch { /* best-effort synchronous cleanup */ }
+    try { child.kill(); } catch { /* already exited */ }
+    return;
+  }
+  try {
+    if (deps.killProcess) deps.killProcess(-pid, "SIGKILL");
+    else process.kill(-pid, "SIGKILL");
+    return;
+  } catch { /* fall back to direct child kill */ }
+  try { child.kill("SIGKILL"); } catch { /* already exited */ }
+}
+
+export function cleanupActivePreviewChildrenOnExit(depsOrCode?: PreviewChildExitKillDeps | number): void {
+  const deps = typeof depsOrCode === "object" && depsOrCode !== null ? depsOrCode : undefined;
+  for (const child of [...activePreviewChildren]) {
+    killPreviewChildOnExit(child, deps);
+  }
+  activePreviewChildren.clear();
+  process.off("exit", cleanupActivePreviewChildrenOnExit);
+}
+
+export function registerActivePreviewChild(child: ChildProcess): () => void {
+  const wasEmpty = activePreviewChildren.size === 0;
+  activePreviewChildren.add(child);
+  if (wasEmpty) process.on("exit", cleanupActivePreviewChildrenOnExit);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (activePreviewChildren.delete(child) && activePreviewChildren.size === 0) {
+      process.off("exit", cleanupActivePreviewChildrenOnExit);
+    }
+  };
 }
 
 function signalProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
@@ -645,6 +706,7 @@ async function captureUrlWithCdp(
   const { browserPath, width, height, timeoutMs, settleMs, readyExpression, label = "Local page" } = options;
   const userDataDir = await mkdtemp(join(tmpdir(), "alook-page-preview-"));
   let child: ChildProcess | null = null;
+  let unregisterChild: (() => void) | null = null;
   let cdp: CdpSession | null = null;
 
   const parsedTarget = new URL(targetUrl);
@@ -661,6 +723,7 @@ async function captureUrlWithCdp(
       detached: process.platform !== "win32",
       windowsHide: true,
     });
+    unregisterChild = registerActivePreviewChild(child);
 
     const startupTimeoutMs = resolveDevToolsStartupTimeoutMs(timeoutMs, deadline - Date.now());
     const cdpPort = await waitForDevToolsPort(child, startupTimeoutMs, { userDataDir, browserPath });
@@ -740,7 +803,11 @@ async function captureUrlWithCdp(
       await cdp.send("Browser.close", undefined, 1_000).catch(() => {});
       cdp.close();
     }
-    await terminateProcessTree(child);
+    try {
+      await terminateProcessTree(child);
+    } finally {
+      unregisterChild?.();
+    }
     await rm(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
   }
 }
@@ -895,8 +962,12 @@ export async function writeLocalPagePreviewFile(
   directory: string,
   outPath: string,
   options: LocalPagePreviewOptions = {},
+  capturer: (
+    directory: string,
+    options?: LocalPagePreviewOptions,
+  ) => Promise<LocalPagePreviewResult> = captureLocalPagePreview,
 ) {
-  const preview = await captureLocalPagePreview(directory, options);
+  const preview = await capturer(directory, options);
   const resolvedOut = resolve(outPath);
   await writeFile(resolvedOut, preview.data);
   return {

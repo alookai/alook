@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess, type spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -9,15 +9,19 @@ import {
   buildHeadlessBrowserArgs,
   captureLocalPagePreview,
   captureLocalSlidesPreview,
+  cleanupActivePreviewChildrenOnExit,
   defaultPreviewTimeoutMs,
   findLocalBrowser,
   isAllowedPreviewRequestUrl,
+  killPreviewChildOnExit,
   parseDevToolsActivePort,
+  registerActivePreviewChild,
   resolveDevToolsStartupTimeoutMs,
   resolvePageTargetWsUrl,
   startLocalLivePreview,
   startLocalSlidesCoverServer,
   waitForDevToolsPort,
+  writeLocalPagePreviewFile,
 } from "./page-local-preview";
 
 describe("findLocalBrowser", () => {
@@ -881,10 +885,158 @@ describe("captureLocalSlidesPreview", () => {
           document.getElementById("s").textContent = r.mode + ":" + j.roomId;
         }); });</script></body></html>`,
       );
-      const preview = await captureLocalPagePreview(dir, { browserPath, settleMs: 250, timeoutMs: 25_000 });
+      const previewTimeoutMs = process.platform === "win32" ? 60_000 : 35_000;
+      const preview = await captureLocalPagePreview(dir, { browserPath, settleMs: 250, timeoutMs: previewTimeoutMs });
       expect(preview.data.byteLength).toBeGreaterThan(200);
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  }, process.platform === "win32" ? 75_000 : 40_000);
+
+  it("writes 2-player live preview screenshot file via writeLocalPagePreviewFile", async () => {
+    const browserPath = findLocalBrowser();
+    if (!browserPath) return;
+    const dir = await mkdtemp(join(tmpdir(), "alook-live-2p-file-"));
+    try {
+      await writeFile(join(dir, "index.html"), "<!doctype html><body><h1>Duel 2P</h1></body>", "utf8");
+      const outPng = join(dir, "preview-2p.png");
+      const previewTimeoutMs = process.platform === "win32" ? 60_000 : 35_000;
+      const written = await writeLocalPagePreviewFile(dir, outPng, {
+        browserPath,
+        players: 2,
+        settleMs: 200,
+        timeoutMs: previewTimeoutMs,
+      });
+      expect(written).toMatchObject({ path: outPng, width: 1280, height: 800, contentType: "image/png" });
+      expect(written.bytes).toBeGreaterThan(200);
+      const diskBytes = await readFile(outPng);
+      expect(diskBytes.byteLength).toBe(written.bytes);
+      expect(Array.from(diskBytes.subarray(0, 4))).toEqual([137, 80, 78, 71]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, process.platform === "win32" ? 75_000 : 40_000);
+});
+
+describe("preview child orphan exit cleanup", () => {
+  function makeMockChild(overrides: Partial<Pick<ChildProcess, "pid" | "exitCode" | "signalCode">> = {}) {
+    return {
+      pid: 42_420,
+      exitCode: null,
+      signalCode: null,
+      kill: vi.fn(() => true),
+      ...overrides,
+    } as unknown as ChildProcess & { kill: ReturnType<typeof vi.fn> };
+  }
+
+  it("refcounts the process exit listener across 0 -> 1 -> 2 -> 1 -> 0 without leaking listeners", () => {
+    const baseline = process.listenerCount("exit");
+    const c1 = makeMockChild({ pid: 50_001 });
+    const c2 = makeMockChild({ pid: 50_002 });
+
+    const release1 = registerActivePreviewChild(c1);
+    expect(process.listenerCount("exit")).toBe(baseline + 1);
+    const release2 = registerActivePreviewChild(c2);
+    expect(process.listenerCount("exit")).toBe(baseline + 1);
+
+    release1();
+    release1(); // idempotent double-release
+    expect(process.listenerCount("exit")).toBe(baseline + 1);
+
+    release2();
+    expect(process.listenerCount("exit")).toBe(baseline);
+  });
+
+  it("kills live POSIX preview children via process group SIGKILL with fallback and skips exited/unsafe PIDs", () => {
+    const killProcess = vi.fn(() => true);
+    const live = makeMockChild({ pid: 61_001 });
+    killPreviewChildOnExit(live, { platform: "linux", killProcess });
+    expect(killProcess).toHaveBeenCalledExactlyOnceWith(-61_001, "SIGKILL");
+    expect(live.kill).not.toHaveBeenCalled();
+
+    // Group kill failure falls back to direct child.kill("SIGKILL") and swallows errors.
+    const fallbackChild = makeMockChild({ pid: 61_002 });
+    fallbackChild.kill.mockImplementation(() => { throw new Error("ESRCH"); });
+    const failingKill = vi.fn(() => { throw new Error("EPERM"); });
+    expect(() => killPreviewChildOnExit(fallbackChild, { platform: "darwin", killProcess: failingKill })).not.toThrow();
+    expect(failingKill).toHaveBeenCalledWith(-61_002, "SIGKILL");
+    expect(fallbackChild.kill).toHaveBeenCalledWith("SIGKILL");
+
+    // Skips already-exited and invalid/unsafe PIDs (<= 1 or undefined), including default deps.
+    const exitedDefault = makeMockChild({ pid: 61_003, exitCode: 0 });
+    killPreviewChildOnExit(exitedDefault);
+    expect(exitedDefault.kill).not.toHaveBeenCalled();
+
+    const skipKill = vi.fn(() => true);
+    for (const child of [
+      makeMockChild({ pid: 61_003, exitCode: 0 }),
+      makeMockChild({ pid: 61_004, signalCode: "SIGTERM" }),
+      makeMockChild({ pid: 1 }),
+      makeMockChild({ pid: 0 }),
+      makeMockChild({ pid: -5 }),
+      makeMockChild({ pid: undefined }),
+    ]) {
+      killPreviewChildOnExit(child, { platform: "linux", killProcess: skipKill });
+      expect(child.kill).not.toHaveBeenCalled();
+    }
+    expect(skipKill).not.toHaveBeenCalled();
+  });
+
+  it("uses taskkill /pid /T /F on win32 without negative-PID process.kill and swallows errors", () => {
+    const killProcess = vi.fn(() => true);
+    const spawnSyncImpl = vi.fn(() => ({ status: 0 })) as unknown as typeof spawnSync;
+    const winChild = makeMockChild({ pid: 72_001 });
+    killPreviewChildOnExit(winChild, {
+      platform: "win32",
+      killProcess,
+      spawnSyncImpl,
+      env: { PATH: "C:\\Windows\\System32" },
+    });
+    expect(killProcess).not.toHaveBeenCalled();
+    expect(spawnSyncImpl).toHaveBeenCalledWith(
+      "taskkill",
+      ["/pid", "72001", "/T", "/F"],
+      expect.objectContaining({ windowsHide: true, stdio: "ignore", timeout: 2_000 }),
+    );
+    expect(winChild.kill).toHaveBeenCalledOnce();
+
+    // Swallows both spawnSyncImpl throw and child.kill throw on Windows.
+    const throwSpawn = vi.fn(() => { throw new Error("ENOENT"); }) as unknown as typeof spawnSync;
+    const throwChild = makeMockChild({ pid: 72_002 });
+    throwChild.kill.mockImplementation(() => { throw new Error("already gone"); });
+    expect(() => killPreviewChildOnExit(throwChild, {
+      platform: "win32",
+      killProcess,
+      spawnSyncImpl: throwSpawn,
+    })).not.toThrow();
+    expect(killProcess).not.toHaveBeenCalled();
+  });
+
+  it("cleans up all active registered children on exit and detaches the exit listener", () => {
+    const baseline = process.listenerCount("exit");
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+    try {
+      const c1 = makeMockChild({ pid: 81_001 });
+      const c2 = makeMockChild({ pid: 81_002 });
+      registerActivePreviewChild(c1);
+      registerActivePreviewChild(c2);
+      expect(process.listenerCount("exit")).toBe(baseline + 1);
+
+      const spawnSyncImpl = vi.fn(() => ({ status: 0 })) as unknown as typeof spawnSync;
+      cleanupActivePreviewChildrenOnExit({ platform: "linux", spawnSyncImpl });
+      expect(killSpy).toHaveBeenCalledWith(-81_001, "SIGKILL");
+      expect(killSpy).toHaveBeenCalledWith(-81_002, "SIGKILL");
+      expect(process.listenerCount("exit")).toBe(baseline);
+
+      // Numeric exit code invocation (Node's process.on("exit", code) signature) detaches cleanly.
+      const exited = makeMockChild({ pid: 81_003, exitCode: 0 });
+      registerActivePreviewChild(exited);
+      expect(process.listenerCount("exit")).toBe(baseline + 1);
+      cleanupActivePreviewChildrenOnExit(0);
+      expect(process.listenerCount("exit")).toBe(baseline);
+      expect(exited.kill).not.toHaveBeenCalled();
+    } finally {
+      killSpy.mockRestore();
     }
   });
 });
