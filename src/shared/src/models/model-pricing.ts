@@ -103,9 +103,9 @@ export const MODEL_PRICING = {
   "gemini-4-neon": { inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.15, cacheWritePerM: 3 },
   "gemini-helium": { inputPerM: 1.5, outputPerM: 7.5, cacheReadPerM: 0.075, cacheWritePerM: 1.5 },
   "gemini-4-hydrogen": { inputPerM: 1.5, outputPerM: 7.5, cacheReadPerM: 0.075, cacheWritePerM: 1.5 },
-  "gemini-3.8-flash": { inputPerM: 0.75, outputPerM: 3.75, cacheReadPerM: 0.075, cacheWritePerM: 0.75 },
-  "gemini-3.7-flash": { inputPerM: 0.75, outputPerM: 3.75, cacheReadPerM: 0.075, cacheWritePerM: 0.75 },
-  "gemini-3.6-flash": { inputPerM: 0.75, outputPerM: 3.75, cacheReadPerM: 0.075, cacheWritePerM: 0.75 },
+  "gemini-3.8-flash": { inputPerM: 1.5, outputPerM: 7.5, cacheReadPerM: 0.15, cacheWritePerM: 1.5 },
+  "gemini-3.7-flash": { inputPerM: 1.5, outputPerM: 7.5, cacheReadPerM: 0.15, cacheWritePerM: 1.5 },
+  "gemini-3.6-flash": { inputPerM: 1.5, outputPerM: 7.5, cacheReadPerM: 0.15, cacheWritePerM: 1.5 },
   "gemini-3.5-flash": { inputPerM: 1.5, outputPerM: 9, cacheReadPerM: 0.15, cacheWritePerM: 1.5 },
   "gemini-3.5-flash-lite": { inputPerM: 0.3, outputPerM: 2.5, cacheReadPerM: 0.03, cacheWritePerM: 0.3 },
   "gemini-3.1-pro": { inputPerM: 2, outputPerM: 12, cacheReadPerM: 0.2, cacheWritePerM: 2 },
@@ -116,6 +116,7 @@ export const MODEL_PRICING = {
   "gemini-2.5-flash-lite": { inputPerM: 0.1, outputPerM: 0.4, cacheReadPerM: 0.01, cacheWritePerM: 0.1 },
 
   // xAI Grok (docs.x.ai/developers/pricing)
+  "grok-5-beta": { inputPerM: 1, outputPerM: 3, cacheReadPerM: 0.1, cacheWritePerM: 1 },
   "grok-4.7": { inputPerM: 2, outputPerM: 6, cacheReadPerM: 0.5, cacheWritePerM: 2 },
   "grok-4.6": { inputPerM: 2, outputPerM: 6, cacheReadPerM: 0.5, cacheWritePerM: 2 },
   "grok-4.5": { inputPerM: 2, outputPerM: 6, cacheReadPerM: 0.3, cacheWritePerM: 2 },
@@ -179,6 +180,7 @@ export const MODEL_PRICING = {
   "cursor/composer-2": { inputPerM: 0.5, outputPerM: 2.5, cacheReadPerM: 0.2, cacheWritePerM: 0 },
   "cursor/composer-1.5": { inputPerM: 3.5, outputPerM: 17.5, cacheReadPerM: 0.35, cacheWritePerM: 0 },
   "cursor/composer-1": { inputPerM: 1.25, outputPerM: 10, cacheReadPerM: 0.125, cacheWritePerM: 0 },
+  "cursor/grok-5-beta": { inputPerM: 1, outputPerM: 3, cacheReadPerM: 0.1, cacheWritePerM: 0 },
   "cursor/grok-4.7": { inputPerM: 2, outputPerM: 6, cacheReadPerM: 0.5, cacheWritePerM: 0 },
   "cursor/grok-4.7-fast": { inputPerM: 4, outputPerM: 12, cacheReadPerM: 1, cacheWritePerM: 0 },
   "cursor/grok-4.6": { inputPerM: 2, outputPerM: 6, cacheReadPerM: 0.5, cacheWritePerM: 0 },
