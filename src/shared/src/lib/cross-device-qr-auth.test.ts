@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeQrCertReqMac,
+  computeQrCertRespMac,
+  verifyQrCertMac,
+} from "../contracts/owner-auth-contract";
+import {
   MOBILE_HANDOFF_SCAN_TTL_MS,
   QR_SIGNIN_CONFIRM_GRACE_MS,
   QR_SIGNIN_MAX_LIFETIME_MS,
@@ -224,5 +229,153 @@ describe("cross-device QR auth values, risk scoring, and contracts", () => {
     expect(
       mobileHandoffExchangeRequestSchema.safeParse({ claimId: SESSION_ID, claimVerifier: BASE64URL_43 }).success,
     ).toBe(true);
+
+    // Optional Trusted Device cert piggyback fields:
+    // - Forward claim requires qrToken + all 3 of (devicePubKey, deviceLabel, reqMac); forbidden on 6-digit code.
+    // - Reverse create never accepts devicePubKey/deviceLabel (strictly out-of-band #fragment).
+    // - Decision deviceCertBundle requires respMac and is approve-only.
+    const validBundle = {
+      ownerRootPubKey: BASE64URL_43,
+      minRevocationRev: 2,
+      respMac: "m".repeat(43),
+      cert: {
+        v: 1,
+        ownerUserId: "human_1",
+        deviceKeyId: "k".repeat(22),
+        devicePubKey: BASE64URL_43,
+        deviceLabel: "Safari on iPhone",
+        allowedScopes: "all_delegatable",
+        issuedAt: 1_000,
+        expiresAt: 2_000,
+        enrolledAt: 1_000,
+        maxLifetimeExp: 3_000,
+        issuerKeyId: "r".repeat(22),
+        issuerSig: "s".repeat(86),
+      },
+    };
+    expect(
+      mobileHandoffClaimRequestSchema.safeParse({
+        qrToken: BASE64URL_43,
+        claimChallenge: BASE64URL_43,
+        devicePubKey: BASE64URL_43,
+        deviceLabel: "Safari on iPhone",
+        reqMac: "m".repeat(43),
+      }).success,
+    ).toBe(true);
+    expect(
+      mobileHandoffClaimRequestSchema.safeParse({
+        qrToken: BASE64URL_43,
+        claimChallenge: BASE64URL_43,
+        devicePubKey: BASE64URL_43,
+        deviceLabel: "Safari on iPhone",
+      }).success,
+    ).toBe(false);
+    expect(
+      mobileHandoffClaimRequestSchema.safeParse({
+        code: "123456",
+        claimChallenge: BASE64URL_43,
+        devicePubKey: BASE64URL_43,
+        deviceLabel: "Safari on iPhone",
+        reqMac: "m".repeat(43),
+      }).success,
+    ).toBe(false);
+    expect(
+      qrSigninCreateRequestSchema.safeParse({
+        pkceChallenge: BASE64URL_43,
+        clientType: "web",
+        devicePubKey: BASE64URL_43,
+        deviceLabel: "Chrome on Mac",
+      }).success,
+    ).toBe(false);
+    expect(
+      mobileHandoffDecisionRequestSchema.safeParse({
+        sessionId: SESSION_ID,
+        action: "approve",
+        deviceCertBundle: validBundle,
+      }).success,
+    ).toBe(true);
+    const { respMac: _dropMac, ...bundleNoMac } = validBundle;
+    expect(
+      mobileHandoffDecisionRequestSchema.safeParse({
+        sessionId: SESSION_ID,
+        action: "approve",
+        deviceCertBundle: bundleNoMac,
+      }).success,
+    ).toBe(false);
+    expect(
+      mobileHandoffDecisionRequestSchema.safeParse({
+        sessionId: SESSION_ID,
+        action: "reject",
+        deviceCertBundle: validBundle,
+      }).success,
+    ).toBe(false);
+    expect(
+      qrSigninDecisionRequestSchema.safeParse({
+        sessionId: SESSION_ID,
+        action: "approve",
+        deviceCertBundle: validBundle,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("computes and verifies domain-separated HMAC-SHA256 MACs for QR device cert binding", async () => {
+    const secretA = "S".repeat(43);
+    const secretB = "T".repeat(43);
+    const reqMac = await computeQrCertReqMac(secretA, {
+      qrToken: BASE64URL_43,
+      devicePubKey: "D".repeat(43),
+      deviceLabel: "Safari on iPhone",
+    });
+    expect(reqMac).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(verifyQrCertMac(reqMac, reqMac)).toBe(true);
+    expect(verifyQrCertMac(reqMac, "X".repeat(43))).toBe(false);
+    expect(verifyQrCertMac(reqMac, "short")).toBe(false);
+
+    const swappedPubMac = await computeQrCertReqMac(secretA, {
+      qrToken: BASE64URL_43,
+      devicePubKey: "E".repeat(43),
+      deviceLabel: "Safari on iPhone",
+    });
+    expect(verifyQrCertMac(reqMac, swappedPubMac)).toBe(false);
+    const wrongSecretMac = await computeQrCertReqMac(secretB, {
+      qrToken: BASE64URL_43,
+      devicePubKey: "D".repeat(43),
+      deviceLabel: "Safari on iPhone",
+    });
+    expect(verifyQrCertMac(reqMac, wrongSecretMac)).toBe(false);
+
+    const respMac = await computeQrCertRespMac(secretA, {
+      qrToken: BASE64URL_43,
+      ownerRootPubKey: "R".repeat(43),
+      ownerUserId: "human_1",
+      devicePubKey: "D".repeat(43),
+      minRevocationRev: 2,
+    });
+    expect(respMac).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(respMac).not.toBe(reqMac);
+    const fakeRootMac = await computeQrCertRespMac(secretA, {
+      qrToken: BASE64URL_43,
+      ownerRootPubKey: "F".repeat(43),
+      ownerUserId: "human_1",
+      devicePubKey: "D".repeat(43),
+      minRevocationRev: 2,
+    });
+    expect(verifyQrCertMac(respMac, fakeRootMac)).toBe(false);
+    const crossAccountMac = await computeQrCertRespMac(secretA, {
+      qrToken: BASE64URL_43,
+      ownerRootPubKey: "R".repeat(43),
+      ownerUserId: "human_2",
+      devicePubKey: "D".repeat(43),
+      minRevocationRev: 2,
+    });
+    expect(verifyQrCertMac(respMac, crossAccountMac)).toBe(false);
+    const inflatedRevMac = await computeQrCertRespMac(secretA, {
+      qrToken: BASE64URL_43,
+      ownerRootPubKey: "R".repeat(43),
+      ownerUserId: "human_1",
+      devicePubKey: "D".repeat(43),
+      minRevocationRev: 999_999,
+    });
+    expect(verifyQrCertMac(respMac, inflatedRevMac)).toBe(false);
   });
 });

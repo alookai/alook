@@ -113,7 +113,8 @@ vi.mock("@/lib/owner-auth/device-auth", async (importOriginal) => ({
   maybeSilentRenewCert: mocks.maybeSilentRenewCert,
 }))
 
-vi.mock("@/lib/owner-auth/owner-signer", () => ({
+vi.mock("@/lib/owner-auth/owner-signer", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/owner-auth/owner-signer")>(),
   isDesktopOwnerAuthAvailable: mocks.isDesktopOwnerAuthAvailable,
   getDesktopOwnerState: mocks.getDesktopOwnerState,
   startDevicePairingOnDesktop: mocks.startDevicePairingOnDesktop,

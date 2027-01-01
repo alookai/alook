@@ -79,7 +79,8 @@ vi.mock("@/lib/owner-auth/egress-stub", async (importOriginal) => ({
   emitOwnerAuthRequired: mocks.emitOwnerAuthRequired,
 }))
 
-vi.mock("@/lib/owner-auth/owner-signer", () => ({
+vi.mock("@/lib/owner-auth/owner-signer", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/owner-auth/owner-signer")>(),
   isDesktopOwnerAuthAvailable: () => mocks.desktopAvailable,
   getDesktopOwnerState: mocks.getDesktopOwnerState,
   revokeDeviceOnDesktop: mocks.revokeDeviceOnDesktop,

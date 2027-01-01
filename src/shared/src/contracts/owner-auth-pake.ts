@@ -307,3 +307,73 @@ export async function computeSpake2TagBase64Url(
   const mac = await hmacSha256Bytes(key, new TextEncoder().encode(signingInput));
   return toBase64Url(mac);
 }
+
+export const OWNER_QR_SECRET_RE = /^[A-Za-z0-9_-]{43}$/;
+export const OWNER_QR_MAC_RE = /^[A-Za-z0-9_-]{43}$/;
+const QR_CERT_REQ_MAC_DOMAIN = "alook:qr-cert:req:v1\n";
+const QR_CERT_RESP_MAC_DOMAIN = "alook:qr-cert:resp:v1\n";
+
+function qrB64UrlToBytes(value: string): Uint8Array | null {
+  if (!OWNER_QR_SECRET_RE.test(value)) return null;
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=";
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function qrBytesToB64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function computeQrCertMac(qrSecret: string, domain: string, canonicalPayload: string): Promise<string> {
+  const rawSecret = qrB64UrlToBytes(qrSecret);
+  if (!rawSecret || rawSecret.byteLength !== 32) throw new Error("OWNER_QR_SECRET_INVALID");
+  return computeSpake2TagBase64Url(rawSecret, `${domain}${canonicalPayload}`, qrBytesToB64Url);
+}
+
+/** Out-of-band QR secret MAC binding new device's pubKey/label to QR token (Desktop verifies before signing). */
+export const computeQrCertReqMac = (
+  qrSecret: string,
+  fields: { qrToken: string; devicePubKey: string; deviceLabel: string },
+): Promise<string> =>
+  computeQrCertMac(
+    qrSecret,
+    QR_CERT_REQ_MAC_DOMAIN,
+    JSON.stringify({
+      deviceLabel: fields.deviceLabel,
+      devicePubKey: fields.devicePubKey,
+      qrToken: fields.qrToken,
+    }),
+  );
+
+/** Out-of-band QR secret MAC mutually authenticating Main Computer root key, ownerUserId, and rev floor. */
+export const computeQrCertRespMac = (
+  qrSecret: string,
+  fields: {
+    qrToken: string;
+    ownerRootPubKey: string;
+    ownerUserId: string;
+    devicePubKey: string;
+    minRevocationRev: number;
+  },
+): Promise<string> =>
+  computeQrCertMac(
+    qrSecret,
+    QR_CERT_RESP_MAC_DOMAIN,
+    JSON.stringify({
+      devicePubKey: fields.devicePubKey,
+      minRevocationRev: fields.minRevocationRev,
+      ownerRootPubKey: fields.ownerRootPubKey,
+      ownerUserId: fields.ownerUserId,
+      qrToken: fields.qrToken,
+    }),
+  );
+
+export function verifyQrCertMac(expected: string, actual: string): boolean {
+  if (!OWNER_QR_MAC_RE.test(expected) || !OWNER_QR_MAC_RE.test(actual)) return false;
+  const enc = new TextEncoder();
+  return constantTimeEqualBytes(enc.encode(expected), enc.encode(actual));
+}

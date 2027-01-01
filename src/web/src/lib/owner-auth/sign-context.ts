@@ -91,3 +91,25 @@ export const registerSkipLazyOwnerSigningCheck = (fn: (ownerUserId?: string | nu
 
 export const isOwnerSigningActive = (ownerUserId?: string | null): boolean =>
   signingActiveCheck ? signingActiveCheck(ownerUserId) : false
+
+export function parseDeviceUa(ua = typeof navigator === "undefined" ? "" : navigator.userAgent || ""): {
+  browser: string
+  os?: string
+  desktopOs?: "Mac" | "Windows" | "Linux"
+  hasUa: boolean
+} {
+  const desktopOs = /Mac/.test(ua) ? "Mac" : /Win/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : undefined
+  const browser = /Edg\//.test(ua)
+    ? "Edge"
+    : /Firefox\//.test(ua)
+      ? "Firefox"
+      : /Chrome\//.test(ua)
+        ? "Chrome"
+        : /Safari\//.test(ua)
+          ? "Safari"
+          : "Alook"
+  const os = ua
+    .match(/iPhone|iPad|Android|Macintosh|Mac OS|Windows|Linux/)?.[0]
+    ?.replace(/Macintosh|Mac OS/, "Mac")
+  return { browser, ...(os ? { os } : {}), ...(desktopOs ? { desktopOs } : {}), hasUa: Boolean(ua) }
+}

@@ -14,6 +14,27 @@ const mocks = vi.hoisted(() => ({
   }>(() => ({ data: null, isPending: false, error: null })),
   otpOnChange: undefined as undefined | ((value: string) => void),
   externalLinkClick: vi.fn(),
+  prepareForwardQrClaimCert: vi.fn<
+    (qrToken: string, qrSecret?: string) => Promise<{
+      devicePubKey: string
+      deviceKeyId: string
+      deviceLabel: string
+      reqMac: string
+    } | null>
+  >(async () => null),
+  persistQrDeviceCertBundle: vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => true),
+  discardPendingQrDeviceKey: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
+}))
+
+vi.mock("@/lib/owner-auth/qr-device-cert", () => ({
+  prepareForwardQrClaimCert: (t: string, s?: string) => mocks.prepareForwardQrClaimCert(t, s),
+  persistQrDeviceCertBundle: (...args: unknown[]) => mocks.persistQrDeviceCertBundle(...args),
+  discardPendingQrDeviceKey: (...args: unknown[]) => mocks.discardPendingQrDeviceKey(...args),
+  createPrimaryDesktopQrSecret: vi.fn(async () => null),
+  isMobileHandoffQrCertEmitEnabled: vi.fn(() => false),
+  approveWithQrDeviceCert: vi.fn(async ({ sendDecision }: { sendDecision: (b?: unknown) => Promise<unknown> }) =>
+    sendDecision(undefined),
+  ),
 }))
 
 vi.mock("@alook/shared/mode", () => ({
@@ -730,5 +751,116 @@ describe("MobileSignInClient reverse QR sign-in (/sign-in/mobile#t=d_...)", () =
     const view3 = render(<MobileSignInClient />)
     await flushUntil(() => screen.getByText("Too many attempts. Try again later."))
     view3.unmount()
+  })
+
+  it("wires #fragment qrSecret cert piggyback on forward QR and handles strict-API 400 fallback", async () => {
+    const qrSecret = "s".repeat(43)
+    const fwdToken = "f".repeat(43)
+    const deviceReq = {
+      devicePubKey: "d".repeat(43),
+      deviceKeyId: "k".repeat(22),
+      deviceLabel: "Safari on iPhone",
+      reqMac: "m".repeat(43),
+    }
+    const deviceCertBundle = {
+      ownerRootPubKey: "r".repeat(43),
+      minRevocationRev: 1,
+      respMac: "n".repeat(43),
+      cert: {
+        v: 1 as const,
+        ownerUserId: "human_1",
+        deviceKeyId: deviceReq.deviceKeyId,
+        devicePubKey: deviceReq.devicePubKey,
+        deviceLabel: deviceReq.deviceLabel,
+        allowedScopes: "all_delegatable" as const,
+        issuedAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        enrolledAt: Date.now(),
+        maxLifetimeExp: Date.now() + 120_000,
+        issuerKeyId: "i".repeat(22),
+        issuerSig: "s".repeat(86),
+      },
+    }
+
+    // 1. Manual 6-digit code has NO #s= -> never calls prepareForwardQrClaimCert, never sends devicePubKey
+    const codeFetch = stubFetchSequence(
+      scannedClaimRes("c"),
+      jsonRes({ status: "authenticated", redirectPath: "/c/me", userId: "human_1" }),
+    )
+    const codeView = render(<SignInMobileCode onBack={vi.fn()} onAuthenticated={vi.fn()} />)
+    await flushUntil(() => Boolean(mocks.otpOnChange))
+    act(() => { mocks.otpOnChange?.("123456") })
+    await flushUntil(() => codeFetch.mock.calls.length >= 1)
+    expect(mocks.prepareForwardQrClaimCert).not.toHaveBeenCalled()
+    expect(JSON.parse(String(codeFetch.mock.calls[0]?.[1]?.body))).not.toHaveProperty("devicePubKey")
+    codeView.unmount()
+
+    // 2. Forward QR claim with #t=...&s=... attaches (devicePubKey, deviceLabel, reqMac) and persists before redirect
+    mocks.isMobile.mockReturnValue(true)
+    mocks.prepareForwardQrClaimCert.mockResolvedValueOnce(deviceReq)
+    mocks.persistQrDeviceCertBundle.mockResolvedValueOnce(true)
+    const fwdFetch = stubFetchSequence(
+      scannedClaimRes("m"),
+      jsonRes({ status: "authenticated", redirectPath: "/c/me", userId: "human_1", deviceCertBundle }),
+    )
+    const fwdView = render(<MobileSignInClient previewToken={`t=${fwdToken}&s=${qrSecret}`} />)
+    await flushUntil(() => fwdFetch.mock.calls.length >= 1)
+    expect(mocks.prepareForwardQrClaimCert).toHaveBeenCalledWith(fwdToken, qrSecret)
+    expect(JSON.parse(String(fwdFetch.mock.calls[0]?.[1]?.body))).toMatchObject({
+      qrToken: fwdToken,
+      devicePubKey: deviceReq.devicePubKey,
+      deviceLabel: deviceReq.deviceLabel,
+      reqMac: deviceReq.reqMac,
+    })
+    await advanceTimers(1_500)
+    await flushUntil(() => mocks.persistQrDeviceCertBundle.mock.calls.length === 1)
+    expect(mocks.persistQrDeviceCertBundle).toHaveBeenCalledWith({
+      bundle: deviceCertBundle,
+      sessionUserId: "human_1",
+      qrSecret,
+      qrToken: fwdToken,
+      deviceKeyId: deviceReq.deviceKeyId,
+      devicePubKey: deviceReq.devicePubKey,
+    })
+    fwdView.unmount()
+
+    // 2b. Rejected exchange discards pending device key cleanly
+    mocks.prepareForwardQrClaimCert.mockResolvedValueOnce(deviceReq)
+    const rejFetch = stubFetchSequence(scannedClaimRes("r"), jsonRes({ status: "rejected" }))
+    const rejView = render(<MobileSignInClient previewToken={`t=${fwdToken}&s=${qrSecret}`} />)
+    await flushUntil(() => rejFetch.mock.calls.length >= 1)
+    await advanceTimers(1_500)
+    await flushUntil(() => mocks.discardPendingQrDeviceKey.mock.calls.length >= 1)
+    expect(mocks.discardPendingQrDeviceKey).toHaveBeenCalledWith(deviceReq.deviceKeyId)
+    rejView.unmount()
+
+    // 3. P1-3: Forward /claim 400 (older strict API) discards pending key and retries once without cert fields
+    mocks.prepareForwardQrClaimCert.mockResolvedValueOnce(deviceReq)
+    mocks.discardPendingQrDeviceKey.mockClear()
+    mocks.persistQrDeviceCertBundle.mockClear()
+    const claimFallbackFetch = stubFetchSequence(
+      jsonRes({ error: "invalid_request" }, 400),
+      scannedClaimRes("f"),
+      jsonRes({ status: "authenticated", redirectPath: "/c/me", userId: "human_1" }),
+    )
+    const fallbackView = render(<MobileSignInClient previewToken={`t=${fwdToken}&s=${qrSecret}`} />)
+    await flushUntil(() => claimFallbackFetch.mock.calls.length >= 2)
+    expect(mocks.discardPendingQrDeviceKey).toHaveBeenCalledWith(deviceReq.deviceKeyId)
+    expect(JSON.parse(String(claimFallbackFetch.mock.calls[0]?.[1]?.body))).toMatchObject({
+      qrToken: fwdToken,
+      devicePubKey: deviceReq.devicePubKey,
+      deviceLabel: deviceReq.deviceLabel,
+      reqMac: deviceReq.reqMac,
+    })
+    const retryBody = JSON.parse(String(claimFallbackFetch.mock.calls[1]?.[1]?.body))
+    expect(retryBody.qrToken).toBe(fwdToken)
+    expect(retryBody).not.toHaveProperty("devicePubKey")
+    expect(retryBody).not.toHaveProperty("deviceLabel")
+    expect(retryBody).not.toHaveProperty("reqMac")
+    await advanceTimers(1_500)
+    await flushUntil(() => claimFallbackFetch.mock.calls.length >= 3)
+    expect(mocks.persistQrDeviceCertBundle).not.toHaveBeenCalled()
+    fallbackView.unmount()
+    mocks.isMobile.mockReturnValue(false)
   })
 })

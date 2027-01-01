@@ -432,26 +432,36 @@ fn commands_enforce_4_command_acl_and_zero_raw_key_id_or_jargon_in_dialogs() {
     use tauri::ipc::Origin;
 
     let src = include_str!("owner_auth.rs");
+    let qr_src = include_str!("owner_auth_qr.rs");
     assert_eq!(src.matches("CmdCtx::guard(&window)?").count(), 4);
+    assert_eq!(qr_src.matches("CmdCtx::guard(&window)?").count(), 3);
     assert_eq!(src.matches("ctx.confirm(").count(), 4);
-    assert!(!src.contains("(ID:"));
-    assert!(!src.contains("Device ID:"));
-    assert!(!src.contains("sign actions"));
-    assert!(!src.contains("send signed actions"));
-    assert!(!src.contains("X-Alook-Native-Rebind-Confirmed"));
-    assert!(!src.contains("\"Approve Device\""));
-    assert!(!src.contains("\"Authorize\""));
-    assert!(!src.contains("verified messages"));
-    assert!(!src.contains("verified bot-to-bot"));
-    assert!(!src.contains("primary computer"));
-    assert!(!src.contains("Primary Computer"));
+    assert_eq!(qr_src.matches("ctx.confirm_with_cancel(").count(), 1);
+    assert!(qr_src.contains("\"Trust This Device?\""));
+    assert!(qr_src.contains("\"Trust Device\""));
+    assert!(qr_src.contains("\"Sign In Only\""));
+    for combined in [src, qr_src] {
+        assert!(!combined.contains("(ID:"));
+        assert!(!combined.contains("Device ID:"));
+        assert!(!combined.contains("sign actions"));
+        assert!(!combined.contains("send signed actions"));
+        assert!(!combined.contains("X-Alook-Native-Rebind-Confirmed"));
+        assert!(!combined.contains("\"Approve Device\""));
+        assert!(!combined.contains("\"Authorize\""));
+        assert!(!combined.contains("verified messages"));
+        assert!(!combined.contains("verified bot-to-bot"));
+        assert!(!combined.contains("primary computer"));
+        assert!(!combined.contains("Primary Computer"));
+    }
 
     let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
     let authority = context.runtime_authority_mut();
     let prod = Origin::Remote { url: url::Url::parse(crate::app_origin::PRODUCTION_APP_TARGET).unwrap() };
     let evil = Origin::Remote { url: url::Url::parse("https://evil.example/c").unwrap() };
     for cmd in [
-        "owner_auth_get_state", "owner_auth_sign", "owner_auth_pairing", "owner_auth_sync_local_daemon",
+        "owner_auth_get_state", "owner_auth_sign", "owner_auth_pairing",
+        "owner_auth_stage_qr_device", "owner_auth_commit_qr_device", "owner_auth_discard_qr_device",
+        "owner_auth_sync_local_daemon",
     ] {
         assert!(authority.resolve_access(cmd, "main", "main", &prod).is_some());
         assert!(authority.resolve_access(cmd, "other", "other", &prod).is_none());
@@ -1307,4 +1317,71 @@ fn linux_secret_service_classifies_all_locked_keyring_paths_as_keychain_locked()
             .unwrap_err()
             .starts_with("[keychain_locked]"),
     );
+}
+
+#[test]
+fn qr_device_stage_commit_and_discard_prevent_ghost_devices() {
+    let _guard = OWNER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = tempfile::tempdir().unwrap();
+    let store = InMemoryKeyStore::new();
+    let now = 1_790_000_000_000_u64;
+    let owner = "u_qr_stage";
+    let dev_doc = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+    let dev_kp = Ed25519KeyPair::from_pkcs8(dev_doc.as_ref()).unwrap();
+    let dev_pub = URL_SAFE_NO_PAD.encode(dev_kp.public_key().as_ref());
+
+    // Fails before primary is enabled
+    assert!(stage_qr_device_in(dir.path(), owner, &dev_pub, "Safari on iPhone", &store, now).is_err());
+
+    let _ = get_state_in(dir.path(), owner, Some("Mac"), &store, now).unwrap();
+    // Fails when not marked primary
+    assert!(stage_qr_device_in(dir.path(), owner, &dev_pub, "Safari on iPhone", &store, now).is_err());
+    mark_primary_in(dir.path(), owner, None, &store).unwrap();
+
+    // Stage signs a valid cert in memory ONLY (0 devices persisted yet)
+    let staged = stage_qr_device_in(dir.path(), owner, &dev_pub, "Safari on iPhone", &store, now).unwrap();
+    assert_eq!(staged["status"], "staged");
+    let stage_id = staged["stageId"].as_str().unwrap().to_string();
+    assert_eq!(get_existing_state_in(dir.path(), owner, None, &store, now).unwrap().unwrap().trusted_devices.len(), 0);
+
+    // Discard drops staged entry without touching disk -> 0 ghost devices
+    assert!(discard_qr_device_in(dir.path(), owner, &stage_id));
+    assert!(!discard_qr_device_in(dir.path(), owner, &stage_id));
+    assert!(!commit_qr_device_in(dir.path(), owner, &stage_id, &store, now).unwrap());
+    assert_eq!(get_existing_state_in(dir.path(), owner, None, &store, now).unwrap().unwrap().trusted_devices.len(), 0);
+
+    // Stage again -> expired stage cannot commit
+    let staged2 = stage_qr_device_in(dir.path(), owner, &dev_pub, "Safari on iPhone", &store, now).unwrap();
+    let stage_id2 = staged2["stageId"].as_str().unwrap().to_string();
+    assert!(!commit_qr_device_in(dir.path(), owner, &stage_id2, &store, now + 120_001).unwrap());
+
+    // Stage again -> commit persists to trusted_devices on disk
+    let staged3 = stage_qr_device_in(dir.path(), owner, &dev_pub, "Safari on iPhone", &store, now).unwrap();
+    let stage_id3 = staged3["stageId"].as_str().unwrap().to_string();
+    assert!(commit_qr_device_in(dir.path(), owner, &stage_id3, &store, now + 1_000).unwrap());
+    let after = get_existing_state_in(dir.path(), owner, None, &store, now + 1_000).unwrap().unwrap();
+    assert_eq!(after.trusted_devices.len(), 1);
+    assert_eq!(after.trusted_devices[0].device_pub_key, dev_pub);
+
+    // Revoked device key is rejected by stage
+    let key_id = after.trusted_devices[0].device_key_id.clone();
+    revoke_device_in(dir.path(), owner, &key_id, &store, now + 2_000).unwrap();
+    assert!(stage_qr_device_in(dir.path(), owner, &dev_pub, "Safari on iPhone", &store, now + 3_000).is_err());
+
+    // P1-1: Capacity check (max 64 active devices) rejects BEFORE signing any cert
+    let cap_owner = "u_qr_capacity";
+    let _ = get_state_in(dir.path(), cap_owner, Some("Mac"), &store, now).unwrap();
+    mark_primary_in(dir.path(), cap_owner, None, &store).unwrap();
+    for i in 0..MAX_TRUSTED_DEVICES {
+        let (_, pk, _) = kp_from_byte((i as u8).wrapping_add(1));
+        let st = stage_qr_device_in(dir.path(), cap_owner, &pk, &format!("Dev {i}"), &store, now).unwrap();
+        let sid = st["stageId"].as_str().unwrap();
+        assert!(commit_qr_device_in(dir.path(), cap_owner, sid, &store, now).unwrap());
+    }
+    let (_, extra_pk, _) = kp_from_byte(200);
+    let cap_err = stage_qr_device_in(dir.path(), cap_owner, &extra_pk, "Dev 65", &store, now + 1_000).unwrap_err();
+    assert!(cap_err.contains("capacity exceeded"));
+    // Re-staging an already-registered active device_key_id is still allowed (replaces same key)
+    let (_, existing_pk, _) = kp_from_byte(1);
+    assert!(stage_qr_device_in(dir.path(), cap_owner, &existing_pk, "Dev 0", &store, now + 1_000).is_ok());
 }

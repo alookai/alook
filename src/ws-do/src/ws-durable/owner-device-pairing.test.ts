@@ -569,4 +569,119 @@ describe("owner-device-pairing & owner-security DO V2", () => {
     expect(secondary.send).toHaveBeenCalledTimes(1);
     expect(legacyDesktop.send).toHaveBeenCalledTimes(1);
   });
+
+  it("stores strongly-consistent QR cert handoff state, checks pinned root, enforces single-use", async () => {
+    const { durable, storage } = createDO();
+    const root = await makeEd25519Keypair();
+    const otherRoot = await makeEd25519Keypair();
+    const device = await makeEd25519Keypair();
+    const otherDevice = await makeEd25519Keypair();
+    const callQr = (body: unknown) =>
+      durable.fetch(new Request("http://internal/internal/owner-security/qr-cert", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-alook-owner-user-id": "usr_1" },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      }));
+
+    // Route dispatch accepts /user/:id/owner-security/qr-cert
+    const stubFetch = vi.fn(async () => Response.json({ ok: true }));
+    const routeEnv = {
+      WS_DO: { idFromName: vi.fn((n: string) => n), get: vi.fn(() => ({ fetch: stubFetch })) },
+    } as never;
+    const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => log } as never;
+    expect((await handleOwnerSecurity({
+      request: new Request("http://ws/user/usr_1/owner-security/qr-cert", { method: "POST", body: "{}" }),
+      env: routeEnv, url: new URL("http://ws/user/usr_1/owner-security/qr-cert"), traceId: "t", log,
+    }))?.status).toBe(200);
+
+    // Invalid JSON, params, op
+    expect((await callQr("{bad")).status).toBe(400);
+    expect((await callQr({ op: "get_req", sessionId: "short" })).status).toBe(400);
+    expect((await callQr({ op: "unknown", sessionId: "s".repeat(24) })).status).toBe(400);
+
+    // Seed pinned owner root in DO storage
+    await storage.put("owner_security_state_v1", {
+      rootPubKey: root.pubKeyB64Url,
+      inventory: { rootPubKey: root.pubKeyB64Url, rootKeyId: root.keyId, revocationRev: 1, trustedDevices: [] },
+      replayLastIat: 0,
+      replayNonces: {},
+    });
+
+    const sid = "mh_session_0123456789abcd";
+    const reqPayload = { devicePubKey: device.pubKeyB64Url, deviceLabel: "Safari on iPhone", reqMac: "M".repeat(43) };
+    const now = Date.now();
+    const makeBundle = (dev: typeof device, rt: typeof root) => ({
+      ownerRootPubKey: rt.pubKeyB64Url,
+      minRevocationRev: 1,
+      respMac: "R".repeat(43),
+      cert: {
+        v: 1, ownerUserId: "usr_1", deviceKeyId: dev.keyId, devicePubKey: dev.pubKeyB64Url,
+        deviceLabel: "Safari on iPhone", allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+        issuedAt: now, expiresAt: now + OWNER_DEVICE_CERT_MAX_TTL_MS,
+        enrolledAt: now, maxLifetimeExp: now + OWNER_DEVICE_MAX_LIFETIME_MS,
+        issuerKeyId: rt.keyId, issuerSig: "H".repeat(86),
+      },
+    });
+
+    // put_bundle without prior put_req is rejected; invalid request rejected; put_req + get_req roundtrip succeeds
+    expect(await (await callQr({
+      op: "put_bundle", sessionId: sid, bundle: makeBundle(device, root),
+    })).json()).toEqual({ ok: false, errorCode: "cert_pubkey_mismatch" });
+    expect((await callQr({ op: "put_req", sessionId: sid, req: { bad: true } })).status).toBe(400);
+    expect((await callQr({ op: "put_req", sessionId: sid, req: reqPayload })).status).toBe(200);
+    expect(await (await callQr({ op: "get_req", sessionId: sid })).json()).toEqual({
+      req: reqPayload,
+    });
+
+    // put_bundle checks invalid schema, pinned rootPubKey, and devicePubKey match
+    expect(await (await callQr({ op: "put_bundle", sessionId: sid, bundle: { bad: true } })).json())
+      .toEqual({ ok: false, errorCode: "invalid_bundle" });
+    expect(await (await callQr({
+      op: "put_bundle", sessionId: sid, bundle: makeBundle(device, otherRoot),
+    })).json()).toEqual({ ok: false, errorCode: "cert_root_mismatch" });
+    expect(await (await callQr({
+      op: "put_bundle", sessionId: sid, bundle: makeBundle(otherDevice, root),
+    })).json()).toEqual({ ok: false, errorCode: "cert_pubkey_mismatch" });
+
+    // Valid put_bundle drops request and stores bundle; consume_bundle returns once atomically
+    const validBundle = makeBundle(device, root);
+    expect(await (await callQr({
+      op: "put_bundle", sessionId: sid, bundle: validBundle,
+    })).json()).toEqual({ ok: true });
+    expect(await (await callQr({ op: "get_req", sessionId: sid })).json()).toEqual({
+      req: null,
+    });
+    expect(await (await callQr({ op: "consume_bundle", sessionId: sid })).json()).toEqual({
+      bundle: validBundle,
+    });
+    expect(await (await callQr({ op: "consume_bundle", sessionId: sid })).json()).toEqual({
+      bundle: null,
+    });
+
+    // clear deletes entry; expired entries pruned & cap enforced
+    const clrSid = "clr_session_0123456789abcd";
+    expect((await callQr({ op: "put_req", sessionId: clrSid, req: reqPayload })).status).toBe(200);
+    expect(await (await callQr({ op: "clear", sessionId: clrSid })).json()).toEqual({ ok: true });
+    expect(await (await callQr({ op: "get_req", sessionId: clrSid })).json()).toEqual({ req: null });
+
+    // Seed expired entry -> consume_bundle on another key prunes expired entry cleanly; fill > 8 entries evicts oldest
+    await storage.put("owner_qr_cert_handoff_v1", {
+      expired_entry_0123456789ab: { expiresAt: now - 1_000, req: reqPayload },
+    });
+    expect(await (await callQr({
+      op: "consume_bundle", sessionId: "missing_session_0123456789",
+    })).json()).toEqual({ bundle: null });
+    expect(await storage.get("owner_qr_cert_handoff_v1")).toBeUndefined();
+    await storage.put("owner_qr_cert_handoff_v1", {
+      expired_entry_0123456789ab: { expiresAt: now - 1_000, req: reqPayload },
+    });
+    for (let i = 0; i < 9; i++) {
+      await callQr({
+        op: "put_req", sessionId: `cap_session_${String(i).padStart(12, "0")}`, req: reqPayload,
+      });
+    }
+    const storedMap = (await storage.get("owner_qr_cert_handoff_v1")) as Record<string, unknown>;
+    expect(Object.keys(storedMap).length).toBe(8);
+    expect(storedMap.expired_entry_0123456789ab).toBeUndefined();
+  });
 });
