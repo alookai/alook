@@ -1,21 +1,18 @@
 import {
   createLogger,
   formatHandle,
-  makeRuntimeConfig,
-  resolveModelConfig,
   WS_EVENTS,
   type BotTaskEventKind,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { recordAnalyticsEvent } from "./analytics"
-import { pushBotEventToMachine } from "./bot-push"
 import {
   broadcastDeliveriesSafe,
   broadcastToUserSafe,
   type ApiFanoutDeps,
 } from "./fanout"
-import { generateApiId } from "./member-dto"
 import type { ApiMessageSendDeps } from "./message-send-bot-helpers"
+import { wakeBotWithPrompt } from "./owner-approval"
 
 const log = createLogger({ service: "api-task-reply-auto-unblock" })
 
@@ -358,20 +355,13 @@ export async function autoUnblockTaskMarksOnHumanReply(
           .map((id) => handleById.get(id))
           .filter((h): h is string => Boolean(h))
         return [
-          pushBotEventToMachine(env, wakeCtx.machineId, {
-            type: "agent:event",
-            agentId: entry.botId,
-            config: makeRuntimeConfig({
-              runtime: wakeCtx.runtime,
-              model: resolveModelConfig(wakeCtx.modelName),
-              reasoningEffort: wakeCtx.reasoningEffort ?? undefined,
-              runtimeConfigRevision: wakeCtx.runtimeConfigRevision,
-              agentName: wakeCtx.name,
-              agentHandle: `@${formatHandle(wakeCtx.name, wakeCtx.discriminator)}`,
-            }),
-            launchId: generateApiId(),
-            prompt: buildAutoUnblockBotNotice(msgRef, replierHandle, remainingHandles),
-          }),
+          wakeBotWithPrompt(
+            env,
+            db,
+            entry.botId,
+            buildAutoUnblockBotNotice(msgRef, replierHandle, remainingHandles),
+            wakeCtx,
+          ),
         ]
       })
 
