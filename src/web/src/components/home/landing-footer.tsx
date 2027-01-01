@@ -1,4 +1,5 @@
 import * as m from "#paraglide/messages"
+import { ArrowRight } from "lucide-react"
 import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 import Image from "next/image"
 import { ZoneLink, type PublicZone } from "@/components/layout/public-layout"
@@ -8,7 +9,11 @@ import { BRAND_COPYRIGHT_YEAR, BRAND_SLOGAN } from "@/lib/brand-copy"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Badge } from "@/components/ui/badge"
 import { publicTid } from "@/lib/public-testids"
-import { MARKETING_FOOTER_COLUMNS, MARKETING_SITE_LINK_CLASS_NAME, MARKETING_SITE_LINK_STYLE } from "./marketing-site-links"
+import {
+  getMarketingFooterColumns,
+  MARKETING_SITE_LINK_CLASS_NAME,
+  MARKETING_SITE_LINK_STYLE,
+} from "./marketing-site-links"
 import styles from "./landing-page.module.css"
 
 const FOOTER_ACCENT = m.home_footer_slogan_accent()
@@ -65,37 +70,48 @@ export function LandingFooter({ zone = "main" }: { zone?: PublicZone }) {
               aria-label={m.nav_footer_aria()}
               data-testid={publicTid.landingFooterNavigation}
             >
-              {MARKETING_FOOTER_COLUMNS.map((column) => {
+              {getMarketingFooterColumns(zone).map((column) => {
                 const headingId = `footer-col-${column.title.toLowerCase()}`
                 return (
                   <div key={column.title} className={styles.footerColumn} role="group" aria-labelledby={headingId}>
                     <p id={headingId} className={styles.footerColumnTitle}>{column.title}</p>
                     <ul className={styles.footerColumnList}>
-                      {column.links.map((link) => (
-                        <li key={link.href}>
-                          {link.href.startsWith("https://") ? (
-                            <a
-                              href={link.href}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={MARKETING_SITE_LINK_CLASS_NAME}
-                              style={MARKETING_SITE_LINK_STYLE}
-                            >
-                              {link.label}
-                            </a>
-                          ) : (
-                            <ZoneLink
-                              href={link.href}
-                              zone={zone}
-                              prefetch={false}
-                              className={MARKETING_SITE_LINK_CLASS_NAME}
-                              style={MARKETING_SITE_LINK_STYLE}
-                            >
-                              {link.label}
-                            </ZoneLink>
-                          )}
-                        </li>
-                      ))}
+                      {column.links.map((link) => {
+                        const isDir = "isDirectoryLink" in link && Boolean(link.isDirectoryLink)
+                        const cls = isDir
+                          ? `${MARKETING_SITE_LINK_CLASS_NAME} ${styles.footerDirectoryLink}`
+                          : MARKETING_SITE_LINK_CLASS_NAME
+                        return (
+                          <li key={link.href}>
+                            {link.href.startsWith("https://") ? (
+                              <a
+                                href={link.href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={cls}
+                                style={MARKETING_SITE_LINK_STYLE}
+                              >
+                                {link.label}
+                              </a>
+                            ) : (
+                              <ZoneLink
+                                href={link.href}
+                                zone={zone}
+                                prefetch={false}
+                                className={cls}
+                                style={isDir ? undefined : MARKETING_SITE_LINK_STYLE}
+                              >
+                                {isDir ? (
+                                  <>
+                                    <span>{link.label}</span>
+                                    <ArrowRight size={14} aria-hidden="true" />
+                                  </>
+                                ) : link.label}
+                              </ZoneLink>
+                            )}
+                          </li>
+                        )
+                      })}
                     </ul>
                   </div>
                 )

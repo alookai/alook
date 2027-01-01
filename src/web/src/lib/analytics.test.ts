@@ -23,7 +23,11 @@ const mockSendGTMEvent = mocks.sendGTMEvent
 import {
   trackCommunityRuntimeConnected, trackCommunityOnboardingSkipped, trackCommunityOnboardingStageCompleted,
   trackCommunityOnboardingStarted, trackContactHandleCopied, trackDesktopDownloadClicked, trackFirstAgentReplyPersisted,
-  trackGithubOutboundClicked, trackLandingCtaClicked, trackBlogNewsletterSubscribed, trackWebDesktopPromptAction,
+  trackGithubOutboundClicked,
+  trackLandingCtaClicked,
+  trackSolutionCardClicked,
+  trackBlogNewsletterSubscribed,
+  trackWebDesktopPromptAction,
   toAnalyticsCurrentPlan, toAnalyticsPlanId, trackBeginCheckout, trackPricingCtaClick, trackPricingView,
 } from "./analytics"
 
@@ -156,6 +160,30 @@ describe("analytics utility", () => {
       mocks.trackAnalyticsEvent.mockClear()
       mockSendGTMEvent.mockClear()
       trackContactHandleCopied("invalid" as never)
+      expect(mockSendGTMEvent).not.toHaveBeenCalled()
+      expect(mocks.trackAnalyticsEvent).not.toHaveBeenCalled()
+    })
+
+    it("tracks allowlisted /solutions card clicks via WAE and GA4 and ignores unknown slugs", async () => {
+      vi.stubGlobal("window", { location: new URL("https://alook.ai/solutions") })
+      trackSolutionCardClicked("discord-alternative")
+      await vi.waitFor(() => {
+        expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+          kind: "interaction",
+          name: "cta.click",
+          surface: "solutions",
+          target: "discord-alternative",
+        })
+      })
+      expect(mockSendGTMEvent).toHaveBeenCalledWith({
+        event: "solutions_card_clicked",
+        surface: "solutions",
+        destination: "discord-alternative",
+      })
+
+      mocks.trackAnalyticsEvent.mockClear()
+      mockSendGTMEvent.mockClear()
+      trackSolutionCardClicked("unknown-slug")
       expect(mockSendGTMEvent).not.toHaveBeenCalled()
       expect(mocks.trackAnalyticsEvent).not.toHaveBeenCalled()
     })

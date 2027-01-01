@@ -45,7 +45,7 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
   "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
   "Permissions-Policy": "camera=(), geolocation=(), payment=(), usb=()",
 }
-const PUBLIC_LOCALIZED_EXACT_ROUTES = new Set([
+export const PUBLIC_LOCALIZED_EXACT_ROUTES = new Set([
   "/",
   "/sign-in",
   "/sign-in/mobile",
@@ -63,6 +63,7 @@ const PUBLIC_LOCALIZED_EXACT_ROUTES = new Set([
   "/discord-alternative",
   "/ai-team-chat",
   "/slack-alternative",
+  "/solutions",
   "/agents",
   "/compare",
   "/tools",
@@ -73,6 +74,7 @@ const PUBLIC_LOCALIZED_PREFIXES = [
   "/tools/",
 ] as const
 const CAMPAIGN_ALTERNATE_MD_ROUTES = new Set([
+  "/solutions",
   "/multiplayer-ai",
   "/chatgpt-group-chat",
   "/claude-group-chat",

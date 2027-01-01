@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest"
 import { act, render, screen, within } from "@/test/react-dom-harness"
 import { BRAND_COPYRIGHT_YEAR } from "@/lib/brand-copy"
 import { LandingFooter } from "./landing-footer"
-import { MARKETING_FOOTER_COLUMNS, MARKETING_FOOTER_LINKS } from "./marketing-site-links"
+import { getMarketingFooterColumns, MARKETING_FOOTER_COLUMNS, MARKETING_FOOTER_LINKS } from "./marketing-site-links"
 
 vi.mock("next/link", () => ({
   default: ({ href, children, prefetch: _prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) => (
@@ -62,11 +62,15 @@ describe("LandingFooter", () => {
     expect(mainNav.querySelector('a[href="/changelog"]')?.getAttribute("data-next-link")).toBe("true")
     expect(mainNav.querySelector('a[href="/tools"]')?.getAttribute("data-next-link")).toBe("true")
     expect(mainNav.querySelector('a[href="/multiplayer-ai"]')?.getAttribute("data-next-link")).toBe("true")
-    expect(mainNav.querySelector('a[href="/ai-team-chat"]')?.getAttribute("data-next-link")).toBe("true")
     expect(mainNav.querySelector('a[href="/chatgpt-group-chat"]')?.getAttribute("data-next-link")).toBe("true")
-    expect(mainNav.querySelector('a[href="/claude-group-chat"]')?.getAttribute("data-next-link")).toBe("true")
-    expect(mainNav.querySelector('a[href="/discord-alternative"]')?.getAttribute("data-next-link")).toBe("true")
+    expect(mainNav.querySelector('a[href="/ai-team-chat"]')?.getAttribute("data-next-link")).toBe("true")
     expect(mainNav.querySelector('a[href="/slack-alternative"]')?.getAttribute("data-next-link")).toBe("true")
+    expect(mainNav.querySelector('a[href="/claude-group-chat"]')?.getAttribute("data-next-link")).toBe("true")
+    const mainAllSolutions = mainNav.querySelector('a[href="/solutions"]')
+    expect(mainAllSolutions?.textContent).toBe("All Solutions")
+    expect(mainAllSolutions?.getAttribute("data-next-link")).toBe("true")
+    expect(mainAllSolutions?.querySelector("svg")).not.toBeNull()
+    expect(mainNav.querySelector('a[href="/discord-alternative"]')).toBeNull()
     const mainStatus = mainNav.querySelector('a[href="https://status.alook.ai"]')
     expect(mainStatus?.textContent).toBe("System Status")
     expect(mainStatus?.getAttribute("data-next-link")).toBeNull()
@@ -84,11 +88,12 @@ describe("LandingFooter", () => {
     expect(blogNav.querySelector('a[href="/tutorials"]')?.getAttribute("data-next-link")).toBe("true")
     expect(blogNav.querySelector('a[href="/usecases"]')?.getAttribute("data-next-link")).toBe("true")
     expect(blogNav.querySelector('a[href="/multiplayer-ai"]')?.getAttribute("data-next-link")).toBeNull()
-    expect(blogNav.querySelector('a[href="/ai-team-chat"]')?.getAttribute("data-next-link")).toBeNull()
     expect(blogNav.querySelector('a[href="/chatgpt-group-chat"]')?.getAttribute("data-next-link")).toBeNull()
-    expect(blogNav.querySelector('a[href="/claude-group-chat"]')?.getAttribute("data-next-link")).toBeNull()
-    expect(blogNav.querySelector('a[href="/discord-alternative"]')?.getAttribute("data-next-link")).toBeNull()
+    expect(blogNav.querySelector('a[href="/ai-team-chat"]')?.getAttribute("data-next-link")).toBeNull()
     expect(blogNav.querySelector('a[href="/slack-alternative"]')?.getAttribute("data-next-link")).toBeNull()
+    expect(blogNav.querySelector('a[href="/claude-group-chat"]')?.getAttribute("data-next-link")).toBeNull()
+    expect(blogNav.querySelector('a[href="/solutions"]')).toBeNull()
+    expect(getMarketingFooterColumns("blog").find((col) => col.title === "Solutions")?.links).toHaveLength(5)
     const blogStatus = blogNav.querySelector('a[href="https://status.alook.ai"]')
     expect(blogStatus?.textContent).toBe("System Status")
     expect(blogStatus?.getAttribute("data-next-link")).toBeNull()

@@ -39,6 +39,7 @@ describe("sitemap", () => {
     const urls = entries.map((entry) => entry.url);
 
     expect(urls).toContain("https://alook.ai");
+    expect(urls).toContain("https://alook.ai/solutions");
     expect(urls).toContain("https://alook.ai/discord-alternative");
     expect(urls).toContain("https://alook.ai/multiplayer-ai");
     expect(urls).toContain("https://alook.ai/chatgpt-group-chat");

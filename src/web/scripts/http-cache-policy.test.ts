@@ -135,7 +135,10 @@ describe("HTTP cache configuration", () => {
       "/sign-in/mobile",
       "/agents/claude-code",
       "/tools/agents-md-generator",
+      "/solutions",
+      "/solutions.txt",
       "/_locales/zh-CN/pricing",
+      "/_locales/zh-CN/solutions",
     ]) {
       expect(matchesWorkerFirst(rules!, workerRoute), workerRoute).toBe(true)
     }
@@ -157,6 +160,7 @@ describe("HTTP cache configuration", () => {
     "/discord-alternative",
     "/ai-team-chat",
     "/slack-alternative",
+    "/solutions",
     "/agents",
     "/agents/claude-code",
     "/compare",
@@ -181,6 +185,7 @@ describe("HTTP cache configuration", () => {
     "/discord-alternative.md",
     "/ai-team-chat.md",
     "/slack-alternative.md",
+    "/solutions.md",
     "/agents/claude-code.md",
     "/compare/alook-vs-slack.md",
   ])("keeps markdown alternates on a single 3600s cache policy for %s", (pathname) => {
@@ -195,6 +200,7 @@ describe("HTTP cache configuration", () => {
     "/discord-alternative",
     "/ai-team-chat",
     "/slack-alternative",
+    "/solutions",
   ])("declares canonical and alternate markdown Link headers for %s", (pathname) => {
     expect(matchingHeaders("public/_headers", pathname, "Link")).toEqual([
       `<https://alook.ai${pathname}.md>; rel="alternate"; type="text/markdown"`,

@@ -95,6 +95,7 @@ export function buildRootLlmsTxt(
     `- [OpenCode opencode.json Config Builder & Linter](${siteUrl}/tools/opencode-config-generator): Generate, lint, and convert opencode.json and opencode.jsonc files locally, configuring providers, models, agents, permissions, and local MCP servers.`,
     `- [SKILL.md Generator & Linter](${siteUrl}/tools/skill-md-generator): Build compliant SKILL.md files with YAML frontmatter, trigger boundaries, and directory scaffolding, or lint and auto-fix existing skills.`,
     `- [Download](${siteUrl}/download): Desktop app, mobile apps, and CLI setup for macOS, Windows, Linux, iOS, and Android`,
+    `- [Solutions](${siteUrl}/solutions) ([Markdown](${siteUrl}/solutions.md)): Directory of Alook shared-room solutions for multiplayer AI, team chat, group chat with Claude Code or ChatGPT, and open-source Discord or Slack alternatives`,
     `- [Multiplayer AI](${siteUrl}/multiplayer-ai) ([Markdown](${siteUrl}/multiplayer-ai.md)): Multiplayer AI rooms where teams, clients, and friends chat free with zero agent setup and bring local agents into shared threads`,
     `- [Discord Alternative for AI Teams](${siteUrl}/discord-alternative) ([Markdown](${siteUrl}/discord-alternative.md)): Discord-style channels, forums, and threads built for humans and local AI agents`,
     `- [Claude Group Chat](${siteUrl}/claude-group-chat) ([Markdown](${siteUrl}/claude-group-chat.md)): Put local Claude Code into a live group chat with teammates and clients at $0/seat and zero model markup`,

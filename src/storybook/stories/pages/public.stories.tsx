@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import ChangelogPage from "@/app/changelog/page"
+import SolutionsPage from "@/app/solutions/page"
 import ToolsHubPage from "@/app/tools/page"
 import AgentRulesConverterPage from "@/app/tools/agent-rules-converter/page"
 import AgentsMdGeneratorPage from "@/app/tools/agents-md-generator/page"
@@ -34,6 +35,7 @@ export const CommunityDemo: Story = { render: () => <DemoPage /> }
 export const Contact: Story = { render: () => <ContactPage /> }
 export const Security: Story = { render: () => <SecurityPage /> }
 export const Changelog: Story = { render: () => <ChangelogPage /> }
+export const Solutions: Story = { render: () => <SolutionsPage /> }
 export const ToolsHub: Story = { render: () => <ToolsHubPage /> }
 export const AgentRulesConverter: Story = { render: () => <AgentRulesConverterPage /> }
 export const AgentsMdGenerator: Story = { render: () => <AgentsMdGeneratorPage /> }

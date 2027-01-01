@@ -35,6 +35,7 @@ export const TRIMMED_MARKETING_ROUTES = [
   "privacy",
   "security",
   "slack-alternative",
+  "solutions",
   "terms",
   "tools",
 ] as const;

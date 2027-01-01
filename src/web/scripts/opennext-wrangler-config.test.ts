@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { parsePnpmLock } from "../../../scripts/ci/runners/pnpm-lock.mjs"
+import { PUBLIC_LOCALIZED_EXACT_ROUTES } from "../src/lib/worker-runtime"
 import { matchesWorkerFirst, parseRunWorkerFirstRules } from "./verify-blog-dry-run"
 
 type PackageJson = {
@@ -90,6 +91,11 @@ function expectNarrowWebRunWorkerFirst(toml: string): string[] {
     "/compare/slack",
     "/tools",
     "/tools/json-formatter",
+    "/solutions",
+    "/solutions.txt",
+    ...Array.from(PUBLIC_LOCALIZED_EXACT_ROUTES).flatMap((route) =>
+      route === "/" ? ["/"] : [route, `${route}.txt`],
+    ),
   ]) {
     expect(matchesWorkerFirst(rules!, workerRoute), workerRoute).toBe(true)
   }
