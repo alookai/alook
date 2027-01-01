@@ -706,6 +706,34 @@ describe("AttachmentPreviewSheet", () => {
     await flush()
     expect(signals[2]!.aborted).toBe(true)
 
+    // 3b. Two concurrent panes on the same attachment: closing pane 1 keeps fetch alive;
+    // closing both in the same batch aborts once no active observer remains.
+    const sharedDoc = file({ id: "att-shared", url: "/attachments/inflight-shared", name: "shared.md" })
+    const pane1 = render(React.createElement(AttachmentPreviewSheet, {
+      attachment: sharedDoc,
+      open: true,
+      onOpenChange: vi.fn(),
+    }))
+    const pane2 = render(React.createElement(AttachmentPreviewSheet, {
+      attachment: sharedDoc,
+      open: true,
+      onOpenChange: vi.fn(),
+    }))
+    await flush()
+    expect(signals).toHaveLength(4)
+    expect(signals[3]!.aborted).toBe(false)
+    pane1.unmount()
+    await flush()
+    expect(signals[3]!.aborted).toBe(false)
+    pane2.rerender(React.createElement(AttachmentPreviewSheet, {
+      attachment: sharedDoc,
+      open: false,
+      onOpenChange: vi.fn(),
+    }))
+    await flush()
+    expect(signals[3]!.aborted).toBe(true)
+    pane2.unmount()
+
     // 4. Warm cached entry is preserved across unmount and re-mount (0 extra fetches)
     const warmDoc = file({ id: "att-warm-keep", url: "/attachments/warm-keep", name: "keep.md" })
     const warmFetch = vi.fn().mockResolvedValue(new Response("# Still Warm", { status: 200 }))
