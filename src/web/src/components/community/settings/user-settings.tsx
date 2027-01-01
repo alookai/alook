@@ -7,6 +7,15 @@ import { community_settings_advanced_label } from "#paraglide/messages/community
 import { community_settings_advanced_sections_aria } from "#paraglide/messages/community_settings_advanced_sections_aria"
 import { community_settings_build_version } from "#paraglide/messages/community_settings_build_version"
 import { community_settings_computer_use_tab } from "#paraglide/messages/community_settings_computer_use_tab"
+import {
+  community_settings_err_profile_about_too_long,
+} from "#paraglide/messages/community_settings_err_profile_about_too_long"
+import {
+  community_settings_err_profile_name_invalid,
+} from "#paraglide/messages/community_settings_err_profile_name_invalid"
+import {
+  community_settings_err_profile_status_too_long,
+} from "#paraglide/messages/community_settings_err_profile_status_too_long"
 import { community_settings_logout } from "#paraglide/messages/community_settings_logout"
 import { community_settings_profile_about_label } from "#paraglide/messages/community_settings_profile_about_label"
 import { community_settings_profile_about_placeholder } from "#paraglide/messages/community_settings_profile_about_placeholder"
@@ -60,7 +69,7 @@ import type { CommunityProfile } from "@/lib/community/models/people"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect } from "react"
 import { useMutation } from "@tanstack/react-query"
-import { toastApiError } from "@/lib/api/client"
+import { toastApiError, type FeatureErrorMap } from "@/lib/api/client"
 import {
   User,
   LogOut,
@@ -75,6 +84,7 @@ import {
   Bell,
   Power,
 } from "@/components/icons/lucide"
+import { MAX_PROFILE_ABOUT_LENGTH, MAX_STATUS_TEXT_LENGTH } from "@alook/shared"
 import { isTauri } from "@alook/shared/mode"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -123,6 +133,18 @@ export type { UserSettingsInitialTab } from "@/stores/community/ui-store"
 
 type UserSettingsTab = "profile" | "appearance" | "advanced" | "privacy" | "terms" | "billing"
 type AdvancedSubTab = "storage" | "automation" | "notifications" | "startup" | "computer_use"
+
+const USER_PROFILE_ERROR_MAP: FeatureErrorMap = {
+  profile_name_invalid: () => community_settings_err_profile_name_invalid(),
+  profile_about_too_long: (p) =>
+    community_settings_err_profile_about_too_long({
+      max: typeof p?.max === "number" ? p.max : MAX_PROFILE_ABOUT_LENGTH,
+    }),
+  profile_status_text_too_long: (p) =>
+    community_settings_err_profile_status_too_long({
+      max: typeof p?.max === "number" ? p.max : MAX_STATUS_TEXT_LENGTH,
+    }),
+}
 
 function resolveInitialTabs(
   initialTab: UserSettingsInitialTab,
@@ -445,7 +467,10 @@ export function UserSettings({
       setSaved(true)
     },
     onError: (error, submitted) =>
-      toastApiError(error, community_settings_user_save_profile_error(), submitted.assertActive),
+      toastApiError(error, community_settings_user_save_profile_error(), {
+        assertActive: submitted.assertActive,
+        map: USER_PROFILE_ERROR_MAP,
+      }),
   })
   const handleSave = () => {
     if (!dirty || save.isPending) return

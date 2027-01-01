@@ -512,4 +512,111 @@ describe("community/users notifications & account deletion routes", () => {
     await expect(res.json()).resolves.toEqual({ ok: true })
     expect(deleteMock).toHaveBeenCalledWith(["memes/u_alice/k1", "meme-thumbnails/u_alice/k1"])
   })
+
+  it("emits canonical lower_snake_case error codes on deletion and notification failures", async () => {
+    const env = makeEnv()
+
+    q.accountDeletion.takeDeletionChallenge.mockResolvedValueOnce({
+      id: "ch_inv",
+      identifier: "account-deletion-otp:u_alice:alice@example.test",
+      value: "999999:0",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })
+    const badOtp = await req.human("POST", "/api/community/users/me/account-deletion", {
+      headers: { Origin: "https://alook.ai" },
+      body: { otp: "111111" },
+      env,
+    })
+    expect(badOtp.status).toBe(400)
+    await expect(badOtp.json()).resolves.toMatchObject({ error: { domainCode: "invalid_otp" } })
+
+    q.accountDeletion.takeDeletionChallenge.mockResolvedValueOnce({
+      id: "ch_exp",
+      identifier: "account-deletion-otp:u_alice:alice@example.test",
+      value: "123456:0",
+      expiresAt: "2020-01-01T00:00:00.000Z",
+      createdAt: "2020-01-01T00:00:00.000Z",
+      updatedAt: "2020-01-01T00:00:00.000Z",
+    })
+    const expOtp = await req.human("POST", "/api/community/users/me/account-deletion", {
+      headers: { Origin: "https://alook.ai" },
+      body: { otp: "123456" },
+      env,
+    })
+    expect(expOtp.status).toBe(400)
+    await expect(expOtp.json()).resolves.toMatchObject({ error: { domainCode: "otp_expired" } })
+
+    q.accountDeletion.takeDeletionChallenge.mockResolvedValueOnce({
+      id: "ch_max",
+      identifier: "account-deletion-otp:u_alice:alice@example.test",
+      value: "999999:5",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })
+    const tooMany = await req.human("POST", "/api/community/users/me/account-deletion", {
+      headers: { Origin: "https://alook.ai" },
+      body: { otp: "111111" },
+      env,
+    })
+    expect(tooMany.status).toBe(403)
+    await expect(tooMany.json()).resolves.toMatchObject({
+      error: { domainCode: "too_many_attempts" },
+    })
+
+    q.accountDeletion.takeDeletionChallenge.mockResolvedValueOnce({
+      id: "ch_fail",
+      identifier: "account-deletion-otp:u_alice:alice@example.test",
+      value: "123456:0",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })
+    q.accountDeletion.beginAccountDeletion.mockRejectedValueOnce(new Error("DB_DOWN"))
+    q.user.getUserInternal.mockResolvedValueOnce({ id: "u_alice", isBot: false, deletedAt: null })
+    const delFail = await req.human("POST", "/api/community/users/me/account-deletion", {
+      headers: { Origin: "https://alook.ai" },
+      body: { otp: "123456" },
+      env,
+    })
+    expect(delFail.status).toBe(503)
+    await expect(delFail.json()).resolves.toMatchObject({
+      error: { domainCode: "account_deletion_failed" },
+    })
+
+    q.communityChannel.getChannel.mockResolvedValueOnce(null)
+    q.communityChannel.getChannelForMember.mockResolvedValueOnce(null)
+    const missingCh = await req.human("PUT", "/api/community/users/me/notifications/channel/ch_missing", {
+      body: { level: "mentions" },
+      env,
+    })
+    expect(missingCh.status).toBe(404)
+    await expect(missingCh.json()).resolves.toMatchObject({
+      error: { domainCode: "channel_not_found" },
+    })
+
+    q.communityMember.getMember.mockResolvedValueOnce(null)
+    const missingSrv = await req.human("PUT", "/api/community/users/me/notifications/server/s_missing", {
+      body: { level: "mentions" },
+      env,
+    })
+    expect(missingSrv.status).toBe(403)
+    await expect(missingSrv.json()).resolves.toMatchObject({ error: { domainCode: "not_allowed" } })
+
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([{ id: "s_1" }])
+    q.communityChannel.resolveChannelByNameForMember.mockResolvedValueOnce([
+      { id: "ch_x", type: "text", parentChannelId: null },
+    ])
+    q.communityChannel.getChannel.mockResolvedValueOnce(null)
+    q.communityChannel.getChannelForMember.mockResolvedValueOnce(null)
+    const botMissingCh = await req.bot(
+      "GET",
+      "/api/community/users/me/notifications?ref=%2FStudio%230042%2Fgeneral",
+      { bearer: "crk_valid", env },
+    )
+    expect(botMissingCh.status).toBe(404)
+    await expect(botMissingCh.json()).resolves.toMatchObject({ code: "channel_not_found" })
+  })
 })

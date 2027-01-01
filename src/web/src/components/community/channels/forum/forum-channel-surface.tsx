@@ -1,6 +1,9 @@
 "use client"
 
 import * as m from "#paraglide/messages"
+import {
+  community_shell_err_thread_pin_limit,
+} from "#paraglide/messages/community_shell_err_thread_pin_limit"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { useCallback, useEffect, type CSSProperties, type ReactNode } from "react"
@@ -257,7 +260,15 @@ export function ForumChannelSurface({
                     nextPinned
                       ? m.community_channels_forum_pin_post_failed()
                       : m.community_channels_forum_unpin_post_failed(),
-                    assertActive,
+                    {
+                      assertActive,
+                      map: {
+                        thread_pin_limit_reached: (p) =>
+                          community_shell_err_thread_pin_limit({
+                            limit: typeof p?.limit === "number" ? p.limit : 5,
+                          }),
+                      },
+                    },
                   ),
                 },
               )

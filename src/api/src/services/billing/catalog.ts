@@ -131,6 +131,6 @@ export async function requireOffer(
 ) {
   const mapping = (await queries.billing.listPrices(db)).find((item) => item.priceId === priceId)
   const offer = mapping ? await offerFor(stripe, env, mapping) : null
-  if (!offer) throw new ApiBillingError("BILLING_PRICE_UNAVAILABLE", 400)
+  if (!offer) throw new ApiBillingError("billing_price_unavailable", 400)
   return offer
 }

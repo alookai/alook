@@ -147,7 +147,12 @@ describe("Wave 2 API query compression & existence-hiding parity", () => {
       acceptedTargetIds: new Set(),
     })
     const deletedRes = await validateGroupDmInvitees(fakeDb, "inviter", ["u-blocked", "u-deleted"])
-    expect(deletedRes).toEqual({ ok: false, status: 404, error: "user not found" })
+    expect(deletedRes).toEqual({
+      ok: false,
+      status: 404,
+      code: "user_not_found",
+      error: "user not found",
+    })
 
     // Precedence: blocked (403 "blocked") checked before not-friends
     mocks.checkFriendshipRelationsBatch.mockResolvedValueOnce({
@@ -157,7 +162,7 @@ describe("Wave 2 API query compression & existence-hiding parity", () => {
       acceptedTargetIds: new Set(),
     })
     const blockedRes = await validateGroupDmInvitees(fakeDb, "inviter", ["u-blocked"])
-    expect(blockedRes).toEqual({ ok: false, status: 403, error: "blocked" })
+    expect(blockedRes).toEqual({ ok: false, status: 403, code: "blocked", error: "blocked" })
 
     // Bidirectional self-hosted bot implicit friendship (human->own-bot AND bot->owner)
     const ownBot = { ...makeUser("own-bot"), isBot: true, ownerUserId: "inviter" }

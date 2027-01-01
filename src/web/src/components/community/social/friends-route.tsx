@@ -1,6 +1,9 @@
 "use client"
 
 import * as m from "#paraglide/messages"
+import {
+  community_settings_err_cannot_block_self,
+} from "#paraglide/messages/community_settings_err_cannot_block_self"
 import { community_social_friends_load_failed } from "#paraglide/messages/community_social_friends_load_failed"
 import { useContext, useRef } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
@@ -22,8 +25,12 @@ import {
   useCreateOrGetDm,
 } from "@/hooks/community/mutations"
 import { toast } from "sonner"
-import { toastApiError } from "@/lib/api/client"
+import { toastApiError, type FeatureErrorMap } from "@/lib/api/client"
 import { FRIENDS_ERROR_MAP } from "@/lib/community/social/social-error-map"
+
+const BLOCK_USER_ERROR_MAP: FeatureErrorMap = {
+  cannot_block_self: () => community_settings_err_cannot_block_self(),
+}
 
 export default function MeFriendsPage() {
   const { router, searchParams } = useCommunityModuleLocation()
@@ -134,7 +141,10 @@ export default function MeFriendsPage() {
           { userId: id },
           {
             onSuccess: () => toast(m.community_social_friends_user_blocked()),
-            onError: (e) => toastApiError(e, m.community_social_friends_block_failed()),
+            onError: (e) =>
+              toastApiError(e, m.community_social_friends_block_failed(), {
+                map: BLOCK_USER_ERROR_MAP,
+              }),
           },
         )
       }

@@ -289,7 +289,10 @@ describe("billing and stripe/webhook routes", () => {
       env,
     )
     expect(badSigRes.status).toBe(400)
-    await expect(badSigRes.json()).resolves.toEqual({ error: "BILLING_SIGNATURE_INVALID" })
+    await expect(badSigRes.json()).resolves.toEqual({
+      error: "billing_signature_invalid",
+      code: "billing_signature_invalid",
+    })
 
     q.billing.recordWebhookEvent.mockResolvedValue(true)
     const goodSigRes = await app.request(
@@ -370,7 +373,10 @@ describe("billing and stripe/webhook routes", () => {
     )
     errSpy.mockRestore()
     expect(retryRes.status).toBe(503)
-    await expect(retryRes.json()).resolves.toEqual({ error: "BILLING_UNAVAILABLE" })
+    await expect(retryRes.json()).resolves.toEqual({
+      error: "Billing unavailable",
+      code: "billing_unavailable",
+    })
   })
 
   it(
@@ -660,5 +666,52 @@ describe("billing and stripe/webhook routes", () => {
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: expect.arrayContaining(["operation", "checkout.start", "u1", "error", "already_subscribed"]),
     }))
+  })
+
+  it("emits canonical lower_snake_case error codes on billing 401/400 validation failures", async () => {
+    q.user.getUserInternal.mockResolvedValueOnce({ id: "u1", isBot: false, deletedAt: "2026-01-01" })
+    const deletedRes = await billingRequest("/api/community/billing")
+    expect(deletedRes.status).toBe(401)
+    await expect(deletedRes.json()).resolves.toMatchObject({ error: { domainCode: "unauthorized" } })
+
+    const badCheckout = await billingRequest("/api/community/billing/checkout", {
+      method: "POST",
+      headers: { Origin: "https://alook.ai", "Content-Type": "application/json" },
+      body: JSON.stringify({ priceId: 123 }),
+    })
+    expect(badCheckout.status).toBe(400)
+    await expect(badCheckout.json()).resolves.toMatchObject({
+      error: { domainCode: "billing_request_invalid" },
+    })
+
+    const badPortal = await billingRequest("/api/community/billing/portal", {
+      method: "POST",
+      headers: { Origin: "https://alook.ai", "Content-Type": "application/json" },
+      body: "not-json",
+    })
+    expect(badPortal.status).toBe(400)
+    await expect(badPortal.json()).resolves.toMatchObject({
+      error: { domainCode: "billing_request_invalid" },
+    })
+
+    const extraCancel = await billingRequest("/api/community/billing/cancel-change", {
+      method: "POST",
+      headers: { Origin: "https://alook.ai", "Content-Type": "application/json" },
+      body: JSON.stringify({ unexpected: true }),
+    })
+    expect(extraCancel.status).toBe(400)
+    await expect(extraCancel.json()).resolves.toMatchObject({
+      error: { domainCode: "billing_request_invalid" },
+    })
+
+    const badJsonCancel = await billingRequest("/api/community/billing/cancel-change", {
+      method: "POST",
+      headers: { Origin: "https://alook.ai", "Content-Type": "application/json" },
+      body: "{bad",
+    })
+    expect(badJsonCancel.status).toBe(400)
+    await expect(badJsonCancel.json()).resolves.toMatchObject({
+      error: { domainCode: "billing_request_invalid" },
+    })
   })
 })

@@ -163,7 +163,17 @@ describe("MeFriendsPage localized mutation toasts", () => {
     blockOpts.onSuccess()
     expect(mocks.toast).toHaveBeenCalledWith(m.community_social_friends_user_blocked())
     blockOpts.onError(boom)
-    expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_social_friends_block_failed())
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      boom,
+      m.community_social_friends_block_failed(),
+      expect.objectContaining({
+        map: expect.objectContaining({ cannot_block_self: expect.any(Function) }),
+      }),
+    )
+    const blockMap = (
+      mocks.toastApiError.mock.calls.at(-1)?.[2] as { map: Record<string, () => string> }
+    ).map
+    expect(blockMap.cannot_block_self!()).toBe(m.community_settings_err_cannot_block_self())
 
     mocks.dmMutateAsync.mockRejectedValueOnce(boom)
     await props.onDm("u3")

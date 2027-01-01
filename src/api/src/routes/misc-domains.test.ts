@@ -54,6 +54,7 @@ const m = vi.hoisted(() => ({
   submitUserFeedback: vi.fn(),
   authenticateSdkAccessCode: vi.fn(),
   listMemberUserIds: vi.fn(),
+  batchResolveRefContainersAndTopLevelChannels: vi.fn(),
 }))
 
 vi.mock("../services/db", () => makeMockDbServices())
@@ -142,6 +143,9 @@ vi.mock("@alook/shared/db", () =>
     },
     automation: {
       authenticateSdkAccessCode: m.authenticateSdkAccessCode,
+    },
+    communityBatchRefReads: {
+      batchResolveRefContainersAndTopLevelChannels: m.batchResolveRefContainersAndTopLevelChannels,
     },
   }),
 )
@@ -800,5 +804,118 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
       "u_alice",
       { text: "Love the calm rail!" },
     )
+  })
+
+  it("emits canonical codes across channel-ref, share-image, analytics, and diagnostics", async () => {
+    const env = makeEnv()
+
+    const badRef = await req.human("GET", "/api/community/channel-ref?ref=bad", { env })
+    expect(badRef.status).toBe(400)
+    await expect(badRef.json()).resolves.toMatchObject({
+      error: { domainCode: "invalid_channel_ref" },
+    })
+
+    m.batchResolveRefContainersAndTopLevelChannels.mockResolvedValueOnce({
+      servers: [],
+      groups: [],
+      topLevelChannels: [],
+    })
+    const missingRef = await req.human("GET", "/api/community/channel-ref?ref=%2FGhost%230001%2Fgen", { env })
+    expect(missingRef.status).toBe(404)
+    await expect(missingRef.json()).resolves.toMatchObject({
+      error: { domainCode: "channel_ref_not_found" },
+    })
+
+    m.getPublicProfileForViewer.mockResolvedValueOnce(null)
+    const noExtAvatar = await req.human("GET", "/api/community/share-image/avatar/u_bob", { env })
+    expect(noExtAvatar.status).toBe(404)
+    await expect(noExtAvatar.json()).resolves.toMatchObject({
+      error: { domainCode: "external_avatar_not_found" },
+    })
+
+    m.getPublicProfileForViewer.mockResolvedValueOnce({
+      id: "u_bob",
+      image: "https://lh3.googleusercontent.com/a/test",
+    })
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("bad", { status: 500 })))
+    const fetchFailed = await req.human("GET", "/api/community/share-image/avatar/u_bob", { env })
+    expect(fetchFailed.status).toBe(502)
+    await expect(fetchFailed.json()).resolves.toMatchObject({
+      error: { domainCode: "external_avatar_fetch_failed" },
+    })
+
+    const badScope = await req.human("POST", "/api/community/analytics/funnel-events?event=unknown", {
+      headers: SAME_ORIGIN,
+      env,
+    })
+    expect(badScope.status).toBe(400)
+    await expect(badScope.json()).resolves.toMatchObject({
+      error: { domainCode: "invalid_event_scope" },
+    })
+
+    const bigAttr = await req.human("POST", "/api/community/analytics/attribution", {
+      headers: SAME_ORIGIN,
+      rawBody: "x".repeat(5000),
+      env,
+    })
+    expect(bigAttr.status).toBe(413)
+    await expect(bigAttr.json()).resolves.toMatchObject({
+      error: { domainCode: "payload_too_large" },
+    })
+
+    const badAttr = await req.human("POST", "/api/community/analytics/attribution", {
+      headers: SAME_ORIGIN,
+      body: { entrySource: "invalid_source" },
+      env,
+    })
+    expect(badAttr.status).toBe(400)
+    await expect(badAttr.json()).resolves.toMatchObject({
+      error: { domainCode: "invalid_attribution_payload" },
+    })
+
+    const bigFunnel = await req.human("POST", "/api/community/analytics/first-human-message", {
+      headers: SAME_ORIGIN,
+      rawBody: "x".repeat(600),
+      env,
+    })
+    expect(bigFunnel.status).toBe(413)
+    await expect(bigFunnel.json()).resolves.toMatchObject({
+      error: { domainCode: "payload_too_large" },
+    })
+
+    const badFunnel = await req.human("POST", "/api/community/analytics/first-human-message", {
+      headers: SAME_ORIGIN,
+      body: { conversationType: "invalid" },
+      env,
+    })
+    expect(badFunnel.status).toBe(400)
+    await expect(badFunnel.json()).resolves.toMatchObject({
+      error: { domainCode: "invalid_funnel_payload" },
+    })
+
+    const badDiagId = await req.human("GET", "/api/community/diagnostics/not-valid!", { env })
+    expect(badDiagId.status).toBe(400)
+    await expect(badDiagId.json()).resolves.toMatchObject({
+      error: { domainCode: "invalid_diagnostic_report_id" },
+    })
+
+    m.getDiagnosticReportForOwner.mockResolvedValueOnce(null)
+    const missingDiag = await req.human("GET", "/api/community/diagnostics/dbr_12345678", { env })
+    expect(missingDiag.status).toBe(404)
+    await expect(missingDiag.json()).resolves.toMatchObject({
+      error: { domainCode: "diagnostic_report_not_found" },
+    })
+
+    m.getDiagnosticReportForOwner
+      .mockResolvedValueOnce({ id: "dbr_12345678", status: "pending", deadlineAt: 1 })
+      .mockResolvedValueOnce(null)
+    m.timeoutPendingDiagnosticReport.mockResolvedValueOnce(null)
+    const expiredMissingDiag = await req.human("GET", "/api/community/diagnostics/dbr_12345678", {
+      env,
+    })
+    expect(expiredMissingDiag.status).toBe(404)
+    await expect(expiredMissingDiag.json()).resolves.toMatchObject({
+      error: { domainCode: "diagnostic_report_not_found" },
+    })
   })
 })

@@ -14,6 +14,7 @@ import { createOwnerServerDeleteRouteToken } from "@/lib/community/channels/ejec
 import { serversProjectedQueryFn } from "@/hooks/community/use-servers"
 import { ServerSidebarSlot } from "../shell/server-sidebar-slot"
 import { UserSettings } from "./user-settings"
+import { ApiError } from "@/lib/errors"
 
 const mocks = vi.hoisted(() => ({ load: vi.fn(), toast: vi.fn(), error: vi.fn(), replace: vi.fn() }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace }), usePathname: () => "/c/channels/target", useSearchParams: () => new URLSearchParams() }))
@@ -235,5 +236,28 @@ describe("profile draft acceptance", () => {
     await act(async () => f.pending.resolve())
     await waitFor(() => expect(view.getByRole("button", { name: "Saved" })).toBeDisabled())
     expect(mocks.toast).not.toHaveBeenCalled()
+  })
+
+  it("surfaces localized validation messages for profile domain error codes", async () => {
+    const cases: Array<[string, Record<string, number> | undefined, RegExp]> = [
+      ["profile_name_invalid", undefined, /valid display name/i],
+      ["profile_about_too_long", { max: 200 }, /200/],
+      ["profile_status_text_too_long", { max: 80 }, /80/],
+    ]
+    for (const [domainCode, params, expected] of cases) {
+      mocks.error.mockClear()
+      const f = await fixture()
+      const view = render(f.node())
+      fireEvent.change(view.getByRole("textbox", { name: "Display name" }), {
+        target: { value: "Changed" },
+      })
+      fireEvent.click(view.getByRole("button", { name: "Save changes" }))
+      await waitFor(() => expect(f.onSave).toHaveBeenCalledOnce())
+      await act(async () => {
+        f.pending.reject(new ApiError("raw", 400, undefined, undefined, { domainCode, params }))
+      })
+      await waitFor(() => expect(mocks.error).toHaveBeenCalledWith(expect.stringMatching(expected)))
+      view.unmount()
+    }
   })
 })

@@ -67,6 +67,7 @@ import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
+import { BILLING_ERROR_MAP } from "@/hooks/billing/use-billing-core"
 import type { BillingController } from "@/hooks/community/use-billing"
 import { PlanBotDots } from "@/components/pricing/plan-bot-dots"
 import styles from "./billing-plan.module.css"
@@ -121,7 +122,9 @@ export function BillingContent({ billing }: { billing: BillingController }) {
   const currentOffer = summary?.offers.find((offer) => offer.plan.id === summary.plan.id)
   const checkoutPending = billing.returnFrom === "checkout" && (summary?.isFounder || !subscription || subscription.plan.id !== summary?.plan.id)
   const errorMessage = billing.actionError
-    ?? (billing.isError ? getErrorMessage(billing.error, community_billing_refresh_error()) : null)
+    ?? (billing.isError
+      ? getErrorMessage(billing.error, community_billing_refresh_error(), BILLING_ERROR_MAP)
+      : null)
   const chooseOffer = (offer: BillingSummary["offers"][number]) => {
     if (!summary || !billing.isCurrentRead()) return
     const planId = toAnalyticsPlanId(offer.plan.id)

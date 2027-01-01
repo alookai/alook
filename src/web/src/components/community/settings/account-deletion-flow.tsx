@@ -53,15 +53,18 @@ import { communityRequestOptions, retireCommunityAccount } from "@/lib/community
 import { mediaCache } from "@/lib/media-cache"
 import { clearPersistedCache } from "@/lib/query-persister"
 import { z } from "zod"
-import { COMMUNITY_CONTRACT_HEADER, CommunityReadErrorSchema } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import {
   classifyApiError,
+  parseCommunityReadError,
   parseRetryAfterSec,
+  sanitizeApiErrorParams,
   sanitizeTraceId,
+  type ApiErrorParams,
   type CommunityApiErrorPayload,
 } from "@alook/sdk/errors"
 import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
-import { ApiError, CommunityResourceError, isAbortError } from "@/lib/errors"
+import { ApiError, CommunityResourceError, isAbortError, type FeatureErrorMap } from "@/lib/errors"
 import { parseRetryAfterSeconds } from "@/lib/retry-after"
 import { tid } from "@/lib/community/testids"
 
@@ -76,20 +79,25 @@ type Props = {
 const ACCOUNT_DELETION_CODE_PATH = "/api/community/users/me/account-deletion/code"
 const ACCOUNT_DELETION_SUBMIT_PATH = "/api/community/users/me/account-deletion"
 
-const DELETION_ERROR_COPY: Record<string, () => string> = {
-  INVALID_OTP: () => m.community_settings_account_delete_err_invalid_otp(),
-  OTP_EXPIRED: () => m.community_settings_account_delete_err_otp_expired(),
-  TOO_MANY_ATTEMPTS: () => m.community_settings_account_delete_err_too_many_attempts(),
-  RATE_LIMITED: () => m.community_settings_account_delete_err_rate_limited(),
-  CODE_SEND_FAILED: () => m.community_settings_account_delete_err_send_failed(),
-  ACCOUNT_DELETION_FAILED: () => m.community_settings_account_delete_err_submit_failed(),
+const ACCOUNT_DELETION_ERROR_MAP: FeatureErrorMap = {
+  invalid_otp: () => m.community_settings_account_delete_err_invalid_otp(),
+  otp_expired: () => m.community_settings_account_delete_err_otp_expired(),
+  too_many_attempts: () => m.community_settings_account_delete_err_too_many_attempts(),
+  rate_limited: () => m.community_settings_account_delete_err_rate_limited(),
+  code_send_failed: () => m.community_settings_account_delete_err_send_failed(),
+  account_deletion_failed: () => m.community_settings_account_delete_err_submit_failed(),
 }
 
-const AccountDeletionCodeReceiptSchema = z.strictObject({ ok: z.literal(true), expires_in: z.number().int().nonnegative(), resend_after: z.number().int().nonnegative() })
+const AccountDeletionCodeReceiptSchema = z.strictObject({
+  ok: z.literal(true),
+  expires_in: z.number().int().nonnegative(),
+  resend_after: z.number().int().nonnegative(),
+})
 
 async function classifyDeletionResponseError(
   response: Response,
   path: string,
+  fallback: string,
   assertActive: () => void,
 ): Promise<string> {
   const isJson = (response.headers.get("content-type") ?? "").toLowerCase().includes("json")
@@ -110,6 +118,8 @@ async function classifyDeletionResponseError(
   let parsedJson = false
   let serverError: string | undefined
   let communityCode: CommunityApiErrorPayload["code"] | undefined
+  let domainCode: string | undefined
+  let params: ApiErrorParams | undefined
   let details: string[] | undefined
 
   if (isJson) {
@@ -117,15 +127,26 @@ async function classifyDeletionResponseError(
       const raw: unknown = await response.json()
       assertActive()
       parsedJson = true
-      const community = CommunityReadErrorSchema.safeParse(raw)
-      if (community.success) {
-        serverError = community.data.error.message
-        communityCode = community.data.error.code
-        details = community.data.error.details
-      } else if (raw && typeof raw === "object") {
+      if (raw && typeof raw === "object") {
         const rec = raw as Record<string, unknown>
-        if (typeof rec.error === "string") serverError = rec.error
-        else if (typeof rec.message === "string") serverError = rec.message
+        if (typeof rec.contractVersion === "number") {
+          try {
+            const community = parseCommunityReadError(raw, rec.contractVersion)
+            serverError = community.message
+            communityCode = community.code
+            domainCode = community.domainCode
+            params = community.params
+            details = community.details
+          } catch {
+            // Fall through to flat JSON parsing below.
+          }
+        }
+        if (serverError === undefined && communityCode === undefined) {
+          if (typeof rec.error === "string") serverError = rec.error
+          else if (typeof rec.message === "string") serverError = rec.message
+          if (typeof rec.code === "string") domainCode = rec.code
+          params = sanitizeApiErrorParams(rec.params)
+        }
       }
     } catch (err) {
       assertActive()
@@ -138,27 +159,29 @@ async function classifyDeletionResponseError(
     isJson: parsedJson,
     serverError,
     communityCode,
+    domainCode,
+    params,
     details,
     traceId,
     retryAfterSec,
   })
   const apiError = new ApiError(classified.message, response.status, details, path, classified.meta)
   reportApiRequestFailure(apiError, { method: "POST", path })
-  return (serverError && DELETION_ERROR_COPY[serverError]?.()) ?? classified.message
+  return getErrorMessage(apiError, fallback, ACCOUNT_DELETION_ERROR_MAP)
 }
 
 function classifyDeletionCaughtError(err: unknown, path: string, fallback: string): string {
   if (err instanceof ApiError) {
     reportApiRequestFailure(err, { method: "POST", path })
-    return getErrorMessage(err, fallback)
+    return getErrorMessage(err, fallback, ACCOUNT_DELETION_ERROR_MAP)
   }
   if (err instanceof TypeError) {
     const classified = classifyApiError({ status: 0, isJson: false })
     const netErr = new ApiError(classified.message, 0, undefined, path, classified.meta)
     reportApiRequestFailure(netErr, { method: "POST", path })
-    return netErr.message
+    return getErrorMessage(netErr, fallback, ACCOUNT_DELETION_ERROR_MAP)
   }
-  return getErrorMessage(err, fallback)
+  return getErrorMessage(err, fallback, ACCOUNT_DELETION_ERROR_MAP)
 }
 
 export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
@@ -241,6 +264,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
         const message = await classifyDeletionResponseError(
           response,
           ACCOUNT_DELETION_CODE_PATH,
+          m.community_settings_account_delete_err_send_failed(),
           source.assertActive,
         )
         source.assertActive()
@@ -291,6 +315,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
         const message = await classifyDeletionResponseError(
           response,
           ACCOUNT_DELETION_SUBMIT_PATH,
+          m.community_settings_account_delete_err_submit_failed(),
           source.assertActive,
         )
         source.assertActive()

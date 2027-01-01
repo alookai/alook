@@ -26,11 +26,11 @@ type BillingServiceEnv = Pick<
 async function requireBillingOwner(db: Database, userId: string, founderAcknowledged = false) {
   const effective = await queries.billing.getEffectivePlan(db, userId)
   if (effective.isFounder && !founderAcknowledged) {
-    throw new ApiBillingError("BILLING_FOUNDER_PROTECTED", 403)
+    throw new ApiBillingError("billing_founder_protected", 403)
   }
   const owner = await queries.user.getUserInternal(db, userId)
   if (!owner || owner.isBot || owner.deletedAt !== null) {
-    throw new ApiBillingError("UNAUTHORIZED", 401)
+    throw new ApiBillingError("unauthorized", 401)
   }
   return effective
 }
@@ -102,7 +102,7 @@ export async function createCheckout(
   const offer = await requireOffer(db, stripe, env, priceId)
   for (let retry = 0; retry < 5; retry++) {
     let row = await queries.billing.ensureBilling(db, userId, founderAcknowledged)
-    if (!row) throw new ApiBillingError("BILLING_FOUNDER_PROTECTED", 403)
+    if (!row) throw new ApiBillingError("billing_founder_protected", 403)
     if (
       row.customerId
       && (await currentSubscription(stripe, env, row).then(
@@ -110,7 +110,7 @@ export async function createCheckout(
       ))
     ) {
       await reconcileBilling(db, stripe, env, userId)
-      throw new ApiBillingError("BILLING_SUBSCRIPTION_EXISTS")
+      throw new ApiBillingError("billing_subscription_exists")
     }
     if (!row.checkoutAttempt) {
       const reserved = await queries.billing.updateBilling(
@@ -141,7 +141,7 @@ export async function createCheckout(
     let session = await sessionForAttempt(stripe, env, row)
     if (session?.status === "complete") {
       await reconcileBilling(db, stripe, env, userId)
-      throw new ApiBillingError("BILLING_SUBSCRIPTION_EXISTS")
+      throw new ApiBillingError("billing_subscription_exists")
     }
     if (session?.status === "expired") {
       await queries.billing.updateBilling(db, row, { checkoutAttempt: null })
@@ -152,7 +152,7 @@ export async function createCheckout(
       continue
     }
     if (attempt.priceId !== priceId) {
-      if (!session || session.status !== "open") throw new ApiBillingError("BILLING_CHECKOUT_IN_PROGRESS")
+      if (!session || session.status !== "open") throw new ApiBillingError("billing_checkout_in_progress")
       try {
         session = await stripe.checkout.sessions.expire(
           session.id,
@@ -165,7 +165,7 @@ export async function createCheckout(
       assertStripeMode(env, session)
       if (session.status === "complete") {
         await reconcileBilling(db, stripe, env, userId)
-        throw new ApiBillingError("BILLING_SUBSCRIPTION_EXISTS")
+        throw new ApiBillingError("billing_subscription_exists")
       }
       if (session.status !== "expired") throw new ApiBillingError("BILLING_CHECKOUT_UNRESOLVED", 503)
       await queries.billing.updateBilling(db, row, { checkoutAttempt: null })
@@ -257,10 +257,10 @@ export async function createPortal(
 ) {
   await requireBillingOwner(db, userId)
   const row = await queries.billing.getBilling(db, userId)
-  if (!row?.customerId) throw new ApiBillingError("BILLING_SUBSCRIPTION_REQUIRED")
+  if (!row?.customerId) throw new ApiBillingError("billing_subscription_required")
   const subscription = await currentSubscription(stripe, env, row)
   if (!subscription || ["canceled", "incomplete_expired"].includes(subscription.status)) {
-    throw new ApiBillingError("BILLING_SUBSCRIPTION_REQUIRED")
+    throw new ApiBillingError("billing_subscription_required")
   }
   let configuration = env.STRIPE_PORTAL_CONFIGURATION_ID
   let flowData: Stripe.BillingPortal.SessionCreateParams.FlowData | undefined
@@ -270,7 +270,7 @@ export async function createPortal(
     configuration = mapping?.portalConfigurationId ?? undefined
     const item = subscription.items.data[0]
     if (!item || subscription.items.data.length !== 1 || item.quantity !== 1) {
-      throw new ApiBillingError("BILLING_SUBSCRIPTION_UNSUPPORTED")
+      throw new ApiBillingError("billing_subscription_unsupported")
     }
     flowData = {
       type: "subscription_update_confirm",

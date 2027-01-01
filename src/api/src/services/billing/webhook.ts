@@ -61,9 +61,10 @@ function recordWebhookMetric(
 
 function webhookErrorCode(error: unknown, fallback: string): string {
   if (error instanceof ApiBillingError) {
-    if (error.code === "BILLING_ENVIRONMENT_MISMATCH") return "env_mismatch"
-    if (error.code === "BILLING_RETRY_REQUIRED") return "retry_required"
-    if (error.code === "BILLING_UNAVAILABLE") return "billing_unavailable"
+    const code = error.code.toLowerCase()
+    if (code === "billing_environment_mismatch") return "env_mismatch"
+    if (code === "billing_retry_required") return "retry_required"
+    if (code === "billing_unavailable") return "billing_unavailable"
   }
   return fallback
 }
@@ -110,11 +111,11 @@ export async function handleBillingWebhook(
   const startedAt = Date.now()
   if (!env.STRIPE_WEBHOOK_SECRET) {
     recordWebhookMetric(env, { outcome: "error", errorCode: "billing_unavailable", startedAt })
-    throw new ApiBillingError("BILLING_UNAVAILABLE", 503)
+    throw new ApiBillingError("billing_unavailable", 503)
   }
   if (!signature) {
     recordWebhookMetric(env, { outcome: "error", errorCode: "signature_invalid", startedAt })
-    throw new ApiBillingError("BILLING_SIGNATURE_INVALID", 400)
+    throw new ApiBillingError("billing_signature_invalid", 400)
   }
   let event: Stripe.Event
   try {
@@ -127,7 +128,7 @@ export async function handleBillingWebhook(
     )
   } catch {
     recordWebhookMetric(env, { outcome: "error", errorCode: "signature_invalid", startedAt })
-    throw new ApiBillingError("BILLING_SIGNATURE_INVALID", 400)
+    throw new ApiBillingError("billing_signature_invalid", 400)
   }
   const target = webhookTargetFor(event.type)
   try {
@@ -214,7 +215,7 @@ export async function handleBillingWebhook(
         errorCode: "retry_required",
         startedAt,
       })
-      throw new ApiBillingError("BILLING_RETRY_REQUIRED", 503)
+      throw new ApiBillingError("billing_retry_required", 503)
     }
   }
   let reconciliation: Awaited<ReturnType<typeof reconcileBilling>>

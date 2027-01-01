@@ -484,7 +484,18 @@ describe("ForumChannelSurface ownership", () => {
       expect(vi.mocked(toastApiError)).toHaveBeenCalledWith(
         boom,
         m.community_channels_forum_pin_post_failed(),
-        expect.any(Function),
+        expect.objectContaining({
+          assertActive: expect.any(Function),
+          map: expect.objectContaining({ thread_pin_limit_reached: expect.any(Function) }),
+        }),
+      )
+      const pinMap = (
+        vi.mocked(toastApiError).mock.calls.at(-1)?.[2] as {
+          map: Record<string, (p?: Record<string, number>) => string>
+        }
+      ).map
+      expect(pinMap.thread_pin_limit_reached!({ limit: 5 })).toBe(
+        m.community_shell_err_thread_pin_limit({ limit: 5 }),
       )
 
       forumProps.onTogglePinPost?.({ ...post, pinnedAt: "2026-01-01T00:00:00Z" } as never)
@@ -493,7 +504,10 @@ describe("ForumChannelSurface ownership", () => {
       expect(vi.mocked(toastApiError)).toHaveBeenCalledWith(
         boom,
         m.community_channels_forum_unpin_post_failed(),
-        expect.any(Function),
+        expect.objectContaining({
+          assertActive: expect.any(Function),
+          map: expect.objectContaining({ thread_pin_limit_reached: expect.any(Function) }),
+        }),
       )
     } finally {
       setLocale("en", { reload: false })

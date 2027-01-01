@@ -6,6 +6,7 @@ import {
   type FeatureSpotlightDismissAction,
 } from "@alook/shared/feature-spotlight"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireHumanAuth } from "../../middleware/auth"
 import { handleRouteInternalError } from "../../middleware/error-handler"
 import { recordAnalyticsEvent } from "../../services/analytics"
@@ -100,20 +101,21 @@ export const usersSpotlightsRoutes = new Hono<AppEnv>()
     const spotlightId = c.req.param("spotlightId")
     if (!FEATURE_SPOTLIGHT_ID_RE.test(spotlightId)) {
       recordUserMetric(c.env, "spotlight.dismiss", "dismissed", startedAt, "invalid_id")
-      return c.json({ error: "invalid spotlight id" }, 400)
+      return apiError(c, 400, "invalid_spotlight_id", "invalid spotlight id")
     }
 
     const rate = await checkRateLimit(c.env, "spotlight:dismiss", auth.userId)
     if (!rate.allowed) {
       recordUserMetric(c.env, "spotlight.dismiss", "dismissed", startedAt, "rate_limited")
-      c.header("Retry-After", String(rate.retryAfterSec))
-      return c.json({ error: "too many requests" }, 429)
+      return apiError(c, 429, "rate_limited", "too many requests", undefined, {
+        "Retry-After": String(rate.retryAfterSec),
+      })
     }
 
     const parsedBody = await parseDismissActionBody(c.req.raw)
     if (!parsedBody.ok) {
       recordUserMetric(c.env, "spotlight.dismiss", "dismissed", startedAt, parsedBody.errorCode)
-      return c.json({ error: parsedBody.error }, parsedBody.status)
+      return apiError(c, parsedBody.status, parsedBody.errorCode, parsedBody.error)
     }
 
     try {
@@ -122,7 +124,7 @@ export const usersSpotlightsRoutes = new Hono<AppEnv>()
       const publishedMs = existing ? Date.parse(existing.publishedAt) : Number.NaN
       if (!existing || existing.status === "draft" || !Number.isFinite(publishedMs) || publishedMs > Date.now()) {
         recordUserMetric(c.env, "spotlight.dismiss", parsedBody.action, startedAt, "not_found")
-        return c.json({ error: "spotlight not found" }, 404)
+        return apiError(c, 404, "spotlight_not_found", "spotlight not found")
       }
 
       const saved = await queries.communityFeatureSpotlight.upsertUserSpotlightDismissal(db, {

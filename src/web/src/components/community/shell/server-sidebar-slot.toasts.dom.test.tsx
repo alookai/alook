@@ -302,11 +302,31 @@ describe("ServerSidebarSlot localized mutation toasts", () => {
 
     sp.onTogglePinThread({ id: "th1", parentChannelId: "f1", pinnedAt: null })
     triggerErr(mocks.pinThreadMutate)
-    expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_shell_sidebar_pin_thread_failed())
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      boom,
+      m.community_shell_sidebar_pin_thread_failed(),
+      expect.objectContaining({
+        map: expect.objectContaining({ thread_pin_limit_reached: expect.any(Function) }),
+      }),
+    )
+    const pinMap = (
+      mocks.toastApiError.mock.calls.at(-1)?.[2] as {
+        map: Record<string, (p?: Record<string, number>) => string>
+      }
+    ).map
+    expect(pinMap.thread_pin_limit_reached!({ limit: 5 })).toBe(
+      m.community_shell_err_thread_pin_limit({ limit: 5 }),
+    )
 
     sp.onTogglePinThread({ id: "th1", parentChannelId: "f1", pinnedAt: "2026-01-01T00:00:00Z" })
     triggerErr(mocks.pinThreadMutate)
-    expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_shell_sidebar_unpin_thread_failed())
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      boom,
+      m.community_shell_sidebar_unpin_thread_failed(),
+      expect.objectContaining({
+        map: expect.objectContaining({ thread_pin_limit_reached: expect.any(Function) }),
+      }),
+    )
 
     // Open server settings host
     act(() => { sp.onOpenSettings() })
