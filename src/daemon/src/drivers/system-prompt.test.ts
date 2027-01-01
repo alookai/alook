@@ -443,7 +443,7 @@ describe("buildCliSystemPrompt", () => {
     expect(guidesSection).toContain("`platform trigger -h`");
   });
 
-  it("documents UTF-8 --file and PowerShell 5.1 $OutputEncoding in main and clone prompts within caps", () => {
+  it("keeps UTF-8 --file guidance concise (PowerShell details live in CLI -h) and surfaces message forward", () => {
     const realistic = {
       ...baseConfig,
       agentName: "Nova",
@@ -463,8 +463,11 @@ describe("buildCliSystemPrompt", () => {
     });
     for (const rendered of [mainPrompt, boundClone]) {
       expect(rendered).toContain("--file <path>");
-      expect(rendered).toContain("$OutputEncoding = [System.Text.UTF8Encoding]::new($false)");
+      expect(rendered).not.toContain("$OutputEncoding");
+      expect(rendered).not.toContain("Windows PowerShell 5.1");
     }
+    expect(mainPrompt).toContain("prefer `message forward` (+ optional comment; 1:1 DMs cannot be forwarded outward)");
+    expect(mainPrompt).toContain("reuse existing attachment IDs instead of re-uploading");
     expect(Buffer.byteLength(mainPrompt, "utf8")).toBeLessThanOrEqual(14_280);
     expect(Buffer.byteLength(boundClone, "utf8")).toBeLessThan(8 * 1024);
   });
