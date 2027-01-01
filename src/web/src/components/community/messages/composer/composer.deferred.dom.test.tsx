@@ -553,4 +553,166 @@ describe("Composer deferred mobile mount", () => {
       view.unmount()
     },
   )
+
+  it(
+    "skips deferred autoFocus when an external non-collapsed text selection exists before any quote pill mounts",
+    async () => {
+      const view = renderWithQueryClient(
+        <>
+          <p data-testid="external-message">Highlightable message text for selection quote</p>
+          <Composer
+            {...baseProps({ autoFocus: true, deferEditorMount: true, deferEditorDelayMs: 0 })}
+          />
+        </>,
+      )
+
+      const paragraph = view.getByTestId("external-message")
+      const textNode = paragraph.firstChild!
+      const range = document.createRange()
+      range.setStart(textNode, 0)
+      range.setEnd(textNode, 13)
+      const selection = window.getSelection()!
+      selection.removeAllRanges()
+      selection.addRange(range)
+      expect(selection.isCollapsed).toBe(false)
+      expect(selection.toString()).toBe("Highlightable")
+
+      await waitFor(() => {
+        expect(view.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]')).not.toBeNull()
+      }, { timeout: 5_000 })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60))
+      })
+
+      const editorEl = view.getByTestId(tid.composerInput).querySelector<HTMLElement>('[contenteditable="true"]')!
+      expect(document.activeElement).not.toBe(editorEl)
+      expect(window.getSelection()?.isCollapsed).toBe(false)
+      expect(window.getSelection()?.toString()).toBe("Highlightable")
+
+      // Also guard a cross-boundary selection anchored inside the editor and focused outside it.
+      const crossRange = document.createRange()
+      crossRange.setStart(textNode, 0)
+      crossRange.setEnd(editorEl, 0)
+      selection.removeAllRanges()
+      selection.addRange(crossRange)
+      const getSelSpy = vi.spyOn(window, "getSelection").mockReturnValue({
+        isCollapsed: false,
+        rangeCount: 1,
+        anchorNode: editorEl,
+        focusNode: textNode,
+      } as unknown as Selection)
+      view.rerender(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <>
+            <p data-testid="external-message">Highlightable message text for selection quote</p>
+            <Composer
+              {...baseProps({ channel: "general-2", autoFocus: true, deferEditorMount: true, deferEditorDelayMs: 0 })}
+            />
+          </>
+        </QueryClientProvider>,
+      )
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60))
+      })
+      expect(document.activeElement).not.toBe(editorEl)
+      getSelSpy.mockRestore()
+
+      selection.removeAllRanges()
+      view.unmount()
+
+      // Also skip deferred autoFocus while focus rests inside the server rail scroller.
+      const railView = renderWithQueryClient(
+        <>
+          <div data-testid={tid.serverRailScroll}>
+            <button type="button">Server A</button>
+          </div>
+          <Composer
+            {...baseProps({ autoFocus: true, deferEditorMount: true, deferEditorDelayMs: 0 })}
+          />
+        </>,
+      )
+      const railBtn = railView.getByRole("button", { name: "Server A" })
+      act(() => {
+        railBtn.focus()
+      })
+      await waitFor(() => {
+        expect(railView.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]')).not.toBeNull()
+      }, { timeout: 5_000 })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60))
+      })
+      expect(document.activeElement).toBe(railBtn)
+      railView.unmount()
+    },
+  )
+
+  it(
+    "focuses synchronously at end without scrolling or scheduling a trailing rAF focus callback when unblocked",
+    async () => {
+      const rafCallbacks: Array<{ id: number; cb: FrameRequestCallback; cancelled: boolean }> = []
+      let nextRafId = 1
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+        const entry = { id: nextRafId++, cb, cancelled: false }
+        rafCallbacks.push(entry)
+        return entry.id
+      })
+      vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+        const entry = rafCallbacks.find((item) => item.id === id)
+        if (entry) entry.cancelled = true
+      })
+
+      vi.spyOn(communityDbProjections, "useOptionalCommunityDbRegistry").mockReturnValue(
+        { accountId: "acct_sync" } as ReturnType<typeof communityDbProjections.useOptionalCommunityDbRegistry>,
+      )
+
+      const scopedDraftKey = "acct_sync:srv_1/ch_sync_autofocus"
+      writeComposerDraft(scopedDraftKey, {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Existing draft" }] }],
+      })
+
+      try {
+        const handleRef = createRef<ComposerHandle>()
+        const view = renderWithQueryClient(
+          <Composer
+            ref={handleRef}
+            {...baseProps({ autoFocus: true, draftKey: "srv_1/ch_sync_autofocus" })}
+          />,
+        )
+
+        const editorEl = view.getByTestId(tid.composerInput).querySelector<HTMLElement>('[contenteditable="true"]')!
+        expect(editorEl).not.toBeNull()
+        expect(editorEl.textContent).toBe("Existing draft")
+        const focusSpy = vi.spyOn(editorEl, "focus")
+
+        // Flush the auto-focus rAF -> schedulePostFrame -> synchronous focus
+        const beforeFlushCount = rafCallbacks.length
+        expect(beforeFlushCount).toBeGreaterThan(0)
+        await act(async () => {
+          for (const entry of [...rafCallbacks]) {
+            if (!entry.cancelled) entry.cb(performance.now())
+          }
+          await new Promise((resolve) => setTimeout(resolve, 30))
+        })
+
+        expect(document.activeElement).toBe(editorEl)
+        expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+        // Zero trailing rAF scheduled by TipTap's delayedFocus() after post-frame flush
+        const trailingActiveRafs = rafCallbacks.slice(beforeFlushCount).filter((entry) => !entry.cancelled)
+        expect(trailingActiveRafs).toHaveLength(0)
+
+        const sel = window.getSelection()
+        expect(sel?.isCollapsed).toBe(true)
+        expect(editorEl.contains(sel?.anchorNode ?? null)).toBe(true)
+        expect(sel?.anchorOffset).toBe("Existing draft".length)
+        act(() => {
+          handleRef.current?.insertTextAtCaret("!")
+        })
+        expect(editorEl.textContent).toBe("Existing draft ! ")
+        view.unmount()
+      } finally {
+        clearComposerDraft(scopedDraftKey)
+      }
+    },
+  )
 })
