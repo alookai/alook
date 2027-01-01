@@ -15,6 +15,8 @@ import { useCommunityMutationOrigin } from "../community-origin"
 
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
+import { runWithUploadConcurrency } from "@/lib/community/messages/message-send-intent"
+import type { SendAttachment } from "@/lib/community/models/message"
 import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 
 const ATTACHMENT_UPLOAD_BASE_TIMEOUT_MS = 30_000
@@ -90,6 +92,78 @@ function uploadTargetId(target: UploadTarget): string | null {
   return target.threadId ?? target.dmId ?? target.channelId ?? null
 }
 
+async function executeAttachmentUploadWithRetry<T>({
+  file,
+  builtinMemeSlug,
+  thumbnailBlob,
+  width,
+  height,
+  displayMode,
+  callerSignal,
+  checkEligible,
+  send,
+}: Pick<UploadFileArgs, "file" | "builtinMemeSlug" | "thumbnailBlob" | "width" | "height" | "displayMode"> & {
+  callerSignal?: AbortSignal
+  checkEligible: () => void
+  send: (
+    body: FormData | { builtinMemeSlug: NonNullable<UploadFileArgs["builtinMemeSlug"]> },
+    signal: AbortSignal,
+  ) => Promise<T>
+}): Promise<T> {
+  const payloadSizeBytes = builtinMemeSlug ? 0 : file.size + (thumbnailBlob?.size ?? 0)
+  const timeoutMs = computeUploadTimeoutMs(payloadSizeBytes)
+  let effectiveThumb = thumbnailBlob
+  const buildBody = () => builtinMemeSlug
+    ? { builtinMemeSlug }
+    : buildAttachmentUploadFormData({ file, thumbnailBlob: effectiveThumb, width, height, displayMode })
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await runUploadAttemptWithTimeout(
+        callerSignal,
+        timeoutMs,
+        checkEligible,
+        (signal) => send(buildBody(), signal),
+      )
+    } catch (error) {
+      if (!builtinMemeSlug && isVideoThumbnailRejectError(error, file, effectiveThumb)) {
+        effectiveThumb = undefined
+        attempt -= 1
+        checkEligible()
+        continue
+      }
+      if (attempt >= ATTACHMENT_UPLOAD_MAX_RETRIES || !isRetryableUploadError(error, payloadSizeBytes)) throw error
+      checkEligible()
+      await sleepWithSignal(ATTACHMENT_UPLOAD_RETRY_BACKOFF_MS, callerSignal)
+      checkEligible()
+    }
+  }
+}
+
+export function uploadAttachmentsWithRetry<T>(
+  attachments: readonly SendAttachment[],
+  surface: string,
+  checkEligible: () => void,
+  send: (
+    body: FormData | { builtinMemeSlug: NonNullable<UploadFileArgs["builtinMemeSlug"]> },
+    signal: AbortSignal,
+  ) => Promise<T>,
+): Promise<T[]> {
+  return runWithUploadConcurrency(attachments, (attachment) => measureAnalyticsOperation(
+    "attachment.upload",
+    () => executeAttachmentUploadWithRetry({
+      file: attachment.file,
+      builtinMemeSlug: attachment.builtinMemeSlug,
+      thumbnailBlob: attachment.thumbnailBlob,
+      width: attachment.width,
+      height: attachment.height,
+      displayMode: attachment.displayMode,
+      checkEligible,
+      send,
+    }),
+    { surface },
+  ))
+}
+
 export function useUploadFile(options: { gcTime?: number } = {}) {
   const origin = useCommunityMutationOrigin()
   const queryClient = useQueryClient()
@@ -103,39 +177,24 @@ export function useUploadFile(options: { gcTime?: number } = {}) {
       const targetId = uploadTargetId(target)
       if (!targetId) throw new Error("Upload target requires channelId, dmId, or threadId")
       const callerSignal = assertCommand ? undefined : assertActive?.signal
-      const payloadSizeBytes = builtinMemeSlug ? 0 : file.size + (thumbnailBlob?.size ?? 0)
-      const timeoutMs = computeUploadTimeoutMs(payloadSizeBytes)
-      let effectiveThumb = thumbnailBlob
-      const buildBody = () => builtinMemeSlug
-        ? { builtinMemeSlug }
-        : buildAttachmentUploadFormData({ file, thumbnailBlob: effectiveThumb, width, height, displayMode })
       const isSticker = Boolean(builtinMemeSlug) || displayMode === "sticker"
       const result = await measureAnalyticsOperation(
         "attachment.upload",
-        async () => {
-          for (let attempt = 0; ; attempt += 1) {
-            try {
-              return await runUploadAttemptWithTimeout(callerSignal, timeoutMs, checkEligible, (signal) =>
-                origin.runWith(
-                  original,
-                  (opts) => webSdk.channels.uploadAttachment<UploadFileResult>(targetId, buildBody(), opts),
-                  { signal, assertActive: assertEligible },
-                ),
-              )
-            } catch (error) {
-              if (!builtinMemeSlug && isVideoThumbnailRejectError(error, file, effectiveThumb)) {
-                effectiveThumb = undefined
-                attempt -= 1
-                checkEligible()
-                continue
-              }
-              if (attempt >= ATTACHMENT_UPLOAD_MAX_RETRIES || !isRetryableUploadError(error, payloadSizeBytes)) throw error
-              checkEligible()
-              await sleepWithSignal(ATTACHMENT_UPLOAD_RETRY_BACKOFF_MS, callerSignal)
-              checkEligible()
-            }
-          }
-        },
+        () => executeAttachmentUploadWithRetry({
+          file,
+          builtinMemeSlug,
+          thumbnailBlob,
+          width,
+          height,
+          displayMode,
+          callerSignal,
+          checkEligible,
+          send: (body, signal) => origin.runWith(
+            original,
+            (opts) => webSdk.channels.uploadAttachment<UploadFileResult>(targetId, body, opts),
+            { signal, assertActive: assertEligible },
+          ),
+        }),
         { surface: isSticker ? "sticker" : "file" },
       )
       if (isSticker) trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: "composer", target: "sticker_meme" })

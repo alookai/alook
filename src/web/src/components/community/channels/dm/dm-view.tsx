@@ -8,7 +8,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQueryClient } from "@tanstack/react-query"
 import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
 import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
-import { deriveThreadName, messagePreviewText, type MentionType } from "@alook/shared"
+import { deriveThreadName, type MentionType } from "@alook/shared"
 import { dmHref, normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import {
   buildTextSelectionQuote,
@@ -40,7 +40,10 @@ import { Button } from "@/components/ui/button"
 import { LazyMessageContextSheet as MessageContextSheet } from "@/components/community/messages/message-context-sheet-lazy"
 import { MessagePaneNavigationProvider } from "@/components/community/messages/message-pane-navigation"
 import {
-  Composer, ComposerSkeleton, type ComposerHandle, type SendAttachment,
+  Composer,
+  ComposerSkeleton,
+  type ComposerHandle,
+  type SendAttachment,
 } from "@/components/community/messages/composer/composer"
 import { useAuthorMentionInsertion } from "@/components/community/messages/use-author-mention-insertion"
 import type { ComposerSendMeta } from "@/components/community/messages/composer/composer-types"
@@ -64,17 +67,26 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
 import { orderMembersByRecentSpeakers } from "@/lib/community/messages/composer-candidate-helpers"
 import {
-  useAddReactionApi, useCreateThread, useDeleteMessage, useSetChannelNotif,
-  useToggleMark, useToggleReactionApi, useUnblockUser,
+  useAddReactionApi,
+  useCreateThread,
+  useToggleReactionApi,
+  useDeleteMessage,
+  useToggleMark,
+  useUnblockUser,
 } from "@/hooks/community/mutations"
 import { useSecondaryDmChannelClaim } from "@/hooks/community/use-group-dm-thread-route"
 import { useDmMessageSender } from "@/hooks/community/use-dm-message-sender"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import {
-  communityWsEndTyping, communityWsSendTyping, communityWsSubscribe, communityWsUnsubscribe,
+  communityWsSubscribe,
+  communityWsUnsubscribe,
+  communityWsSendTyping,
+  communityWsEndTyping,
 } from "@/hooks/community/use-community-ws"
 import { notifLevelDisplay, type NotifLevel } from "@alook/shared"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
+import { useSetChannelNotif } from "@/hooks/community/mutations"
+import { toReplyTarget } from "@/lib/community/messages/reply-preview"
 import { toastApiError } from "@/lib/api/client"
 import {
   useCanonicalCommunityProfile, useChannelRosterRows, useRouteChannelProjection,
@@ -398,13 +410,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   const replyResources = useCanonicalMessagesById(replyIds)
   const replyMessage = replyIntent ? replyResources?.get(replyIntent.id) : undefined
   const replyTo = useMemo(() => (
-    replyIntent && replyMessage
-      ? {
-          ...replyIntent,
-          ...(replyMessage.seq != null ? { seq: replyMessage.seq } : {}),
-          text: messagePreviewText(replyMessage),
-        }
-      : replyIntent
+    replyIntent && replyMessage ? toReplyTarget(replyMessage, replyIntent) : replyIntent
   ), [replyIntent, replyMessage])
   const [localSubmitVersion, setLocalSubmitVersion] = useAtom(useCreateAtom(0))
 
@@ -477,15 +483,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       addReaction({ dmId, messageId: id, emoji, userId: currentUser.id }),
     onReply: (id: string) => {
       const m = messagesRef.current.find((x) => x.id === id)
-      if (m) {
-        setReplyTo({
-          id: m.id,
-          ...(m.seq != null ? { seq: m.seq } : {}),
-          ...(m.authorId ? { authorId: m.authorId } : {}),
-          authorName: m.authorName ?? "",
-          text: messagePreviewText(m),
-        })
-      }
+      if (m) setReplyTo(toReplyTarget(m))
     },
     onQuote: (id: string, quotedText: string) => {
       const m = messagesRef.current.find((x) => x.id === id)
@@ -576,13 +574,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       content,
       nonce,
       analyticsOperation: "decision_card.respond",
-      replyTo: {
-        id: messageId,
-        ...(target?.seq != null ? { seq: target.seq } : {}),
-        ...(target?.authorId ? { authorId: target.authorId } : {}),
-        authorName: target?.authorName ?? "",
-        text: target ? messagePreviewText(target) : "",
-      },
+      replyTo: target ? toReplyTarget(target) : { id: messageId, authorName: "", text: "" },
       author: {
         id: currentUser.id,
         name: currentUser.name,
@@ -609,15 +601,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     let effectiveReplyTo = replyTo ?? undefined
     if (!effectiveReplyTo && meta?.inferredReplyToId) {
       const target = messagesRef.current.find((x) => x.id === meta.inferredReplyToId)
-      if (target && !target.failed) {
-        effectiveReplyTo = {
-          id: target.id,
-          ...(target.seq != null ? { seq: target.seq } : {}),
-          ...(target.authorId ? { authorId: target.authorId } : {}),
-          authorName: target.authorName ?? "",
-          text: messagePreviewText(target),
-        }
-      }
+      if (target && !target.failed) effectiveReplyTo = toReplyTarget(target)
     }
     const receipt = acceptDmMessage({
       assertActive,

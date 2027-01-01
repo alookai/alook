@@ -15,7 +15,7 @@ import {
 } from "@/lib/community/messages/message-stream"
 
 type MessageOutboxPersistence = {
-  save: (scope: MessageStreamScope, intent: OutboxIntent, metadataOnly?: boolean) => void
+  save: (scope: MessageStreamScope, intent: OutboxIntent, writeBlobs: boolean) => void
   remove: (channelId: string, nonce: string) => void
 }
 
@@ -63,7 +63,7 @@ export function createMessageStreamStore(
     setState((state) => ({ ...state, ...{ entries, nextOrdinal: current.nextOrdinal + 1 } }))
     executeEffects(transition.effects)
     const saved = transition.state.outboxByNonce.get(intent.nonce)
-    if (saved) persistence?.save(scope, saved)
+    if (saved) persistence?.save(scope, saved, true)
     notifyAutoReloadBlockerChanged()
     return true
   },
@@ -93,9 +93,10 @@ export function createMessageStreamStore(
           for (const nonce of overlay.outboxByNonce.keys()) {
             if (!transition.state.outboxByNonce.has(nonce)) persistence.remove(scope.id, nonce)
           }
-          if (event.type === "uploadFileSettled" || event.type === "uploadSettled") {
+          const resetUploads = event.type === "postFail" && event.resetUploads === true
+          if (event.type === "uploadFileSettled" || event.type === "uploadSettled" || resetUploads) {
             for (const [nonce, nextIntent] of transition.state.outboxByNonce) {
-              if (overlay.outboxByNonce.get(nonce) !== nextIntent) persistence.save(scope, nextIntent, true)
+              if (overlay.outboxByNonce.get(nonce) !== nextIntent) persistence.save(scope, nextIntent, resetUploads)
             }
           }
         }

@@ -1,6 +1,6 @@
 import * as m from "#paraglide/messages"
-import { messagePreviewText } from "@alook/shared"
 import { deriveThreadName } from "@alook/shared"
+import { toReplyTarget } from "@/lib/community/messages/reply-preview"
 import { toast } from "sonner"
 import { failAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
@@ -142,15 +142,7 @@ export function createMessageActions({
     onReply: (id) => {
       captureView()()
       const message = getMessage(id)
-      if (message) {
-        setReplyTo({
-          id: message.id,
-          ...(message.seq != null ? { seq: message.seq } : {}),
-          ...(message.authorId ? { authorId: message.authorId } : {}),
-          authorName: message.authorName ?? "",
-          text: messagePreviewText(message),
-        })
-      }
+      if (message) setReplyTo(toReplyTarget(message))
     },
     onQuote: (id, quotedText) => {
       captureView()()

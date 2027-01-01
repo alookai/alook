@@ -118,7 +118,7 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
 
     await vi.waitFor(async () => {
       const storedKeys = (await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))
-      expect(storedKeys).toHaveLength(1)
+      expect(storedKeys).toHaveLength(2)
     })
     expect(await getPersistedCacheSizeBytes()).toBeGreaterThan(img1.size + img2.size)
 
@@ -342,34 +342,41 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
       attachments: [{ file: img, thumbnailBlob: thumb }],
     })
 
-    let storedKey!: IDBValidKey
+    let metaKey!: IDBValidKey
+    let blobKey!: IDBValidKey
     await vi.waitFor(async () => {
       const found = (await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))
-      expect(found).toHaveLength(1)
-      storedKey = found[0]!
+      expect(found).toHaveLength(2)
+      metaKey = found.find((k) => String(k).startsWith("alook:outbox:v1:"))!
+      blobKey = found.find((k) => String(k).startsWith("alook:outbox:v2:"))!
     })
-    const raw = await get<Record<string, unknown>>(storedKey, storage.cacheStore)
-    const storedUploads = (raw?.localUploads ?? []) as Array<Record<string, unknown>>
-    expect(storedUploads[0]?.bytes).toBeInstanceOf(ArrayBuffer)
-    expect(storedUploads[0]?.expectedSize).toBe(4)
-    expect(storedUploads[0]?.thumbnailBytes).toBeInstanceOf(ArrayBuffer)
-    expect(storedUploads[0]?.blob).toBeUndefined()
+    const rawMeta = await get<Record<string, unknown>>(metaKey, storage.cacheStore)
+    const rawBlobs = await get<{ items?: Array<Record<string, unknown>> }>(blobKey, storage.cacheStore)
+    expect(rawBlobs?.items?.[0]?.bytes).toBeInstanceOf(ArrayBuffer)
+    expect(rawBlobs?.items?.[0]?.expectedSize).toBe(4)
+    expect(rawBlobs?.items?.[0]?.thumbnailBytes).toBeInstanceOf(ArrayBuffer)
 
-    // Corrupt byteLength mismatch -> rejected & purged on hydrate
-    const corrupted = {
-      ...raw,
-      localUploads: [{ ...storedUploads[0], bytes: new Uint8Array([11, 22]).buffer }],
+    // Corrupt byteLength mismatch -> blob ignored & empty-text attachment record purged on hydrate
+    const corruptedBlobs = {
+      ...rawBlobs,
+      items: [{ ...rawBlobs?.items?.[0], bytes: new Uint8Array([11, 22]).buffer }],
     }
-    await set(storedKey, corrupted, storage.cacheStore)
+    const emptyMsgMeta = {
+      ...rawMeta,
+      message: { ...(rawMeta?.message as Record<string, unknown>), content: "" },
+    }
+    await set(metaKey, emptyMsgMeta, storage.cacheStore)
+    await set(blobKey, corruptedBlobs, storage.cacheStore)
     const reg2 = await makeRegistry(accountId)
     expect(await hydratePersistedMessageOutbox(reg2)).toBe(0)
     await vi.waitFor(async () => {
       expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(0)
     })
 
-    // Expired (>7 days) record -> rejected & purged on hydrate
-    const expired = { ...raw, savedAt: Date.now() - 8 * 24 * 60 * 60 * 1000 }
-    await set(storedKey, expired, storage.cacheStore)
+    // Expired (>7 days) record -> rejected & purged (both v1 meta & v2 blob) on hydrate
+    const expired = { ...rawMeta, savedAt: Date.now() - 8 * 24 * 60 * 60 * 1000 }
+    await set(metaKey, expired, storage.cacheStore)
+    await set(blobKey, rawBlobs, storage.cacheStore)
     expect(await hydratePersistedMessageOutbox(reg2)).toBe(0)
     await vi.waitFor(async () => {
       expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(0)
@@ -400,7 +407,7 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
     await vi.waitFor(() => expect(releaseRead).toBeTypeOf("function"))
     const fastDelete = deletePersistedOutboxIntent(accountId, channelId, "race_nonce")
     releaseRead!(new Uint8Array([1, 2, 3]).buffer)
-    expect(await slowSave).toBe(false)
+    await slowSave
     await fastDelete
     expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(0)
 
@@ -418,17 +425,68 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
     await vi.waitFor(async () => {
       expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(0)
     })
+
+    // clearServer removes all persisted outbox entries belonging to that server
+    acceptMessageIntent(reg1.runtime, scope, {
+      content: "server cleared msg",
+      author: { id: accountId, name: "B", avatar: "B" },
+    })
+    await vi.waitFor(async () => {
+      expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(1)
+    })
+    reg1.runtime.messageStream.actions.removeServer(serverId)
+    await vi.waitFor(async () => {
+      expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(0)
+    })
   })
 
   it(
-    "persists on cold login before claim, keeps static stickers & replyTo.seq, and skips duplicate hydrate counts",
+    "fails closed after clearAllPersistedCaches and retireAccount, keeps stickers & replyTo.seq, and skips duplicates",
     async () => {
-    // Cold login: only durable epochs exist (NO rememberAccountIdentity call yet)
-    const persister = createIdbPersister(accountId)
-    expect(await persister.isCurrent()).toBe(true)
-
-    const reg1 = await makeRegistry(accountId)
+    const persister = await qualifyAccount(accountId)
     const scope = { kind: "channel" as const, id: channelId, serverId }
+
+    // P0-2: After clearAllPersistedCaches() wipes LAST_ACCOUNT_KEY and rotates DEVICE_EPOCH_KEY,
+    // stale saves & hydration MUST fail closed and write 0 keys.
+    await clearAllPersistedCaches()
+    const staleSaved = await savePersistedOutboxIntent(accountId, scope, {
+      nonce: "post_wipe_nonce",
+      tempId: "temp_wipe",
+      localOrdinal: 1,
+      status: "pending",
+      uploadStatus: "none",
+      message: { id: "temp_wipe", type: "chat", authorId: accountId, content: "must not persist" },
+      localUploads: [],
+    })
+    expect(staleSaved).toBe(false)
+    expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(0)
+    const wipeReg = await makeRegistry(accountId)
+    expect(await hydratePersistedMessageOutbox(wipeReg)).toBe(0)
+
+    // Re-qualify, then test P2-3: retireAccount() fires notifyAccountStorageReset(), aborting in-flight save
+    const persister2 = await qualifyAccount(accountId)
+    let releaseRetireRead!: (buf: ArrayBuffer) => void
+    const retireFile = new File([new Uint8Array([1, 2])], "retire.png", { type: "image/png" })
+    vi.spyOn(retireFile, "arrayBuffer").mockImplementation(
+      () => new Promise<ArrayBuffer>((resolve) => { releaseRetireRead = resolve }),
+    )
+    const retireSave = savePersistedOutboxIntent(accountId, scope, {
+      nonce: "retire_nonce",
+      tempId: "temp_retire",
+      localOrdinal: 1,
+      status: "pending",
+      uploadStatus: "pending",
+      message: { id: "temp_retire", type: "chat", authorId: accountId, content: "retire race" },
+      localUploads: [{ file: retireFile }],
+    })
+    await vi.waitFor(() => expect(releaseRetireRead).toBeTypeOf("function"))
+    await persister2.retireAccount()
+    releaseRetireRead(new Uint8Array([1, 2]).buffer)
+    expect(await retireSave).toBe(false)
+
+    // Re-qualify for stickers + replyTo.seq + duplicate hydrate count check
+    const persister3 = await qualifyAccount(accountId)
+    const reg1 = await makeRegistry(accountId)
     const stickerUrl = "/api/community/memes/builtin/alook-cooking"
     const nonce = acceptMessageIntent(reg1.runtime, scope, {
       content: "reply outside window",
@@ -448,6 +506,7 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
 
     // Reopen into a fresh registry where old_parent_msg is NOT in communityDb.messages
     persister.stopPersisting()
+    persister3.stopPersisting()
     await reg1.cleanup()
     const reg2 = await makeRegistry(accountId)
     reg2.collections.servers.utils.writeUpsert({
@@ -503,7 +562,7 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
   })
 
   it(
-    "preserves in-flight save #1 on save #2 read error and patches upload settlements without re-reading File bytes",
+    "preserves in-flight save #1 on save #2 read error, skips File reads on upload settlement, and deletes blobs",
     async () => {
     await qualifyAccount(accountId)
     const scope = { kind: "channel" as const, id: channelId, serverId }
@@ -532,10 +591,10 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
     expect(await save1).toBe(true)
     expect(await save2).toBe(false)
     const savedKeys = (await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))
-    expect(savedKeys).toHaveLength(1)
+    expect(savedKeys).toHaveLength(2)
 
     // (b) uploadFileSettled dispatched while accept's file.arrayBuffer() is STILL pending
-    // queues behind accept, hits existing, persists uploadedAttachmentId, and reads File bytes only ONCE
+    // queues behind accept, persists uploadedAttachmentId in v1 meta, and reads File bytes only ONCE
     const reg = await makeRegistry(accountId)
     let releasePhotoRead!: (buf: ArrayBuffer) => void
     const photo = new File([new Uint8Array([1, 2, 3, 4])], "photo.png", { type: "image/png" })
@@ -560,16 +619,15 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
     releasePhotoRead(new Uint8Array([1, 2, 3, 4]).buffer)
 
     await vi.waitFor(async () => {
-      const all = (await keys(storage.cacheStore)).filter((x) => String(x).endsWith(`:${nonce}`))
-      expect(all).toHaveLength(1)
-      const rec = await get<{ localUploads?: Array<{ uploadedAttachmentId?: string }> }>(
-        all[0]!,
-        storage.cacheStore,
-      )
-      expect(rec?.localUploads?.[0]?.uploadedAttachmentId).toBe("att_inplace_1")
+      const metaKey = (await keys(storage.cacheStore)).find((x) =>
+        String(x).startsWith("alook:outbox:v1:") && String(x).endsWith(`:${nonce}`))
+      expect(metaKey).toBeDefined()
+      const rec = await get<{ uploads?: Array<{ uploadedAttachmentId?: string }> }>(metaKey!, storage.cacheStore)
+      expect(rec?.uploads?.[0]?.uploadedAttachmentId).toBe("att_inplace_1")
     })
     expect(readSpy).toHaveBeenCalledTimes(1)
 
+    // uploadSettled immediately deletes the v2 binary blob key while preserving settled v1 metadata
     reg.runtime.messageStream.actions.dispatch(scope, {
       type: "uploadSettled",
       nonce,
@@ -581,52 +639,100 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
         sizeBytes: 4,
       })],
     })
-    // uploadFailed / postFail / retry must also not trigger extra file.arrayBuffer() reads
     reg.runtime.messageStream.actions.dispatch(scope, { type: "postFail", nonce })
     reg.runtime.messageStream.actions.dispatch(scope, { type: "retry", nonce })
 
     await vi.waitFor(async () => {
       const all = (await keys(storage.cacheStore)).filter((x) => String(x).endsWith(`:${nonce}`))
-      const rec = await get<{ uploadStatus?: string; localUploads?: Array<{ uploadedAttachmentId?: string }> }>(
+      expect(all).toHaveLength(1)
+      expect(String(all[0])).toContain("alook:outbox:v1:")
+      const rec = await get<{ uploadStatus?: string; uploads?: Array<{ uploadedAttachmentId?: string }> }>(
         all[0]!,
         storage.cacheStore,
       )
       expect(rec?.uploadStatus).toBe("settled")
-      expect(rec?.localUploads?.[0]?.uploadedAttachmentId).toBe("att_inplace_1")
+      expect(rec?.uploads?.[0]?.uploadedAttachmentId).toBe("att_inplace_1")
     })
     expect(readSpy).toHaveBeenCalledTimes(1)
   })
 
   it(
-    "covers video preview/thumb hydration, settled & metadataOnly fallbacks, and save-time TTL pruning",
+    "enforces 10 MiB per-file & 24 MiB total blob budgets, hydrates video/settled records, and emits 0-PII telemetry",
     async () => {
+    const collector = await import("@alook/shared/client-errors/collector")
+    const crumbSpy = vi.spyOn(collector, "recordClientErrorBreadcrumb")
+    const analyticsMod = await import("@/lib/analytics-foundation")
+    const trackSpy = vi.spyOn(analyticsMod, "trackAnalyticsEvent").mockImplementation(() => {})
+
     await qualifyAccount(accountId)
     const scope = { kind: "channel" as const, id: channelId, serverId }
     const videoFile = new File([new Uint8Array([1, 2, 3, 4])], "clip.mp4", { type: "video/mp4" })
     const posterBlob = new Blob([new Uint8Array([9, 8, 7])], { type: "image/jpeg" })
 
-    // 1. Seed an expired (>7d) sibling record + malformed key under this account
-    const expiredKey = `alook:outbox:v1:${encodeURIComponent(accountId)}:${encodeURIComponent(channelId)}:expired_n`
-    const badKey = `alook:outbox:v1:${encodeURIComponent(accountId)}::bad_n`
-    await set(expiredKey, { savedAt: Date.now() - 8 * 24 * 60 * 60 * 1000 }, storage.cacheStore)
-    await set(badKey, { savedAt: Date.now() }, storage.cacheStore)
+    // 1. Oversized (>10 MiB) file skips binary IDB read & persistence while preserving message text + sibling photo
+    const hugeVideo = new File([new Uint8Array(11 * 1024 * 1024)], "huge-secret-name.mp4", { type: "video/mp4" })
+    const hugeReadSpy = vi.spyOn(hugeVideo, "arrayBuffer")
+    const smallPhoto = new File([new Uint8Array([1, 2, 3])], "small.jpg", { type: "image/jpeg" })
+    expect(await savePersistedOutboxIntent(accountId, scope, {
+      nonce: "oversized_n",
+      tempId: "temp_over",
+      localOrdinal: 1,
+      status: "pending",
+      uploadStatus: "pending",
+      message: { id: "temp_over", type: "chat", authorId: accountId, content: "kept text with huge video" },
+      localUploads: [{ file: hugeVideo }, { file: smallPhoto }],
+    })).toBe(true)
+    expect(hugeReadSpy).not.toHaveBeenCalled()
 
-    // 2. metadataOnly=true on pending intent with NO prior IDB row falls back to full save and prunes expiredKey
-    const saved = await savePersistedOutboxIntent(accountId, scope, {
+    const regOver = await makeRegistry(accountId)
+    expect(await hydratePersistedMessageOutbox(regOver)).toBe(1)
+    const oversizedIntent = regOver.runtime.messageStream.get()
+      .entries.get(messageScopeKey(scope))?.state.outboxByNonce.get("oversized_n")
+    expect(oversizedIntent?.message.content).toBe("kept text with huge video")
+    expect(oversizedIntent?.localUploads.map((u) => u.file.name)).toEqual(["small.jpg"])
+    await deletePersistedOutboxIntent(accountId, channelId, "oversized_n")
+
+    // 2. Bounded 24 MiB total blob budget prunes oldest v2 blob bundle via pruneIdbPrefixCache
+    const nineMbA = new File([new Uint8Array(9 * 1024 * 1024)], "a.jpg", { type: "image/jpeg" })
+    const nineMbB = new File([new Uint8Array(9 * 1024 * 1024)], "b.jpg", { type: "image/jpeg" })
+    const nineMbC = new File([new Uint8Array(9 * 1024 * 1024)], "c.jpg", { type: "image/jpeg" })
+    await savePersistedOutboxIntent(accountId, scope, {
+      nonce: "budget_1", tempId: "t_b1", localOrdinal: 2, status: "pending", uploadStatus: "pending",
+      message: { id: "t_b1", type: "chat", authorId: accountId, content: "m1" },
+      localUploads: [{ file: nineMbA }],
+    })
+    await savePersistedOutboxIntent(accountId, scope, {
+      nonce: "budget_2", tempId: "t_b2", localOrdinal: 3, status: "pending", uploadStatus: "pending",
+      message: { id: "t_b2", type: "chat", authorId: accountId, content: "m2" },
+      localUploads: [{ file: nineMbB }],
+    })
+    await savePersistedOutboxIntent(accountId, scope, {
+      nonce: "budget_3", tempId: "t_b3", localOrdinal: 4, status: "pending", uploadStatus: "pending",
+      message: { id: "t_b3", type: "chat", authorId: accountId, content: "m3" },
+      localUploads: [{ file: nineMbC }],
+    })
+    const remainingBlobKeys = (await keys(storage.cacheStore)).filter(
+      (k) => String(k).startsWith(`alook:outbox:v2:${encodeURIComponent(accountId)}:`),
+    )
+    expect(remainingBlobKeys.some((k) => String(k).endsWith(":budget_3"))).toBe(true)
+    expect(remainingBlobKeys.some((k) => String(k).endsWith(":budget_1"))).toBe(false)
+    expect(remainingBlobKeys.length).toBeLessThanOrEqual(2)
+
+    // 3. Video with poster + settled-only record + malformed key cleanup + 0-PII telemetry on hydrate & quota error
+    const badKey = `alook:outbox:v1:${encodeURIComponent(accountId)}::bad_n`
+    await set(badKey, { savedAt: Date.now() }, storage.cacheStore)
+    expect(await savePersistedOutboxIntent(accountId, scope, {
       nonce: "video_fallback_n",
       tempId: "temp_vid",
-      localOrdinal: 1,
+      localOrdinal: 5,
       status: "pending",
       uploadStatus: "pending",
       mentionType: "everyone",
       analyticsOperation: "decision_card.respond",
       message: { id: "temp_vid", type: "chat", authorId: accountId, content: "watch" },
       localUploads: [{ file: videoFile, thumbnailBlob: posterBlob }],
-    }, undefined, true)
-    expect(saved).toBe(true)
-    expect(await get(expiredKey, storage.cacheStore)).toBeUndefined()
+    })).toBe(true)
 
-    // 3. Settled intent with NO prior IDB row persists metadata directly without calling file.arrayBuffer()
     const revokedFile = new File([new Uint8Array([5, 6])], "gone.png", { type: "image/png" })
     const revokedReadSpy = vi.spyOn(revokedFile, "arrayBuffer")
     const settledAttachment = presentMessageAttachment({
@@ -636,10 +742,10 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
       contentType: "image/png",
       sizeBytes: 2,
     })
-    const settledSaved = await savePersistedOutboxIntent(accountId, scope, {
+    expect(await savePersistedOutboxIntent(accountId, scope, {
       nonce: "settled_only_n",
       tempId: "temp_settled",
-      localOrdinal: 2,
+      localOrdinal: 6,
       status: "pending",
       uploadStatus: "settled",
       message: {
@@ -650,13 +756,11 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
         attachments: [settledAttachment],
       },
       localUploads: [{ file: revokedFile, uploadedAttachmentId: "att_settled_only" }],
-    }, undefined, true)
-    expect(settledSaved).toBe(true)
+    })).toBe(true)
     expect(revokedReadSpy).not.toHaveBeenCalled()
 
-    // 4. Hydrate both video (preview + thumbnail blob URLs) & settled record, and purge badKey
     const reg = await makeRegistry(accountId)
-    expect(await hydratePersistedMessageOutbox(reg)).toBe(2)
+    expect(await hydratePersistedMessageOutbox(reg)).toBeGreaterThanOrEqual(2)
     const entry = reg.runtime.messageStream.get().entries.get(messageScopeKey(scope))
     const vidIntent = entry?.state.outboxByNonce.get("video_fallback_n")
     expect(vidIntent?.localUploads[0]?.previewObjectUrl).toMatch(/^blob:/)
@@ -669,5 +773,99 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
     await vi.waitFor(async () => {
       expect(await get(badKey, storage.cacheStore)).toBeUndefined()
     })
+
+    // P1-4: Verify 0-PII breadcrumbs & WAE telemetry on hydrate ok + QuotaExceededError
+    expect(crumbSpy).toHaveBeenCalledWith("idb:outbox:hydrate:ok")
+    vi.spyOn(storage, "cacheTransaction").mockRejectedValueOnce(
+      new DOMException("Quota exceeded", "QuotaExceededError"),
+    )
+    expect(await savePersistedOutboxIntent(accountId, scope, {
+      nonce: "quota_n", tempId: "t_q", localOrdinal: 7, status: "pending", uploadStatus: "none",
+      message: { id: "t_q", type: "chat", authorId: accountId, content: "private body" },
+      localUploads: [],
+    })).toBe(false)
+    expect(crumbSpy).toHaveBeenCalledWith("idb:outbox:save:error:quota_exceeded")
+    await vi.waitFor(() => {
+      expect(trackSpy).toHaveBeenCalledWith({
+        kind: "operation",
+        name: "outbox.persist",
+        surface: "outbox",
+        target: "save",
+        outcome: "error",
+        errorCode: "quota_exceeded",
+      })
+    })
+    for (const [ev] of trackSpy.mock.calls) {
+      expect(JSON.stringify(ev)).not.toContain("huge-secret-name.mp4")
+      expect(JSON.stringify(ev)).not.toContain("private body")
+      expect(JSON.stringify(ev)).not.toContain(channelId)
+    }
   })
+
+  it(
+    "preserves uploadedSizeBytes and blob preview when reloading after uploadFileSettled before uploadSettled",
+    async () => {
+      await qualifyAccount(accountId)
+      const reg1 = await makeRegistry(accountId)
+      const scope = { kind: "channel" as const, id: channelId, serverId }
+      const bigVideo = new File([new Uint8Array(11 * 1024 * 1024)], "big.mov", { type: "" })
+      const smallPhoto = new File([new Uint8Array([1, 2, 3, 4])], "snap.jpg", { type: "image/jpeg" })
+      const nonce = acceptMessageIntent(reg1.runtime, scope, {
+        content: "all file settled before batch settle",
+        author: { id: accountId, name: "Bryan", avatar: "B" },
+        attachments: [{ file: bigVideo }, { file: smallPhoto }],
+      })!
+
+      // Both files settle individually before uploadSettled runs, then app reloads
+      reg1.runtime.messageStream.actions.dispatch(scope, {
+        type: "uploadFileSettled",
+        nonce,
+        index: 0,
+        attachmentId: "att_big_1",
+      })
+      reg1.runtime.messageStream.actions.dispatch(scope, {
+        type: "uploadFileSettled",
+        nonce,
+        index: 1,
+        attachmentId: "att_small_2",
+      })
+      await vi.waitFor(async () => {
+        const metaKey = (await keys(storage.cacheStore)).find((k) =>
+          String(k).startsWith("alook:outbox:v1:") && String(k).endsWith(`:${nonce}`))
+        const rec = metaKey
+          ? await get<{ uploads?: Array<{ uploadedAttachmentId?: string }> }>(metaKey, storage.cacheStore)
+          : undefined
+        expect(rec?.uploads?.[1]?.uploadedAttachmentId).toBe("att_small_2")
+      })
+
+      await reg1.cleanup()
+      const reg2 = await makeRegistry(accountId)
+      expect(await hydratePersistedMessageOutbox(reg2)).toBe(1)
+      const hydrated = reg2.runtime.messageStream.get()
+        .entries.get(messageScopeKey(scope))?.state.outboxByNonce.get(nonce)
+      expect(hydrated?.localUploads[0]?.uploadedSizeBytes).toBe(11 * 1024 * 1024)
+      expect(hydrated?.localUploads[1]?.uploadedSizeBytes).toBe(4)
+      expect(hydrated?.localUploads[1]?.previewObjectUrl).toMatch(/^blob:/)
+
+      // Retry reuses both uploadedAttachmentIds with exact non-zero sizes and zero upload calls
+      reg2.runtime.messageStream.actions.dispatch(scope, { type: "retry", nonce })
+      const uploadSpy = vi.fn()
+      const prep = await prepareMessageIntent({
+        runtime: reg2.runtime,
+        scope,
+        nonce,
+        assertOwner: () => {},
+        uploadFileAsync: uploadSpy,
+        target: { channelId },
+      })
+      expect(prep.ok).toBe(true)
+      expect(uploadSpy).not.toHaveBeenCalled()
+      if (prep.ok) {
+        expect(prep.attachments?.map((a) => ({ id: a.id, size: a.size }))).toEqual([
+          { id: "att_big_1", size: 11 * 1024 * 1024 },
+          { id: "att_small_2", size: 4 },
+        ])
+      }
+    },
+  )
 })

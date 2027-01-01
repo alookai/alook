@@ -168,12 +168,10 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
             if (isAbortError(error) || !isSameSession()) return
             const activeComposer = composerRef.current
             const sameScope = activeScopeRef.current === scopeKey
-            let restored = false
             if (activeComposer && sameScope) {
               setErrorMessage(formatInlineReplyError(error))
-              restored = activeComposer.restoreDraft(markdown, attachments) === true
-            }
-            if (!restored && scopedDraftKey) {
+              activeComposer.restoreDraft(markdown, attachments)
+            } else if (scopedDraftKey) {
               if (markdown && !readComposerDraft(scopedDraftKey)) {
                 writeComposerDraft(scopedDraftKey, buildPlainTextComposerDoc(markdown))
               }

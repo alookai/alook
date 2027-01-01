@@ -3,7 +3,13 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store"
 import {
-  useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type ForwardedRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type ForwardedRef,
 } from "react"
 import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useEditor, type Editor, type JSONContent } from "@tiptap/react"
@@ -867,13 +873,10 @@ export function useComposerController(
       const hasAttachments = Boolean(restoredAttachments?.length && !protocol.get().hideAttach)
       if (!protocol.get().active || !editor || (!text && !hasAttachments)) return false
       if (hasSendableContent(editor.state.doc) || latestRef.current.readPendingFiles().length > 0) return false
-      if (text) {
-        const doc: JSONContent = buildPlainTextComposerDoc(text)
-        suppressSuggestions(() => {
-          editor.commands.setContent(doc, { emitUpdate: true })
-          syncDocState(editor)
-        })
-      }
+      if (text) suppressSuggestions(() => {
+        editor.commands.setContent(buildPlainTextComposerDoc(text), { emitUpdate: true })
+        syncDocState(editor)
+      })
       if (hasAttachments && restoredAttachments) {
         skipPendingDraftChangeRef.current = true
         latestRef.current.restorePendingFiles?.(restoredAttachments)

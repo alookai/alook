@@ -12,7 +12,7 @@ import { type SendMessageArgs, type SendMessageResult } from "@/lib/community/me
 import type { SendAttachment } from "@/lib/community/models/message"
 import {
   acceptMessageIntent,
-  canMarkOutboxScopeFailed,
+  markOutboxPostFailedIfLive,
   prepareMessageIntent,
   messageSendError,
 } from "@/lib/community/messages/message-send-intent"
@@ -69,9 +69,7 @@ export function useDmMessageSender() {
       try {
         assert()
       } catch (error) {
-        if (canMarkOutboxScopeFailed(communityRuntime, scope)) {
-          communityRuntime.messageStream.actions.dispatch(scope, { type: "postFail", nonce })
-        }
+        markOutboxPostFailedIfLive(communityRuntime, scope, nonce)
         throw error
       }
       let result: SendMessageResult

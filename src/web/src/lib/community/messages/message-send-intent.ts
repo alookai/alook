@@ -85,7 +85,7 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
   return nonce
 }
 
-export function canMarkOutboxScopeFailed(
+function canMarkOutboxScopeFailed(
   runtime: CommunityRuntime,
   scope: MessageStreamScope,
   parentChannelId?: string | null,
@@ -93,6 +93,17 @@ export function canMarkOutboxScopeFailed(
   if (!runtime.lifecycle.get().active) return false
   const serverId = scope.kind === "channel" ? scope.serverId : null
   return !runtime.ws.actions.isChannelAccessRevoked(scope.id, serverId, parentChannelId ?? undefined)
+}
+
+export function markOutboxPostFailedIfLive(
+  runtime: CommunityRuntime,
+  scope: MessageStreamScope,
+  nonce: string,
+  parentChannelId?: string | null,
+): boolean {
+  if (!nonce || !canMarkOutboxScopeFailed(runtime, scope, parentChannelId)) return false
+  runtime.messageStream.actions.dispatch(scope, { type: "postFail", nonce })
+  return true
 }
 
 function uploadConcurrencyLimit(): number {
@@ -107,9 +118,8 @@ function uploadConcurrencyLimit(): number {
   return 2
 }
 
-async function runWithConcurrency<T, R>(
+export async function runWithUploadConcurrency<T, R>(
   items: readonly T[],
-  concurrency: number,
   worker: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
   const results = new Array<R>(items.length)
@@ -121,7 +131,7 @@ async function runWithConcurrency<T, R>(
       results[idx] = await worker(items[idx]!, idx)
     }
   }
-  const workerCount = Math.min(Math.max(1, concurrency), items.length)
+  const workerCount = Math.min(Math.max(1, uploadConcurrencyLimit()), items.length)
   await Promise.all(Array.from({ length: workerCount }, () => runWorker()))
   return results
 }
@@ -158,7 +168,7 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
             ?? attachment.url.slice(attachment.url.lastIndexOf("/") + 1),
           filename: local.file.name,
           contentType: local.file.type,
-          size: local.file.size,
+          size: local.file.size || local.uploadedSizeBytes || attachment.sizeBytes || 0,
           ...(attachment.thumbnailUrl != null || local.uploadedHasThumbnail || local.hasThumbnail
             ? { hasThumbnail: true }
             : {}),
@@ -170,9 +180,8 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
     }
   }
   if (payload.localUploads.length > 0 && !uploadedAttachments) {
-    const results = await runWithConcurrency(
+    const results = await runWithUploadConcurrency(
       payload.localUploads,
-      uploadConcurrencyLimit(),
       async (upload, index): Promise<UploadFileResult | null> => {
         const settledId = upload.uploadedAttachmentId ?? upload.existingAttachmentId
         if (settledId) {
@@ -180,7 +189,7 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
             id: settledId,
             filename: upload.file.name,
             contentType: upload.file.type,
-            size: upload.file.size,
+            size: upload.file.size || upload.uploadedSizeBytes || 0,
             ...(upload.uploadedHasThumbnail || upload.hasThumbnail ? { hasThumbnail: true } : {}),
             width: upload.width,
             height: upload.height,

@@ -4,7 +4,7 @@ import type { SendAttachment } from "../composer/composer"
 import type { ReplyTarget, Viewer } from "./message-channel-controller-types"
 import {
   acceptMessageIntent,
-  canMarkOutboxScopeFailed,
+  markOutboxPostFailedIfLive,
   prepareMessageIntent,
 } from "@/lib/community/messages/message-send-intent"
 import {
@@ -77,9 +77,7 @@ export async function runAcceptedMessageIntent({
     assert()
   } catch {
     cancelBotReplyTtftForNonce(nonce)
-    if (canMarkOutboxScopeFailed(runtime, messageScope, forumParentChannelId)) {
-      runtime.messageStream.actions.dispatch(messageScope, { type: "postFail", nonce })
-    }
+    markOutboxPostFailedIfLive(runtime, messageScope, nonce, forumParentChannelId)
     return
   }
   try {

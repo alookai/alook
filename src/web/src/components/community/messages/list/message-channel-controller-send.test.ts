@@ -561,4 +561,30 @@ describe("message channel send helpers", () => {
     cancelSpy.mockRestore()
     failSpy.mockRestore()
   })
+
+  it("dispatches postFail when assertCommand throws after prepareMessageIntent resolves", async () => {
+    mocks.getRetryPayload.mockReturnValueOnce({
+      localUploads: [],
+      uploadStatus: "none",
+      message: { content: "hi" },
+    })
+    let calls = 0
+    const sendMessageAsync = vi.fn(async () => ({}))
+    await runAcceptedMessageIntent({
+      assertCommand: () => {
+        calls += 1
+        if (calls >= 3) throw new DOMException("Transient snapshot drift", "AbortError")
+      },
+      runtime,
+      messageScope: scope,
+      nonce: "nonce_post_prep_assert",
+      uploadFileAsync: vi.fn(),
+      sendMessageAsync,
+      channelId: "channel_1",
+      serverId: "server_1",
+      viewer,
+    })
+    expect(sendMessageAsync).not.toHaveBeenCalled()
+    expect(mocks.dispatch).toHaveBeenCalledWith(scope, { type: "postFail", nonce: "nonce_post_prep_assert" })
+  })
 })

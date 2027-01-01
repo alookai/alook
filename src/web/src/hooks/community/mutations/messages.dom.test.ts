@@ -464,6 +464,54 @@ describe("useSendMessage — rollback", () => {
     expect(cache?.pages[0].ids).toEqual([])
     expect(getMessageStreamState(capturedQc, { kind: "channel", id: "ch_1", serverId: "s1" }).outboxByNonce.get("n1")?.status).toBe("failed")
   })
+
+  it(
+    "resets cached uploadedAttachmentId on HTTP 400 only for re-uploadable files, keeping >10 MiB settled siblings",
+    async () => {
+      const { ApiError } = await import("@/lib/errors")
+      const scope = { kind: "channel" as const, id: "ch_1", serverId: "s1" }
+      const bigReloaded = new File([], "big.mp4", { type: "video/mp4" })
+      const photo = new File([new Uint8Array([1, 2, 3])], "photo.jpg", { type: "image/jpeg" })
+      canonicalRegistry.runtime.messageStream.actions.accept(scope, {
+        nonce: "n_400",
+        tempId: "temp_n400",
+        message: { type: "chat", content: "mixed attachments" },
+        localUploads: [
+          { file: bigReloaded, uploadedAttachmentId: "att_big_keep", uploadedSizeBytes: 15_000_000 },
+          { file: photo, uploadedAttachmentId: "att_stale_1" },
+        ],
+      })
+      canonicalRegistry.runtime.messageStream.actions.dispatch(scope, {
+        type: "uploadSettled",
+        nonce: "n_400",
+        attachments: [
+          {
+            id: "att_big_keep",
+            name: "big.mp4",
+            url: "/api/community/channels/ch_1/attachments/att_big_keep",
+            contentType: "video/mp4",
+            sizeBytes: 15_000_000,
+          } as never,
+          {
+            id: "att_stale_1",
+            name: "photo.jpg",
+            url: "/api/community/channels/ch_1/attachments/att_stale_1",
+            contentType: "image/jpeg",
+            sizeBytes: 3,
+          } as never,
+        ],
+      })
+      apiFetchMock.mockRejectedValueOnce(new ApiError("Invalid attachment", 400))
+      const mod = await loadMod()
+      mountHook(() => mod.useSendMessage())
+      await runMutation(makeSendArgs("ch_1", "mixed attachments", "n_400")).catch(() => {})
+      const failed = getMessageStreamState(capturedQc, scope).outboxByNonce.get("n_400")
+      expect(failed?.status).toBe("failed")
+      expect(failed?.uploadStatus).toBe("failed")
+      expect(failed?.localUploads[0]?.uploadedAttachmentId).toBe("att_big_keep")
+      expect(failed?.localUploads[1]?.uploadedAttachmentId).toBeUndefined()
+    },
+  )
 })
 
 // Regression pin — the mount-time effect in <MessageList> gates self-send
@@ -1806,6 +1854,65 @@ describe("useReplyInboxChannel", () => {
     expect(canonicalRegistry.collections.attentionItems.get("question:m_q1")).toBeDefined()
     expect(dismissConversation).toHaveBeenCalledExactlyOnceWith("u_me", { kind: "server", serverId: "s_1", channelId: "ch_1" })
     expect(toastMock).toHaveBeenCalledWith("Reply sent")
+  })
+
+  it("uploads multiple inbox attachments sequentially on mobile and retries once on <=10 MiB timeout", async () => {
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia
+    try {
+      const mod = await loadMod()
+      await installCanonicalRegistry()
+      const { ingestAttentionSnapshot } = await import("@/lib/community-db/sync")
+      ingestAttentionSnapshot(canonicalRegistry!, makeMentionQuestionScenario("ch_1", "m_5", "m_q1"))
+
+      let inFlight = 0
+      let maxConcurrent = 0
+      let uploadCalls = 0
+      const reply = postedMessage("m_reply_11", 7, "ch_1", {
+        content: "With 2 photos",
+        clientNonce: "nonce-r2",
+      })
+      apiFetchMock.mockImplementation(async (path: string) => {
+        if (path === "/api/community/channels/ch_1/attachments") {
+          uploadCalls += 1
+          inFlight += 1
+          maxConcurrent = Math.max(maxConcurrent, inFlight)
+          await Promise.resolve()
+          inFlight -= 1
+          if (uploadCalls === 1) throw new DOMException("Request timed out", "TimeoutError")
+          return {
+            id: `att_inbox_${uploadCalls}`,
+            filename: "photo.jpg",
+            contentType: "image/jpeg",
+            size: 4,
+          }
+        }
+        if (path === "/api/community/channels/ch_1/messages") {
+          return { message: reply, profiles: messageProfilesFixture([reply]) }
+        }
+        if (path === "/api/community/users/me/read-state") return { revision: 10, readStates: [] }
+        if (path === "/api/community/users/me/attention") {
+          return attentionScenarioFixture({ scopes: [], items: [], limit: 100, truncated: false })
+        }
+        throw new Error("unexpected " + path)
+      })
+
+      mountHook(() => mod.useReplyInboxChannel())
+      const { data } = await runMutation({
+        channelId: "ch_1",
+        content: "With 2 photos",
+        nonce: "nonce-r2",
+        attachments: [
+          { file: new File([new Uint8Array([1, 2, 3, 4])], "p1.jpg", { type: "image/jpeg" }) },
+          { file: new File([new Uint8Array([5, 6, 7, 8])], "p2.png", { type: "image/png" }) },
+        ],
+      })
+      expect(data).toEqual({ id: "m_reply_11", seq: 7 })
+      expect(maxConcurrent).toBe(1)
+      expect(uploadCalls).toBe(3) // 1st file timed out once + succeeded on retry + 2nd file succeeded
+    } finally {
+      window.matchMedia = origMatchMedia
+    }
   })
 
   it("dismisses server and direct-thread notifications optimistically before POST resolves without double-dismissing", async () => {

@@ -165,6 +165,7 @@ export type SendAttachment = {
   height?: number
   uploadedAttachmentId?: string
   uploadedHasThumbnail?: boolean
+  uploadedSizeBytes?: number
   existingAttachmentId?: string
   hasThumbnail?: boolean
   builtinMemeSlug?: BuiltinMemeSlug

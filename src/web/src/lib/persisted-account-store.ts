@@ -3,7 +3,7 @@ import { createStore as createNativeStore } from "@tanstack/store"
 import type { PersistedClient, Persister } from "@tanstack/react-query-persist-client"
 import { get, promisifyRequest } from "idb-keyval"
 import { recordClientErrorBreadcrumb } from "@alook/shared/client-errors/collector"
-import { registerAccountStorageResetListener } from "./account-storage-reset"
+import { notifyAccountStorageReset, registerAccountStorageResetListener } from "./account-storage-reset"
 import {
   PERSIST_VERSION,
   PERSIST_BUSTER,
@@ -524,7 +524,10 @@ export function createAccountIdbPersisterCore(options: {
         await clearAccountRows(store, userId)
         return true
       }, { timeoutMs: IDB_RETIRE_TIMEOUT_MS })
-      if (retired) publishCacheInvalidation()
+      if (retired) {
+        notifyAccountStorageReset()
+        publishCacheInvalidation()
+      }
     },
   }
 }

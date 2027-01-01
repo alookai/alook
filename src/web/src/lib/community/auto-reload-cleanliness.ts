@@ -12,7 +12,9 @@ export function isCommunityAccountCleanForAutoReload(
   if (registry.runtime.ui.get().pendingReply !== null) return false
   const entries = registry.runtime.messageStream.get().entries
   for (const entry of entries.values()) {
-    if (entry.state.outboxByNonce.size > 0) return false
+    for (const intent of entry.state.outboxByNonce.values()) {
+      if (intent.status === "pending") return false
+    }
   }
   return true
 }

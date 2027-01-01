@@ -493,7 +493,8 @@ describe("InboxReplyComposer mention roster resolution", () => {
         expect(readComposerDraft("u_me:inbox/ch_pub")).toBeNull()
         expect(readComposerAttachmentSession("u_me:inbox/ch_pub")).toEqual([])
 
-        // 3. When restoreDraft returns false (user already typed new text), failed attachments are preserved
+        // 3. When restoreDraft returns false on the SAME live scope (user already typed new text),
+        // backing draft & attachment storage must NOT be mutated behind the live composer (no ghost files on remount)
         mocks.lifecycle = { active: true, generation: 2 }
         mocks.restoreDraft.mockReturnValue(false)
         const onSendBusy = vi.fn().mockRejectedValueOnce(new Error("upload failed"))
@@ -507,7 +508,8 @@ describe("InboxReplyComposer mention roster resolution", () => {
           await Promise.resolve()
         })
         expect(mocks.restoreDraft).toHaveBeenCalledWith("Original failed", [videoAtt])
-        expect(readComposerAttachmentSession("u_me:inbox/ch_pub").map((e) => e.file)).toEqual([videoAtt.file])
+        expect(readComposerDraft("u_me:inbox/ch_pub")).toBeNull()
+        expect(readComposerAttachmentSession("u_me:inbox/ch_pub")).toEqual([])
         busyView.unmount()
 
         // 4. Null registry (standalone render): switching channelId still guards against cross-channel corruption

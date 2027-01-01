@@ -678,7 +678,10 @@ export async function retirePersistedAccountIdentity(identity: AccountIdentityRe
     await clearAccountRows(store, identity.id)
     return true
   })
-  if (retired) publishCacheInvalidation()
+  if (retired) {
+    notifyAccountStorageReset()
+    publishCacheInvalidation()
+  }
 }
 
 function boundDomainWindows(payloads: Array<{ domain: DisplayDomain; snapshot: PersistedClient }>) {

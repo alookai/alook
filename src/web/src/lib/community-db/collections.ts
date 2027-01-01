@@ -138,14 +138,15 @@ function buildCommunityDbRegistry(
       }),
       accountId
         ? {
-            save: (scope, intent, metadataOnly) => {
+            save: (scope, intent, writeBlobs) => {
               const isLive = () => {
                 if (!runtime.lifecycle.get().active) return false
                 const serverId = scope.kind === "channel" ? scope.serverId : null
                 const parentId = channels.get(scope.id)?.parentChannelId ?? undefined
                 return !runtime.ws.actions.isChannelAccessRevoked(scope.id, serverId, parentId)
+                  && Boolean(runtime.messageStream.actions.getRetryPayload(scope, intent.nonce))
               }
-              void savePersistedOutboxIntent(accountId, scope, intent, isLive, metadataOnly)
+              void savePersistedOutboxIntent(accountId, scope, intent, isLive, writeBlobs)
             },
             remove: (channelId, nonce) => { void deletePersistedOutboxIntent(accountId, channelId, nonce) },
           }

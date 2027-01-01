@@ -1,7 +1,8 @@
 "use client"
 import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import { createAtom, createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
-import { formatHandle, messagePreviewText } from "@alook/shared"
+import { formatHandle } from "@alook/shared"
+import { toReplyTarget } from "@/lib/community/messages/reply-preview"
 import { formatQuoteSourceRef, type QuoteChipJumpTarget } from "@/lib/community/messages/message-selection-quote"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -105,13 +106,7 @@ export function useMessageChannelController({
   const replyMessage = replyIntent ? replyResources?.get(replyIntent.id) : undefined
   const replyTo = useMemo(() => {
     if (!replyIntent || replyMessage?.deletedAt) return null
-    return replyMessage
-      ? {
-          ...replyIntent,
-          ...(replyMessage.seq != null ? { seq: replyMessage.seq } : {}),
-          text: messagePreviewText(replyMessage),
-        }
-      : replyIntent
+    return replyMessage ? toReplyTarget(replyMessage, replyIntent) : replyIntent
   }, [replyIntent, replyMessage])
   const [localSubmitVersion, setLocalSubmitVersion] = useAtom(useCreateAtom(0))
   const resolvedAnchorMessageId = feed.resolvedAnchorMessageId ?? anchorMessageId ?? null
@@ -478,15 +473,7 @@ export function useMessageChannelController({
     let effectiveReplyTo = replyTo
     if (!effectiveReplyTo && meta?.inferredReplyToId) {
       const target = getMessage(meta.inferredReplyToId)
-      if (target && !target.failed) {
-        effectiveReplyTo = {
-          id: target.id,
-          ...(target.seq != null ? { seq: target.seq } : {}),
-          ...(target.authorId ? { authorId: target.authorId } : {}),
-          authorName: target.authorName ?? "",
-          text: messagePreviewText(target),
-        }
-      }
+      if (target && !target.failed) effectiveReplyTo = toReplyTarget(target)
     }
     const accepted = acceptChannelMessage({
       runtime: communityRuntime,
@@ -522,13 +509,7 @@ export function useMessageChannelController({
     }
     const command = captureSendCommand()
     const target = getMessage(messageId)
-    const decisionReplyTo: ReplyTarget = {
-      id: messageId,
-      ...(target?.seq != null ? { seq: target.seq } : {}),
-      ...(target?.authorId ? { authorId: target.authorId } : {}),
-      authorName: target?.authorName ?? "",
-      text: target ? messagePreviewText(target) : "",
-    }
+    const decisionReplyTo: ReplyTarget = target ? toReplyTarget(target) : { id: messageId, authorName: "", text: "" }
     const accepted = acceptChannelMessage({
       runtime: communityRuntime,
       queryClient: profileQueryClient,

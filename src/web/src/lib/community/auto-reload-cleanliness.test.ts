@@ -158,6 +158,32 @@ describe("auto-reload cleanliness and retirement isolation", () => {
       expect(isCommunityAccountCleanForAutoReload(registry)).toBe(true)
       expect(notifications).toHaveBeenCalledOnce()
 
+      // P1-1: durably persisted failed / hydrated-failed outbox bubbles do NOT block auto-reload,
+      // while active in-flight pending sends (including retry) still block.
+      registry.runtime.messageStream.actions.dispatch(scope, {
+        type: "hydrateFailed",
+        intent: {
+          nonce: "n_failed",
+          tempId: "tmp-failed",
+          localOrdinal: 2,
+          localUploads: [],
+          message: {
+            type: "chat",
+            authorId: "acct-1",
+            content: "persisted failed",
+            createdAt: new Date().toISOString(),
+          },
+        },
+        uploadStatus: "none",
+      })
+      expect(isCommunityAccountCleanForAutoReload(registry)).toBe(true)
+
+      registry.runtime.messageStream.actions.dispatch(scope, { type: "retry", nonce: "n_failed" })
+      expect(isCommunityAccountCleanForAutoReload(registry)).toBe(false)
+
+      registry.runtime.messageStream.actions.dispatch(scope, { type: "postFail", nonce: "n_failed" })
+      expect(isCommunityAccountCleanForAutoReload(registry)).toBe(true)
+
       appendComposerAttachmentSession("acct-1:s1/c2", [{ draftId: "d2", file }])
       notifications.mockClear()
       removeComposerAttachmentSessionFiles("acct-1:s1/c2", ["d2"])

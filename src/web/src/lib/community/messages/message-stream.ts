@@ -68,7 +68,7 @@ export type MessageOverlayEvent =
   | { type: "uploadSettled"; nonce: string; attachments: Msg["attachments"] }
   | { type: "uploadFailed"; nonce: string }
   | { type: "postAck"; nonce: string; message: CanonicalMessage }
-  | { type: "postFail"; nonce: string }
+  | { type: "postFail"; nonce: string; resetUploads?: boolean }
   | { type: "terminalReject"; nonce: string }
   | { type: "retry"; nonce: string }
   | { type: "wsMessage"; message: CanonicalMessage }
@@ -385,11 +385,23 @@ export function reduceMessageOverlay(
       }))
 
     case "postFail":
-      return updateIntent(state, event.nonce, (intent) => ({
-        ...intent,
-        status: "failed",
-        message: { ...intent.message, failed: true },
-      }))
+      return updateIntent(state, event.nonce, (intent) => {
+        if (!event.resetUploads || intent.localUploads.length === 0) {
+          return { ...intent, status: "failed", message: { ...intent.message, failed: true } }
+        }
+        const localUploads = intent.localUploads.map((upload) => {
+          if (upload.file.size === 0 && !upload.builtinMemeSlug && !upload.sourceUrl) return upload
+          const { uploadedAttachmentId: _a, uploadedHasThumbnail: _t, ...rest } = upload
+          return rest
+        })
+        return {
+          ...intent,
+          status: "failed",
+          uploadStatus: "failed",
+          localUploads,
+          message: { ...intent.message, failed: true },
+        }
+      })
 
     case "terminalReject": {
       const intent = state.outboxByNonce.get(event.nonce)
