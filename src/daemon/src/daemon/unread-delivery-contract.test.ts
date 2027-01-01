@@ -2262,4 +2262,28 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     expect(h.sessions[0]!.deliveredPrompts[1]!.delivery).toBe("prompt");
     expect(h.sessions[0]!.deliveredPrompts[1]!.text).toContain("team-update-while-clone-busy");
   });
+
+  it("61. P0-1 regression: cold-spawn direct:false wake + direct:true arrival before beginInboxPull never preempts or double-dispatches", async () => {
+    const h = await openHarness({ deferFirstOpen: true });
+
+    // Cold-spawn wake with direct:false enters starting (sessionFactory held before beginInboxPull).
+    addMsg(h, "/Alook#5620/ch-cold", "ch_cold", 1, "cold-non-direct");
+    h.wake("/Alook#5620/ch-cold", 1, "l_cold_def", h.botId, { direct: false });
+    await h.waitDeferredOpenEntered();
+
+    // Direct DM arrives before beginInboxPull runs -> MUST NOT preempt L1 or double-dispatch!
+    addMsg(h, "/.dm/gus#1813", "ch_dm", 1, "mid-open-dm");
+    h.wake("/.dm/gus#1813", 1, "l_cold_dm", h.botId, { direct: true });
+    await delay(30);
+
+    h.releaseDeferredOpen();
+    await waitPrompts(h, 1);
+    expect(h.sessions).toHaveLength(1);
+    expect(h.sessions[0]!.deliveredPrompts[0]!.text).toContain("cold-non-direct");
+    expect(h.sessions[0]!.deliveredPrompts[0]!.text).toContain("mid-open-dm");
+
+    await h.sessions[0]!.completeTurn();
+    await delay(50);
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(1);
+  });
 });

@@ -2149,8 +2149,8 @@ describe("idle memory maintenance dirty flag and circuit-breaker", () => {
     ]);
     expect(spawned.state.agents.a.inbox).toEqual([expect.objectContaining({ id: "def-start", delivery: "next_turn" })]);
 
-    // 5. Pre-turn skipped/rejected admission drains parked next_turn item as mode:"idle" (no starvation).
-    for (const outcome of ["skipped", "rejected"] as const) {
+    // 5. Pre-turn skipped/rejected/non-requeue failed admission drains parked next_turn item as mode:"idle" (no starvation).
+    for (const outcome of ["skipped", "rejected", "failed"] as const) {
       let s3 = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" }, completeAt: 3 });
       s3 = startAdmission(s3, "adm-1", 4, { exactAgentMsg: { id: "adm-1", text: "prep" }, requeueOnFailure: false });
       const parkedDuringAdm = wake(s3, {

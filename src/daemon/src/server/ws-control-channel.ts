@@ -284,6 +284,10 @@ export class WsControlChannel implements HostControlChannel {
     this.wakeCoordinator.releaseInFlight(agentId, launchId, retryable);
   }
 
+  isWakeLaunchActive(agentId: string, launchId: string): boolean {
+    return this.wakeCoordinator.isWakeLaunchActive(agentId, launchId);
+  }
+
   /**
    * The resync provider builds the current-state snapshot the server needs on
    * every (re)connect. Only one provider makes sense; the last registration

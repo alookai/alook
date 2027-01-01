@@ -118,6 +118,7 @@ export interface AgentRouterOpts {
   manager: AgentProcessManager;
   channel: HostControlChannel & {
     modelSeenGeneration?: (agentId: string) => number;
+    isWakeLaunchActive?: (agentId: string, launchId: string) => boolean;
     releaseInFlight?: (agentId: string, launchId?: string, retryable?: boolean) => void;
   };
   botWriteFence?: BotWriteFence;
@@ -636,6 +637,14 @@ export class AgentRouter {
                 status: "ok",
               });
               this.opts.channel.releaseInFlight?.(cmd.agentId, cmd.launchId, false);
+              return false;
+            }
+            if (this.opts.channel.isWakeLaunchActive?.(cmd.agentId, cmd.launchId) === false) {
+              await this.opts.channel.reportWakeAck?.({
+                agentId: cmd.agentId,
+                launchId: cmd.launchId,
+                status: "ok",
+              });
               return false;
             }
             return true;

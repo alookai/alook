@@ -2157,4 +2157,49 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     expect(delivered[2]?.msg.delivery).toBeUndefined();
     expect(delivered[3]?.msg.delivery).toBeUndefined();
   });
+
+  it("P2-1: drops superseded deferred wake after async onBeforeAgent when isWakeLaunchActive returns false", async () => {
+    const delivered: Array<{ agentId: string; msg: Record<string, unknown> }> = [];
+    const wakeAcks: Array<Record<string, unknown>> = [];
+    let releaseBefore!: () => void;
+    const beforeGate = new Promise<void>((resolve) => { releaseBefore = resolve; });
+    let activeLaunchId = "l-def-stale";
+    let listener: ((cmd: HostCommand) => void | Promise<void>) | undefined;
+    const router = new AgentRouter({
+      manager: {
+        register: vi.fn(),
+        deliver: vi.fn((agentId: string, msg: Record<string, unknown>) => {
+          delivered.push({ agentId, msg });
+          return true;
+        }),
+        liveSessionReports: () => [],
+        liveAgentActivities: () => [],
+        snapshot: () => ({ agents: {} }),
+      } as never,
+      channel: {
+        onCommand: (cb: (cmd: HostCommand) => void | Promise<void>) => { listener = cb; },
+        reportReady: vi.fn(async () => {}),
+        reportWakeAck: vi.fn(async (ack) => { wakeAcks.push(ack); }),
+        isWakeLaunchActive: (_agentId: string, launchId: string) => launchId === activeLaunchId,
+      } as never,
+      onBeforeAgent: async () => { await beforeGate; },
+      runtimeReport: [{ id: "codex" }],
+    });
+    await router.start();
+
+    const p = Promise.resolve(listener!({
+      type: "agent:wake",
+      agentId: "bot-1",
+      launchId: "l-def-stale",
+      config: DEFAULT_CFG,
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1, direct: false },
+    }));
+    await Promise.resolve();
+    activeLaunchId = "l-direct-preemptor";
+    releaseBefore();
+    await p;
+
+    expect(delivered).toHaveLength(0);
+    expect(wakeAcks).toEqual([{ agentId: "bot-1", launchId: "l-def-stale", status: "ok" }]);
+  });
 });

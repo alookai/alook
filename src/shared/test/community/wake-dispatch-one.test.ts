@@ -283,8 +283,24 @@ describe("dispatchOneUnreadWake", () => {
     ]);
 
     const calls: string[] = [];
-    const env = makeEnv(async (url) => {
-      calls.push(new URL(url).pathname);
+    const sentWakes: Array<{ agentId: string; direct?: boolean }> = [];
+    const env = makeEnv(async (url, init) => {
+      const pathname = new URL(url).pathname;
+      calls.push(pathname);
+      if (pathname.includes("/forward-agent-wake") && init?.body) {
+        const parsed = JSON.parse(String(init.body)) as {
+          agentId?: string;
+          unreadNotice?: { direct?: boolean };
+          commands?: Array<{ agentId: string; unreadNotice?: { direct?: boolean } }>;
+        };
+        if (parsed.commands) {
+          for (const cmd of parsed.commands) {
+            sentWakes.push({ agentId: cmd.agentId, direct: cmd.unreadNotice?.direct });
+          }
+        } else if (parsed.agentId) {
+          sentWakes.push({ agentId: parsed.agentId, direct: parsed.unreadNotice?.direct });
+        }
+      }
       if (url.includes("/m_2/")) return new Response("unavailable", { status: 503 });
       return new Response(JSON.stringify({ attempted: 1 }), { status: 200 });
     });
@@ -315,7 +331,21 @@ describe("dispatchOneUnreadWake", () => {
     expect(mockResolveNotificationEligibilityForUsers).toHaveBeenCalledTimes(1);
     expect(mockCanBotsReadWakeScope).toHaveBeenCalledTimes(1);
     expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledTimes(1);
-    expect(mockListMentionedUserIdsForMessage).toHaveBeenCalledTimes(1);
+    expect(mockListMentionedUserIdsForMessage).not.toHaveBeenCalled();
+    expect(sentWakes).toEqual([
+      { agentId: "bot_1", direct: false },
+      { agentId: "bot_2", direct: true },
+      { agentId: "bot_3", direct: false },
+    ]);
+    const [, auditEntries] = mockInsertBotAuditWakeTriggersBatch.mock.calls[0] as [
+      unknown,
+      Array<{ botId: string; payload: { reason: string } }>,
+    ];
+    expect(auditEntries.map((e) => [e.botId, e.payload.reason])).toEqual([
+      ["bot_1", "unread"],
+      ["bot_2", "mention"],
+      ["bot_3", "unread"],
+    ]);
     expect(calls).toEqual(expect.arrayContaining([
       "/community-machine/by-id/m_1/forward-agent-wake-batch",
       "/community-machine/by-id/m_2/forward-agent-wake",

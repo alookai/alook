@@ -106,8 +106,10 @@ export function onAdmissionSettled(
     agent.activeTurnReal = true;
   }
   syncExecutionProjection(agent);
+  const recovery = event.outcome === "failed" ? recoveryEffects(agent, [record]) : [];
   if (
-    (event.outcome === "skipped" || event.outcome === "rejected")
+    recovery.length === 0
+    && (event.outcome === "skipped" || event.outcome === "rejected" || event.outcome === "failed")
     && agent.status === "running"
     && !agent.turnActive
     && !agent.resetting
@@ -128,11 +130,7 @@ export function onAdmissionSettled(
       agent.idleSince = event.nowMs;
     }
   }
-  return commit(
-    state,
-    agent,
-    event.outcome === "failed" ? recoveryEffects(agent, [record]) : [],
-  );
+  return commit(state, agent, recovery);
 }
 
 export function onAdmissionAcknowledged(

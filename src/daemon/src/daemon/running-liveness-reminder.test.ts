@@ -401,4 +401,41 @@ describe("RunningLivenessReminder", () => {
       vi.useRealTimers();
     }
   });
+
+  it("P1-2/P1-3: defers idle flush if Turn 2 starts synchronously (keeps latched) and self-heals tracking when clones stay running", async () => {
+    const h = makeReminder();
+
+    // P1-2: Turn 1 ends -> observeMainIdle queues microtask -> parked unread immediately starts Turn 2 (parentRunning=true).
+    h.reminder.observeActivity("bot-1", true);
+    h.clock.advance(30 * 60_000);
+    h.clock.timers[0]!.callback();
+    await Promise.resolve();
+    h.setActivity({ parentRunning: false, hasWorkingClones: false });
+    h.reminder.observeMainIdle("bot-1", false);
+    // Synchronously (before microtask runs), Turn 2 starts!
+    h.setActivity({ parentRunning: true, hasWorkingClones: false });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.deliveries).toHaveLength(0);
+    expect(h.telemetry).toHaveLength(0);
+
+    // Once Turn 2 finishes idle, the still-latched reminder flushes cleanly!
+    h.clock.advance(5 * 60_000);
+    h.setActivity({ parentRunning: false, hasWorkingClones: false });
+    h.reminder.observeMainIdle("bot-1", false);
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1));
+    expect(h.deliveries[0]!.text).toContain("35 minutes");
+    expect(h.telemetry[0]).toMatchObject({ surface: "bot", target: "next_turn", outcome: "ok" });
+
+    // P1-3: Untracked agent finishing main idle while clones still run self-heals tracking.
+    h.reminder.clearAgent("bot-heal");
+    h.setActivity({ parentRunning: false, hasWorkingClones: true });
+    h.reminder.observeMainIdle("bot-heal", true);
+    expect(h.reminder.isTracking("bot-heal")).toBe(true);
+    h.clock.advance(30 * 60_000);
+    h.clock.activeTimers().at(-1)!.callback();
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(2));
+    expect(h.deliveries[1]!.agentId).toBe("bot-heal");
+    expect(h.telemetry[1]).toMatchObject({ surface: "clone", target: "wake", outcome: "ok" });
+  });
 });

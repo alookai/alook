@@ -1156,9 +1156,8 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         expect(await rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
         expect(sessions.get(cBounce.handle)).toHaveLength(2);
 
-        // (c) Reminder-only steer in-flight (hasUndeliveredForClone=false) + turn_completed { interrupted: true }
-        // + bounce-back sets pending_prompt & dirty=true so steer exit immediately resumes the interrupted turn,
-        // and subsequent hibernate + later switch does NOT falsely rewake.
+        // (c) Chat steer in-flight + turn_completed { interrupted: true } + bounce-back sets pending_prompt
+        // so steer exit immediately resumes the interrupted turn (and 200k token_usage never mid-turn steers).
         midTurnDelivery = "steer";
         const cSteerBounce = await rt.createClone("bot-f", "Steer bounce");
         midTurnDelivery = undefined;
@@ -1166,18 +1165,22 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         await vi.advanceTimersByTimeAsync(0);
         const sb1 = sessions.get(cSteerBounce.handle)![0]!;
         sb1.emit({ type: "turn_started" });
-        let resSteer!: (r: { delivered: boolean }) => void;
+        let resSteer: ((r: { delivered: boolean }) => void) | undefined;
         sb1.onSteer = () => new Promise((r) => { resSteer = r; });
         sb1.emit({ type: "token_usage", usage: { input: 200_000, output: 0, cache: 0 } });
         await vi.advanceTimersByTimeAsync(0);
+        expect(resSteer).toBeUndefined();
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cSteerBounce.handle} steer-ping` });
+        await vi.advanceTimersByTimeAsync(0);
         expect(resSteer).toBeTypeOf("function");
+        rt.pullInbox("bot-f", { isMain: false, cloneHandle: cSteerBounce.handle });
         acct = "acc_18";
         await rt.rolloverIdleSessions(["agy"], { immediate: true, graceMs: 500 });
         sb1.emit({ type: "turn_completed", interrupted: true });
         await vi.advanceTimersByTimeAsync(0);
         acct = "acc_17";
         await rt.rolloverIdleSessions(["agy"]);
-        resSteer({ delivered: false });
+        resSteer!({ delivered: false });
         await vi.advanceTimersByTimeAsync(0);
         expect(sb1.closed).toBe(false);
         expect(sb1.sent.at(-1)).toContain("interrupted (account_switch)");

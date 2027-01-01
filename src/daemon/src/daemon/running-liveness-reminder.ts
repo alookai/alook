@@ -111,14 +111,24 @@ export class RunningLivenessReminder {
   observeMainIdle(agentId: string, stillRunning = false): void {
     if (this.stopped) return;
     const state = this.agents.get(agentId);
-    if (!state) return;
-    const pendingSurface = state.pendingSurface;
-    state.pendingSurface = null;
-    if (!pendingSurface) {
+    if (!state) {
+      if (stillRunning) this.observeActivity(agentId, true);
+      return;
+    }
+    if (!state.pendingSurface) {
       if (!stillRunning) this.clearAgent(agentId);
       return;
     }
-    void this.fire(agentId, { pendingSurface, stillRunning });
+    const idleGen = state.generation;
+    queueMicrotask(() => {
+      if (this.stopped || this.agents.get(agentId) !== state || state.generation !== idleGen) return;
+      const pendingSurface = state.pendingSurface;
+      if (!pendingSurface) return;
+      const activity = this.options.getActivity(agentId);
+      if (activity.parentRunning) return;
+      state.pendingSurface = null;
+      void this.fire(agentId, { pendingSurface, stillRunning: stillRunning || activity.hasWorkingClones });
+    });
   }
 
   cancelPending(agentId: string): void {
@@ -172,6 +182,10 @@ export class RunningLivenessReminder {
     const state = this.agents.get(agentId);
     if (!state || state.inFlight) return;
     const activity = this.options.getActivity(agentId);
+    if (flush && activity.parentRunning) {
+      state.pendingSurface = flush.pendingSurface;
+      return;
+    }
     if (!flush) {
       if (!activity.parentRunning && !activity.hasWorkingClones) {
         this.clearAgent(agentId);

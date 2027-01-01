@@ -54,8 +54,15 @@ export class WakeCoordinator {
       this.clearInFlight(state);
     }
     if (state.inFlightLaunchId !== null || state.waitingForPullLaunchId !== null) {
-      const isDupPending = state.dirty && state.latestWake !== null && noticeKey === noticeKeyOf(state.latestWake);
-      if (noticeKey !== state.activeNoticeKey && !isDupPending) {
+      const promotesUrgency = state.dirty
+        && state.latestWake !== null
+        && !isImmediateUnreadNotice(state.latestWake.unreadNotice)
+        && immediate;
+      const isDupPending = state.dirty
+        && state.latestWake !== null
+        && noticeKey === noticeKeyOf(state.latestWake)
+        && !promotesUrgency;
+      if ((noticeKey !== state.activeNoticeKey || promotesUrgency) && !isDupPending) {
         onDesiredAdvance?.(command);
         const keepImmediate = state.dirty
           && state.latestWake !== null
@@ -175,10 +182,16 @@ export class WakeCoordinator {
     if (activity === "starting" || activity === "running") { state.active = true; return; }
     if (activity !== "idle") return;
     state.active = false;
+    state.inFlightDeferred = false;
     state.waitingForPullLaunchId = null;
     state.waitingForPullDirtyVersion = null;
     if (state.inFlightLaunchId === null) state.activeNoticeKey = null;
     this.flushIfReady(state);
+  }
+
+  isWakeLaunchActive(agentId: string, launchId: string): boolean {
+    const state = this.agents.get(agentId);
+    return !state || state.inFlightLaunchId === launchId;
   }
 
   releaseInFlight(agentId: string, launchId?: string, retryable = false): void {
@@ -233,20 +246,10 @@ export class WakeCoordinator {
     let state = this.agents.get(agentId);
     if (!state) {
       state = {
-        epoch: 0,
-        dirty: false,
-        dirtyVersion: 0,
-        acceptVersion: 0,
-        inFlightLaunchId: null,
-        inFlightDirtyVersion: null,
-        inFlightDeferred: false,
-        waitingForPullLaunchId: null,
-        waitingForPullDirtyVersion: null,
-        activeNoticeKey: null,
-        active: false,
-        latestWake: null,
-        latestWakeConsumed: false,
-        dispatch: null,
+        epoch: 0, dirty: false, dirtyVersion: 0, acceptVersion: 0, inFlightLaunchId: null,
+        inFlightDirtyVersion: null, inFlightDeferred: false, waitingForPullLaunchId: null,
+        waitingForPullDirtyVersion: null, activeNoticeKey: null, active: false,
+        latestWake: null, latestWakeConsumed: false, dispatch: null,
       };
       this.agents.set(agentId, state);
     }
@@ -270,7 +273,7 @@ export class WakeCoordinator {
     state.latestWakeConsumed = true;
     state.inFlightLaunchId = cmd.launchId;
     state.inFlightDirtyVersion = state.dirtyVersion;
-    state.inFlightDeferred = !isImmediateUnreadNotice(cmd.unreadNotice);
+    state.inFlightDeferred = state.active && !isImmediateUnreadNotice(cmd.unreadNotice);
     state.activeNoticeKey = noticeKeyOf(cmd);
     try {
       await state.dispatch(cmd);

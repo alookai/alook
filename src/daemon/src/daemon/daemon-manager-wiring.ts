@@ -203,6 +203,11 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         }
       }
       if (effectiveSuppressed) return;
+      const syncLiveness = (running: boolean) => {
+        const reminder = deps.getLivenessReminder?.();
+        if (isMainIdle) reminder?.observeMainIdle?.(ownerAgentId, running);
+        else reminder?.observeActivity(ownerAgentId, running);
+      };
       if (!stateChanged) {
         if (mainStateChanged) {
           if (!isMainIdle) channel.recordAgentActivity(ownerAgentId, mainState);
@@ -210,10 +215,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         } else if (kind === "clone") {
           telemetry.reportClonesSnapshot?.(ownerAgentId);
         }
-        if (effectiveState === "running") {
-          if (isMainIdle) deps.getLivenessReminder?.()?.observeMainIdle?.(ownerAgentId, true);
-          else deps.getLivenessReminder?.()?.observeActivity(ownerAgentId, true);
-        }
+        if (effectiveState === "running") syncLiveness(true);
         return;
       }
       deps.getFollowWatchdog()?.observeAgentActivity(ownerAgentId, effectiveState !== "idle");
@@ -229,11 +231,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       } else {
         telemetry.stopActivityReassert(ownerAgentId);
       }
-      if (isMainIdle) {
-        deps.getLivenessReminder?.()?.observeMainIdle?.(ownerAgentId, effectiveState === "running");
-      } else {
-        deps.getLivenessReminder?.()?.observeActivity(ownerAgentId, effectiveState === "running");
-      }
+      syncLiveness(effectiveState === "running");
     },
     onAgentIdleSettled: (agentId) => {
       if (deps.isStopping()) return;
@@ -325,6 +323,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     },
     onAgentLocallyStopped: (info) => {
       deps.memoryTurnTracker?.clearAgent(info.agentId);
+      deps.getLivenessReminder?.()?.cancelPending?.(info.agentId);
       if (!deps.getManager()?.hasWorkingClones(info.agentId)) {
         deps.getRouter()?.markLocallyStopped(info.agentId);
       }
@@ -343,6 +342,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     },
     onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId, sessionForgotten, modelSwitched }) => {
       deps.memoryTurnTracker?.clearAgent(agentId);
+      deps.getLivenessReminder?.()?.cancelPending?.(agentId);
       if (sessionForgotten) {
         telemetry.clearContextUsage(agentId);
         deps.memoryReminder?.clearSession(agentId);
@@ -478,7 +478,7 @@ export function createDaemonLivenessReminder(args: {
     canDeliver: (agentId) => args.wakeCooldown.canRunBackgroundWake(agentId, "liveness_reminder"),
     deliver: (agentId, message) => {
       if (!args.botSync.hasBot(agentId)) return false;
-      const ephemeralMsg = { ...message, ephemeral: true };
+      const ephemeralMsg = { ...message, ephemeral: true, delivery: "next_turn" as const };
       const manager = args.getManager();
       return hasLiveOrStartingSession(manager, agentId)
         ? deliverToRegisteredAgent(manager!, agentId, ephemeralMsg)

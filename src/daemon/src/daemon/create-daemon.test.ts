@@ -5950,6 +5950,7 @@ describe("running liveness reminder integration", () => {
         await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(1));
         const liveCall = deliverSpy.mock.calls.find(([, msg]) => msg.id?.includes(":liveness:"));
         expect(liveCall?.[1]?.ephemeral).toBe(true);
+        expect(liveCall?.[1]?.delivery).toBe("next_turn");
 
         deliverSpy.mockClear();
         await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
@@ -5959,9 +5960,100 @@ describe("running liveness reminder integration", () => {
         await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(2));
         const fallbackCall = deliverSpy.mock.calls.find(([, msg]) => msg.id?.includes(":liveness:"));
         expect(fallbackCall?.[1]?.ephemeral).toBe(true);
+        expect(fallbackCall?.[1]?.delivery).toBe("next_turn");
       });
     },
   );
+
+  it("P1-1/P1-2: cancels latched liveness on unexpected session crash (0 zombie respawn) and yields Turn 2 to parked deferred unread", async () => {
+    // Part A (P1-1): unexpected crash while pendingSurface is latched -> 0 zombie respawn!
+    await withReminderDaemon({
+      botId: "bot_crash_live",
+      name: "CrashBot",
+      discriminator: "3006",
+      emitTurnStartedOnSend: true,
+    }, async (h) => {
+      h.event("start long job", "launch_crash");
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(1));
+      await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
+
+      h.fireAt(30 * 60_000);
+      await drainEventTasks();
+      expect(h.livenessDeliveries()).toHaveLength(0);
+
+      await h.mainSessions[0]!.fire("exit", { reason: "crash", code: 1 });
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(2));
+      expect(h.livenessDeliveries()).toHaveLength(0);
+
+      // Second crash during recovery (recoveryAttempted=true) with newly latched liveness -> 0 zombie respawn!
+      await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
+      h.fireAt(60 * 60_000);
+      await drainEventTasks();
+      await h.mainSessions[1]!.fire("exit", { reason: "crash", code: 1 });
+      await drainEventTasks();
+      await sleep(30);
+      expect(h.livenessDeliveries()).toHaveLength(0);
+      expect(h.mainSessions).toHaveLength(2);
+    });
+
+    // Part B (P1-2): Turn 1 finishes with BOTH latched liveness AND parked non-direct unread ->
+    // unread runs Turn 2 first (prompt, ackPulled:true), liveness waits until Turn 2 ends idle!
+    const pullBodies: Array<Record<string, unknown>> = [];
+    let unreadServed = false;
+    await withReminderDaemon({
+      botId: "bot_yield_live",
+      name: "YieldBot",
+      discriminator: "3007",
+      emitTurnStartedOnSend: true,
+      routes: [["/inbox/pull", (_url, init) => {
+        pullBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        if (unreadServed) return { messages: [], hasMore: false };
+        unreadServed = true;
+        return {
+          messages: [{
+            channel: "/demo#1234/general",
+            seq: "#5",
+            sender: "@gus#1813",
+            content: { text: "parked-turn2-unread" },
+            time: "2026-12-10T12:00:00Z",
+          }],
+          hasMore: false,
+          ackPulled: true,
+          acked: [{ channel: "/demo#1234/general", seq: 5 }],
+        };
+      }]],
+    }, async (h) => {
+      h.event("start turn 1", "launch_yield_1");
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(1));
+      await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
+
+      // Park non-direct unread AND latch 30m liveness during Turn 1.
+      emitJson(h.sockets[0]!, {
+        type: "agent:wake",
+        agentId: "bot_yield_live",
+        launchId: "launch_yield_def",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 5, direct: false },
+      });
+      await drainEventTasks();
+      h.fireAt(30 * 60_000);
+      await drainEventTasks();
+      expect(h.mainDelivered).toHaveLength(1);
+
+      // End Turn 1 -> Turn 2 MUST be the parked unread (ackPulled:true), NOT liveness!
+      await h.endTurn();
+      await vi.waitFor(() => expect(h.mainDelivered).toHaveLength(2));
+      expect(h.mainDelivered[1]!.text).toContain("parked-turn2-unread");
+      expect(h.livenessDeliveries()).toHaveLength(0);
+      expect(pullBodies[0]?.ackPulled).toBe(true);
+
+      // End Turn 2 -> now liveness flushes cleanly as Turn 3!
+      h.clock.setNow(35 * 60_000);
+      await h.endTurn();
+      await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(1));
+      expect(h.livenessDeliveries()[0]!.text).toContain("35 minutes");
+    });
+  });
 });
 
 describe("memory size reminder integration", () => {
