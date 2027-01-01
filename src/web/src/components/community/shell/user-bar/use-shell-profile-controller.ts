@@ -26,6 +26,7 @@ import { readBillingReturn } from "@/lib/billing/billing-return"
 import { formatHandle, parseNameAndTag, pickMaskedBotStatus } from "@alook/shared"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
+import { FRIENDS_ERROR_MAP } from "@/lib/community/social/social-error-map"
 import { communityKeys } from "@/lib/query-keys"
 import { userProfileQueryFn, PROFILE_STALE_TIME_MS } from "@/hooks/community/use-user-profile"
 
@@ -683,7 +684,9 @@ export function useShellProfileController({
       { userId },
       {
         onSuccess: () => toast(m.community_shell_profile_friend_sent()),
-        onError: (error) => toastApiError(error, m.community_shell_profile_friend_send_failed()),
+        onError: (error) => toastApiError(error, m.community_shell_profile_friend_send_failed(), {
+          map: FRIENDS_ERROR_MAP,
+        }),
         onSettled: () => setSendingFriendUserId((current) => (current === userId ? null : current)),
       },
     )
@@ -695,7 +698,9 @@ export function useShellProfileController({
       { friendshipId },
       {
         onSuccess: () => toast(m.community_shell_profile_friend_accepted()),
-        onError: (error) => toastApiError(error, m.community_shell_profile_accept_failed()),
+        onError: (error) => toastApiError(error, m.community_shell_profile_accept_failed(), {
+          map: FRIENDS_ERROR_MAP,
+        }),
         onSettled: () => setAcceptingFriendshipId((current) => (current === friendshipId ? null : current)),
       },
     )

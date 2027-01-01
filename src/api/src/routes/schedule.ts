@@ -8,8 +8,10 @@ import {
 } from "@alook/shared"
 import { evaluateKernelMessageSurfaceAccess } from "../services/permissions"
 import { Hono } from "hono"
+import { apiError } from "../middleware/api-error"
 import { requireCommunityActor } from "../middleware/auth"
 import { recordAnalyticsEvent } from "../services/analytics"
+import { apiErrorResponse } from "../services/api-error"
 import { syncOwnerScheduleAlarm } from "../services/daemon-im-audit"
 import { getDb, getPrimaryDb } from "../services/db"
 import { withIdempotency } from "../services/idempotency"
@@ -39,10 +41,7 @@ async function deferOwnerScheduleAlarm(
 }
 
 const serverReadOnlyResponse = () =>
-  Response.json(
-    { error: formatAccessDeniedError("server_read_only", "forbidden") },
-    { status: 403 },
-  )
+  apiErrorResponse(403, "server_read_only", formatAccessDeniedError("server_read_only", "forbidden"))
 
 async function resolveScheduleSourceMessageRef(
   db: ReturnType<typeof getPrimaryDb>,
@@ -60,9 +59,14 @@ async function resolveScheduleSourceMessageRef(
     "communicate",
   )
   if (!resolved.ok) {
+    const code = resolved.status === 404
+      ? "schedule_source_not_found"
+      : resolved.status === 403
+        ? "schedule_source_forbidden"
+        : "invalid_schedule_source"
     return {
       ok: false,
-      response: Response.json({ error: resolved.error }, { status: resolved.status }),
+      response: apiErrorResponse(resolved.status, code, resolved.error),
     }
   }
   const { access } = resolved.value
@@ -72,7 +76,7 @@ async function resolveScheduleSourceMessageRef(
   ) {
     return {
       ok: false,
-      response: Response.json({ error: "channel is archived" }, { status: 403 }),
+      response: apiErrorResponse(403, "channel_archived", "channel is archived"),
     }
   }
   const message = await queries.communityMessage.getMessageIdentityByChannelAndSeq(
@@ -83,7 +87,7 @@ async function resolveScheduleSourceMessageRef(
   if (!message) {
     return {
       ok: false,
-      response: Response.json({ error: "message not found" }, { status: 404 }),
+      response: apiErrorResponse(404, "schedule_source_message_not_found", "message not found"),
     }
   }
   return { ok: true, messageId: message.id, channelId: message.channelId }
@@ -124,14 +128,18 @@ async function requireScheduleEventCreator(
     )
   }
   if (!current) {
-    return { ok: false, response: Response.json({ error: "schedule event not found" }, { status: 404 }) }
+    return {
+      ok: false,
+      response: apiErrorResponse(404, "schedule_event_not_found", "schedule event not found"),
+    }
   }
   if (current.event.createdByUserId !== botUserId) {
     return {
       ok: false,
-      response: Response.json(
-        { error: `only the creator bot can ${action} this schedule event` },
-        { status: 403 },
+      response: apiErrorResponse(
+        403,
+        "schedule_creator_bot_only",
+        `only the creator bot can ${action} this schedule event`,
       ),
     }
   }
@@ -144,7 +152,7 @@ async function requireScheduleEventCreator(
     const channelExists = Boolean(sourceAuthRow?.ch?.id)
     if (!access.ok && (channelExists || action === "modify")) {
       const error = access.status === 403 ? access.error : "forbidden"
-      return { ok: false, response: Response.json({ error }, { status: 403 }) }
+      return { ok: false, response: apiErrorResponse(403, "schedule_source_forbidden", error) }
     }
     if (
       access.ok
@@ -161,7 +169,10 @@ async function requireScheduleEventCreator(
         || (access.value.surface === "channel" && access.value.parentChannel?.archived)
       )
     ) {
-      return { ok: false, response: Response.json({ error: "channel is archived" }, { status: 403 }) }
+      return {
+        ok: false,
+        response: apiErrorResponse(403, "channel_archived", "channel is archived"),
+      }
     }
   }
   return { ok: true, current }
@@ -175,7 +186,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
     const params = new URL(c.req.raw.url).searchParams
 
     const range = parseScheduleRange(params.get("from"), params.get("to"))
-    if (!range.ok) return c.json({ error: range.error }, 400)
+    if (!range.ok) return apiError(c, 400, "invalid_schedule_range", range.error)
 
     let creatorId = params.get("creatorId")?.trim() || null
     const creatorHandle = params.get("creatorHandle")?.trim() || null
@@ -271,20 +282,19 @@ export const scheduleRoutes = new Hono<AppEnv>()
           recurrence: data.recurrence ?? null,
         })
         if (!scheduleCheck.ok || scheduleCheck.startAtMs === undefined) {
-          return Response.json(
-            { error: scheduleCheck.ok ? "invalid startAt" : scheduleCheck.error },
-            { status: 400 },
+          return apiErrorResponse(
+            400,
+            "invalid_schedule_fields",
+            scheduleCheck.ok ? "invalid startAt" : scheduleCheck.error,
           )
         }
 
         const refParts = parseFullMessageRef(data.sourceMessageRef)
         if (!refParts) {
-          return Response.json(
-            {
-              error:
-                "sourceMessageRef must be a full message ref such as /Server#1234/channel#42 or /.dm/peer#12",
-            },
-            { status: 400 },
+          return apiErrorResponse(
+            400,
+            "invalid_source_message_ref",
+            "sourceMessageRef must be a full message ref such as /Server#1234/channel#42 or /.dm/peer#12",
           )
         }
 
@@ -321,9 +331,11 @@ export const scheduleRoutes = new Hono<AppEnv>()
             errorCode: "schedule_limit_reached",
             durationMs: Date.now() - startedAt,
           })
-          return Response.json(
-            { error: `schedule event limit reached (${SCHEDULE_MAX_EVENTS_PER_OWNER})` },
-            { status: 409 },
+          return apiErrorResponse(
+            409,
+            "schedule_limit_reached",
+            `schedule event limit reached (${SCHEDULE_MAX_EVENTS_PER_OWNER})`,
+            { limit: SCHEDULE_MAX_EVENTS_PER_OWNER },
           )
         }
 
@@ -355,7 +367,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
   })
   .get("/events/:id", requireCommunityActor(), async (c) => {
     const eventId = c.req.param("id")?.trim()
-    if (!eventId) return c.json({ error: "missing event id" }, 400)
+    if (!eventId) return apiError(c, 400, "schedule_event_id_required", "missing event id")
 
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
@@ -364,7 +376,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
       () => queries.communitySchedule.getScheduleEventById(db, ownerUserId, eventId),
       { route: "schedule:get-one" },
     )
-    if (!payload) return c.json({ error: "schedule event not found" }, 404)
+    if (!payload) return apiError(c, 404, "schedule_event_not_found", "schedule event not found")
 
     const [event] = await hydrateScheduleEvents(
       db,
@@ -383,16 +395,18 @@ export const scheduleRoutes = new Hono<AppEnv>()
     const bot = gate.bot
 
     const eventId = c.req.param("id")?.trim()
-    if (!eventId) return c.json({ error: "missing event id" }, 400)
+    if (!eventId) return apiError(c, 400, "schedule_event_id_required", "missing event id")
 
     const [rawBody, jsonErr] = await parseJsonBody<unknown>(c.req.raw, "invalid JSON body")
     if (jsonErr) return jsonErr
 
     const parsed = ScheduleUpdateRequestSchema.safeParse(rawBody)
     if (!parsed.success) {
-      return c.json(
-        { error: parsed.error.issues[0]?.message ?? "invalid schedule update payload" },
+      return apiError(
+        c,
         400,
+        "invalid_schedule_update",
+        parsed.error.issues[0]?.message ?? "invalid schedule update payload",
       )
     }
 
@@ -402,7 +416,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
       durationMinutes: parsed.data.durationMinutes,
       recurrence: parsed.data.recurrence,
     })
-    if (!scheduleCheck.ok) return c.json({ error: scheduleCheck.error }, 400)
+    if (!scheduleCheck.ok) return apiError(c, 400, "invalid_schedule_fields", scheduleCheck.error)
 
     const db = getPrimaryDb(c.env.DB)
     const ownerUserId = bot.ownerUserId
@@ -428,12 +442,11 @@ export const scheduleRoutes = new Hono<AppEnv>()
     if (parsed.data.sourceMessageRef !== undefined) {
       const refParts = parseFullMessageRef(parsed.data.sourceMessageRef)
       if (!refParts) {
-        return c.json(
-          {
-            error:
-              "sourceMessageRef must be a full message ref such as /Server#1234/channel#42 or /.dm/peer#12",
-          },
+        return apiError(
+          c,
           400,
+          "invalid_source_message_ref",
+          "sourceMessageRef must be a full message ref such as /Server#1234/channel#42 or /.dm/peer#12",
         )
       }
       const resolvedMessage = await resolveScheduleSourceMessageRef(db, bot.userId, refParts)
@@ -472,7 +485,12 @@ export const scheduleRoutes = new Hono<AppEnv>()
 
     if (!updated.ok) {
       const status = updated.code === "not_found" ? 404 : updated.code === "forbidden" ? 403 : 409
-      return c.json({ error: updated.error }, status)
+      const code = updated.code === "not_found"
+        ? "schedule_event_not_found"
+        : updated.code === "forbidden"
+          ? "schedule_creator_bot_only"
+          : "schedule_update_conflict"
+      return apiError(c, status, code, updated.error)
     }
 
     await deferOwnerScheduleAlarm(c, ownerUserId, {
@@ -492,7 +510,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
   .delete("/events/:id", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const eventId = c.req.param("id")?.trim()
-    if (!eventId) return c.json({ error: "missing event id" }, 400)
+    if (!eventId) return apiError(c, 400, "schedule_event_id_required", "missing event id")
 
     const db = getPrimaryDb(c.env.DB)
     let ownerUserId: string
@@ -512,7 +530,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
       () => queries.communitySchedule.deleteScheduleEvent(db, ownerUserId, eventId, createdByUserId),
       { route: "schedule:delete" },
     )
-    if (!deleted) return c.json({ error: "schedule event not found" }, 404)
+    if (!deleted) return apiError(c, 404, "schedule_event_not_found", "schedule event not found")
 
     await deferOwnerScheduleAlarm(c, ownerUserId, {
       eventId,

@@ -90,7 +90,16 @@ import {
   type SlideItem, type SlideLayout, type SlidesDeck, type SlideTheme, type SlideTone,
 } from "@alook/shared/slide-markdown"
 import { SLIDE_BUILTIN_THEME_CSS, scopeSlideThemeCss } from "@alook/shared/slide-theme-css"
-import { AlookDocConflictError, classifyPageViewerError, saveDocContent, uploadPageAsset, type AlookDocConflictSnapshot, type AlookDocPayload, type AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
+import {
+  AlookDocConflictError,
+  classifyPageViewerError,
+  formatPagesError,
+  saveDocContent,
+  uploadPageAsset,
+  type AlookDocConflictSnapshot,
+  type AlookDocPayload,
+  type AlookPageOpenTarget,
+} from "@/lib/community/media/open-artifact"
 import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
 import { useAlookDocQuery } from "@/hooks/community/use-page-viewer-prefetch"
 import { useSlideKeyboardNav } from "@/hooks/community/use-slides-stage"
@@ -220,7 +229,7 @@ export function AlookSlidesSheetSurface({
         setConflict(error.current ?? null)
         toast.error(m.community_pages_slides_updated_elsewhere())
       } else {
-        toast.error(error instanceof Error ? error.message : m.community_pages_slides_save_error())
+        toast.error(formatPagesError(error, m.community_pages_slides_save_error()))
       }
     } finally { setSaving(false) }
   }, [doc, draftMarkdown, page, saving, sourceMessageId, useCustomTheme])
@@ -235,7 +244,7 @@ export function AlookSlidesSheetSurface({
       updateCurrentSlide({ body: `${currentSlide.body.trim()}\n\n![${alt}](${res.path})`.trim() })
       toast.success(m.community_pages_slides_image_added())
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : m.community_pages_slides_image_upload_error())
+      toast.error(formatPagesError(error, m.community_pages_slides_image_upload_error()))
     } finally { setUploadingImg(false) }
   }, [currentSlide.body, page, sourceMessageId, updateCurrentSlide, uploadingImg])
 

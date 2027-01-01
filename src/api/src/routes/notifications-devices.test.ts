@@ -638,5 +638,46 @@ describe("mobile rich notification API routes & signed push avatars", () => {
     )
     expect(allowedRes.status).toBe(201)
     expect(mockHandleHumanSend).toHaveBeenCalledTimes(1)
+
+    // DELETE /devices/:installationId validation error codes
+    const deleteEnv = makeApiEnv(SECRET, { overrides: { ENCRYPTION_KEY: ENC_KEY } })
+    const cookieHeaders = makeHeaders("tok_human", SAME_ORIGIN)
+    const assertDevCode = async (res: Response, code: string) => {
+      expect(res.status).toBe(400)
+      const body = (await res.json()) as { code?: string; error?: { domainCode?: string } }
+      expect(body.error?.domainCode ?? body.code).toBe(code)
+    }
+    await assertDevCode(
+      await app.request(
+        "https://alook.test/api/community/notifications/devices/%E0%A4%A",
+        { method: "DELETE", headers: cookieHeaders },
+        deleteEnv,
+      ),
+      "invalid_installation_id",
+    )
+    await assertDevCode(
+      await app.request(
+        "https://alook.test/api/community/notifications/devices/x",
+        { method: "DELETE", headers: cookieHeaders },
+        deleteEnv,
+      ),
+      "invalid_installation_id",
+    )
+    await assertDevCode(
+      await app.request(
+        "https://alook.test/api/community/notifications/devices/inst-ios-1234",
+        { method: "DELETE", headers: cookieHeaders, body: "{" },
+        deleteEnv,
+      ),
+      "invalid_json",
+    )
+    await assertDevCode(
+      await app.request(
+        "https://alook.test/api/community/notifications/devices/inst-ios-1234",
+        { method: "DELETE", headers: cookieHeaders, body: JSON.stringify({ providerToken: 123 }) },
+        deleteEnv,
+      ),
+      "invalid_request_body",
+    )
   })
 })

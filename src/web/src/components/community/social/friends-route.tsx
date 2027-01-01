@@ -23,6 +23,7 @@ import {
 } from "@/hooks/community/mutations"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
+import { FRIENDS_ERROR_MAP } from "@/lib/community/social/social-error-map"
 
 export default function MeFriendsPage() {
   const { router, searchParams } = useCommunityModuleLocation()
@@ -76,7 +77,7 @@ export default function MeFriendsPage() {
           await acceptFriendRequest.mutateAsync({ friendshipId: id })
           toast(m.community_shell_profile_friend_accepted())
         } catch (error) {
-          toastApiError(error, m.community_shell_profile_accept_failed())
+          toastApiError(error, m.community_shell_profile_accept_failed(), { map: FRIENDS_ERROR_MAP })
           throw error
         }
       }}
@@ -84,7 +85,7 @@ export default function MeFriendsPage() {
         try {
           await rejectFriendRequest.mutateAsync({ friendshipId: id })
         } catch (error) {
-          toastApiError(error, m.community_social_friends_reject_failed())
+          toastApiError(error, m.community_social_friends_reject_failed(), { map: FRIENDS_ERROR_MAP })
           throw error
         }
       }}
@@ -93,7 +94,11 @@ export default function MeFriendsPage() {
         // bots') are real community_friendship rows cancelled via DELETE.
         cancelBotFriendRequest.mutate(
           { requestId: id },
-          { onError: (e) => toastApiError(e, m.community_social_friends_cancel_failed()) },
+          {
+            onError: (e) => toastApiError(e, m.community_social_friends_cancel_failed(), {
+              map: FRIENDS_ERROR_MAP,
+            }),
+          },
         )
       }
       onUnblock={(id) =>
@@ -111,7 +116,7 @@ export default function MeFriendsPage() {
           toast(m.community_shell_profile_friend_sent())
           return true
         } catch (e) {
-          toastApiError(e, m.community_shell_profile_friend_send_failed())
+          toastApiError(e, m.community_shell_profile_friend_send_failed(), { map: FRIENDS_ERROR_MAP })
           return false
         }
       }}
@@ -120,7 +125,7 @@ export default function MeFriendsPage() {
           await removeFriend.mutateAsync({ friendshipId: id })
           toast(m.community_social_friends_removed())
         } catch (e) {
-          toastApiError(e, m.community_social_friends_remove_failed())
+          toastApiError(e, m.community_social_friends_remove_failed(), { map: FRIENDS_ERROR_MAP })
           throw e
         }
       }}

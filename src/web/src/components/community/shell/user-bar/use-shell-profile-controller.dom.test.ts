@@ -1647,19 +1647,28 @@ describe("useShellProfileController", () => {
     const m = await import("#paraglide/messages")
     const { setLocale } = await import("#paraglide/runtime")
     setLocale("zh-CN", { reload: false })
+    const { FRIENDS_ERROR_MAP } = await import("@/lib/community/social/social-error-map")
     const hook = await renderController({ view: "server", activeServerId: "s1" })
     try {
       const boom = new Error("boom")
       mocks.query.mockRejectedValueOnce(boom)
       act(() => hook.current.addProfileFriend("u_remote"))
       await waitFor(() => {
-        expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_shell_profile_friend_send_failed())
+        expect(mocks.toastApiError).toHaveBeenCalledWith(
+          boom,
+          m.community_shell_profile_friend_send_failed(),
+          { map: FRIENDS_ERROR_MAP },
+        )
       })
 
       mocks.query.mockRejectedValueOnce(boom)
       act(() => hook.current.acceptProfileFriend("fr_1"))
       await waitFor(() => {
-        expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_shell_profile_accept_failed())
+        expect(mocks.toastApiError).toHaveBeenCalledWith(
+          boom,
+          m.community_shell_profile_accept_failed(),
+          { map: FRIENDS_ERROR_MAP },
+        )
       })
 
       await act(async () => {

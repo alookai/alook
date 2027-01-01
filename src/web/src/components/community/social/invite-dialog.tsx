@@ -48,6 +48,7 @@ import {
 import { useInvites } from "@/hooks/community/use-server-panels"
 import { formatApiError, getErrorMessage, toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
+import { INVITE_ERROR_MAP } from "@/lib/community/social/social-error-map"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import type { Friend } from "@/lib/community/models/people"
@@ -338,11 +339,11 @@ export function InviteDialog({
   )
   const resolveFailure =
     currentResolution && resolver.error && !isAbortError(resolver.error)
-      ? formatApiError(resolver.error, msg.community_social_invite_create_link_failed())
+      ? formatApiError(resolver.error, msg.community_social_invite_create_link_failed(), INVITE_ERROR_MAP)
       : null
   const inviteListFailure =
     !activeInvite && invitesQuery.isError && !isAbortError(invitesQuery.error)
-      ? formatApiError(invitesQuery.error, msg.community_social_invite_load_link_failed())
+      ? formatApiError(invitesQuery.error, msg.community_social_invite_load_link_failed(), INVITE_ERROR_MAP)
       : null
   const initialLinkFailure = !token ? (resolveFailure ?? inviteListFailure) : null
   const resolveInvite = resolver.mutate
@@ -410,8 +411,8 @@ export function InviteDialog({
           return
         }
         const fallback = msg.community_social_invite_create_link_failed()
-        toastApiError(error, fallback, assert)
-        const message = formatApiError(error, fallback).message
+        toastApiError(error, fallback, { assertActive: assert, map: INVITE_ERROR_MAP })
+        const message = formatApiError(error, fallback, INVITE_ERROR_MAP).message
         ui.setState((state) => ({ ...state, createIntent: null, createFailure: { intent, message } }))
       },
     })

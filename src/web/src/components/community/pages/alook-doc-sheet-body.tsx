@@ -36,6 +36,7 @@ import {
 import {
   AlookDocConflictError,
   classifyPageViewerError,
+  formatPagesError,
   saveDocContent,
   type AlookDocConflictSnapshot,
   type AlookDocPayload,
@@ -160,7 +161,7 @@ export function AlookDocSheetSurface({
         setConflict(error.current ?? null)
         toast.error(m.community_pages_doc_updated_elsewhere())
       } else {
-        toast.error(error instanceof Error ? error.message : m.community_pages_doc_save_error())
+        toast.error(formatPagesError(error, m.community_pages_doc_save_error()))
       }
     } finally {
       setSaving(false)

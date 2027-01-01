@@ -9,6 +9,7 @@ import {
 import { proxyPageLiveKv } from "@alook/shared/page-viewer"
 import { Hono, type Context } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../middleware/auth"
+import { apiErrorResponse } from "../services/api-error"
 import { dispatchBotWebhookDelivery } from "../services/bot-webhook-crypto"
 import { getDb, getPrimaryDb } from "../services/db"
 import { checkRateLimit } from "../services/rate-limit"
@@ -18,10 +19,12 @@ const NO_STORE = { "Cache-Control": "private, no-store" }
 const NOTIFY_UNAVAILABLE = "Notifications are unavailable on this page"
 const json = (body: unknown, status = 200, extra?: Record<string, string>) =>
   Response.json(body, { status, headers: extra ? { ...NO_STORE, ...extra } : NO_STORE })
+const interactiveErr = (status: number, code: string, message: string, extra?: Record<string, string>) =>
+  apiErrorResponse(status, code, message, undefined, extra ? { ...NO_STORE, ...extra } : NO_STORE)
 
 async function resolveInteractivePage(c: Context<AppEnv>, db: Database, actor: DocAccessActor) {
   const src = AlookPageSourceSchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
-  if (!src.success) return { error: json({ error: "Invalid Page source" }, 400) }
+  if (!src.success) return { error: interactiveErr(400, "invalid_page_source", "Invalid Page source") }
   const access = await resolvePageInteractiveAccess(
     db,
     c.req.param("id")!,
@@ -30,23 +33,24 @@ async function resolveInteractivePage(c: Context<AppEnv>, db: Database, actor: D
   )
   return access
     ? { access, sourceMessageId: src.data.sourceMessageId }
-    : { error: json({ error: "Page not found" }, 404) }
+    : { error: interactiveErr(404, "page_not_found", "Page not found") }
 }
 
 async function forwardLiveKvResponse(
   res: Response | null,
   extraFields?: (status: number, body: Record<string, unknown>) => Record<string, unknown> | undefined,
 ): Promise<Response> {
-  if (!res) return json({ error: "Page host unavailable" }, 503)
+  if (!res) return interactiveErr(503, "page_host_unavailable", "Page host unavailable")
   if (res.status === 401) {
     await res.body?.cancel?.().catch(() => {})
-    return json({ error: "Page host unavailable" }, 503)
+    return interactiveErr(503, "page_host_unavailable", "Page host unavailable")
   }
   const retryAfter = res.headers.get("retry-after")
   const extraHeaders = retryAfter ? { "Retry-After": retryAfter } : undefined
   const raw = await res.json().catch(() => null)
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return json({ error: "Page host unavailable" }, res.status >= 500 ? res.status : 503, extraHeaders)
+    const status = res.status >= 500 ? res.status : 503
+    return interactiveErr(status, "page_host_unavailable", "Page host unavailable", extraHeaders)
   }
   const body = raw as Record<string, unknown>
   const added = extraFields?.(res.status, body)
@@ -57,13 +61,15 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
   // 1-release rolling-upgrade compat shim for v26.12.3101/3102 daemons' local PII gate
   .get("/:id/state", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind !== "bot") return json({ error: "Page not found" }, 404)
+    if (actor.kind !== "bot") return interactiveErr(404, "page_not_found", "Page not found")
     const page = await queries.communityPage.getOwnedPage(
       getPrimaryDb(c.env.DB),
       c.req.param("id")!,
       actor.ownerUserId,
     )
-    if (!page || !isStaticHtmlPageType(page.type)) return json({ error: "Page not found" }, 404)
+    if (!page || !isStaticHtmlPageType(page.type)) {
+      return interactiveErr(404, "page_not_found", "Page not found")
+    }
     return json({
       pageId: page.id, title: page.title, state: {}, version: 0, updatedAt: null, updatedBy: null,
       canWrite: false, archiveAttachmentId: page.archiveAttachmentId,
@@ -72,7 +78,7 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
   .get("/:id/kv", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const query = AlookPageKvQuerySchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
-    if (!query.success) return json({ error: "Invalid KV query" }, 400)
+    if (!query.success) return interactiveErr(400, "invalid_kv_query", "Invalid KV query")
     const pageId = c.req.param("id")!
     const metaBot = query.data.meta === "1" && actor.kind === "bot"
     const readDb = metaBot ? null : getDb(c.env.DB)
@@ -83,7 +89,9 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
         page = await queries.communityPage.getReadableResource(primaryDb, pageId, actor.userId)
       }
     }
-    if (!page || !isStaticHtmlPageType(page.type)) return json({ error: "Page not found" }, 404)
+    if (!page || !isStaticHtmlPageType(page.type)) {
+      return interactiveErr(404, "page_not_found", "Page not found")
+    }
     const res = await proxyPageLiveKv(c.env, page.artifactId, { method: "GET", key: query.data.key })
     const includeMeta = metaBot && actor.ownerUserId === page.ownerUserId
     return forwardLiveKvResponse(
@@ -99,20 +107,28 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
     const actor = c.get("actor")!
     const ownerRateKey = actor.kind === "bot" ? actor.ownerUserId : actor.userId
     const rate = await checkRateLimit(c.env, "community:pageStateWrite", ownerRateKey)
-    if (!rate.allowed) return json({ error: "Too many updates" }, 429, { "Retry-After": String(rate.retryAfterSec) })
+    if (!rate.allowed) {
+      return interactiveErr(429, "page_kv_rate_limited", "Too many updates", {
+        "Retry-After": String(rate.retryAfterSec),
+      })
+    }
     const raw = await readBoundedJsonRequest(c.req.raw, 16_384)
     const parsed = raw.ok ? AlookPageKvWriteSchema.safeParse(raw.value) : null
-    if (!parsed?.success) return json({ error: "Invalid KV payload" }, 400)
+    if (!parsed?.success) return interactiveErr(400, "invalid_kv_payload", "Invalid KV payload")
     const db = getPrimaryDb(c.env.DB)
     const page = await queries.communityPage.getReadableResource(db, c.req.param("id")!, actor.userId)
-    if (!page || !isStaticHtmlPageType(page.type)) return json({ error: "Page not found" }, 404)
+    if (!page || !isStaticHtmlPageType(page.type)) {
+      return interactiveErr(404, "page_not_found", "Page not found")
+    }
     const isOwnerHousehold = actor.kind === "human"
       ? page.ownerUserId === actor.userId
       : page.ownerUserId === actor.ownerUserId
-    if (!isOwnerHousehold) return json({ error: "Only the page owner can modify KV" }, 403)
+    if (!isOwnerHousehold) {
+      return interactiveErr(403, "page_kv_owner_only", "Only the page owner can modify KV")
+    }
     if (actor.kind === "bot") {
       const mutAuth = await authorizeHouseholdBotPageMutation(db, page.id, actor.userId)
-      if (!mutAuth.ok) return json({ error: mutAuth.error }, 403)
+      if (!mutAuth.ok) return interactiveErr(403, "page_mutation_forbidden", mutAuth.error)
     }
     const res = await proxyPageLiveKv(c.env, page.artifactId, { method: "POST", body: parsed.data })
     return forwardLiveKvResponse(res)
@@ -120,17 +136,23 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
   .post("/:id/send", requireHumanAuth(), async (c) => {
     const human = c.get("humanAuth")!
     const rate = await checkRateLimit(c.env, "community:pageSend", human.userId)
-    if (!rate.allowed) return json({ error: "Too many messages from this page" }, 429, { "Retry-After": String(rate.retryAfterSec) })
+    if (!rate.allowed) {
+      return interactiveErr(429, "page_send_rate_limited", "Too many messages from this page", {
+        "Retry-After": String(rate.retryAfterSec),
+      })
+    }
     const raw = await readBoundedJsonRequest(c.req.raw, 4096)
     const parsed = raw.ok ? AlookPageSendSchema.safeParse(raw.value) : null
-    if (!parsed?.success) return json({ error: "Message text is required" }, 400)
+    if (!parsed?.success) {
+      return interactiveErr(400, "page_send_text_required", "Message text is required")
+    }
 
     const db = getPrimaryDb(c.env.DB)
     const res = await resolveInteractivePage(c, db, { kind: "human", userId: human.userId })
     if ("error" in res) return res.error
     const { page } = res.access
     const bot = await resolvePageCreatorBot(db, res.access, human.userId)
-    if (!bot) return json({ error: NOTIFY_UNAVAILABLE }, 403)
+    if (!bot) return interactiveErr(403, "page_notify_unavailable", NOTIFY_UNAVAILABLE)
 
     const [actorUser] = await queries.user.getUsersByIdsInternal(db, [human.userId])
     const actorHandle = actorUser ? `@${formatHandle(actorUser.name, actorUser.discriminator)}` : human.userId

@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ApiError } from "@/lib/errors"
+import { ApiError, getErrorMessage } from "@/lib/errors"
+import { SCHEDULE_ERROR_MAP } from "@/lib/community/bots/schedule-error-map"
 import {
   scheduleEventsQueryOptions,
   scheduleSourceMessageQueryOptions,
@@ -11,6 +12,10 @@ import {
 } from "@/lib/community/bots/schedule"
 
 const SCHEDULE_STALE_TIME_MS = 30_000
+
+export function formatScheduleError(error: unknown, fallback: string): string {
+  return getErrorMessage(error, fallback, SCHEDULE_ERROR_MAP)
+}
 
 export function useScheduleEvents(params: {
   from: string

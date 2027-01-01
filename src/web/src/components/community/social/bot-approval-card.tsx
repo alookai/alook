@@ -15,6 +15,8 @@ import { Button } from "@/components/ui/button"
 import { ProfileAvatar } from "@/components/avatar"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
+import { FRIENDS_ERROR_MAP } from "@/lib/community/social/social-error-map"
+import { getErrorMessage } from "@/lib/errors"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import {
   ApprovalHiddenCharsNotice,
@@ -56,8 +58,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
       await decide.mutateAsync({ friendshipId: approval.friendshipId, decision })
       triggerMobileHaptic(decision === "approve" ? "success" : "warning")
     } catch (err) {
-      const msg = err instanceof Error ? err.message : m.community_social_bot_approval_error()
-      toast(msg)
+      toast(getErrorMessage(err, m.community_social_bot_approval_error(), FRIENDS_ERROR_MAP))
     }
   }
 

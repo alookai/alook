@@ -13,6 +13,7 @@ import { cacheStore } from "@/lib/query-cache-store"
 import { communityKeys } from "@/lib/query-keys"
 import { clearPersistedCache, createCommunityRestorePersister, createIdbPersister, PERSIST_BUSTER, PERSIST_MAX_AGE_MS, shouldDehydrateCommunityQuery } from "@/lib/query-persister"
 import { ApiError } from "@/lib/errors"
+import { INVITE_ERROR_MAP } from "@/lib/community/social/social-error-map"
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
@@ -134,7 +135,7 @@ describe("actual invite card read ownership", () => {
       expect(mocks.toastApiError).toHaveBeenCalledWith(
         joinErr,
         "Couldn't join the server — try again",
-        expect.any(Function),
+        { assertActive: expect.any(Function), map: INVITE_ERROR_MAP },
       ),
     )
     joinView.unmount()

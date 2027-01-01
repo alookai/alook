@@ -19,8 +19,9 @@ import { z } from "zod"
 import type { AlookDocPageKind, AlookPageEmbed } from "@alook/shared"
 import { webSdk } from "@/lib/alook-sdk"
 import type { DocHeading, DocNode } from "@alook/shared/doc-markdown-ast"
-import { ApiError, CommunityResourceError } from "@/lib/errors"
+import { ApiError, CommunityResourceError, getErrorDomainCode, getErrorMessage } from "@/lib/errors"
 import { normalizeAllowedOrigin } from "./open-artifact-policy"
+import { PAGES_ERROR_MAP } from "./pages-error-map"
 
 const PRODUCTION_PAGE_HOST_ORIGIN = "https://page.alook.ai"
 
@@ -219,6 +220,10 @@ export async function updatePageShareState(
 
 export type PageViewerErrorKind = "unauthenticated" | "revoked" | "unavailable" | "error"
 
+export function formatPagesError(error: unknown, fallback: string): string {
+  return getErrorMessage(error, fallback, PAGES_ERROR_MAP)
+}
+
 export function classifyPageViewerError(error: unknown): {
   kind: PageViewerErrorKind
   title: string
@@ -249,6 +254,15 @@ export function classifyPageViewerError(error: unknown): {
       kind: "unavailable",
       title: community_pages_artifact_temp_title(),
       description: community_pages_artifact_temp_desc(),
+      retryable: true,
+    }
+  }
+  const domainCode = getErrorDomainCode(error)
+  if (status === 429 || (domainCode && Object.hasOwn(PAGES_ERROR_MAP, domainCode))) {
+    return {
+      kind: "error",
+      title: community_pages_artifact_open_error_title(),
+      description: formatPagesError(error, community_pages_artifact_open_error_desc()),
       retryable: true,
     }
   }

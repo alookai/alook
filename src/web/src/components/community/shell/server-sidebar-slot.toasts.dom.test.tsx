@@ -1,6 +1,7 @@
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as m from "#paraglide/messages"
+import { INVITE_ERROR_MAP } from "@/lib/community/social/social-error-map"
 import { setLocale } from "#paraglide/runtime"
 import { act, render } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
@@ -389,7 +390,7 @@ describe("ServerSidebarSlot localized mutation toasts", () => {
     expect(mocks.toastApiError).toHaveBeenCalledWith(
       boom,
       m.community_shell_sidebar_invite_disable_failed(),
-      expect.any(Function),
+      { assertActive: expect.any(Function), map: INVITE_ERROR_MAP },
     )
 
     mocks.copyTextToClipboard.mockResolvedValueOnce(undefined)

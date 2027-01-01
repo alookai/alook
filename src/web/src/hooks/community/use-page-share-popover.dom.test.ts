@@ -50,4 +50,32 @@ describe("usePageSharePopover", () => {
     })
     expect(toast.error).toHaveBeenCalledWith(m.community_pages_share_copy_error())
   })
+
+  it("localizes coded API errors via PAGES_ERROR_MAP without leaking raw English", async () => {
+    const { ApiError } = await import("@/lib/errors")
+    setLocale("zh-CN", { reload: false })
+    vi.spyOn(openArtifact, "fetchPageShareState").mockRejectedValueOnce(
+      new ApiError("Page not found", 404, undefined, "/api/community/pages/pg_1/share", {
+        domainCode: "page_not_found",
+      }),
+    )
+    vi.spyOn(openArtifact, "updatePageShareState").mockRejectedValueOnce(
+      new ApiError("rate limited", 429, undefined, "/api/community/pages/pg_1/share", {
+        domainCode: "rate_limited",
+      }),
+    )
+
+    const { result } = renderHook(() => usePageSharePopover("pg_1"))
+
+    act(() => {
+      result.current.handleOpenChange(true)
+    })
+    await waitFor(() => expect(result.current.error).toBe(m.community_pages_err_not_found()))
+
+    await act(async () => {
+      await result.current.handleToggle(true)
+    })
+    expect(result.current.error).toBe(m.errors_core_rate_limited())
+    expect(toast.error).toHaveBeenCalledWith(m.errors_core_rate_limited())
+  })
 })

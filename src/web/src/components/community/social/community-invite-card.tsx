@@ -31,6 +31,7 @@ import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurr
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { getErrorMessage, toastApiError } from "@/lib/api/client"
 import { ApiError } from "@/lib/errors"
+import { INVITE_ERROR_MAP } from "@/lib/community/social/social-error-map"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 
 export function resolveInviteCardPresentation(
@@ -120,7 +121,10 @@ export function CommunityInviteCard({
       router.push(`/c/channels/${result.serverId}`)
     } catch (err) {
       try { assert() } catch { return }
-      toastApiError(err, m.community_social_invite_join_server_failed(), assert)
+      toastApiError(err, m.community_social_invite_join_server_failed(), {
+        assertActive: assert,
+        map: INVITE_ERROR_MAP,
+      })
     }
   }
 
@@ -156,7 +160,7 @@ export function CommunityInviteCard({
   if (!data) {
     const loadMessage = rejected
       ? community_social_invite_expired_or_invalid()
-      : getErrorMessage(query.error, m.community_social_invite_load_card_failed())
+      : getErrorMessage(query.error, m.community_social_invite_load_card_failed(), INVITE_ERROR_MAP)
     return (
       <div
         className={`${cardBase} text-sm text-muted-foreground`}
@@ -207,7 +211,7 @@ export function CommunityInviteCard({
             <span>
               {rejected
                 ? community_social_invite_expired_or_invalid()
-                : getErrorMessage(query.error, m.community_social_invite_refresh_card_failed())}
+                : getErrorMessage(query.error, m.community_social_invite_refresh_card_failed(), INVITE_ERROR_MAP)}
             </span>
           </div>
         )}

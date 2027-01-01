@@ -20,6 +20,7 @@ import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigati
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
+import { INVITE_ERROR_MAP } from "@/lib/community/social/social-error-map"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import {
   startChannelSwitchTimer,
@@ -900,7 +901,10 @@ function ServerSettingsHost({
               const assert = settingsView.capture()
               revokeInviteMut.mutate({ serverId, code, assertActive: assert }, {
                 onSuccess: () => toastIfActive(assert, m.community_shell_sidebar_invite_disabled()),
-                onError: (e) => toastApiError(e, m.community_shell_sidebar_invite_disable_failed(), assert),
+                onError: (e) => toastApiError(e, m.community_shell_sidebar_invite_disable_failed(), {
+                  assertActive: assert,
+                  map: INVITE_ERROR_MAP,
+                }),
               })
             }}
             onCopyInvite={(code) => {

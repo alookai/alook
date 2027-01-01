@@ -227,7 +227,7 @@ describe("pages & public-pages routes", () => {
     })
     expect(unauthorized.status).toBe(401)
     expect(unauthorized.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
-    await expect(unauthorized.json()).resolves.toEqual({ error: "Unauthorized" })
+    await expect(unauthorized.json()).resolves.toEqual({ error: "Unauthorized", code: "unauthorized" })
 
     const shareToken = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
     q.communityPage.getPageByPublicShareToken.mockResolvedValue(makePageRecord({
@@ -1213,5 +1213,96 @@ describe("pages & public-pages routes", () => {
     expect(await viewerRes.json()).toMatchObject({
       canWrite: true, canSend: true, botName: "GameBot", isLive: true, liveTicket: "live.game.tkt",
     })
+  })
+
+  it("emits canonical lower_snake_case codes on cursor, public-resolve, cover, and asset error branches", async () => {
+    const badCursor = await pagesRoutes.request("https://alook.ai/?cursor=not-json", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(badCursor.status).toBe(400)
+    await expect(badCursor.json()).resolves.toMatchObject({ code: "invalid_page_cursor" })
+
+    const shareToken = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
+    q.communityPage.getPageByPublicShareToken.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
+    const missingShare = await pagesRoutes.request("https://alook.ai/public-resolve", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${PAGE_HOST_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ token: shareToken }),
+    }, env)
+    expect(missingShare.status).toBe(404)
+    await expect(missingShare.json()).resolves.toMatchObject({ code: "page_not_found" })
+
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(null)
+    const delMissing = await pagesRoutes.request("https://alook.ai/pg_missing", {
+      method: "DELETE",
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(delMissing.status).toBe(404)
+    await expect(delMissing.json()).resolves.toMatchObject({ code: "page_not_found" })
+
+    const slidesRow = makePageRecord({ id: "pg_sl", type: "slides", title: "Deck" })
+    q.communityPage.getReadableResource.mockResolvedValueOnce(slidesRow)
+    const missingAsset = await pagesRoutes.request("https://alook.ai/pg_sl/assets/missing.png", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(missingAsset.status).toBe(404)
+    await expect(missingAsset.json()).resolves.toMatchObject({ code: "page_asset_not_found" })
+
+    const noMediaEnv = { ...env, COMMUNITY_MEDIA: undefined as unknown as R2Bucket }
+    const htmlRow = makePageRecord({ id: "pg_html", type: "page", title: "Demo" })
+    q.communityPage.getReadableResource.mockResolvedValueOnce(htmlRow)
+    const noMediaGet = await pagesRoutes.request("https://alook.ai/pg_html/cover", {
+      headers: { Cookie: humanCookie() },
+    }, noMediaEnv)
+    expect(noMediaGet.status).toBe(503)
+    await expect(noMediaGet.json()).resolves.toMatchObject({ code: "page_cover_storage_unavailable" })
+
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(htmlRow)
+    const noMediaPut = await pagesRoutes.request("https://alook.ai/pg_html/cover", {
+      method: "PUT",
+      headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "image/png" },
+      body: PNG_1X1,
+    }, noMediaEnv)
+    expect(noMediaPut.status).toBe(503)
+    await expect(noMediaPut.json()).resolves.toMatchObject({ code: "page_cover_storage_unavailable" })
+
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(htmlRow)
+    const hugeCover = await pagesRoutes.request("https://alook.ai/pg_html/cover", {
+      method: "PUT",
+      headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "image/png" },
+      body: new Uint8Array(2 * 1024 * 1024 + 16),
+    }, env)
+    expect(hugeCover.status).toBe(413)
+    await expect(hugeCover.json()).resolves.toMatchObject({ code: "page_cover_too_large" })
+
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(htmlRow).mockResolvedValueOnce(null)
+    const racedCover = await pagesRoutes.request("https://alook.ai/pg_html/cover", {
+      method: "PUT",
+      headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "image/png" },
+      body: PNG_1X1,
+    }, env)
+    expect(racedCover.status).toBe(404)
+    await expect(racedCover.json()).resolves.toMatchObject({ code: "page_not_found" })
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(slidesRow)
+    const noMediaAsset = await pagesRoutes.request("https://alook.ai/pg_sl/assets", {
+      method: "POST",
+      headers: { Cookie: humanCookie(), "Content-Type": "image/png" },
+      body: PNG_1X1,
+    }, noMediaEnv)
+    expect(noMediaAsset.status).toBe(503)
+    await expect(noMediaAsset.json()).resolves.toMatchObject({ code: "page_asset_storage_unavailable" })
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(slidesRow)
+    const hugeAsset = await pagesRoutes.request("https://alook.ai/pg_sl/assets", {
+      method: "POST",
+      headers: { Cookie: humanCookie(), "Content-Type": "image/png" },
+      body: new Uint8Array(5 * 1024 * 1024 + 16),
+    }, env)
+    expect(hugeAsset.status).toBe(413)
+    await expect(hugeAsset.json()).resolves.toMatchObject({ code: "page_asset_too_large" })
   })
 })

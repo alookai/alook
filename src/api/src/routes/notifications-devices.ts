@@ -3,6 +3,7 @@ import { queries } from "@alook/shared/db"
 import { encrypt } from "@alook/shared/crypto"
 import { isOwnerSecurityInventoryProtected } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
+import { apiError } from "../middleware/api-error"
 import { requireCommunityActor, requireCookieHumanAuth } from "../middleware/auth"
 import { validateJson } from "../middleware/validation"
 import { getPrimaryDb } from "../services/db"
@@ -37,7 +38,7 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
       const auth = c.get("humanAuth")!
       const rate = await checkRateLimit(c.env, "community:pushDeviceRegister", auth.userId)
       if (!rate.allowed) {
-        return c.json({ error: "rate limit exceeded" }, 429, {
+        return apiError(c, 429, "rate_limited", "rate limit exceeded", undefined, {
           "Retry-After": String(rate.retryAfterSec),
         })
       }
@@ -69,7 +70,7 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
         now,
       })
 
-      if (!result.ok) return c.json({ error: "device ownership conflict" }, 409)
+      if (!result.ok) return apiError(c, 409, "device_ownership_conflict", "device ownership conflict")
 
       const wantsDirectReply =
         body.platform === "android"
@@ -106,7 +107,7 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
       const auth = c.get("humanAuth")!
       const rate = await checkRateLimit(c.env, "community:pushDeviceRegister", auth.userId)
       if (!rate.allowed) {
-        return c.json({ error: "rate limit exceeded" }, 429, {
+        return apiError(c, 429, "rate_limited", "rate limit exceeded", undefined, {
           "Retry-After": String(rate.retryAfterSec),
         })
       }
@@ -127,7 +128,9 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
           now,
         },
       )
-      if (!updated) return c.json({ error: "device not found" }, 404, NO_STORE_HEADERS)
+      if (!updated) {
+        return apiError(c, 404, "device_not_found", "device not found", undefined, NO_STORE_HEADERS)
+      }
       return c.json({ ok: true }, 200, NO_STORE_HEADERS)
     },
   )
@@ -135,7 +138,7 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
     const ipKey = await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))
     const ipRate = await checkRateLimit(c.env, "community:directReplyIp", ipKey)
     if (!ipRate.allowed) {
-      return c.json({ error: "rate limit exceeded" }, 429, {
+      return apiError(c, 429, "rate_limited", "rate limit exceeded", undefined, {
         ...NO_STORE_HEADERS,
         "Retry-After": String(ipRate.retryAfterSec),
       })
@@ -146,7 +149,7 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
     const rawInstallationId = c.req.raw.headers.get(PUSH_INSTALLATION_ID_HEADER)?.trim() ?? ""
     const parsedInstallationId = notificationDeviceInstallationIdSchema.safeParse(rawInstallationId)
     if (!bearerMatch || !parsedInstallationId.success) {
-      return c.json({ error: "unauthorized" }, 401, NO_STORE_HEADERS)
+      return apiError(c, 401, "unauthorized", "unauthorized", undefined, NO_STORE_HEADERS)
     }
 
     const db = getPrimaryDb(c.env.DB)
@@ -156,12 +159,12 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
       tokenHash,
     })
     if (!authedDevice) {
-      return c.json({ error: "unauthorized" }, 401, NO_STORE_HEADERS)
+      return apiError(c, 401, "unauthorized", "unauthorized", undefined, NO_STORE_HEADERS)
     }
 
     const rate = await checkRateLimit(c.env, "community:directReply", authedDevice.userId)
     if (!rate.allowed) {
-      return c.json({ error: "rate limit exceeded" }, 429, {
+      return apiError(c, 429, "rate_limited", "rate limit exceeded", undefined, {
         ...NO_STORE_HEADERS,
         "Retry-After": String(rate.retryAfterSec),
       })
@@ -171,7 +174,7 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
     if (bodyErr) return bodyErr
     const parsedBody = notificationDirectReplySchema.safeParse(rawBody)
     if (!parsedBody.success) {
-      return c.json({ error: "invalid request body" }, 400, NO_STORE_HEADERS)
+      return apiError(c, 400, "invalid_request_body", "invalid request body", undefined, NO_STORE_HEADERS)
     }
 
     if (
@@ -245,23 +248,25 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
   })
   .delete("/devices/:installationId", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    if (c.req.raw.headers.has("Authorization")) return c.json({ error: "unauthorized" }, 401)
-    if (actor.kind !== "human") return c.json({ error: "forbidden" }, 403)
-    if (!isCookieHumanSameOrigin(c.req.raw)) return c.json({ error: "forbidden" }, 403)
+    if (c.req.raw.headers.has("Authorization")) return apiError(c, 401, "unauthorized", "unauthorized")
+    if (actor.kind !== "human") return apiError(c, 403, "forbidden", "forbidden")
+    if (!isCookieHumanSameOrigin(c.req.raw)) return apiError(c, 403, "forbidden", "forbidden")
 
     const rawInstallationId = c.req.param("installationId")
-    if (!rawInstallationId) return c.json({ error: "installation id is required" }, 400)
+    if (!rawInstallationId) {
+      return apiError(c, 400, "installation_id_required", "installation id is required")
+    }
 
     let installationId: string
     try {
       installationId = decodeURIComponent(rawInstallationId)
     } catch {
-      return c.json({ error: "invalid installation id" }, 400)
+      return apiError(c, 400, "invalid_installation_id", "invalid installation id")
     }
 
     const parsedInstallationId = notificationDeviceInstallationIdSchema.safeParse(installationId)
     if (!parsedInstallationId.success) {
-      return c.json({ error: "invalid installation id" }, 400)
+      return apiError(c, 400, "invalid_installation_id", "invalid installation id")
     }
 
     let providerTokenHash: string | undefined
@@ -272,11 +277,11 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
       try {
         json = JSON.parse(rawBody)
       } catch {
-        return c.json({ error: "invalid json" }, 400)
+        return apiError(c, 400, "invalid_json", "invalid json")
       }
       const parsedBody = notificationDeviceUnregistrationSchema.safeParse(json)
       if (!parsedBody.success) {
-        return c.json({ error: "invalid request body" }, 400)
+        return apiError(c, 400, "invalid_request_body", "invalid request body")
       }
       ;[providerTokenHash, previousProviderTokenHash] = await Promise.all([
         parsedBody.data.providerToken

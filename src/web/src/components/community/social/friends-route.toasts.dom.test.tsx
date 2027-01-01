@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as m from "#paraglide/messages"
 import { setLocale } from "#paraglide/runtime"
 import { render } from "@/test/react-dom-harness"
+import { FRIENDS_ERROR_MAP } from "@/lib/community/social/social-error-map"
 import MeFriendsPage from "./friends-route"
 
 type FriendsPageProps = {
@@ -99,16 +100,28 @@ describe("MeFriendsPage localized mutation toasts", () => {
     expect(mocks.toast).toHaveBeenCalledWith(m.community_shell_profile_friend_accepted())
     mocks.acceptMutateAsync.mockRejectedValueOnce(boom)
     await expect(props.onAccept("f1")).rejects.toThrow("boom")
-    expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_shell_profile_accept_failed())
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      boom,
+      m.community_shell_profile_accept_failed(),
+      { map: FRIENDS_ERROR_MAP },
+    )
 
     mocks.rejectMutateAsync.mockRejectedValueOnce(boom)
     await expect(props.onReject("f2")).rejects.toThrow("boom")
-    expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_social_friends_reject_failed())
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      boom,
+      m.community_social_friends_reject_failed(),
+      { map: FRIENDS_ERROR_MAP },
+    )
 
     props.onCancelRequest({ id: "req1" })
     const cancelOpts = mocks.cancelMutate.mock.calls[0]?.[1] as { onError: (e: unknown) => void }
     cancelOpts.onError(boom)
-    expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_social_friends_cancel_failed())
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      boom,
+      m.community_social_friends_cancel_failed(),
+      { map: FRIENDS_ERROR_MAP },
+    )
 
     props.onUnblock("u1")
     const unblockOpts = mocks.unblockMutate.mock.calls[0]?.[1] as {
@@ -125,14 +138,22 @@ describe("MeFriendsPage localized mutation toasts", () => {
     expect(mocks.toast).toHaveBeenCalledWith(m.community_shell_profile_friend_sent())
     mocks.sendMutateAsync.mockRejectedValueOnce(boom)
     expect(await props.onSendRequest({ username: "ada" })).toBe(false)
-    expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_shell_profile_friend_send_failed())
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      boom,
+      m.community_shell_profile_friend_send_failed(),
+      { map: FRIENDS_ERROR_MAP },
+    )
 
     mocks.removeMutateAsync.mockResolvedValueOnce({})
     await props.onRemoveFriend("f3")
     expect(mocks.toast).toHaveBeenCalledWith(m.community_social_friends_removed())
     mocks.removeMutateAsync.mockRejectedValueOnce(boom)
     await expect(props.onRemoveFriend("f3")).rejects.toThrow("boom")
-    expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_social_friends_remove_failed())
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      boom,
+      m.community_social_friends_remove_failed(),
+      { map: FRIENDS_ERROR_MAP },
+    )
 
     props.onBlock("u2")
     const blockOpts = mocks.blockMutate.mock.calls[0]?.[1] as {
