@@ -8,6 +8,7 @@ import {
   cloneAgent,
   commit,
   drainInbox,
+  drainTurnBoundaryInbox,
   hasRealWork,
   leaseIsWorking,
   matchesSession,
@@ -106,24 +107,31 @@ export function onAdmissionSettled(
     agent.activeTurnReal = true;
   }
   syncExecutionProjection(agent);
+  const recovery = event.outcome === "failed" ? recoveryEffects(agent, [record]) : [];
   if (
-    (event.outcome === "skipped" || event.outcome === "rejected")
+    recovery.length === 0
+    && (event.outcome === "skipped" || event.outcome === "rejected" || event.outcome === "failed")
     && agent.status === "running"
     && !agent.turnActive
     && !agent.resetting
-    && !sessionBlocksIdleCleanup(agent)
     && agent.pendingAdmissions.length === 0
-    && agent.inbox.length === 0
-    && agent.idleSince === null
-    && event.nowMs !== undefined
   ) {
-    agent.idleSince = event.nowMs;
+    if (agent.inbox.length > 0) {
+      const messages = drainTurnBoundaryInbox(agent);
+      syncRecoveryAttempted(agent, messages);
+      agent.pendingRealWork = agent.pendingRealWork || hasRealWork(messages);
+      return commit(state, agent, messages.map((queued) => ({
+        type: "send" as const,
+        agentId: event.agentId,
+        message: queued,
+        mode: "idle" as const,
+      })));
+    }
+    if (!sessionBlocksIdleCleanup(agent) && agent.idleSince === null && event.nowMs !== undefined) {
+      agent.idleSince = event.nowMs;
+    }
   }
-  return commit(
-    state,
-    agent,
-    event.outcome === "failed" ? recoveryEffects(agent, [record]) : [],
-  );
+  return commit(state, agent, recovery);
 }
 
 export function onAdmissionAcknowledged(

@@ -12,6 +12,8 @@ import {
   AgentInterruptRequestSchema,
   AgentWakeCommandSchema,
   HostCommandSchema,
+  UnreadNoticeSchema,
+  isImmediateUnreadNotice,
 } from "../src/community/cli-contract";
 
 describe("agent running-turn interrupt contract", () => {
@@ -524,5 +526,36 @@ describe("HostCommand sidechat:renamed contract", () => {
     ]) {
       expect(HostCommandSchema.safeParse(bad).success).toBe(false);
     }
+  });
+});
+
+describe("UnreadNotice direct flag & isImmediateUnreadNotice", () => {
+  it("parses optional direct flag (N-1 compatible) and classifies immediate vs deferred notices", () => {
+    const plain = UnreadNoticeSchema.parse({
+      kind: "unread_notice", channel: "/srv#0001/general", latestSeq: 5, direct: false,
+    });
+    const mention = UnreadNoticeSchema.parse({
+      kind: "unread_notice", channel: "/srv#0001/general", latestSeq: 6, direct: true,
+    });
+    const legacy = UnreadNoticeSchema.parse({
+      kind: "unread_notice", channel: "/srv#0001/general", latestSeq: 7,
+    });
+    const dmFalse = UnreadNoticeSchema.parse({
+      kind: "unread_notice", channel: "/.dm/alice#0001", latestSeq: 8, direct: false,
+    });
+    const dmThreadFalse = UnreadNoticeSchema.parse({
+      kind: "unread_notice", channel: "/.dm/alice#0001/#3", latestSeq: 9, direct: false,
+    });
+    const groupFalse = UnreadNoticeSchema.parse({
+      kind: "unread_notice", channel: "/.group/grp_1", latestSeq: 10, direct: false,
+    });
+
+    expect(isImmediateUnreadNotice(plain)).toBe(false);
+    expect(isImmediateUnreadNotice(groupFalse)).toBe(false);
+    expect(isImmediateUnreadNotice(mention)).toBe(true);
+    expect(isImmediateUnreadNotice(legacy)).toBe(true);
+    expect(isImmediateUnreadNotice(dmFalse)).toBe(true);
+    expect(isImmediateUnreadNotice(dmThreadFalse)).toBe(true);
+    expect(isImmediateUnreadNotice(undefined)).toBe(true);
   });
 });

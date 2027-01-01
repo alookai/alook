@@ -287,7 +287,13 @@ interface ContractHarness {
   waitDeferredOpenEntered: () => Promise<void>;
   waitDeferredStopEntered: () => Promise<void>;
   waitDeferredSendRejectEntered: () => Promise<void>;
-  wake: (channel: string, latestSeq: number, launchId: string, forBotId?: string, extra?: { sessionId?: string; config?: Record<string, unknown> }) => void;
+  wake: (
+    channel: string,
+    latestSeq: number,
+    launchId: string,
+    forBotId?: string,
+    extra?: { sessionId?: string; config?: Record<string, unknown>; direct?: boolean },
+  ) => void;
   sendViaProxy: (body: Record<string, unknown>, forBotId?: string) => Promise<{ status: number; json: Record<string, unknown> }>;
   pullViaProxy: (body: Record<string, unknown>, forBotId?: string) => Promise<{ status: number; json: Record<string, unknown> }>;
   commitViaProxy: (body: Record<string, unknown>) => Promise<{ status: number; json: Record<string, unknown> }>;
@@ -742,7 +748,12 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
         config: extra?.config ?? DEFAULT_CFG,
         launchId,
         ...(extra?.sessionId ? { sessionId: extra.sessionId } : {}),
-        unreadNotice: { kind: "unread_notice", channel, latestSeq },
+        unreadNotice: {
+          kind: "unread_notice",
+          channel,
+          latestSeq,
+          ...(extra?.direct !== undefined ? { direct: extra.direct } : {}),
+        },
       }));
     },
     sendViaProxy: (body, forBotId) => postProxy("/api/community/channels/resolve/messages", body, forBotId),
@@ -2150,5 +2161,235 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     expect(prompt).toContain("hello-from-gzip-selfhosted");
     expect(h.server.pullAcceptEncodings[0]).toBe("identity");
     expect(h.server.readSeq("/Alook#5620/ch-gzip")).toBe(1);
+  });
+
+  it("58. Turn-boundary delivery: busy turn + 5 non-direct channel wakes -> 0 mid-turn steers/pulls, 1 turn-boundary prompt pull (ackPulled:true)", async () => {
+    const h = await openHarness();
+    pushAndWake(h, "/Alook#5620/ch-root", "ch_root", 1, "start-active-turn", "l_root_1");
+    await waitPrompts(h, 1);
+    expect(h.server.pullRequests).toHaveLength(1);
+
+    // 5 non-direct bystander messages arrive while Turn 1 is actively working.
+    for (let seq = 1; seq <= 5; seq++) {
+      addMsg(h, "/Alook#5620/ch-bystander", "ch_bystander", seq, `chatter-${seq}`);
+      h.wake("/Alook#5620/ch-bystander", seq, `l_def_${seq}`, h.botId, { direct: false });
+    }
+    await delay(50);
+    // ZERO mid-turn steers and ZERO mid-turn inbox/pull requests!
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(1);
+    expect(h.server.pullRequests).toHaveLength(1);
+    expect(h.server.readSeq("/Alook#5620/ch-bystander")).toBe(0);
+
+    // Active turn completes -> drains ONCE as a fresh idle prompt with atomic ackPulled:true covering all 5 messages!
+    await h.sessions[0]!.completeTurn();
+    await waitPrompts(h, 2);
+    expect(h.server.pullRequests).toHaveLength(2);
+    expect(h.server.pullRequests[1]?.ackPulled).toBe(true);
+    expect(h.sessions[0]!.deliveredPrompts[1]!.delivery).toBe("prompt");
+    for (let seq = 1; seq <= 5; seq++) {
+      expect(h.sessions[0]!.deliveredPrompts[1]!.text).toContain(`chatter-${seq}`);
+    }
+    expect(h.server.readSeq("/Alook#5620/ch-bystander")).toBe(5);
+
+    // Completing Turn 2 emits zero duplicate prompts.
+    await h.sessions[0]!.completeTurn();
+    await delay(40);
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(2);
+  });
+
+  it("59. Turn-boundary delivery: urgent DM/@mention preempts parked non-direct wake mid-turn (steer, autoAck:false) with 0 turn-end double-delivery", async () => {
+    const h = await openHarness();
+    pushAndWake(h, "/Alook#5620/ch-root", "ch_root", 1, "active-work", "l_root_1");
+    await waitPrompts(h, 1);
+
+    // Park a non-direct channel wake mid-turn.
+    addMsg(h, "/Alook#5620/ch-bystander", "ch_bystander", 1, "parked-bystander");
+    h.wake("/Alook#5620/ch-bystander", 1, "l_def_1", h.botId, { direct: false });
+    await delay(40);
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(1);
+    expect(h.server.pullRequests).toHaveLength(1);
+
+    // Urgent 1:1 DM arrives while still busy -> preempts immediately as a mid-turn steer with read-only pull & valid [ack:xxxx]!
+    addMsg(h, "/.dm/gus#1813", "ch_dm", 1, "urgent-owner-dm");
+    h.wake("/.dm/gus#1813", 1, "l_dm_1", h.botId, { direct: true });
+    await waitPrompts(h, 2);
+    expect(h.sessions[0]!.deliveredPrompts[1]!.delivery).toBe("steer");
+    expect(h.server.pullRequests[1]?.ackPulled).not.toBe(true);
+    expect(h.sessions[0]!.deliveredPrompts[1]!.text).toContain("urgent-owner-dm");
+    expect(h.sessions[0]!.deliveredPrompts[1]!.text).toContain("parked-bystander");
+    const beacon = extractBeacon(h.sessions[0]!.deliveredPrompts[1]!.text);
+
+    // Acking via proxy send advances both cursors; completing turn MUST NOT double-deliver!
+    const sendRes = await h.sendViaProxy({ channel: "/.dm/gus#1813", content: { text: "on it" }, ack: beacon });
+    expect(sendRes.status).toBe(200);
+    expect(sendRes.json.state).toBe("sent");
+    await h.sessions[0]!.completeTurn();
+    await delay(50);
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(2);
+  });
+
+  it("60. Turn-boundary delivery: deferred main-bot unread drains immediately when main bot's turn ends even while a local clone stays working", async () => {
+    const h = await openHarness();
+    pushAndWake(h, "/Alook#5620/ch-root", "ch_root", 1, "main-turn-1", "l_main_1");
+    await waitPrompts(h, 1);
+
+    // Spawn a working local clone via proxy so the bot has an active working clone.
+    const createRes = await fetch(`${h.daemon.proxyUrl}/__alook/local/clones`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${h.voucher()}`, "content-type": "application/json" },
+      body: JSON.stringify({ purpose: "long background clone" }),
+    });
+    expect(createRes.status).toBe(200);
+    const created = (await createRes.json()) as { handle?: string; clone?: { handle: string } };
+    const cloneHandle = created.handle ?? created.clone?.handle ?? "";
+    const msgRes = await fetch(`${h.daemon.proxyUrl}/__alook/local/clones/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${h.voucher()}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/.local/clones", text: `@${cloneHandle} stay busy` }),
+    });
+    expect(msgRes.status).toBe(200);
+    await vi.waitFor(() => expect(h.sessions.length).toBeGreaterThanOrEqual(2), { timeout: 3000 });
+
+    // Non-direct unread arrives for main bot while both main bot and clone are working -> stays parked.
+    addMsg(h, "/Alook#5620/ch-team", "ch_team", 1, "team-update-while-clone-busy");
+    h.wake("/Alook#5620/ch-team", 1, "l_team_1", h.botId, { direct: false });
+    await delay(40);
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(1);
+
+    // Main bot finishes Turn 1 while clone (sessions[1]) stays working -> main bot MUST drain immediately!
+    await h.sessions[0]!.completeTurn();
+    await waitPrompts(h, 2);
+    expect(h.sessions[0]!.deliveredPrompts[1]!.delivery).toBe("prompt");
+    expect(h.sessions[0]!.deliveredPrompts[1]!.text).toContain("team-update-while-clone-busy");
+  });
+
+  it("61. P0-1 regression: cold-spawn direct:false wake + direct:true arrival before beginInboxPull never preempts or double-dispatches", async () => {
+    const h = await openHarness({ deferFirstOpen: true });
+
+    // Cold-spawn wake with direct:false enters starting (sessionFactory held before beginInboxPull).
+    addMsg(h, "/Alook#5620/ch-cold", "ch_cold", 1, "cold-non-direct");
+    h.wake("/Alook#5620/ch-cold", 1, "l_cold_def", h.botId, { direct: false });
+    await h.waitDeferredOpenEntered();
+
+    // Direct DM arrives before beginInboxPull runs -> MUST NOT preempt L1 or double-dispatch!
+    addMsg(h, "/.dm/gus#1813", "ch_dm", 1, "mid-open-dm");
+    h.wake("/.dm/gus#1813", 1, "l_cold_dm", h.botId, { direct: true });
+    await delay(30);
+
+    h.releaseDeferredOpen();
+    await waitPrompts(h, 1);
+    expect(h.sessions).toHaveLength(1);
+    expect(h.sessions[0]!.deliveredPrompts[0]!.text).toContain("cold-non-direct");
+    expect(h.sessions[0]!.deliveredPrompts[0]!.text).toContain("mid-open-dm");
+
+    await h.sessions[0]!.completeTurn();
+    await delay(50);
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(1);
+  });
+
+  it("62. R2 P1-2 regression (supportsBatch): trailing deferred unread stays parked during Turn 2 (E1) and urgent DM preempts mid-Turn-2", async () => {
+    const h = await openHarness();
+    pushAndWake(h, "/Alook#5620/ch-root", "ch_root", 1, "turn-1-root", "l_r1");
+    await waitPrompts(h, 1);
+
+    // Send non-unread event E1 mid-Turn-1, then return it as retryable so E1 parks in inbox with next_turn.
+    emitWs(h, {
+      type: "agent:event",
+      agentId: h.botId,
+      launchId: "l_ev_1",
+      config: DEFAULT_CFG,
+      prompt: "scheduled-turn-2-event",
+    });
+    await waitPrompts(h, 2);
+    await h.sessions[0]!.returnLastCommand({ retryable: true, evidence: "explicitly_rejected" });
+
+    // Park deferred non-direct unread W1 behind E1.
+    addMsg(h, "/Alook#5620/ch-bystander", "ch_bystander", 1, "bystander-behind-e1");
+    h.wake("/Alook#5620/ch-bystander", 1, "l_def_w1", h.botId, { direct: false });
+    await delay(40);
+    expect(h.server.pullRequests).toHaveLength(1);
+
+    // Turn 1 ends -> E1 starts Turn 2 while W1 stays parked (0 inbox/pull for W1 yet!).
+    await h.sessions[0]!.completeTurn();
+    await waitPrompts(h, 3);
+    expect(h.sessions[0]!.deliveredPrompts[2]!.text).toContain("scheduled-turn-2-event");
+    expect(h.server.pullRequests).toHaveLength(1);
+
+    // Urgent DM arrives mid-Turn-2 -> preempts parked W1 immediately as a Turn 2 steer!
+    addMsg(h, "/.dm/gus#1813", "ch_dm", 1, "urgent-dm-mid-turn-2");
+    h.wake("/.dm/gus#1813", 1, "l_dm_t2", h.botId, { direct: true });
+    await waitPrompts(h, 4);
+    expect(h.sessions[0]!.deliveredPrompts[3]!.delivery).toBe("steer");
+    expect(h.sessions[0]!.deliveredPrompts[3]!.text).toContain("urgent-dm-mid-turn-2");
+    expect(h.sessions[0]!.deliveredPrompts[3]!.text).toContain("bystander-behind-e1");
+  });
+
+  it("63. R2 P1-2 regression (!supportsBatch): trailing deferred unread behind E1 never steers Turn 2 and drains on Turn 3 prompt", async () => {
+    const h = await openHarness({ sessionSupportsBatchPreparation: false });
+    pushAndWake(h, "/Alook#5620/ch-root", "ch_root", 1, "nb-turn-1", "l_nb1");
+    await waitPrompts(h, 1);
+
+    emitWs(h, {
+      type: "agent:event",
+      agentId: h.botId,
+      launchId: "l_nb_ev",
+      config: DEFAULT_CFG,
+      prompt: "nb-turn-2-event",
+    });
+    await waitPrompts(h, 2);
+    await h.sessions[0]!.returnLastCommand({ retryable: true, evidence: "explicitly_rejected" });
+
+    addMsg(h, "/Alook#5620/ch-bystander", "ch_bystander", 1, "nb-bystander-w1");
+    h.wake("/Alook#5620/ch-bystander", 1, "l_nb_def", h.botId, { direct: false });
+    await delay(40);
+    expect(h.server.pullRequests).toHaveLength(1);
+
+    // Turn 1 ends -> E1 starts Turn 2; W1 stays parked (0 mid-Turn-2 steer / 0 pull!).
+    await h.sessions[0]!.completeTurn();
+    await waitPrompts(h, 3);
+    await delay(50);
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(3);
+    expect(h.sessions[0]!.deliveredPrompts[2]!.text).toContain("nb-turn-2-event");
+    expect(h.server.pullRequests).toHaveLength(1);
+
+    // Turn 2 ends -> W1 drains cleanly as Turn 3 prompt with atomic ackPulled:true!
+    await h.sessions[0]!.completeTurn();
+    await waitPrompts(h, 4);
+    expect(h.sessions[0]!.deliveredPrompts[3]!.delivery).toBe("prompt");
+    expect(h.sessions[0]!.deliveredPrompts[3]!.text).toContain("nb-bystander-w1");
+    expect(h.server.pullRequests).toHaveLength(2);
+    expect(h.server.pullRequests[1]?.ackPulled).toBe(true);
+  });
+
+  it("64. R3 P1-1 regression: warm-idle W1 pull + W2(direct:false) during pull -> W3 urgent DM mid-Turn-2 steers immediately", async () => {
+    const h = await openHarness();
+    pushAndWake(h, "/Alook#5620/ch-root", "ch_root", 1, "turn-1-warm", "l_warm_1");
+    await waitPrompts(h, 1);
+    await h.sessions[0]!.completeTurn();
+    await delay(20);
+
+    // Hold W1's warm-idle inbox/pull so W2(direct:false) arrives while W1 is mid-pull!
+    const releasePull = h.server.holdNextPullResponse();
+    addMsg(h, "/Alook#5620/ch-root", "ch_root", 2, "turn-2-w1");
+    h.wake("/Alook#5620/ch-root", 2, "l_warm_w1", h.botId, { direct: true });
+    await vi.waitFor(() => expect(h.server.pullRequests).toHaveLength(2), { timeout: 3000 });
+
+    // W2(direct:false) arrives during W1's pull (queued dirty in WakeCoordinator).
+    addMsg(h, "/Alook#5620/ch-bystander", "ch_bystander", 1, "w2-during-w1-pull");
+    h.wake("/Alook#5620/ch-bystander", 1, "l_warm_w2", h.botId, { direct: false });
+    releasePull();
+
+    // W1 starts Turn 2; W2 parks in agent.inbox with inFlightDeferred=true (no mid-Turn-2 steer for W2).
+    await waitPrompts(h, 2);
+    await delay(40);
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(2);
+    expect(h.sessions[0]!.deliveredPrompts[1]!.text).toContain("turn-2-w1");
+
+    // Urgent DM W3 arrives mid-Turn-2 -> MUST preempt parked W2 and steer immediately!
+    addMsg(h, "/.dm/gus#1813", "ch_dm", 1, "urgent-dm-w3-preempts-w2");
+    h.wake("/.dm/gus#1813", 1, "l_warm_w3", h.botId, { direct: true });
+    await waitPrompts(h, 3);
+    expect(h.sessions[0]!.deliveredPrompts[2]!.delivery).toBe("steer");
+    expect(h.sessions[0]!.deliveredPrompts[2]!.text).toContain("urgent-dm-w3-preempts-w2");
   });
 });

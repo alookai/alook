@@ -2091,4 +2091,163 @@ describe("idle memory maintenance dirty flag and circuit-breaker", () => {
     expect(exited.state.agents.a.status).toBe("idle");
     expect(exited.state.agents.a.inbox).toEqual([]);
   });
+
+  it("parks delivery:'next_turn' while busy without blocking later urgent steer, supersedes parked deferred unread, and drains on skipped/rejected pre-turn admission", () => {
+    let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" } });
+
+    // 1. Two deferred unread wakes while working park & coalesce into 1 next_turn entry (0 mid-turn send).
+    const d1 = wake(s, {
+      id: "u-def-1",
+      text: "unread",
+      includeWakeFooter: true,
+      unreadLaunchId: "l1",
+      delivery: "next_turn",
+    }, 3);
+    expect(d1.effects).toEqual([]);
+    const d2 = wake(d1.state, {
+      id: "u-def-2",
+      text: "unread",
+      includeWakeFooter: true,
+      unreadLaunchId: "l2",
+      delivery: "next_turn",
+    }, 4);
+    expect(d2.effects).toEqual([]);
+    expect(d2.state.agents.a.inbox).toHaveLength(1);
+    expect(d2.state.agents.a.inbox[0]?.unreadLaunchId).toBe("l2");
+
+    // 2. Non-unread urgent wake while deferred unread is parked MUST steer immediately while keeping deferred unread parked!
+    const urgentEv = wake(d2.state, { id: "ev-urgent", text: "schedule" }, 5);
+    expect(urgentEv.effects).toEqual([
+      expect.objectContaining({ type: "send", mode: "busy", message: expect.objectContaining({ id: "ev-urgent" }) }),
+    ]);
+    expect(urgentEv.state.agents.a.inbox).toHaveLength(1);
+    expect(urgentEv.state.agents.a.inbox[0]?.delivery).toBe("next_turn");
+
+    // 3. Immediate unread wake while deferred unread is parked supersedes the parked deferred unread and steers immediately!
+    const urgentUnread = wake(urgentEv.state, {
+      id: "u-imm",
+      text: "dm",
+      includeWakeFooter: true,
+      unreadLaunchId: "l-dm",
+    }, 6);
+    expect(urgentUnread.effects).toEqual([
+      expect.objectContaining({ type: "send", mode: "busy", message: expect.objectContaining({ id: "u-imm" }) }),
+    ]);
+    expect(urgentUnread.state.agents.a.inbox).toEqual([]);
+
+    // 4. onSpawned in busy mode partitions immediate vs next_turn: sends immediate, keeps next_turn parked!
+    let s2 = createInitialManagerState();
+    s2 = reduceManager(s2, { type: "register", agentId: "a" }).state;
+    s2 = wake(s2, { id: "boot", text: "boot" }, 10).state;
+    s2 = attachSession(s2, 10, { agentId: "a", sessionInstanceId: "si-1" }).state;
+    s2 = startTurn(s2, "t-boot", 10, { agentId: "a", sessionInstanceId: "si-1" }).state;
+    s2 = wake(s2, { id: "def-start", text: "def", includeWakeFooter: true, delivery: "next_turn" }, 11).state;
+    s2 = wake(s2, { id: "imm-start", text: "imm" }, 12).state;
+    const spawned = reduceManager(s2, { type: "spawned", agentId: "a", nowMs: 13 });
+    expect(spawned.effects).toEqual([
+      expect.objectContaining({ type: "send", mode: "busy", message: expect.objectContaining({ id: "imm-start" }) }),
+    ]);
+    expect(spawned.state.agents.a.inbox).toEqual([expect.objectContaining({ id: "def-start", delivery: "next_turn" })]);
+
+    // 5. Pre-turn skipped/rejected/non-requeue failed admission drains parked next_turn item as mode:"idle" (no starvation).
+    for (const outcome of ["skipped", "rejected", "failed"] as const) {
+      let s3 = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" }, completeAt: 3 });
+      s3 = startAdmission(s3, "adm-1", 4, { exactAgentMsg: { id: "adm-1", text: "prep" }, requeueOnFailure: false });
+      const parkedDuringAdm = wake(s3, {
+        id: "def-adm",
+        text: "unread",
+        includeWakeFooter: true,
+        delivery: "next_turn",
+      }, 5);
+      expect(parkedDuringAdm.effects).toEqual([]);
+      expect(parkedDuringAdm.state.agents.a.inbox).toHaveLength(1);
+      const settled = reduceManager(parkedDuringAdm.state, {
+        type: "admission_settled",
+        agentId: "a",
+        sessionInstanceId: SESSION_INSTANCE,
+        commandId: "adm-1",
+        outcome,
+        nowMs: 6,
+      });
+      expect(settled.effects).toEqual([
+        expect.objectContaining({ type: "send", mode: "idle", message: expect.objectContaining({ id: "def-adm" }) }),
+      ]);
+      expect(settled.state.agents.a.inbox).toEqual([]);
+    }
+
+    // 6. onTurnCompleted with endReason errored/interrupted strips ephemeral items while preserving real unread.
+    for (const endReason of ["errored", "interrupted"] as const) {
+      let s4 = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" } });
+      s4 = wake(s4, { id: "eph-1", text: "liveness", delivery: "next_turn", ephemeral: true }, 3).state;
+      s4 = wake(s4, { id: "real-1", text: "unread", includeWakeFooter: true, delivery: "next_turn" }, 4).state;
+      const done = completeRoot(s4, "turn-a", 5, { endReason });
+      expect(done.effects).toEqual([
+        expect.objectContaining({ type: "send", mode: "idle", message: expect.objectContaining({ id: "real-1" }) }),
+      ]);
+      expect(done.state.agents.a.inbox).toEqual([]);
+    }
+  });
+
+  it("R2 P1-2/P1-3/P2-1: keeps trailing deferred unread parked at turn boundary, guards onTurnCompleted on pendingAdmissions, and preserves FIFO barrier in onSpawned", () => {
+    // 1. P1-2 & R3 P2-1: [E1, W1] AND reversed [W_def, M2] both start Turn 2 with non-unread and keep deferred unread parked!
+    let s1 = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" } });
+    s1 = wake(s1, { id: "e1", text: "event", delivery: "next_turn" }, 3).state;
+    s1 = wake(s1, { id: "w1", text: "unread", includeWakeFooter: true, delivery: "next_turn" }, 4).state;
+    const done1 = completeRoot(s1, "turn-a", 5);
+    expect(done1.effects).toEqual([
+      expect.objectContaining({ type: "send", mode: "idle", message: expect.objectContaining({ id: "e1" }) }),
+    ]);
+    expect(done1.state.agents.a.inbox).toEqual([expect.objectContaining({ id: "w1", delivery: "next_turn" })]);
+
+    let s1Rev = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" } });
+    s1Rev = wake(s1Rev, { id: "w-def", text: "unread", includeWakeFooter: true, delivery: "next_turn" }, 3).state;
+    s1Rev = wake(s1Rev, { id: "m2", text: "liveness", delivery: "next_turn" }, 4).state;
+    const done1Rev = completeRoot(s1Rev, "turn-a", 5);
+    expect(done1Rev.effects).toEqual([
+      expect.objectContaining({ type: "send", mode: "idle", message: expect.objectContaining({ id: "m2" }) }),
+    ]);
+    expect(done1Rev.state.agents.a.inbox).toEqual([expect.objectContaining({ id: "w-def", delivery: "next_turn" })]);
+
+    // 2. P1-3: onTurnCompleted while an in-flight steer is still in pendingAdmissions does NOT drain inbox or stamp idleSince.
+    let s2 = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" } });
+    s2 = startAdmission(s2, "in-flight-steer", 3, {
+      exactAgentMsg: { id: "in-flight-steer", text: "steer" },
+      requeueOnFailure: false,
+    });
+    s2 = wake(s2, { id: "w-parked", text: "unread", includeWakeFooter: true, delivery: "next_turn" }, 4).state;
+    const doneWithPending = completeRoot(s2, "turn-a", 5);
+    expect(doneWithPending.effects).toEqual([]);
+    expect(doneWithPending.state.agents.a.inbox).toEqual([expect.objectContaining({ id: "w-parked" })]);
+    expect(doneWithPending.state.agents.a.idleSince).toBeNull();
+
+    // Once the pending steer settles (rejected), onAdmissionSettled drains the parked deferred unread as mode:"idle"!
+    const afterSettle = reduceManager(doneWithPending.state, {
+      type: "admission_settled",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      commandId: "in-flight-steer",
+      outcome: "rejected",
+      nowMs: 6,
+    });
+    expect(afterSettle.effects).toEqual([
+      expect.objectContaining({ type: "send", mode: "idle", message: expect.objectContaining({ id: "w-parked" }) }),
+    ]);
+    expect(afterSettle.state.agents.a.inbox).toEqual([]);
+
+    // 3. P2-1: onSpawned in busy mode preserves a driver-returned FIFO barrier instead of letting a later immediate item jump ahead.
+    let s3 = createInitialManagerState();
+    s3 = reduceManager(s3, { type: "register", agentId: "a" }).state;
+    s3 = wake(s3, { id: "boot", text: "boot" }, 10).state;
+    s3 = attachSession(s3, 10, { agentId: "a", sessionInstanceId: "si-1" }).state;
+    s3 = startTurn(s3, "t-boot", 10, { agentId: "a", sessionInstanceId: "si-1" }).state;
+    s3 = wake(s3, {
+      id: "returned-b",
+      text: "B",
+      preparedInput: { id: "returned-b", kind: "user", text: "B", delivery: "next_turn" },
+    }, 11).state;
+    s3 = wake(s3, { id: "later-c", text: "C" }, 12).state;
+    const spawned = reduceManager(s3, { type: "spawned", agentId: "a", nowMs: 13 });
+    expect(spawned.effects).toEqual([]);
+    expect(spawned.state.agents.a.inbox.map((m) => m.id)).toEqual(["returned-b", "later-c"]);
+  });
 });

@@ -234,8 +234,9 @@ describe("Daemon background-wake cooldown gates", () => {
     let cooledDown = true;
     const timers: Array<() => void> = [];
     const deliver = vi.fn().mockReturnValue(true);
+    let activity = { parentRunning: false, hasWorkingClones: true };
     const reminder = new RunningLivenessReminder({
-      getActivity: () => ({ parentRunning: true, hasWorkingClones: false }),
+      getActivity: () => activity,
       canDeliver: () => !cooledDown,
       deliver,
       intervalMs: 1_000,
@@ -257,6 +258,18 @@ describe("Daemon background-wake cooldown gates", () => {
     nowMs += 1_000;
     await timers.shift()!();
     expect(deliver).toHaveBeenCalledTimes(1);
+
+    // Also gates turn-boundary flush (observeMainIdle) during cooldown without counting errors.
+    cooledDown = true;
+    activity = { parentRunning: true, hasWorkingClones: false };
+    nowMs += 1_000;
+    await timers.shift()!();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    activity = { parentRunning: false, hasWorkingClones: false };
+    reminder.observeMainIdle("bot_1", false);
+    await Promise.resolve();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(reminder.isTracking("bot_1")).toBe(false);
     reminder.stop();
   });
 

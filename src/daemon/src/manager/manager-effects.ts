@@ -101,7 +101,15 @@ export function dispatchManagerEvent(
         publishWorkloadActivity(host, agentId, previouslyPublished, activity, {
           emitIdleSettled: event.type !== "exit",
         });
-      } else if (event.type === "exit" && agentId === event.agentId && activity === "idle" && !isClone) {
+      } else if (
+        (
+          event.type === "exit"
+          || (event.type === "admission_settled" && event.outcome !== "accepted" && before[agentId] !== "idle")
+        )
+        && agentId === event.agentId
+        && activity === "idle"
+        && !isClone
+      ) {
         host.opts.onAgentIdleSettled?.(agentId);
       }
     }

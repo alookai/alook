@@ -1,4 +1,4 @@
-import type { ChannelRef, HostCommand, UnreadNotice } from "./cli-contract";
+import { isDmRef, type ChannelRef, type HostCommand, type UnreadNotice } from "./cli-contract";
 import { makeRuntimeConfig, type ReasoningEffort } from "../runtime-config";
 import { resolveModelConfig } from "./bot-model";
 import { isSystemMessageType } from "./message-types";
@@ -228,6 +228,7 @@ export async function buildUnreadWakeCommandFromResolved(input: {
     latestSeq: input.seq,
     channelId: input.channelId,
     ...(cleanChannelName ? { channelName: cleanChannelName } : {}),
+    ...(input.isMention !== undefined ? { direct: Boolean(input.isMention || isDmRef(input.channel)) } : {}),
   };
   const agentName = input.name ?? "";
   const config = makeRuntimeConfig({
@@ -324,6 +325,7 @@ async function prepareUnreadWakeCommand(
     channelName: channelNames.get(scope.channelId),
     seq: msg.seq,
     authorId: msg.authorId,
+    isMention: policy!.hasAttention,
     launchId,
   });
 
@@ -796,6 +798,7 @@ export function createUnreadWakeBatchContext(
                 channelName: channelNames.get(item.msg.channelId),
                 seq: item.msg.seq,
                 authorId: item.msg.authorId,
+                isMention: policyByUser?.get(botUserId)?.hasAttention,
               })),
             };
           }),

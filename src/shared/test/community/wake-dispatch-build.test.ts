@@ -104,6 +104,7 @@ function seedHappyPath(overrides?: {
   canRead?: boolean;
   isUnread?: boolean;
   channel?: string | null;
+  policy?: Partial<{ currentLevel: string; hasAttention: boolean; isUnread: boolean; isReadable: boolean }>;
 }) {
   mockGetWakeMessageScopeById.mockResolvedValue({ ...MESSAGE_CHANNEL, ...overrides?.message });
   mockGetBotWakeContext.mockResolvedValue({ ...BOT_READY, ...overrides?.bot });
@@ -116,6 +117,7 @@ function seedHappyPath(overrides?: {
     hasAttention: false,
     isUnread: overrides?.isUnread ?? true,
     isReadable: true,
+    ...overrides?.policy,
   }]]));
   // Audit path best-effort defaults — happy replies so the wake still fires.
   mockGetUsersByIds.mockResolvedValue([{ id: "u_human", name: "gustavo", discriminator: "0042" }]);
@@ -178,6 +180,7 @@ describe("buildUnreadWakeCommand", () => {
       latestSeq: 7,
       channelId: "th_titled",
       channelName: "Audit sidechat title",
+      direct: true,
     });
 
     mockResolveUnreadNoticeChannel.mockImplementationOnce(
@@ -194,6 +197,7 @@ describe("buildUnreadWakeCommand", () => {
       channel: "/.dm/owner#0001/#9",
       latestSeq: 7,
       channelId: "th_titled",
+      direct: true,
     });
     expect("channelName" in untitled.command.unreadNotice).toBe(false);
   });
@@ -273,6 +277,7 @@ describe("buildUnreadWakeCommand", () => {
       channel: "/.dm/gustavo#0042",
       latestSeq: 7,
       channelId: "dm_ch_1",
+      direct: true,
     });
     expect(mockCanBotReadWakeScope).toHaveBeenCalledWith(fakeDb, "bot_1", { channelId: "dm_ch_1" });
     expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledWith(fakeDb, { channelId: "dm_ch_1" }, "bot_1", expect.any(Map));
@@ -479,13 +484,25 @@ describe("buildUnreadWakeCommand", () => {
     });
   });
 
-  it("audit reason is 'mention' when the message carries a mention row for the bot", async () => {
-    seedHappyPath();
-    mockHasMentionForMessage.mockResolvedValue(true);
+  it("audit reason is 'mention' and unreadNotice.direct is true when policy.hasAttention is true (false for non-direct channel)", async () => {
+    seedHappyPath({ policy: { hasAttention: true } });
 
-    await buildUnreadWakeCommand(fakeDb, { messageId: "msg_1", botUserId: "bot_1" });
+    const mentionRes = await buildUnreadWakeCommand(fakeDb, { messageId: "msg_1", botUserId: "bot_1" });
+    expect(mentionRes.state).toBe("ready");
+    if (mentionRes.state !== "ready" || mentionRes.command.type !== "agent:wake") {
+      throw new Error("expected agent:wake");
+    }
+    expect(mentionRes.command.unreadNotice.direct).toBe(true);
     const [, args] = mockInsertBotAuditWakeTrigger.mock.calls[0]!;
     expect(args.payload.reason).toBe("mention");
+
+    seedHappyPath({ policy: { hasAttention: false }, channel: "/srv_1/general" });
+    const plainRes = await buildUnreadWakeCommand(fakeDb, { messageId: "msg_1", botUserId: "bot_1" });
+    expect(plainRes.state).toBe("ready");
+    if (plainRes.state !== "ready" || plainRes.command.type !== "agent:wake") {
+      throw new Error("expected agent:wake");
+    }
+    expect(plainRes.command.unreadNotice.direct).toBe(false);
   });
 
   it("NEVER writes an audit row when the wake was skipped (forbidden)", async () => {

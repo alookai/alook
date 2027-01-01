@@ -239,7 +239,13 @@ describe("queue-worker workerd runtime", () => {
       expect(receipt.path).toBe(`/community-machine/by-id/${machineId}/forward-agent-wake-batch`)
       expect(receipt.command.type).toBe("agent:wake")
       expect(receipt.command.config).toMatchObject({ runtime: "codex" })
-      expect(receipt.command.unreadNotice).toEqual({ kind: "unread_notice", channel: `/.dm/${owner.name}#${owner.discriminator}`, channelId: dm.id, latestSeq: receipt.command.unreadNotice.latestSeq })
+      expect(receipt.command.unreadNotice).toEqual({
+        kind: "unread_notice",
+        channel: `/.dm/${owner.name}#${owner.discriminator}`,
+        channelId: dm.id,
+        latestSeq: receipt.command.unreadNotice.latestSeq,
+        direct: true,
+      })
     }
     const beforeRetry = await readWakes(siblingBot.botId)
     expect(beforeRetry).toHaveLength(1)

@@ -90,7 +90,7 @@ describe("formatSilentDuration & buildLivenessReminderPrompt", () => {
 });
 
 describe("RunningLivenessReminder", () => {
-  it("arms a 30m unref'd timer on running, repeats at 30m/60m/90m, and emits WAE telemetry", async () => {
+  it("defers busy-parent 30m reminder to turn end (observeMainIdle) with fresh elapsed duration and repeats across turns", async () => {
     const h = makeReminder();
 
     h.reminder.observeActivity("bot-1", true);
@@ -102,27 +102,48 @@ describe("RunningLivenessReminder", () => {
     h.reminder.observeActivity("bot-1", true);
     expect(h.clock.timers).toHaveLength(1);
 
-    for (const [step, deltaMs, label, elapsedMs] of [
-      [1, 25 * 60_000, "30 minutes", 30 * 60_000],
-      [2, 30 * 60_000, "1 hour", 60 * 60_000],
-      [3, 30 * 60_000, "1h 30m", 90 * 60_000],
-    ] as const) {
-      h.clock.advance(deltaMs);
-      h.clock.timers[step - 1]!.callback();
-      await vi.waitFor(() => expect(h.deliveries).toHaveLength(step));
-      expect(h.deliveries[step - 1]!.text).toContain(label);
-      expect(h.telemetry[step - 1]).toEqual({
-        surface: "bot",
-        target: "steer",
-        outcome: "ok",
-        durationMs: elapsedMs,
-        value: step,
-      });
-    }
+    // 30m timer fires while parent is still mid-turn -> latches pendingAfterTurn (0 mid-turn delivery).
+    h.clock.advance(25 * 60_000);
+    h.clock.timers[0]!.callback();
+    await Promise.resolve();
+    expect(h.deliveries).toHaveLength(0);
+    expect(h.telemetry).toHaveLength(0);
+
+    // Turn finishes 35m later (total 1h 5m silent) -> flushes once with fresh "1h 5m" duration and target:"next_turn".
+    h.clock.advance(35 * 60_000);
+    h.setActivity({ parentRunning: false, hasWorkingClones: false });
+    h.reminder.observeMainIdle("bot-1", false);
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1));
+    expect(h.deliveries[0]!.text).toContain("1h 5m");
+    expect(h.telemetry[0]).toEqual({
+      surface: "bot",
+      target: "next_turn",
+      outcome: "ok",
+      durationMs: 65 * 60_000,
+      value: 1,
+    });
+
+    // Next turn stays busy past the re-armed 30m window -> latches again and flushes as reminder #2 (1h 35m).
+    h.setActivity({ parentRunning: true, hasWorkingClones: false });
+    h.clock.advance(30 * 60_000);
+    h.clock.timers[1]!.callback();
+    await Promise.resolve();
+    expect(h.deliveries).toHaveLength(1);
+    h.setActivity({ parentRunning: false, hasWorkingClones: false });
+    h.reminder.observeMainIdle("bot-1", false);
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(2));
+    expect(h.deliveries[1]!.text).toContain("1h 35m");
+    expect(h.telemetry[1]).toEqual({
+      surface: "bot",
+      target: "next_turn",
+      outcome: "ok",
+      durationMs: 95 * 60_000,
+      value: 2,
+    });
     h.reminder.stop();
   });
 
-  it("resets the silence window and reminder count when an outbound message is sent", async () => {
+  it("cancels a latched pendingAfterTurn reminder if the bot sends an outbound message before turn end, and resets count", async () => {
     const h = makeReminder({ intervalMs: 120_000 });
 
     h.reminder.observeOutboundMessage("bot-1");
@@ -132,25 +153,40 @@ describe("RunningLivenessReminder", () => {
     expect(h.clock.timers[0]!.delayMs).toBe(120_000);
     h.clock.advance(120_000);
     h.clock.timers[0]!.callback();
-    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1));
-    expect(h.deliveries[0]!.text).toContain("2 minutes");
+    await Promise.resolve();
+    expect(h.deliveries).toHaveLength(0);
 
-    h.clock.advance(60_000);
-    const prevTimer = h.clock.timers[1]!;
+    // Outbound message before turn end clears pendingAfterTurn and resets the silence window.
+    h.clock.advance(30_000);
     h.reminder.observeOutboundMessage("bot-1");
-    expect(prevTimer.cancelled).toBe(true);
-    expect(h.clock.timers[2]!.delayMs).toBe(120_000);
+    expect(h.clock.timers[1]!.delayMs).toBe(120_000);
 
+    // Turning idle after sending an outbound update must NOT fire a stale liveness reminder.
+    h.setActivity({ parentRunning: false, hasWorkingClones: false });
+    h.reminder.observeMainIdle("bot-1", false);
+    await Promise.resolve();
+    expect(h.deliveries).toHaveLength(0);
+    expect(h.reminder.isTracking("bot-1")).toBe(false);
+
+    // Starting a new silent busy turn delivers after turn end with count reset to 1 ("2 minutes").
+    h.setActivity({ parentRunning: true, hasWorkingClones: false });
+    h.reminder.observeActivity("bot-1", true);
     h.clock.advance(120_000);
     h.clock.timers[2]!.callback();
-    await vi.waitFor(() => expect(h.deliveries).toHaveLength(2));
-    expect(h.deliveries[1]!.text).toContain("2 minutes");
+    await Promise.resolve();
+    h.setActivity({ parentRunning: false, hasWorkingClones: false });
+    h.reminder.observeMainIdle("bot-1", false);
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1));
+    expect(h.deliveries[0]!.text).toContain("2 minutes");
+    expect(h.telemetry[0]).toMatchObject({ target: "next_turn", value: 1 });
   });
 
-  it("classifies clone-only and bot+clone WAE surfaces while skipping if non-running right before fire", async () => {
-    const h = makeReminder();
+  it("classifies clone-only (wake) and bot+clone (next_turn) surfaces, handles cancelPending and canDeliver, and skips if idle before fire", async () => {
+    let allowDeliver = true;
+    const h = makeReminder({ canDeliver: () => allowDeliver });
     h.setActivity({ parentRunning: false, hasWorkingClones: true });
 
+    // Idle parent + working clones wakes immediately with target:"wake".
     h.reminder.observeActivity("bot-1", true);
     h.clock.advance(30 * 60_000);
     h.clock.timers[0]!.callback();
@@ -158,20 +194,56 @@ describe("RunningLivenessReminder", () => {
     expect(h.deliveries[0]!.text).toContain("30 minutes");
     expect(h.telemetry[0]).toMatchObject({ surface: "clone", target: "wake", outcome: "ok" });
 
+    // Parent + clone both running -> latches bot_and_clone and flushes on observeMainIdle(stillRunning:true).
     h.setActivity({ parentRunning: true, hasWorkingClones: true });
     h.clock.advance(30 * 60_000);
     h.clock.timers[1]!.callback();
+    await Promise.resolve();
+    expect(h.deliveries).toHaveLength(1);
+    h.setActivity({ parentRunning: false, hasWorkingClones: true });
+    h.reminder.observeMainIdle("bot-1", true);
     await vi.waitFor(() => expect(h.deliveries).toHaveLength(2));
-    expect(h.telemetry[1]).toMatchObject({ surface: "bot_and_clone", target: "steer", outcome: "ok" });
+    expect(h.telemetry[1]).toMatchObject({ surface: "bot_and_clone", target: "next_turn", outcome: "ok" });
 
-    h.setActivity({ parentRunning: false, hasWorkingClones: false });
+    // cancelPending while clones still working clears pendingAfterTurn and re-arms timer without delivering.
+    h.setActivity({ parentRunning: true, hasWorkingClones: true });
     h.clock.advance(30 * 60_000);
     h.clock.timers[2]!.callback();
     await Promise.resolve();
+    h.setActivity({ parentRunning: false, hasWorkingClones: true });
+    h.reminder.cancelPending("bot-1");
+    h.reminder.observeMainIdle("bot-1", true);
+    await Promise.resolve();
     expect(h.deliveries).toHaveLength(2);
-    expect(h.telemetry).toHaveLength(2);
+    expect(h.clock.activeTimers()).toHaveLength(1);
+
+    // canDeliver=false while clones working re-arms; when nothing running clears tracking.
+    allowDeliver = false;
+    h.clock.advance(30 * 60_000);
+    h.clock.timers[3]!.callback();
+    await Promise.resolve();
+    expect(h.deliveries).toHaveLength(2);
+    expect(h.clock.activeTimers()).toHaveLength(1);
+
+    // cancelPending when no clones working clears tracking cleanly.
+    allowDeliver = true;
+    h.setActivity({ parentRunning: true, hasWorkingClones: false });
+    h.clock.advance(30 * 60_000);
+    h.clock.timers[4]!.callback();
+    await Promise.resolve();
+    h.setActivity({ parentRunning: false, hasWorkingClones: false });
+    h.reminder.cancelPending("bot-1");
     expect(h.reminder.isTracking("bot-1")).toBe(false);
     expect(h.clock.activeTimers()).toHaveLength(0);
+
+    // Non-running right before fire clears tracking without delivering.
+    h.reminder.observeActivity("bot-2", true);
+    h.setActivity({ parentRunning: false, hasWorkingClones: false });
+    h.clock.advance(30 * 60_000);
+    h.clock.timers[5]!.callback();
+    await Promise.resolve();
+    expect(h.deliveries).toHaveLength(2);
+    expect(h.reminder.isTracking("bot-2")).toBe(false);
   });
 
   it("handles async delivery races safely and suppresses false error telemetry/logs when stopped or cleared mid-delivery", async () => {
@@ -244,6 +316,7 @@ describe("RunningLivenessReminder", () => {
         if (throwTelemetry) throw new Error("telemetry failed");
       },
     });
+    h.setActivity({ parentRunning: false, hasWorkingClones: true });
 
     h.reminder.observeActivity("bot-1", true);
     expect(h.clock.timers[0]!.delayMs).toBe(DEFAULT_LIVENESS_REMINDER_INTERVAL_MS);
@@ -280,11 +353,26 @@ describe("RunningLivenessReminder", () => {
     h.clock.timers[3]!.callback();
     await vi.waitFor(() => expect(h.telemetry).toHaveLength(4));
     expect(h.telemetry[3]).toMatchObject({ outcome: "ok", value: 1 });
+
+    // Idle flush failure clears tracking rather than re-arming a dead timer when nothing is running.
+    mode = "reject";
+    h.setActivity({ parentRunning: true, hasWorkingClones: false });
+    h.reminder.observeActivity("bot-flush-err", true);
+    h.clock.advance(30 * 60_000);
+    h.clock.activeTimers().at(-1)!.callback();
+    await Promise.resolve();
+    h.setActivity({ parentRunning: false, hasWorkingClones: false });
+    h.reminder.observeMainIdle("bot-flush-err", false);
+    await vi.waitFor(() => expect(h.telemetry).toHaveLength(5));
+    expect(h.telemetry[4]).toMatchObject({ target: "next_turn", outcome: "error", errorCode: "deliver_rejected" });
+    expect(h.reminder.isTracking("bot-flush-err")).toBe(false);
   });
 
   it("isolates multiple agents, cleans up on clearAgent/stop, and works with default Node timers", async () => {
     const h = makeReminder();
     h.reminder.clearAgent("never-tracked");
+    h.reminder.cancelPending("never-tracked");
+    h.reminder.observeMainIdle("never-tracked", false);
     h.reminder.observeActivity("bot-a", true);
     h.reminder.observeActivity("bot-b", true);
     h.reminder.clearAgent("bot-a");
@@ -294,13 +382,14 @@ describe("RunningLivenessReminder", () => {
     expect(h.clock.activeTimers()).toHaveLength(0);
     h.reminder.observeActivity("bot-c", true);
     h.reminder.observeOutboundMessage("bot-c");
+    h.reminder.observeMainIdle("bot-c", false);
     expect(h.clock.activeTimers()).toHaveLength(0);
 
     vi.useFakeTimers();
     try {
       const deliveries: string[] = [];
       const defaultReminder = new RunningLivenessReminder({
-        getActivity: () => ({ parentRunning: true, hasWorkingClones: false }),
+        getActivity: () => ({ parentRunning: false, hasWorkingClones: true }),
         deliver: (_agentId, msg) => { deliveries.push(msg.text); return true; },
       });
       defaultReminder.observeActivity("bot-default", true);
@@ -311,5 +400,58 @@ describe("RunningLivenessReminder", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("P1-2/P1-3: defers idle flush if Turn 2 starts synchronously (keeps latched) and self-heals tracking when clones stay running", async () => {
+    const h = makeReminder();
+
+    // P1-2: Turn 1 ends -> observeMainIdle queues microtask -> parked unread immediately starts Turn 2 (parentRunning=true).
+    h.reminder.observeActivity("bot-1", true);
+    h.clock.advance(30 * 60_000);
+    h.clock.timers[0]!.callback();
+    await Promise.resolve();
+    h.setActivity({ parentRunning: false, hasWorkingClones: false });
+    h.reminder.observeMainIdle("bot-1", false);
+    // Synchronously (before microtask runs), Turn 2 starts!
+    h.setActivity({ parentRunning: true, hasWorkingClones: false });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.deliveries).toHaveLength(0);
+    expect(h.telemetry).toHaveLength(0);
+
+    // Once Turn 2 finishes idle, the still-latched reminder flushes cleanly!
+    h.clock.advance(5 * 60_000);
+    h.setActivity({ parentRunning: false, hasWorkingClones: false });
+    h.reminder.observeMainIdle("bot-1", false);
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1));
+    expect(h.deliveries[0]!.text).toContain("35 minutes");
+    expect(h.telemetry[0]).toMatchObject({ surface: "bot", target: "next_turn", outcome: "ok" });
+
+    // P1-3: Untracked agent finishing main idle while clones still run self-heals tracking.
+    h.reminder.clearAgent("bot-heal");
+    h.setActivity({ parentRunning: false, hasWorkingClones: true });
+    h.reminder.observeMainIdle("bot-heal", true);
+    expect(h.reminder.isTracking("bot-heal")).toBe(true);
+    h.clock.advance(30 * 60_000);
+    h.clock.activeTimers().at(-1)!.callback();
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(2));
+    expect(h.deliveries[1]!.agentId).toBe("bot-heal");
+    expect(h.telemetry[1]).toMatchObject({ surface: "clone", target: "wake", outcome: "ok" });
+
+    // R3 P2-3: Clone finishes before observeMainIdle microtask runs -> live activity (stillRunning=false) clears tracking cleanly.
+    const h2 = makeReminder({ canDeliver: () => false });
+    h2.setActivity({ parentRunning: true, hasWorkingClones: true });
+    h2.reminder.observeActivity("bot-stale-flag", true);
+    h2.clock.advance(30 * 60_000);
+    h2.clock.timers[0]!.callback();
+    await Promise.resolve();
+    h2.setActivity({ parentRunning: false, hasWorkingClones: true });
+    h2.reminder.observeMainIdle("bot-stale-flag", true);
+    // Clone finishes before microtask executes!
+    h2.setActivity({ parentRunning: false, hasWorkingClones: false });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h2.reminder.isTracking("bot-stale-flag")).toBe(false);
+    expect(h2.clock.activeTimers()).toHaveLength(0);
   });
 });

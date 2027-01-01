@@ -81,13 +81,12 @@ function prepareCloneUnreadDelivery(
   const recovery = host.rateLimitRecovery.get(key);
   const hasRecovery = !isSteer && recovery?.phase === "pending_prompt";
   const counter = host.tokenCounters.get(key);
-  const milestone = counter?.peek() ?? null;
-  const standaloneOk = (isSteer || host.retryTokenReminders.has(key)) && milestone !== null;
-  if (!pulled.messages.length && !hasRecovery && !standaloneOk) return { kind: "skip" };
+  const milestone = !isSteer ? (counter?.peek() ?? null) : null;
+  if (!pulled.messages.length && !hasRecovery) return { kind: "skip" };
   if (isSteer) host.inFlightSteerBatches.add(wid);
   const body = pulled.messages.length > 0
     ? formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId)
-    : hasRecovery ? RATE_LIMIT_PROMPT : "";
+    : RATE_LIMIT_PROMPT;
   const reminder = milestone !== null ? buildCloneMemoryTokenReminderPrompt(milestone) : "";
   const wakeAlive = () => {
     if (!host.isClosing() && host.store.getClone(agentId, handle)) {
@@ -98,13 +97,12 @@ function prepareCloneUnreadDelivery(
     if (isSteer) host.inFlightSteerBatches.delete(wid);
     if (pulled.messages.length > 0) pulled.revertDelivery();
     if (counter && milestone !== null) counter.revert(milestone);
-    if (retryable && !pulled.messages.length && milestone !== null) host.retryTokenReminders.add(key);
     if ((retryable && !host.supervisor().workloadSnapshot(wid)?.working) || host.pendingCoalescedSteers.delete(wid)) {
       wakeAlive();
     }
   };
   return {
-    kind: "deliver", text: reminder ? (body ? `${reminder}\n\n${body}` : reminder) : body, includeWakeFooter: false,
+    kind: "deliver", text: reminder ? `${reminder}\n\n${body}` : body, includeWakeFooter: false,
     onAccepted: () => {
       if (isSteer) host.inFlightSteerBatches.delete(wid);
       if (pulled.messages.length > 0) {
@@ -112,11 +110,10 @@ function prepareCloneUnreadDelivery(
         host.rateLimitRecovery.delete(key);
       } else if (hasRecovery && recovery) recovery.phase = "attempted";
       if (counter && milestone !== null) {
-        host.retryTokenReminders.delete(key);
         counter.commit(milestone);
         try {
           host.opts.onMemoryTokenTelemetry?.({
-            surface: "clone", target: isSteer ? "steer" : "prepend", outcome: "ok",
+            surface: "clone", target: "prepend", outcome: "ok",
             value: Math.min(Math.max(1, Math.round(milestone / 1_000)), ANALYTICS_PUBLIC_MAX_VALUE),
           });
         } catch {}
@@ -156,7 +153,6 @@ function buildCloneWorkloadSpec(
   };
   const resetTokens = () => {
     host.tokenCounters.delete(key);
-    host.retryTokenReminders.delete(key);
   };
   const wakeIfAlive = () => {
     if (!host.isClosing() && host.store.getClone(agentId, handle)) host.wakeClone(agentId, handle);
@@ -246,8 +242,7 @@ function buildCloneWorkloadSpec(
       onTokenMilestone: (usage, identity) => {
         const counter = host.tokenCounters.get(key) ?? new TokenMilestoneCounter();
         host.tokenCounters.set(key, counter);
-        const snap = counter.observe(usage, identity) !== null ? host.supervisor().workloadSnapshot(wid) : null;
-        if (snap?.working && snap.midTurnDelivery === "steer") host.wakeClone(agentId, handle);
+        counter.observe(usage, identity);
       },
       onTurnFailed: (info) => {
         if (info.backendId && !info.hasCustomEndpoint && isPoolRateLimitError(info.backendId, info.code, info.reason)
@@ -298,10 +293,11 @@ function buildCloneWorkloadSpec(
       onIdleSettled: () => {
         const current = host.store.getClone(agentId, handle);
         if (!current || host.expireCloneIfDue(agentId, current)) return;
-        const hasRem = host.retryTokenReminders.has(key) && (host.tokenCounters.get(key)?.peek() ?? null) !== null;
-        const hasUnread = host.store.hasUndeliveredForClone(agentId, handle) || hasRem;
-        if (hasUnread || host.pendingCoalescedSteers.delete(wid)) host.wakeClone(agentId, handle);
-        else armCloneGcTimer(host, agentId, current.handle);
+        if (host.store.hasUndeliveredForClone(agentId, handle) || host.pendingCoalescedSteers.delete(wid)) {
+          host.wakeClone(agentId, handle);
+        } else {
+          armCloneGcTimer(host, agentId, current.handle);
+        }
       },
     },
   };

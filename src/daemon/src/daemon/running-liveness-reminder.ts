@@ -12,7 +12,7 @@ export interface RunningLivenessActivity {
 
 export interface RunningLivenessTelemetryEvent {
   surface: "bot" | "clone" | "bot_and_clone";
-  target: "steer" | "wake";
+  target: "next_turn" | "wake";
   outcome: "ok" | "error";
   errorCode?: string;
   durationMs: number;
@@ -37,6 +37,7 @@ interface AgentLivenessState {
   reminderCount: number;
   timer: ReturnType<typeof setTimeout> | null;
   inFlight: boolean;
+  pendingSurface: RunningLivenessTelemetryEvent["surface"] | null;
   consecutiveErrors: number;
   generation: number;
 }
@@ -87,7 +88,8 @@ export class RunningLivenessReminder {
     if (!running) { this.clearAgent(agentId); return; }
     if (this.agents.has(agentId)) return;
     const state: AgentLivenessState = {
-      silentSinceMs: this.now(), reminderCount: 0, timer: null, inFlight: false, consecutiveErrors: 0, generation: 1,
+      silentSinceMs: this.now(), reminderCount: 0, timer: null, inFlight: false,
+      pendingSurface: null, consecutiveErrors: 0, generation: 1,
     };
     this.agents.set(agentId, state);
     this.armTimer(agentId, state, this.intervalMs);
@@ -100,9 +102,39 @@ export class RunningLivenessReminder {
     state.silentSinceMs = this.now();
     state.reminderCount = 0;
     state.consecutiveErrors = 0;
+    state.pendingSurface = null;
     state.generation += 1;
     this.cancelTimer(state);
     if (!state.inFlight) this.armTimer(agentId, state, this.intervalMs);
+  }
+
+  observeMainIdle(agentId: string, stillRunning = false): void {
+    if (this.stopped) return;
+    const state = this.agents.get(agentId);
+    if (!state) {
+      if (stillRunning) this.observeActivity(agentId, true);
+      return;
+    }
+    if (!state.pendingSurface) {
+      if (!stillRunning) this.clearAgent(agentId);
+      return;
+    }
+    const idleGen = state.generation;
+    queueMicrotask(() => {
+      if (this.stopped || this.agents.get(agentId) !== state || state.generation !== idleGen) return;
+      void this.fire(agentId, true);
+    });
+  }
+
+  cancelPending(agentId: string): void {
+    const state = this.agents.get(agentId);
+    if (!state?.pendingSurface) return;
+    state.pendingSurface = null;
+    if (!state.inFlight && state.timer === null) {
+      const activity = this.options.getActivity(agentId);
+      if (activity.parentRunning || activity.hasWorkingClones) this.armTimer(agentId, state, this.intervalMs);
+      else this.clearAgent(agentId);
+    }
   }
 
   clearAgent(agentId: string): void {
@@ -138,23 +170,36 @@ export class RunningLivenessReminder {
 
   private emitTelemetry(event: RunningLivenessTelemetryEvent): void { try { this.options.onTelemetry?.(event); } catch {} }
 
-  private async fire(agentId: string): Promise<void> {
+  private async fire(agentId: string, isFlush = false): Promise<void> {
     const state = this.agents.get(agentId);
     if (!state || state.inFlight) return;
     const activity = this.options.getActivity(agentId);
-    if (!activity.parentRunning && !activity.hasWorkingClones) {
-      this.clearAgent(agentId);
-      return;
+    let surface: RunningLivenessTelemetryEvent["surface"];
+    if (isFlush) {
+      if (!state.pendingSurface || activity.parentRunning) return;
+      surface = state.pendingSurface;
+      state.pendingSurface = null;
+    } else {
+      if (!activity.parentRunning && !activity.hasWorkingClones) {
+        this.clearAgent(agentId);
+        return;
+      }
+      if (activity.parentRunning) {
+        state.pendingSurface = classifySurface(activity);
+        return;
+      }
+      surface = classifySurface(activity);
     }
+    const stillRunning = activity.parentRunning || activity.hasWorkingClones;
     if (this.options.canDeliver && !this.options.canDeliver(agentId)) {
-      this.armTimer(agentId, state, this.intervalMs);
+      if (stillRunning) this.armTimer(agentId, state, this.intervalMs);
+      else this.clearAgent(agentId);
       return;
     }
     const nowMs = this.now();
     const elapsedMs = Math.max(this.intervalMs, nowMs - state.silentSinceMs);
     const nextCount = state.reminderCount + 1;
-    const surface = classifySurface(activity);
-    const target: RunningLivenessTelemetryEvent["target"] = activity.parentRunning ? "steer" : "wake";
+    const target: RunningLivenessTelemetryEvent["target"] = isFlush ? "next_turn" : "wake";
     state.inFlight = true;
     const fireGen = state.generation;
     let delivered = false;
@@ -188,6 +233,10 @@ export class RunningLivenessReminder {
       state.reminderCount = nextCount;
       state.consecutiveErrors = 0;
       this.armTimer(agentId, state, this.intervalMs);
+      return;
+    }
+    if (isFlush && !stillRunning) {
+      this.clearAgent(agentId);
       return;
     }
     state.consecutiveErrors += 1;

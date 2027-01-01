@@ -103,6 +103,7 @@ export {
   LOCAL_CLONES_REF,
   parseRef,
   parseFullMessageRef,
+  isImmediateUnreadNotice,
   formatRef,
   formatCanonicalMessageRef,
   parseSeq,
