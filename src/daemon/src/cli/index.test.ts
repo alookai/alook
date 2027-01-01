@@ -3206,6 +3206,35 @@ describe("message send --external-ref", () => {
     );
     expect(res2.code).toBe(0);
     expect(externalSend).toHaveBeenLastCalledWith({ externalRef: "ext_wx_att", text: "", attachments: ["att_1", "att_2"] });
+
+    // Partial attachment failure: cmdMessageSend forwards failedAttachments and actual delivered attachmentCount (including 0)
+    const partialExternalSend = vi.fn(async () => ({
+      state: "sent" as const,
+      externalRef: "ext_tg_partial",
+      platform: "telegram" as const,
+      messageId: "102",
+      attachmentCount: 0,
+      failedAttachments: [
+        { index: 0, filename: "huge.pdf", code: "file_too_large" as const, reason: "Request Entity Too Large" },
+      ],
+    }));
+    const res3 = await runStdinWithCode(
+      ["message", "send", "--external-ref", "ext_tg_partial", "-a", "att_huge", "--stdin"],
+      "Body delivered via fallback",
+      { externalSend: partialExternalSend },
+    );
+    expect(res3.code).toBe(0);
+    expect(res3.env).toEqual({
+      success: {
+        sent: "ext_tg_partial",
+        platform: "telegram",
+        messageId: "102",
+        attachmentCount: 0,
+        failedAttachments: [
+          { index: 0, filename: "huge.pdf", code: "file_too_large", reason: "Request Entity Too Large" },
+        ],
+      },
+    });
   });
 
   it("handles email --external-ref (ext_gm_*) sent and approval_pending states without misreporting", async () => {

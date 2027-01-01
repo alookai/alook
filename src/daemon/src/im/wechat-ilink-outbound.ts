@@ -1,4 +1,9 @@
 import { randomUUID } from "node:crypto";
+import {
+  sanitizeExternalSendErrorReason,
+  type ExternalSendAttachmentErrorCode,
+  type ExternalSendFailedAttachment,
+} from "@alook/shared";
 import { pipelineBounded } from "@alook/shared/concurrency";
 import type { DaemonImTriggerConfig } from "../server/contract.js";
 import {
@@ -36,10 +41,27 @@ export interface WeChatOutboundContext {
   signal?: AbortSignal;
 }
 
+function isWeChatFatalStatus(status: number): boolean {
+  return status === 401 || status === 403 || status === 409;
+}
+
+function classifyWeChatAttachmentErrorCode(
+  status: number,
+  error: string,
+  stage: "upload" | "send",
+): ExternalSendAttachmentErrorCode {
+  if (status === 413) return "file_too_large";
+  if (/timeout|timed out|abort/i.test(error)) return "timeout";
+  if (/unreachable|network|fetch|socket|econn/i.test(error)) return "network_error";
+  if (/rate.?limit/i.test(error)) return "rate_limited";
+  return stage === "upload" ? "upload_failed" : "send_failed";
+}
+
 async function postSendMessageItems(
   ctx: WeChatOutboundContext,
   entry: WeChatReplyRefEntry,
   items: readonly Record<string, unknown>[],
+  telemetryTarget: "send" | "send_attachment" = "send",
 ): Promise<WeChatSendResult> {
   const token = ctx.state.token;
   if (!token) {
@@ -94,11 +116,11 @@ async function postSendMessageItems(
           continue;
         }
         if (data?.errcode === SESSION_EXPIRED_ERRCODE || data?.ret === SESSION_EXPIRED_ERRCODE) {
-          emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", "send", "auth_failed");
+          emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", telemetryTarget, "auth_failed");
           ctx.onSessionExpired();
           return { ok: false, status: 409, error: "WeChat session expired" };
         }
-        emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", "send", "api_error");
+        emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", telemetryTarget, "api_error");
         return {
           ok: false,
           status: 409,
@@ -113,7 +135,14 @@ async function postSendMessageItems(
           : !res.ok
             ? classifyImError(null, { httpStatus: res.status, protocol: "http" })
             : { outcome: "error" as const, errorCode: "api_error" as const };
-        emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", "send", classified.errorCode, classified.outcome);
+        emitOpError(
+          ctx.onOpTelemetry,
+          "daemon.im",
+          "wechat",
+          telemetryTarget,
+          classified.errorCode,
+          classified.outcome,
+        );
         ctx.logger?.warn("wechat sendmessage failed", {
           triggerId: ctx.getConfig().triggerId,
           status: res.status,
@@ -121,9 +150,10 @@ async function postSendMessageItems(
           errcode: data?.errcode ?? null,
           errmsg: data?.errmsg ?? data?.msg ?? null,
         });
+        const status = res.status === 401 || res.status === 403 ? res.status : 502;
         return {
           ok: false,
-          status: 502,
+          status,
           error: data?.errmsg || data?.msg || `WeChat sendmessage failed (${res.status})`,
         };
       }
@@ -132,7 +162,7 @@ async function postSendMessageItems(
       const blockedErr = checkWeChatOutboundAlive(ctx);
       if (blockedErr) return blockedErr;
       const classified = classifyImError(err, { protocol: "http" });
-      emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", "send", classified.errorCode, classified.outcome);
+      emitOpError(ctx.onOpTelemetry, "daemon.im", "wechat", telemetryTarget, classified.errorCode, classified.outcome);
       return {
         ok: false,
         status: 502,
@@ -164,12 +194,14 @@ export async function sendWeChatMessage(
   }
 
   let lastMessageId: string | null = null;
+  let textDelivered = false;
   for (const chunk of splitWeChatText(text)) {
     const blockedChunk = checkWeChatOutboundAlive(ctx);
     if (blockedChunk) return blockedChunk;
     const textRes = await postSendMessageItems(ctx, entry, [{ type: 1, text_item: { text: chunk } }]);
     if (!textRes.ok) return textRes;
     lastMessageId = textRes.messageId;
+    textDelivered = true;
   }
 
   if (attachments.length === 0) return { ok: true, messageId: lastMessageId };
@@ -186,22 +218,81 @@ export async function sendWeChatMessage(
     },
   };
 
+  let succeededCount = 0;
+  let firstFailureStatus = 502;
+  const failedAttachments: ExternalSendFailedAttachment[] = [];
+
   const failed = await pipelineBounded(
     attachments,
     4,
     async (att) => checkWeChatOutboundAlive(guardedCtx) ?? uploadOutboundMediaToCdn(guardedCtx, entry, att),
-    async (uploaded): Promise<Extract<WeChatSendResult, { ok: false }> | undefined> => {
+    async (uploaded, index): Promise<Extract<WeChatSendResult, { ok: false }> | undefined> => {
       const blockedItem = checkWeChatOutboundAlive(guardedCtx);
       if (blockedItem) return blockedItem;
-      if (!uploaded.ok) return uploaded;
-      const mediaRes = await postSendMessageItems(guardedCtx, entry, [uploaded.item]);
-      if (!mediaRes.ok) return mediaRes;
+      const att = attachments[index]!;
+      if (!uploaded.ok) {
+        if (isWeChatFatalStatus(uploaded.status)) {
+          if (uploaded.status === 401 || uploaded.status === 403) {
+            emitOpError(guardedCtx.onOpTelemetry, "daemon.im", "wechat", "send_attachment", "auth_failed");
+          }
+          return uploaded;
+        }
+        const code = classifyWeChatAttachmentErrorCode(uploaded.status, uploaded.error, "upload");
+        emitOpError(
+          guardedCtx.onOpTelemetry,
+          "daemon.im",
+          "wechat",
+          "send_attachment",
+          code,
+          code === "timeout" ? "timeout" : "error",
+        );
+        if (failedAttachments.length === 0) firstFailureStatus = uploaded.status;
+        failedAttachments.push({
+          index,
+          filename: att.filename.slice(0, 255) || "attachment",
+          code,
+          reason: sanitizeExternalSendErrorReason(uploaded.error, "WeChat attachment upload failed"),
+        });
+        return undefined;
+      }
+      const mediaRes = await postSendMessageItems(guardedCtx, entry, [uploaded.item], "send_attachment");
+      if (!mediaRes.ok) {
+        if (isWeChatFatalStatus(mediaRes.status)) return mediaRes;
+        const code = classifyWeChatAttachmentErrorCode(mediaRes.status, mediaRes.error, "send");
+        if (failedAttachments.length === 0) firstFailureStatus = mediaRes.status;
+        failedAttachments.push({
+          index,
+          filename: att.filename.slice(0, 255) || "attachment",
+          code,
+          reason: sanitizeExternalSendErrorReason(mediaRes.error, "WeChat attachment send failed"),
+        });
+        return undefined;
+      }
+      succeededCount += 1;
       lastMessageId = mediaRes.messageId;
       return undefined;
     },
-    { shouldStop: (uploaded) => !uploaded.ok || checkWeChatOutboundAlive(guardedCtx) !== null },
+    {
+      shouldStop: (uploaded) =>
+        (!uploaded.ok && isWeChatFatalStatus(uploaded.status)) || checkWeChatOutboundAlive(guardedCtx) !== null,
+    },
   );
   if (failed) return failed;
 
+  if (succeededCount === 0 && !textDelivered) {
+    return {
+      ok: false,
+      status: firstFailureStatus,
+      error: failedAttachments[0]?.reason ?? "WeChat attachment send failed",
+    };
+  }
+  if (failedAttachments.length > 0) {
+    return {
+      ok: true,
+      messageId: lastMessageId,
+      attachmentCount: succeededCount,
+      failedAttachments,
+    };
+  }
   return { ok: true, messageId: lastMessageId };
 }

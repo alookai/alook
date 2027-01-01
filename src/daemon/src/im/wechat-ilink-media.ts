@@ -404,9 +404,10 @@ export async function uploadOutboundMediaToCdn(
           ? `${ctx.cdnBaseUrl}/upload?encrypted_query_param=${encodeURIComponent(uploadParam)}&filekey=${encodeURIComponent(filekey)}`
           : "";
     if (!upUrlRes.ok || hasIlinkApiError(upUrlData) || !uploadUrl) {
+      const status = upUrlRes.status === 401 || upUrlRes.status === 403 ? upUrlRes.status : 502;
       return {
         ok: false,
-        status: 502,
+        status,
         error: upUrlData?.errmsg || upUrlData?.msg || `WeChat getuploadurl failed (${upUrlRes.status})`,
       };
     }
@@ -421,7 +422,8 @@ export async function uploadOutboundMediaToCdn(
     const blockedAfterCdn = checkWeChatOutboundAlive(ctx);
     if (blockedAfterCdn) return blockedAfterCdn;
     if (!cdnRes.ok) {
-      return { ok: false, status: 502, error: `WeChat CDN upload failed (${cdnRes.status})` };
+      const status = cdnRes.status === 401 || cdnRes.status === 403 ? cdnRes.status : 502;
+      return { ok: false, status, error: `WeChat CDN upload failed (${cdnRes.status})` };
     }
     const encryptedParam = cdnRes.headers.get("x-encrypted-param")?.trim() ?? "";
     if (!encryptedParam) {

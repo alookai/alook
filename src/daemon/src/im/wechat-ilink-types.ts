@@ -1,3 +1,4 @@
+import type { ExternalSendFailedAttachment } from "@alook/shared";
 import type { Logger } from "../logger.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type {
@@ -100,7 +101,12 @@ export interface WeChatAdapterCallbacks {
 }
 
 export type WeChatSendResult =
-  | { ok: true; messageId: string | null }
+  | {
+      ok: true;
+      messageId: string | null;
+      attachmentCount?: number;
+      failedAttachments?: ExternalSendFailedAttachment[];
+    }
   | { ok: false; status: number; error: string };
 
 export interface IlinkCdnMediaField {
