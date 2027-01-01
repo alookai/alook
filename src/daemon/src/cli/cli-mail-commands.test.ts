@@ -458,6 +458,9 @@ describe("alook mail CLI commands", () => {
     expect(rootHelp).toContain("approval_pending");
     expect(rootHelp).toContain("draft_created");
     expect(rootHelp).toContain("outboundPolicy");
+    expect(rootHelp).toContain("replyMode");
+    expect(rootHelp).toContain("email_draft_only");
+    expect(rootHelp).toContain("email_read_only");
     expect(rootHelp).toContain("platform trigger --providers gmail");
     expect(rootHelp).toContain("Do NOT retry");
     expect(rootHelp).toContain("no automatic wakeup/reply");
@@ -470,11 +473,14 @@ describe("alook mail CLI commands", () => {
     expect(rootHelp).not.toContain('"pii?"');
 
     const accountsHelp = await runHelp(["mail", "accounts", "-h"]);
+    expect(accountsHelp).toContain("replyMode");
     expect(accountsHelp).toContain("outboundPolicy");
     expect(accountsHelp).toContain("readScope");
     expect(accountsHelp).toContain("machine_offline");
     expect(accountsHelp).toContain("platform trigger --create");
     expect(accountsHelp).not.toContain("outlook");
+    expect(accountsHelp).not.toContain("authType");
+    expect(accountsHelp).not.toMatch(/oauth/i);
 
     const listHelp = await runHelp(["mail", "list", "-h"]);
     expect(listHelp).toContain("mailRef");
@@ -482,6 +488,7 @@ describe("alook mail CLI commands", () => {
     expect(listHelp).toContain("newest-first");
     expect(listHelp).toContain("allowed_senders");
     expect(listHelp).toContain("ask owner, then run");
+    expect(listHelp).not.toMatch(/oauth/i);
 
     const readHelp = await runHelp(["mail", "read", "-h"]);
     expect(readHelp).toContain("externalRef");
@@ -498,10 +505,13 @@ describe("alook mail CLI commands", () => {
     expect(draftHelp).toContain("--stdin");
     expect(draftHelp).toContain("18 MiB");
     expect(draftHelp).toContain("alook pii list");
+    expect(draftHelp).toContain("email_read_only");
     expect(draftHelp).toContain("all optional");
 
     const sendHelp = await runHelp(["mail", "send", "-h"]);
     expect(sendHelp).toContain("approval_pending");
+    expect(sendHelp).toContain("email_read_only");
+    expect(sendHelp).toContain("email_draft_only");
     expect(sendHelp).toContain("approvalRef");
     expect(sendHelp).toContain("approvalRef` = DM card ref");
     expect(sendHelp).toContain("outboundPolicy");

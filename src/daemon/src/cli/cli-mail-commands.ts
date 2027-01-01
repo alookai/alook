@@ -232,12 +232,12 @@ export function registerMailCommands(program: Command, stdin: CliInputStream): v
 
   silentCommand(
     mail, "accounts",
-    "list connected owner email accounts, status, authType, replyMode, outboundPolicy, folderOrLabel, and readScope",
+    "list connected owner email accounts, status, replyMode, outboundPolicy, folderOrLabel, and readScope",
   )
     .addHelpText(
       "after",
       [
-        '\nReturns: {"accounts":[{"triggerId":"...","name":"...","provider":"gmail","authType":"oauth|app_password",'
+        '\nReturns: {"accounts":[{"triggerId":"...","name":"...","provider":"gmail",'
           + '"accountEmail":"...|null","status":"connected|setup_required|auth_required|session_expired|'
           + 'machine_offline|paused|error","replyMode":"ask_first|draft_only|read_only",'
           + '"outboundPolicy":"approval_required|auto_send",'
@@ -249,11 +249,7 @@ export function registerMailCommands(program: Command, stdin: CliInputStream): v
 
   silentCommand(mail, "list", `list or search recent emails newest-first (default limit ${EMAIL_MESSAGE_LIST_DEFAULT_LIMIT}, max ${EMAIL_MESSAGE_LIST_MAX_LIMIT})`)
     .option("--account <id>", "account email or triggerId (optional with one account)")
-    .option(
-      "--query <q>",
-      "search query (Gmail search syntax on OAuth accounts;"
-        + " case-insensitive sender/recipient/subject substring on App Password)",
-    )
+    .option("--query <q>", "plain case-insensitive substring filter on sender, recipients, and subject (header-only; not Gmail search operators)")
     .option("--unread", "return only unread emails")
     .option("--limit <n>", `max emails (1-${EMAIL_MESSAGE_LIST_MAX_LIMIT}, default ${EMAIL_MESSAGE_LIST_DEFAULT_LIMIT})`)
     .option("--cursor <token>", "pagination cursor from previous `nextCursor`")
