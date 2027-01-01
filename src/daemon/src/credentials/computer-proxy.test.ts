@@ -129,6 +129,9 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
             if (cmd.op === "observe" && app === "FsBoom") {
               throw Object.assign(new Error("no such file"), { code: "ENOENT" });
             }
+            if (cmd.op === "observe" && app === "LockedScreen") {
+              throw new ComputerError("screen_locked", "macOS screen is currently locked.", "Unlock and retry.");
+            }
             return driver.execute(cmd);
           },
         };
@@ -223,6 +226,23 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     const enoentRes = await postComputer(proxy.url, cloneReg.voucher, runCode('return await c.observe({ app: "FsBoom" });'));
     expect(enoentRes.status).toBe(500);
     expect(await enoentRes.json()).toMatchObject({ error: "no such file", code: "accessibility_error" });
+
+    // Uncaught guest JS errors map to HTTP 400 invalid_argument, and screen_locked maps to HTTP 409.
+    const guestErrRes = await postComputer(proxy.url, rwReg.voucher, runCode('throw new Error("guest bug");'));
+    expect(guestErrRes.status).toBe(400);
+    expect(await guestErrRes.json()).toMatchObject({ error: "guest bug", code: "invalid_argument" });
+
+    const lockedRes = await postComputer(
+      proxy.url,
+      rwReg.voucher,
+      runCode('return await c.observe({ app: "LockedScreen" });'),
+    );
+    expect(lockedRes.status).toBe(409);
+    expect(await lockedRes.json()).toMatchObject({
+      error: "macOS screen is currently locked.",
+      code: "screen_locked",
+      hint: "Unlock and retry.",
+    });
 
     // Validation edges on run payload (empty code, oversize code, invalid timeout)
     expect((await postComputer(proxy.url, rwReg.voucher, { op: "run", params: { code: "" } })).status).toBe(400);

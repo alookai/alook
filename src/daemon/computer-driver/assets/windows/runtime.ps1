@@ -1,4 +1,4 @@
-param([switch]$Serve)
+param([switch]$Serve, [string]$CacheDllPath = "")
 $ErrorActionPreference = "Stop"
 
 $csharpSource = @'
@@ -814,24 +814,135 @@ public static partial class AlookWinComputerHelper {
         default:
           return Fail("invalid_argument", "Unknown helper operation: " + op, null);
       }
-    } catch (InvalidOperationException ex) {
-      if (IsPolicyException(ex)) {
-        string code, msg;
-        PolicyDetails(ex, out code, out msg);
-        return Fail(code, msg, null);
-      }
-      return Fail("accessibility_error", ex.Message, null);
     } catch (Exception ex) {
-      return Fail("accessibility_error", ex.Message, null);
+      return MapDispatchException(ex);
     }
   }
 }
 '@
 
 $primitivesSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot "primitives.cs") -Raw -Encoding UTF8
-Add-Type -TypeDefinition ($csharpSource + "`n" + $primitivesSource) -ReferencedAssemblies @(
+$combinedSource = $csharpSource + "`n" + $primitivesSource
+$refAssemblies = @(
   "UIAutomationClient", "UIAutomationTypes", "WindowsBase", "System.Drawing", "System.Core"
 )
+$loadedFromCache = $false
+if (-not [string]::IsNullOrWhiteSpace($CacheDllPath)) {
+  try {
+    if ($CacheDllPath.StartsWith('\\') -or $CacheDllPath.StartsWith('//')) { throw 'unc' }
+    $CacheDllPath = [IO.Path]::GetFullPath($CacheDllPath)
+    if ($CacheDllPath.StartsWith('\\')) { throw 'unc' }
+    $netExt = "-net$([Environment]::Version.Major).dll"
+    $CacheDllPath = if ($CacheDllPath.EndsWith('.dll', [StringComparison]::OrdinalIgnoreCase)) {
+      $CacheDllPath.Substring(0, $CacheDllPath.Length - 4) + $netExt
+    } else { $CacheDllPath + $netExt }
+    $aclExt = 'System.IO.FileSystemAclExtensions, System.IO.FileSystem.AccessControl' -as [type]
+    $sidType = [Security.Principal.SecurityIdentifier]
+    $allowedSids = @($sidType::new('S-1-5-18'), $sidType::new('S-1-5-32-544'))
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+      if ($null -ne $identity.User) { $allowedSids += $identity.User }
+      if ($null -ne $identity.Owner) { $allowedSids += $identity.Owner }
+    } finally { $identity.Dispose() }
+    $creatorOwnerSid = $sidType::new('S-1-3-0')
+    $reparse = [IO.FileAttributes]::ReparsePoint
+    $fsr = [Security.AccessControl.FileSystemRights]
+    $writeMask = [int]($fsr::WriteData -bor $fsr::AppendData -bor $fsr::WriteAttributes -bor
+      $fsr::WriteExtendedAttributes -bor $fsr::Delete -bor $fsr::DeleteSubdirectoriesAndFiles -bor
+      $fsr::ChangePermissions -bor $fsr::TakeOwnership) -bor 0x50000000
+    $isSafeAcl = {
+      param($acl)
+      if ($null -eq $acl) { return $false }
+      $owner = $acl.GetOwner($sidType)
+      if (($null -eq $owner) -or -not ($allowedSids -contains $owner)) { return $false }
+      $rules = $acl.GetAccessRules($true, $true, $sidType)
+      if ($null -eq $rules -or $rules.Count -eq 0) { return $false }
+      foreach ($rule in $rules) {
+        if ($rule.AccessControlType -ne 'Allow') { continue }
+        $ref = $rule.IdentityReference
+        if (($allowedSids -contains $ref) -or ($ref -eq $creatorOwnerSid)) { continue }
+        if (([int]$rule.FileSystemRights -band $writeMask) -ne 0) { return $false }
+      }
+      return $true
+    }
+    $isSafeDir = {
+      param([string]$dirPath)
+      if (([IO.File]::GetAttributes($dirPath) -band $reparse) -ne 0) { return $false }
+      $dirAcl = if ($null -ne $aclExt) { $aclExt::GetAccessControl([IO.DirectoryInfo]::new($dirPath)) } else {
+        [IO.Directory]::GetAccessControl($dirPath)
+      }
+      return (& $isSafeAcl $dirAcl)
+    }
+    $tryLoadAssembly = {
+      param([string]$filePath)
+      if (-not [IO.File]::Exists($filePath)) { return 'missing' }
+      try {
+        if (([IO.File]::GetAttributes($filePath) -band $reparse) -ne 0) { return 'unsafe' }
+        $stream = [IO.FileStream]::new($filePath, 'Open', 'Read', 'Read, Delete')
+        try {
+          $fileAcl = if ($null -ne $aclExt) { $aclExt::GetAccessControl($stream) } else { $stream.GetAccessControl() }
+          if (-not (& $isSafeAcl $fileAcl)) { return 'unsafe' }
+          $ms = [IO.MemoryStream]::new()
+          try { $stream.CopyTo($ms); [byte[]]$bytes = $ms.ToArray() }
+          finally { $ms.Dispose() }
+        } finally { $stream.Dispose() }
+        if ($null -eq $bytes -or $bytes.Length -eq 0) { return 'invalid' }
+        if (('AlookWinComputerHelper' -as [type]) -eq $null) { [void][Reflection.Assembly]::Load($bytes) }
+        return $(if (('AlookWinComputerHelper' -as [type]) -ne $null) { 'loaded' } else { 'invalid' })
+      } catch {
+        return $(if ($_.Exception.GetBaseException() -is [UnauthorizedAccessException]) { 'unsafe' } else { 'invalid' })
+      }
+    }
+    $winDir = [IO.Path]::GetDirectoryName($CacheDllPath)
+    $cacheRoot = if ($winDir) { [IO.Path]::GetDirectoryName($winDir) } else { $null }
+    $parentDir = if ($cacheRoot) { [IO.Path]::GetDirectoryName($cacheRoot) } else { $null }
+    if ($winDir -and $cacheRoot -and $parentDir) {
+      $dirsSafe = [IO.Directory]::Exists($parentDir) -and (& $isSafeDir $parentDir)
+      $ancestor = [IO.Path]::GetDirectoryName($parentDir)
+      while ($dirsSafe -and $ancestor) {
+        if (([IO.File]::GetAttributes($ancestor) -band $reparse) -ne 0) { $dirsSafe = $false; break }
+        $ancestor = [IO.Path]::GetDirectoryName($ancestor)
+      }
+      if ($dirsSafe) {
+        foreach ($dir in @($cacheRoot, $winDir)) {
+          if (-not [IO.Directory]::Exists($dir)) { [void][IO.Directory]::CreateDirectory($dir) }
+          if (-not (& $isSafeDir $dir)) { $dirsSafe = $false; break }
+        }
+      }
+      if ($dirsSafe) {
+        $canCache = $true; $replaceExisting = $false
+        $status = & $tryLoadAssembly $CacheDllPath
+        if ($status -eq 'loaded') { $loadedFromCache = $true }
+        elseif ($status -eq 'unsafe') { $canCache = $false }
+        elseif ($status -eq 'invalid') { $replaceExisting = $true }
+        if (-not $loadedFromCache -and $canCache) {
+          $tmpSuffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+          $tmpDll = "$CacheDllPath.$PID.$tmpSuffix.dll"
+          try {
+            Add-Type -TypeDefinition $combinedSource -ReferencedAssemblies $refAssemblies `
+              -OutputAssembly $tmpDll -OutputType Library
+            if ((& $tryLoadAssembly $tmpDll) -eq 'loaded') {
+              $loadedFromCache = $true; $stalePath = $null
+              try {
+                if ($replaceExisting -and [IO.File]::Exists($CacheDllPath)) {
+                  $stalePath = "$CacheDllPath.stale.$PID.$tmpSuffix"
+                  [IO.File]::Move($CacheDllPath, $stalePath)
+                }
+                [IO.File]::Move($tmpDll, $CacheDllPath)
+              } catch {}
+              if ($stalePath -and [IO.File]::Exists($stalePath)) { try { [IO.File]::Delete($stalePath) } catch {} }
+            }
+          } finally {
+            if ([IO.File]::Exists($tmpDll)) { try { [IO.File]::Delete($tmpDll) } catch {} }
+          }
+        }
+      }
+    }
+  } catch {}
+}
+if (-not $loadedFromCache) {
+  Add-Type -TypeDefinition $combinedSource -ReferencedAssemblies $refAssemblies
+}
 
 function Convert-ToMap($obj) {
   $ht = @{}

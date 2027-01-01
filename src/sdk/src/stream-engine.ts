@@ -31,7 +31,7 @@ export const ALOOK_STREAM_DEFAULTS = {
 
 export const WEB_WS_DEFAULTS = {
   ...ALOOK_STREAM_DEFAULTS,
-  reconnectConnectTimeoutMs: 4_500,
+  reconnectConnectTimeoutMs: 8_000,
   validationTimeoutMs: 2_500,
   upgradeAuthFallbackMs: 400,
 } as const
@@ -113,7 +113,7 @@ export type StreamEngineConfig = WebWsTimings & {
   onContractMismatch?: (peerVersion: number) => void
   onDroppedFrame?: (info: AlookStreamDroppedFrame) => void
   onError?: (error: unknown, context: StreamEngineErrorContext) => void
-  onConnectAttemptStart?: (info: { generation: number; isReconnect: boolean }) => void
+  onConnectAttemptStart?: (info: { generation: number; isReconnect: boolean; reconnectAttempt: number }) => void
   onConnectAttemptFinish?: (info: {
     generation: number
     outcome: "ok" | "error" | "timeout"
@@ -181,6 +181,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
   let lastPhase: WebWsPhase | null = null
   let pendingToken: { controller: AbortController; generation: number } | null = null
   let connectStartedAt = 0
+  let wsOpened = false
   let activeConnectTimeoutMs = num("connectTimeoutMs")
   let hasAuthenticatedBefore = false
   let authenticatedGeneration: number | null = null
@@ -265,6 +266,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     const ws = socket
     const disconnected = reportDisconnect && authenticatedGeneration !== null
     socket = null
+    wsOpened = false
     authenticatedGeneration = null
     clearValidation()
     stopHeartbeat()
@@ -316,7 +318,6 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     gen: number,
     delayMs: number,
     budgetMs: number,
-    immediateRetry: boolean,
   ) => {
     clearT("connect")
     activeConnectTimeoutMs = budgetMs
@@ -328,9 +329,10 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
         recoverTimedOut(ws, gen, true)
         return
       }
-      cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "timeout", errorCode: "connect_timeout" })
+      const errorCode = wsOpened ? "auth_timeout" : "connect_timeout"
+      cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "timeout", errorCode })
       reconnectAttempt += 1
-      recoverTimedOut(ws, gen, immediateRetry)
+      recoverTimedOut(ws, gen, false)
     }, delayMs)
   }
 
@@ -487,12 +489,13 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     ws.onopen = () => {
       if (!owns(ws, gen)) return
       if (isOffline()) return ws.close()
+      wsOpened = true
       const fullConnectMs = num("connectTimeoutMs")
       if (activeConnectTimeoutMs < fullConnectMs && authenticatedGeneration !== gen) {
         const elapsedMs = Math.max(0, Date.now() - connectStartedAt)
         const authFloorMs = Math.min(fullConnectMs, num("reconnectConnectTimeoutMs"))
         const remainingMs = Math.max(authFloorMs, fullConnectMs - elapsedMs)
-        armConnectTimer(ws, gen, remainingMs, elapsedMs + remainingMs, false)
+        armConnectTimer(ws, gen, remainingMs, elapsedMs + remainingMs)
       }
       if (creds.token) return sendAuthFrame(creds.token)
       clearT("upgradeFallback")
@@ -580,6 +583,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       const wasAuthenticated = authenticatedGeneration === gen
       cfg.onClose?.({ code: event?.code, reason: event?.reason, wasAuthenticated, generation: gen })
       socket = null
+      wsOpened = false
       detachSocket(ws)
       stopHeartbeat()
       clearT("connect")
@@ -644,8 +648,9 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       ? Math.min(num("reconnectConnectTimeoutMs"), connectMs)
       : connectMs
     socket = ws
+    wsOpened = false
     connectStartedAt = Date.now()
-    armConnectTimer(ws, gen, effectiveTimeoutMs, effectiveTimeoutMs, isFirstReconnect)
+    armConnectTimer(ws, gen, effectiveTimeoutMs, effectiveTimeoutMs)
 
     attachSocketHandlers(ws, gen, creds, cfg.getCommunityContract?.() ?? COMMUNITY_CONTRACT_VERSION)
   }
@@ -725,7 +730,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
 
     const gen = prevGen + 1
     connectionGeneration = gen
-    cfg.onConnectAttemptStart?.({ generation: gen, isReconnect: hasAuthenticatedBefore })
+    cfg.onConnectAttemptStart?.({ generation: gen, isReconnect: hasAuthenticatedBefore, reconnectAttempt })
     clearT("reconnect")
 
     const fast = cfg.resolveCredentials?.({ hasAuthenticatedBefore, rejectedSessionTag, upgradeAuthUnavailable })

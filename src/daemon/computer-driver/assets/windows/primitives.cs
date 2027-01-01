@@ -526,6 +526,14 @@ public static partial class AlookWinComputerHelper {
     }
   }
 
+  private static bool OpenClipboardWithRetry() {
+    for (int i = 0; i < 5; i++) {
+      if (OpenClipboard(IntPtr.Zero)) return true;
+      if (i < 4) Thread.Sleep(20);
+    }
+    return false;
+  }
+
   private static Hashtable ReadClipboard(Hashtable p) {
     IntPtr fg; uint fgPid = ForegroundPid(out fg);
     if (fgPid > 0) AssertProcAllowed(ProcName((int)fgPid));
@@ -535,7 +543,7 @@ public static partial class AlookWinComputerHelper {
     uint fmtCloud = RegisterClipboardFormat("CanUploadToCloudClipboard");
     int maxChars = Math.Max(1, Math.Min(65536, Int(p, "maxChars", 16384)));
     string full = "";
-    if (!OpenClipboard(IntPtr.Zero)) return Fail("accessibility_error", "Failed to open Windows clipboard.", null);
+    if (!OpenClipboardWithRetry()) return Fail("accessibility_error", "Failed to open Windows clipboard.", null);
     try {
       if ((fmtExclude != 0 && IsClipboardFormatAvailable(fmtExclude)) || (fmtIgnore != 0 && IsClipboardFormatAvailable(fmtIgnore))) {
         return Fail("app_blocked", "Clipboard contains concealed/sensitive data excluded from monitor processing.", "Password managers and concealed clipboard entries are blocked to protect secrets.");
@@ -563,7 +571,7 @@ public static partial class AlookWinComputerHelper {
     string text = (string)p["text"];
     if (text.IndexOf('\0') >= 0) return Fail("invalid_argument", "Clipboard text must not contain NUL bytes.", null);
     if (text.Length > 196608) return Fail("invalid_argument", "Clipboard text exceeds 196608 characters.", null);
-    if (!OpenClipboard(IntPtr.Zero)) return Fail("accessibility_error", "Failed to open Windows clipboard.", null);
+    if (!OpenClipboardWithRetry()) return Fail("accessibility_error", "Failed to open Windows clipboard.", null);
     try {
       EmptyClipboard();
       char[] chars = (text + "\0").ToCharArray();
@@ -611,5 +619,20 @@ public static partial class AlookWinComputerHelper {
     Thread.Sleep(40);
     Hashtable waSnap = Snapshot(hWnd, selIdx, pid, appName, DEFAULT_MAX_ELEMENTS, noShot, DEFAULT_MAX_EDGE, "png", false, false);
     return Ok(Map("action", "windowAction", "effect", waEffect, "delivery", DeliveryAfter(fgBefore, hWnd), "route", "win32", "evidence", "win32:" + act, "verified", waEffect == "confirmed", "snapshot", waSnap));
+  }
+
+  public static Hashtable MapDispatchException(Exception ex) {
+    if (ex is ElementNotAvailableException)
+      return Fail("window_stale", ex.Message, "Re-observe the window to refresh stale UI elements.");
+    if (ex is ElementNotEnabledException) return Fail("element_not_enabled", ex.Message, null);
+    if (ex is UnauthorizedAccessException)
+      return Fail("permission_denied", ex.Message, "Target window may be elevated (Administrator).");
+    InvalidOperationException inv = ex as InvalidOperationException;
+    if (inv != null && IsPolicyException(inv)) {
+      string code, msg;
+      PolicyDetails(inv, out code, out msg);
+      return Fail(code, msg, null);
+    }
+    return Fail("accessibility_error", ex != null ? ex.Message : "Unknown error", null);
   }
 }

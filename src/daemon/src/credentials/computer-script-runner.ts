@@ -34,7 +34,7 @@ const QUICKJS_MAX_STACK_BYTES = 1024 * 1024;
 const MAX_CONCURRENT_SCRIPT_WORKERS = 6;
 const MAX_IDLE_SCRIPT_WORKERS = 2;
 const MAX_RUNS_PER_SCRIPT_WORKER = 100;
-const IDLE_SCRIPT_WORKER_TTL_MS = 30_000;
+const IDLE_SCRIPT_WORKER_TTL_MS = 120_000;
 
 interface PooledScriptWorker {
   worker: Worker;
@@ -628,7 +628,7 @@ function runWorkerSession(code: string, state: ScriptRunState, signal?: AbortSig
         const errPayload = isPlainObject(msg.error) ? msg.error : { message: String(msg.error ?? "Script failed") };
         const code: ComputerErrorCode = typeof errPayload.code === "string" && isComputerErrorCode(errPayload.code)
           ? errPayload.code
-          : "accessibility_error";
+          : "invalid_argument";
         const message = typeof errPayload.message === "string" && errPayload.message.trim()
           ? errPayload.message
           : (typeof errPayload.name === "string" ? errPayload.name : "Computer script failed.");
@@ -686,7 +686,9 @@ export async function executeComputerScript(
     const outcome = await runWorkerSession(code, state, options.signal);
 
     if (!outcome.ok) {
-      const skipRecovery = outcome.aborted === true || (isRemote && outcome.code === "action_timeout");
+      const skipRecovery = outcome.aborted === true
+        || outcome.code === "screen_locked"
+        || (isRemote && outcome.code === "action_timeout");
       const latestSnapshot = state.lastTarget && !skipRecovery
         ? await fetchRecoverySnapshot(options.controller, options.actorKey, state.lastTarget)
         : undefined;

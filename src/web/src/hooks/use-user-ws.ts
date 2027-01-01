@@ -49,6 +49,7 @@ export const WS_FOREGROUND_SENTINEL_INTERVAL_MS = 10_000
 export const WS_FOREGROUND_SUSPENSION_GAP_MS = 30_000
 export const WS_ROOM_RENEW_INTERVAL_MS = WEB_WS_DEFAULTS.roomRenewIntervalMs
 export const WS_NETWORK_CHANGE_DEBOUNCE_MS = 500
+const WS_NETWORK_CONNECT_GRACE_MS = 4_500
 export const WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS = 10_000
 export const WS_NETWORK_UNAUTH_RECONNECT_COOLDOWN_MS = 10_000
 export const WS_NETWORK_PROBE_SUPPRESSED_SUMMARY_MS = 60_000
@@ -259,10 +260,10 @@ function createUserWsController(
         else console.warn("[ws] message callback threw", { type: ctx.eventType ?? "unknown" })
       }
     },
-    onConnectAttemptStart: ({ generation, isReconnect }) => {
+    onConnectAttemptStart: ({ generation, isReconnect, reconnectAttempt }) => {
       suspendedAt = null
       connectAttemptStartedAt = Date.now()
-      telemetry.start(generation, isReconnect)
+      telemetry.start(generation, isReconnect, reconnectAttempt)
     },
     onConnectAttemptFinish: ({ generation, outcome, errorCode }) => {
       connectAttemptStartedAt = null
@@ -391,7 +392,7 @@ function createUserWsController(
 
     const isFreshConnecting = (status.hasPendingToken || status.isAwaitingAuth)
       && connectAttemptStartedAt !== null
-      && now - connectAttemptStartedAt < WS_RECONNECT_CONNECT_TIMEOUT_MS
+      && now - connectAttemptStartedAt < WS_NETWORK_CONNECT_GRACE_MS
     if (isFreshConnecting) {
       networkProbeTelemetry.recordSuppressed(source, "suppressed_connecting")
       return
@@ -599,6 +600,7 @@ function createUserWsController(
     send: sendGated,
     reconnectNow: () => {
       refetchUsed = false
+      telemetry.clear()
       consumeOfflineRecovery()
       if (isOffline()) {
         validationNeeded = true

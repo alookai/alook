@@ -3194,7 +3194,7 @@ describe("useUserWs", () => {
     expect(onValidated).toHaveBeenCalledTimes(1)
   })
 
-  it("uses 4.5s reconnect timeout, retires awaiting sockets on wake, and drops sleep-jump timeouts", async () => {
+  it("uses 8s reconnect timeout with backoff, retires sockets on wake, and drops sleep-jump timeouts", async () => {
     vi.resetModules()
     const analytics = await import("@/lib/analytics-foundation")
     const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
@@ -3209,9 +3209,9 @@ describe("useUserWs", () => {
       ))
       const { mod, ws: ws1 } = await mountAuthenticated()
       expect(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS).toBe(10_000)
-      expect(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS).toBe(4_500)
+      expect(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS).toBe(8_000)
 
-      // 1. First reconnect attempt times out at 4.5s and re-dials immediately without backoff.
+      // 1. First reconnect attempt times out at 8s and waits in jittered backoff (no immediate retry).
       setupTokenFetch()
       ws1.simulateClose(1006)
       await vi.advanceTimersByTimeAsync(990)
@@ -3223,11 +3223,18 @@ describe("useUserWs", () => {
       await flushPromises()
       expect(ws2.closed).toBe(true)
       expect(wsTimeouts()).toHaveLength(1)
+      expect(MockWebSocket.instances).toHaveLength(2)
+
+      // Backoff fires at ~1_980ms (window=2000 * 0.99) to dial ws3.
+      setupTokenFetch()
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
       expect(MockWebSocket.instances).toHaveLength(3)
 
       // 2. Native OS resume retires an in-flight CONNECTING socket instead of stalling until connect timeout.
       const ws3 = MockWebSocket.instances[2]!
       expect(ws3.readyState).toBe(MockWebSocket.CONNECTING)
+      setupTokenFetch()
       channels[0]!.onmessage("resumed")
       await flushPromises()
       expect(ws3.closed).toBe(true)
@@ -3235,6 +3242,7 @@ describe("useUserWs", () => {
 
       // 3. Sentinel 30s+ sleep gap retires an awaiting-auth socket immediately even when connectTimeout is unelapsed.
       const ws4 = MockWebSocket.instances[3]!
+      setupTokenFetch()
       const sentinelTick = findSentinelTick(intervalSpy, mod.WS_FOREGROUND_SENTINEL_INTERVAL_MS)
       vi.setSystemTime(Date.now() + mod.WS_FOREGROUND_SUSPENSION_GAP_MS + 1)
       sentinelTick()
@@ -3245,6 +3253,7 @@ describe("useUserWs", () => {
       // 4. Wall-clock sleep jump during connect timer clears telemetry (no spurious connect_timeout) and re-dials.
       const ws5 = MockWebSocket.instances[4]!
       const timeoutsBeforeSleep = wsTimeouts().length
+      setupTokenFetch()
       vi.setSystemTime(Date.now() + 30_000)
       await vi.advanceTimersByTimeAsync(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS)
       await flushPromises()
@@ -3587,4 +3596,85 @@ describe("useUserWs", () => {
       expect(onNetworkChange).not.toHaveBeenCalled()
     },
   )
+
+  it("tags ws.connect target and dedupes consecutive outage connect_timeout while keeping auth_timeout", async () => {
+    vi.resetModules()
+    const analytics = await import("@/lib/analytics-foundation")
+    const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.5)
+    const wsEvents = () =>
+      trackSpy.mock.calls
+        .map((c) => c[0])
+        .filter((e) => e.name === "ws.connect")
+    try {
+      const { mod, ws: wsLive } = await mountAuthenticated()
+      trackSpy.mockClear()
+
+      // Attempt 0 (first_attempt) -> 8s connect_timeout (emitted)
+      wsLive.simulateClose(1006)
+      setupTokenFetch()
+      await vi.advanceTimersByTimeAsync(500)
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS)
+      await flushPromises()
+
+      // Attempt 1 (backoff_retry) -> 10s connect_timeout (emitted)
+      setupTokenFetch()
+      await vi.advanceTimersByTimeAsync(1_000)
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
+      await flushPromises()
+
+      // Attempt 2 (backoff_retry) -> 10s connect_timeout (SUPPRESSED)
+      setupTokenFetch()
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
+      await flushPromises()
+
+      // Manual reconnectNow() resets suppression so next connect_timeout emits cleanly even at attempt >= 2.
+      setupTokenFetch()
+      latestHookResult!.reconnectNow()
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
+      await flushPromises()
+
+      // Next retry opens, then auth_timeout (ALWAYS emitted!)
+      setupTokenFetch()
+      await vi.advanceTimersByTimeAsync(15_000)
+      await flushPromises()
+      const wsAuthHang = MockWebSocket.instances.at(-1)!
+      wsAuthHang.simulateOpen()
+      await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
+      await flushPromises()
+
+      // Next retry server close 1008 (ALWAYS emitted!)
+      setupTokenFetch()
+      await vi.advanceTimersByTimeAsync(15_000)
+      await flushPromises()
+      MockWebSocket.instances.at(-1)!.simulateClose(1008)
+      await flushPromises()
+
+      // Final retry recovers ok (ALWAYS emitted!)
+      setupTokenFetch()
+      await vi.advanceTimersByTimeAsync(15_000)
+      await flushPromises()
+      MockWebSocket.instances.at(-1)!.authenticate()
+
+      const emitted = wsEvents()
+      for (const ev of emitted) expect(parseAnalyticsEvent(ev)).not.toBeNull()
+      expect(emitted.map((e) => [e.surface, e.target, e.outcome, e.errorCode ?? ""])).toEqual([
+        ["reconnect", "first_attempt", "timeout", "connect_timeout"],
+        ["reconnect", "backoff_retry", "timeout", "connect_timeout"],
+        ["reconnect", "backoff_retry", "timeout", "connect_timeout"],
+        ["reconnect", "backoff_retry", "timeout", "auth_timeout"],
+        ["reconnect", "backoff_retry", "error", "ws_close_1008"],
+        ["reconnect", "backoff_retry", "ok", ""],
+      ])
+    } finally {
+      cleanupAllEffects()
+      randomSpy.mockRestore()
+      trackSpy.mockRestore()
+    }
+  })
 })

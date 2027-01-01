@@ -13,19 +13,43 @@ export const WS_RECONNECT_MAX = Number(process.env.NEXT_PUBLIC_WS_RECONNECT_MAX_
 export const WS_TOKEN_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_WS_TOKEN_TIMEOUT_MS) || 10_000
 
 export function createWsConnectTelemetry() {
-  let attempt: { generation: number; startedAt: number; surface: "initial" | "reconnect" } | null = null
-  const clear = () => { attempt = null }
-  const start = (generation: number, reconnect: boolean) => {
-    attempt = { generation, startedAt: analyticsNowMs(), surface: reconnect ? "reconnect" : "initial" }
+  let attempt: {
+    generation: number
+    startedAt: number
+    surface: "initial" | "reconnect"
+    target: "first_attempt" | "backoff_retry"
+    reconnectAttempt: number
+  } | null = null
+  let consecutiveConnectTimeouts = 0
+  const clear = () => {
+    attempt = null
+    consecutiveConnectTimeouts = 0
+  }
+  const start = (generation: number, reconnect: boolean, reconnectAttempt = 0) => {
+    if (reconnectAttempt === 0) consecutiveConnectTimeouts = 0
+    attempt = {
+      generation,
+      startedAt: analyticsNowMs(),
+      surface: reconnect ? "reconnect" : "initial",
+      target: reconnectAttempt === 0 ? "first_attempt" : "backoff_retry",
+      reconnectAttempt,
+    }
   }
   const finish = (generation: number, outcome: "ok" | "error" | "timeout", errorCode?: string) => {
     if (!attempt || attempt.generation !== generation) return
     const current = attempt
     attempt = null
+    if (outcome === "timeout" && errorCode === "connect_timeout") {
+      consecutiveConnectTimeouts += 1
+      if (current.reconnectAttempt >= 2 && consecutiveConnectTimeouts >= 2) return
+    } else {
+      consecutiveConnectTimeouts = 0
+    }
     trackAnalyticsEvent({
       kind: "operation",
       name: "ws.connect",
       surface: current.surface,
+      target: current.target,
       outcome,
       ...(errorCode ? { errorCode } : {}),
       durationMs: Math.max(0, analyticsNowMs() - current.startedAt),

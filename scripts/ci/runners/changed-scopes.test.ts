@@ -1056,8 +1056,14 @@ describe("canonical execution plan", () => {
     expect(result.full, paths.join(",") || "empty").toBe(true)
     expect(result.ui.specs).toEqual(["all"])
     expect(result.suites.integration).toEqual(["daemon", "web"])
-    expect(result.suites.windows).toEqual(["agent-driver", "app", "daemon"])
+    expect(result.suites.windows).toEqual(["agent-driver", "app", "computer-driver", "daemon"])
     if (expectedReason) expect(result.full_reason).toBe(expectedReason)
+  })
+
+  it("selects the computer-driver Windows suite when @alook/computer-driver changes", () => {
+    const result = plan(["src/daemon/computer-driver/src/providers/windows.ts"])
+    expect(result.suites.windows).toEqual(["computer-driver", "daemon"])
+    expect(result.jobs.test_windows).toBe(true)
   })
 
   it("fails closed when forceFull is requested on docs-only changes", () => {

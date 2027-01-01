@@ -41,6 +41,16 @@ func isScreenLocked() -> Bool {
   return (dict["CGSSessionScreenIsLocked"] as? NSNumber)?.intValue == 1
 }
 
+func assertScreenUnlocked(_ detail: String) throws {
+  guard !isScreenLocked() else {
+    throw HelperError(
+      "screen_locked",
+      "macOS screen is currently locked; \(detail)",
+      hint: "Unlock the macOS display and retry."
+    )
+  }
+}
+
 func restorePreviousApp(_ prev: NSRunningApplication?, target: NSRunningApplication) {
   guard let prev, prev.processIdentifier != target.processIdentifier, !prev.isTerminated else { return }
   activateApp(prev)
@@ -363,10 +373,7 @@ func captureWithScreenCaptureKit(filter: SCContentFilter, config: SCStreamConfig
 }
 
 func captureDisplay(_ params: [String: Any], state: HelperState) throws -> [String: Any] {
-  if isScreenLocked() {
-    throw HelperError("window_not_focused", "macOS screen is currently locked; display cannot be captured while locked.",
-                      hint: "Unlock the macOS display and retry.")
-  }
+  try assertScreenUnlocked("display cannot be captured while locked.")
   try assertNoActiveSecurityPrompt()
   guard CGPreflightScreenCaptureAccess() else {
     throw HelperError("permission_denied", "Screen Recording permission is not granted.",
@@ -493,7 +500,10 @@ func postDrag(from start: CGPoint, to end: CGPoint, button: String, steps: Int, 
 
 func performWindowAction(app: NSRunningApplication, win: ResolvedWindow, params: [String: Any], state: HelperState) throws -> [String: Any] {
   guard let act = params["action"] as? String else { throw HelperError("invalid_argument", "\"action\" is required.") }
-  let lockedHint: String? = isScreenLocked() ? "macOS screen is currently locked; unlock the display to allow window and UI actions." : nil
+  func failWindowAction(_ message: String) throws -> Never {
+    try assertScreenUnlocked("windows cannot be controlled while locked.")
+    throw HelperError("action_not_supported", message)
+  }
   switch act {
   case "move":
     guard let x = (params["x"] as? NSNumber)?.doubleValue, let y = (params["y"] as? NSNumber)?.doubleValue else {
@@ -501,7 +511,7 @@ func performWindowAction(app: NSRunningApplication, win: ResolvedWindow, params:
     }
     var pt = CGPoint(x: x, y: y)
     guard let axVal = AXValueCreate(.cgPoint, &pt), AXUIElementSetAttributeValue(win.axWindow, kAXPositionAttribute as CFString, axVal) == .success else {
-      throw HelperError("action_not_supported", "Window does not accept AXPosition changes.", hint: lockedHint)
+      try failWindowAction("Window does not accept AXPosition changes.")
     }
   case "resize":
     guard let w = (params["width"] as? NSNumber)?.doubleValue, let h = (params["height"] as? NSNumber)?.doubleValue, w >= 50, h >= 50 else {
@@ -509,15 +519,15 @@ func performWindowAction(app: NSRunningApplication, win: ResolvedWindow, params:
     }
     var sz = CGSize(width: w, height: h)
     guard let axVal = AXValueCreate(.cgSize, &sz), AXUIElementSetAttributeValue(win.axWindow, kAXSizeAttribute as CFString, axVal) == .success else {
-      throw HelperError("action_not_supported", "Window does not accept AXSize changes.", hint: lockedHint)
+      try failWindowAction("Window does not accept AXSize changes.")
     }
   case "minimize":
     guard axSetBool(win.axWindow, kAXMinimizedAttribute, true) else {
-      throw HelperError("action_not_supported", "Window does not support AXMinimized.", hint: lockedHint)
+      try failWindowAction("Window does not support AXMinimized.")
     }
   case "restore":
     if axBool(win.axWindow, kAXMinimizedAttribute) == true, !axSetBool(win.axWindow, kAXMinimizedAttribute, false) {
-      throw HelperError("action_not_supported", "Window refused to unminimize.", hint: lockedHint)
+      try failWindowAction("Window refused to unminimize.")
     }
     if axBool(win.axWindow, "AXFullScreen") == true { _ = axSetBool(win.axWindow, "AXFullScreen", false) }
   case "maximize":
@@ -545,13 +555,13 @@ func performWindowAction(app: NSRunningApplication, win: ResolvedWindow, params:
             let sVal = AXValueCreate(.cgSize, &sz),
             AXUIElementSetAttributeValue(win.axWindow, kAXPositionAttribute as CFString, pVal) == .success,
             AXUIElementSetAttributeValue(win.axWindow, kAXSizeAttribute as CFString, sVal) == .success else {
-        throw HelperError("action_not_supported", "Window does not accept maximize via AXZoomButton or AXPosition/AXSize.", hint: lockedHint)
+        try failWindowAction("Window does not accept maximize via AXZoomButton or AXPosition/AXSize.")
       }
     }
   case "close":
     guard (params["allowClose"] as? Bool) == true else { throw HelperError("permission_denied", "Closing a window requires explicit \"allowClose\": true.") }
     guard pressAxButton(win.axWindow, kAXCloseButtonAttribute) else {
-      throw HelperError("action_not_supported", "Window does not expose a pressable AXCloseButton.", hint: lockedHint)
+      try failWindowAction("Window does not expose a pressable AXCloseButton.")
     }
     let closedSnap: [String: Any] = ["id": state.nextSnapshotId(), "app": appInfoDict(app), "window": win.info, "treeText": "", "elementCount": 0]
     return ["action": "windowAction", "effect": "confirmed", "delivery": "background", "route": "accessibility", "evidence": "ax:close", "verified": true, "snapshot": closedSnap]
