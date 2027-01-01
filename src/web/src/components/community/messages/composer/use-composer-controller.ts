@@ -675,11 +675,13 @@ export function useComposerController(
   }, [draftKey, editor, isForumThreadBody, protocol, resetPopups, suppressSuggestions, syncDocState])
 
   const previousPendingCountRef = useRef(pendingFiles.length)
+  const skipPendingDraftChangeRef = useRef(false)
   useEffect(() => {
     emitDirtyTransition(editor)
     if (previousPendingCountRef.current !== pendingFiles.length) {
       previousPendingCountRef.current = pendingFiles.length
-      if (!protocol.get().suppress) latestRef.current.onDraftChange?.()
+      if (skipPendingDraftChangeRef.current) skipPendingDraftChangeRef.current = false
+      else if (!protocol.get().suppress) latestRef.current.onDraftChange?.()
     }
   }, [pendingFiles, editor, emitDirtyTransition, protocol])
 
@@ -868,21 +870,18 @@ export function useComposerController(
       resetPopups()
     },
     restoreDraft: (text, restoredAttachments) => {
-      const hasAttachments = Boolean(
-        restoredAttachments && restoredAttachments.length > 0 && !protocol.get().hideAttach,
-      )
-      if (!protocol.get().active || !editor || (!text && !hasAttachments)) return
-      if (hasSendableContent(editor.state.doc) || latestRef.current.readPendingFiles().length > 0) return
-      if (text) {
-        const doc: JSONContent = buildPlainTextComposerDoc(text)
-        suppressSuggestions(() => {
-          editor.commands.setContent(doc, { emitUpdate: true })
-          syncDocState(editor)
-        })
-      }
+      const hasAttachments = Boolean(restoredAttachments?.length && !protocol.get().hideAttach)
+      if (!protocol.get().active || !editor || (!text && !hasAttachments)) return false
+      if (hasSendableContent(editor.state.doc) || latestRef.current.readPendingFiles().length > 0) return false
+      if (text) suppressSuggestions(() => {
+        editor.commands.setContent(buildPlainTextComposerDoc(text), { emitUpdate: true })
+        syncDocState(editor)
+      })
       if (hasAttachments && restoredAttachments) {
+        skipPendingDraftChangeRef.current = true
         latestRef.current.restorePendingFiles?.(restoredAttachments)
       }
+      return true
     },
     isEmpty: () => !editor || (!hasSendableContent(editor.state.doc) && latestRef.current.readPendingFiles().length === 0),
     openFilePicker: () => {

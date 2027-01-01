@@ -10,7 +10,12 @@ import { useCommunityMutationOrigin } from "./community-origin"
 import { getConfirmedSentMessage } from "./mutations/messages"
 import { type SendMessageArgs, type SendMessageResult } from "@/lib/community/messages/message-send-input"
 import type { SendAttachment } from "@/lib/community/models/message"
-import { acceptMessageIntent, prepareMessageIntent, messageSendError } from "@/lib/community/messages/message-send-intent"
+import {
+  acceptMessageIntent,
+  markOutboxPostFailedIfLive,
+  prepareMessageIntent,
+  messageSendError,
+} from "@/lib/community/messages/message-send-intent"
 import {
   cancelBotReplyTtftForNonce,
   failBotReplyTtftForNonce,
@@ -61,13 +66,19 @@ export function useDmMessageSender() {
         return prepared
       }
       const { payload, attachments: uploadedAttachments } = prepared
-      assert()
+      try {
+        assert()
+      } catch (error) {
+        markOutboxPostFailedIfLive(communityRuntime, scope, nonce)
+        throw error
+      }
       let result: SendMessageResult
       try {
         result = await sendDmMessageAsync({
           dmId,
           content: payload.message.content ?? "",
           replyToId: payload.message.replyTo?.id,
+          ...(payload.message.replyTo?.seq != null ? { replyToSeq: payload.message.replyTo.seq } : {}),
           mentionType: payload.mentionType,
           attachments: uploadedAttachments,
           nonce,

@@ -9,7 +9,7 @@ import { community_messages_context_not_found } from "#paraglide/messages/commun
 import { withImageGallery } from "./media/image-preview-gallery"
 
 import { Button } from "@/components/ui/button"
-import { messagePreviewText } from "@alook/shared"
+import { toReplyTarget } from "@/lib/community/messages/reply-preview"
 import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store"
 
 import { useCommunityRuntime } from "@/stores/community/runtime"
@@ -388,13 +388,7 @@ function MessageContextSheetContent({
   const onReplyId = useCallback((id: string) => {
     if (!onReply) return
     const m = findMessage(id)
-    if (!m) return
-    onReply({
-      id: m.id,
-      ...(m.authorId ? { authorId: m.authorId } : {}),
-      authorName: m.authorName ?? "",
-      text: messagePreviewText(m),
-    })
+    if (m) onReply(toReplyTarget(m))
   }, [findMessage, onReply])
 
   // Mark works for both channel and DM (unlike pin) — the sheet's channelId is

@@ -37,6 +37,7 @@ import {
   createAccountIdbPersisterCore,
   decodeDiskSnapshot,
   invalidateColdIdentityHandoff,
+  isMessageOutboxCacheKey,
   publishCacheInvalidation,
   readEligibility,
   rememberColdIdentityHandoff,
@@ -63,6 +64,10 @@ import {
   invalidateGenUiSourceMemoryCache,
   isGenUiSourceCacheKey,
 } from "./community/media/genui-source-cache"
+import {
+  clearMessageOutboxChannels,
+  messageOutboxSizeBytes,
+} from "./community/messages/outbox-persistence"
 import { PERSIST_MAX_AGE_MS } from "./query-client"
 import { DEHYDRATE_COALESCE_MS } from "./coalesced-query-persist"
 export { PERSIST_VERSION, PERSIST_BUSTER, PERSIST_CACHE_PREFIX, PERSIST_ACCOUNT_PREFIX, type PersistedAccountIdentity } from "./persisted-account-identity"
@@ -618,6 +623,7 @@ function isPersistedCacheBlobKey(key: IDBValidKey): key is string {
     || isHtmlPreviewHeightCacheKey(key)
     || isHtmlPreviewSourceCacheKey(key)
     || isGenUiSourceCacheKey(key)
+    || isMessageOutboxCacheKey(key)
     || typeof key === "string" && /^alook:(?:qc:[^:]+|business:v\d+):[^:]+(?::application)?:client$/.test(key)
 }
 
@@ -672,7 +678,10 @@ export async function retirePersistedAccountIdentity(identity: AccountIdentityRe
     await clearAccountRows(store, identity.id)
     return true
   })
-  if (retired) publishCacheInvalidation()
+  if (retired) {
+    notifyAccountStorageReset()
+    publishCacheInvalidation()
+  }
 }
 
 function boundDomainWindows(payloads: Array<{ domain: DisplayDomain; snapshot: PersistedClient }>) {
@@ -803,6 +812,7 @@ async function retireChannelRows(store: IDBObjectStore, key: string, userId: str
   await clearHtmlPreviewHeightChannels(store, userId, scopes)
   await clearHtmlPreviewSourceChannels(store, userId, scopes)
   await clearGenUiSourceChannels(store, userId, scopes)
+  await clearMessageOutboxChannels(store, userId, scopes)
   const decoded = decodeDiskSnapshot(await promisifyRequest<unknown>(store.get(key)))
   if (decoded) {
     const snapshot = scrubDehydratedClient(decoded.snapshot, userId, changedChannelFences(fences, decoded.fences), undefined, domain)
@@ -844,6 +854,8 @@ export async function getPersistedCacheSizeBytes(signal?: AbortSignal): Promise<
         total += htmlPreviewSourceSizeBytes(cursor.value)
       } else if (isGenUiSourceCacheKey(cursor.key)) {
         total += genUiSourceSizeBytes(cursor.value)
+      } else if (isMessageOutboxCacheKey(cursor.key)) {
+        total += messageOutboxSizeBytes(cursor.value)
       }
       cursor.continue()
     }

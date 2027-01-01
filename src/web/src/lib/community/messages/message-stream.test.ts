@@ -791,4 +791,17 @@ describe("attachment ownership effects", () => {
     state = apply(state, { type: "retry", nonce: "dc_nonce" }).state
     expect(getOutboxRetryPayload(state, "dc_nonce")?.analyticsOperation).toBe("decision_card.respond")
   })
+
+  it("revokes newly allocated blob URLs when hydrateFailed receives a duplicate nonce", () => {
+    const existing = submit(emptyMessageOverlay(), intent("dup_n", 1))
+    const dup = apply(existing, {
+      type: "hydrateFailed",
+      uploadStatus: "failed",
+      intent: intent("dup_n", 2, {
+        localUploads: [{ file: { name: "a.png" } as File, previewObjectUrl: "blob:dup-1" }],
+      }),
+    })
+    expect(dup.state).toBe(existing)
+    expect(dup.effects).toEqual([{ type: "revokeObjectUrl", url: "blob:dup-1" }])
+  })
 })

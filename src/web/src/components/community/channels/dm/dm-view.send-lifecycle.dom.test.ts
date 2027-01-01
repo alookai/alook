@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   canRead: true,
   initialDisplayReady: true,
   seqContext: vi.fn(),
+  composer: vi.fn(),
 }))
 vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: vi.fn() }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => mocks.breakpoint }))
@@ -44,7 +45,30 @@ vi.mock("@/hooks/community/use-friends", () => ({
     blocked: mocks.blocked ? [{ id: "peer", userId: "peer", name: "Peer" }] : [],
   }),
 }))
-vi.mock("@/hooks/community/use-messages", () => ({ useDmMessages: () => ({ messages: mocks.failed ? [{ id: "failed", clientNonce: "retry_nonce", authorId: "u_me", type: "chat", content: "retry" }] : [], positionEntry: mocks.positionEntry, initialDisplayReady: mocks.initialDisplayReady, readSnapshotFetching: mocks.windowBlocked, positionDataState: mocks.windowBlocked ? "pending" : "ready", isLoading: mocks.messagesLoading, isPending: mocks.messagesLoading, isError: false, latestSeq: 0, navigationBlocked: mocks.windowBlocked }) }))
+vi.mock("@/hooks/community/use-messages", () => ({
+  useDmMessages: () => ({
+    messages: mocks.failed
+      ? [{
+          id: "failed",
+          seq: 7,
+          clientNonce: "retry_nonce",
+          authorId: "u_me",
+          authorName: "Me",
+          type: "chat",
+          content: "retry",
+        }]
+      : [],
+    positionEntry: mocks.positionEntry,
+    initialDisplayReady: mocks.initialDisplayReady,
+    readSnapshotFetching: mocks.windowBlocked,
+    positionDataState: mocks.windowBlocked ? "pending" : "ready",
+    isLoading: mocks.messagesLoading,
+    isPending: mocks.messagesLoading,
+    isError: false,
+    latestSeq: 0,
+    navigationBlocked: mocks.windowBlocked,
+  }),
+}))
 vi.mock("@/hooks/community/use-channel-metadata", () => ({ useChannelMetadata: () => ({ canRead: mocks.canRead, status: mocks.canRead ? "readable" : "pending", denied: false, revoked: false }) }))
 vi.mock("@/hooks/community/use-channel-following-bots", async importOriginal => ({
   ...await importOriginal<typeof import("@/hooks/community/use-channel-following-bots")>(),
@@ -81,7 +105,16 @@ vi.mock("./dm-header", () => ({
 vi.mock("@/components/community/community-avatar", () => ({ Avatar: () => null }))
 vi.mock("@/components/community/messages/message-context-sheet", () => ({ MessageContextSheet: () => null }))
 vi.mock("@/components/community/messages/composer/conversation-footer-shell", () => ({ ConversationFooterSlotProvider: ({ children }: PropsWithChildren) => children, ConversationFooterShell: ({ children }: PropsWithChildren) => children }))
-vi.mock("@/components/community/messages/composer/composer", () => ({ ComposerSkeleton: () => React.createElement("div", { "data-testid": "composer-pending" }), Composer: ({ onAcceptSend }: { onAcceptSend: (text: string) => boolean }) => React.createElement("button", { onClick: () => onAcceptSend("hello") }, "Send") }))
+vi.mock("@/components/community/messages/composer/composer", () => ({
+  ComposerSkeleton: () => React.createElement("div", { "data-testid": "composer-pending" }),
+  Composer: (props: {
+    onAcceptSend: (text: string, a?: unknown, m?: unknown, meta?: { inferredReplyToId?: string }) => boolean
+    replyingTo?: { id?: string; seq?: number } | null
+  }) => {
+    mocks.composer(props)
+    return React.createElement("button", { onClick: () => props.onAcceptSend("hello") }, "Send")
+  },
+}))
 vi.mock("@/components/community/messages/list/message-list", () => ({ MessageList: (props: { onRetry?: (id: string) => void }) => {
   mocks.list(props)
   return React.createElement("button", { onClick: () => props.onRetry?.("failed") }, "Retry")
@@ -91,6 +124,7 @@ beforeEach(() => {
   mocks.api.mockReset()
   mocks.list.mockReset()
   mocks.seqContext.mockReset()
+  mocks.composer.mockReset()
   mocks.positionEntry = null
   mocks.failed = true
   mocks.breakpoint = "mobile"
@@ -414,6 +448,37 @@ describe("real DmView accepted send UI lifecycle", () => {
     expect(secondProps.onOpenProfile).toBe(firstProps.onOpenProfile)
     expect(secondProps.onOpenThread).toBe(firstProps.onOpenThread)
     expect(secondProps.onOpenContextId).toBe(firstProps.onOpenContextId)
+    view.unmount()
+  })
+
+  it("preserves replyTo.seq on explicit reply and inferred quote reply in DmView", async () => {
+    const owner = await createDmOwner()
+    mocks.api.mockImplementation((_path: string, options: { body: string }) =>
+      Promise.resolve(posted(JSON.parse(options.body))),
+    )
+    const wrapper = ({ children }: PropsWithChildren) =>
+      React.createElement(
+        CommunityTestProvider,
+        { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true },
+        children,
+      )
+    const view = render(React.createElement(DmView, { dmId: "dm_1" }), { wrapper })
+    const composerProps = mocks.composer.mock.lastCall?.[0] as {
+      onAcceptSend: (text: string, a?: unknown, m?: unknown, meta?: { inferredReplyToId?: string }) => boolean
+    }
+    await act(async () => {
+      const ok = composerProps.onAcceptSend("inferred quote", undefined, undefined, {
+        inferredReplyToId: "failed",
+      })
+      expect(ok).toBe(true)
+    })
+    await waitFor(() => expect(mocks.api).toHaveBeenCalledOnce())
+    const sentBody = JSON.parse(mocks.api.mock.calls[0][1].body)
+    expect(sentBody).toMatchObject({ content: "inferred quote", replyToId: "failed" })
+
+    const listProps = mocks.list.mock.lastCall?.[0] as { onReply?: (id: string) => void }
+    act(() => listProps.onReply?.("failed"))
+    expect(mocks.composer.mock.lastCall?.[0]?.replyingTo).toMatchObject({ id: "failed", seq: 7 })
     view.unmount()
   })
 })

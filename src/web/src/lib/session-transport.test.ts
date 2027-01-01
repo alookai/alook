@@ -264,6 +264,70 @@ describe("session transport sign-out ordering", () => {
     expect(removeSpy).toHaveBeenCalledTimes(50)
   })
 
+  it(
+    "aborts wire signal before headers for FormData uploads and non-auth TimeoutError without relaxing auth drains",
+    async () => {
+    const abortable = () => (_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+      })
+    const authDeferred = deferred<Response>()
+    const native = vi.fn<typeof fetch>()
+      .mockImplementationOnce(abortable())
+      .mockImplementationOnce(abortable())
+      .mockImplementationOnce(abortable())
+      .mockReturnValueOnce(authDeferred.promise)
+    const transport = createSessionTransport(native, origin)
+
+    // Multipart FormData upload abort tears down underlying fetch before headers
+    const uploadCtrl = new AbortController()
+    const body = new FormData()
+    body.append("file", new Blob(["img"]), "photo.png")
+    const uploadReq = transport.fetch("/api/community/channels/ch_1/attachments", {
+      method: "POST",
+      body,
+      signal: uploadCtrl.signal,
+    })
+    uploadCtrl.abort(new DOMException("Attachment upload timed out", "TimeoutError"))
+    await expect(uploadReq).rejects.toMatchObject({ name: "TimeoutError" })
+    expect(native.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+
+    // Binary Uint8Array upload body abort also tears down wire before headers
+    const binCtrl = new AbortController()
+    const binReq = transport.fetch("/api/community/channels/ch_1/attachments", {
+      method: "POST",
+      body: new Uint8Array([1, 2, 3]),
+      signal: binCtrl.signal,
+    })
+    binCtrl.abort(new DOMException("Cancelled", "AbortError"))
+    await expect(binReq).rejects.toMatchObject({ name: "AbortError" })
+    expect(native.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
+
+    // Non-auth TimeoutError aborts wire before headers
+    const timeoutCtrl = new AbortController()
+    const msgReq = transport.fetch("/api/community/channels/ch_1/messages", {
+      method: "POST",
+      body: JSON.stringify({ content: "hi" }),
+      signal: timeoutCtrl.signal,
+    })
+    timeoutCtrl.abort(new DOMException("Timed out", "TimeoutError"))
+    await expect(msgReq).rejects.toMatchObject({ name: "TimeoutError" })
+    expect(native.mock.calls[2]?.[1]?.signal?.aborted).toBe(true)
+
+    // Auth route with TimeoutError still drains headers to preserve cookie fence
+    const authCtrl = new AbortController()
+    const authReq = transport.fetch("/api/auth/sign-in/email", {
+      method: "POST",
+      body: "{}",
+      signal: authCtrl.signal,
+    })
+    await vi.waitFor(() => expect(native).toHaveBeenCalledTimes(4))
+    authCtrl.abort(new DOMException("Timed out", "TimeoutError"))
+    await expect(authReq).rejects.toMatchObject({ name: "TimeoutError" })
+    expect(native.mock.calls[3]?.[1]?.signal?.aborted).toBe(false)
+    authDeferred.resolve(new Response("{}"))
+  })
+
 })
 
 async function openBody(rejectFormImmediately = false) {

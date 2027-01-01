@@ -15,6 +15,10 @@ import { createStore } from "@tanstack/store"
 import { createCommunityStore } from "@/stores/community/ui-store"
 import { createCommunityWsStore } from "@/stores/community/ws-store"
 import { createMessageStreamStore } from "@/stores/community/message-stream-store"
+import {
+  deletePersistedOutboxIntent,
+  savePersistedOutboxIntent,
+} from "@/lib/community/messages/outbox-persistence"
 
 import type { CanonicalMessage } from "@/lib/community/messages/message-stream"
 import { communityKeys } from "@/lib/query-keys"
@@ -125,7 +129,29 @@ function buildCommunityDbRegistry(
   const runtime = {
     ui: createCommunityStore(),
     ws: createCommunityWsStore(accountId),
-    messageStream: createMessageStreamStore(() => ({ get: (id) => { const message = messages.get(id); return typeof message?.seq === "number" ? message as CanonicalMessage : undefined } })),
+    messageStream: createMessageStreamStore(
+      () => ({
+        get: (id) => {
+          const message = messages.get(id)
+          return typeof message?.seq === "number" ? message as CanonicalMessage : undefined
+        },
+      }),
+      accountId
+        ? {
+            save: (scope, intent, writeBlobs) => {
+              const isLive = () => {
+                if (!runtime.lifecycle.get().active) return false
+                const serverId = scope.kind === "channel" ? scope.serverId : null
+                const parentId = channels.get(scope.id)?.parentChannelId ?? undefined
+                return !runtime.ws.actions.isChannelAccessRevoked(scope.id, serverId, parentId)
+                  && Boolean(runtime.messageStream.actions.getRetryPayload(scope, intent.nonce))
+              }
+              void savePersistedOutboxIntent(accountId, scope, intent, isLive, writeBlobs)
+            },
+            remove: (channelId, nonce) => { void deletePersistedOutboxIntent(accountId, channelId, nonce) },
+          }
+        : undefined,
+    ),
     serverEject: createOwnerServerDeleteStore(),
     lifecycle: createStore({ active: true, generation: 0 }), transport: { send: null as ((message: object) => void) | null },
   }

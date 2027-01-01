@@ -71,7 +71,7 @@ export type ComposerHandle = {
   insertQuote: (quote: ComposerQuoteInput) => boolean
   submitNow: () => void
   resetAfterSubmit: (options?: { transferFiles?: boolean }) => void
-  restoreDraft: (text: string, attachments?: SendAttachment[]) => void
+  restoreDraft: (text: string, attachments?: SendAttachment[]) => boolean
   isEmpty: () => boolean
   openFilePicker: () => void
 }

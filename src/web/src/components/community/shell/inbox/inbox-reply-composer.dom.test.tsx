@@ -4,19 +4,34 @@ import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
 import { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe } from "@/lib/business-schema-lifecycle"
 import { subscribeAutoReloadBlockerChanges } from "@/lib/service-worker/auto-reload-guard"
+import {
+  clearComposerDraft,
+  readComposerDraft,
+} from "@/lib/community/messages/composer-draft"
+import {
+  readComposerAttachmentSession,
+  resetComposerAttachmentSessionsForTest,
+} from "@/lib/community/messages/composer-attachment-session"
+import type { SendAttachment } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { InboxReplyComposer } from "./inbox-reply-composer"
 
 const mocks = vi.hoisted(() => ({
   hasRegistry: true,
+  lifecycle: { active: true, generation: 0 },
   composerProps: null as Record<string, unknown> | null,
+  restoreDraft: vi.fn(),
   server: vi.fn(),
   serverMembers: vi.fn(),
   channelMembers: vi.fn(),
 }))
 
 vi.mock("@/lib/community-db/projections", () => ({
-  useOptionalCommunityDbRegistry: () => (mocks.hasRegistry ? {} : null),
+  useOptionalCommunityDbRegistry: () => (
+    mocks.hasRegistry
+      ? { accountId: "u_me", runtime: { lifecycle: { get: () => mocks.lifecycle } } }
+      : null
+  ),
 }))
 
 vi.mock("@/hooks/community/use-servers", () => ({
@@ -32,8 +47,11 @@ vi.mock("@/hooks/community/use-channel-members", () => ({
 }))
 
 vi.mock("../../messages/composer/composer", () => ({
-  Composer: React.forwardRef(function StubComposer(props: Record<string, unknown>, _ref) {
+  Composer: React.forwardRef(function StubComposer(props: Record<string, unknown>, ref) {
     mocks.composerProps = props
+    React.useImperativeHandle(ref, () => ({
+      restoreDraft: mocks.restoreDraft,
+    }))
     return React.createElement("div", { "data-testid": "stub-inbox-composer" })
   }),
   preloadComposer: vi.fn(async () => undefined),
@@ -51,7 +69,12 @@ const sampleAccessMembers = [
 
 beforeEach(() => {
   mocks.hasRegistry = true
+  mocks.lifecycle = { active: true, generation: 0 }
   mocks.composerProps = null
+  mocks.restoreDraft.mockReset().mockReturnValue(true)
+  resetComposerAttachmentSessionsForTest()
+  clearComposerDraft("u_me:inbox/ch_pub")
+  clearComposerDraft("u_me:inbox/ch_other")
   mocks.server.mockReset().mockReturnValue({
     server: null,
     isError: false,
@@ -357,4 +380,159 @@ describe("InboxReplyComposer mention roster resolution", () => {
     expect(mocks.serverMembers).toHaveBeenLastCalledWith("s1")
     replyView.unmount()
   })
+
+  it("restores text and attachments on send failure whether mounted or unmounted", async () => {
+    const attachment: SendAttachment = {
+      file: new File(["bytes"], "snap.png", { type: "image/png" }),
+      width: 800,
+      height: 600,
+    }
+
+    // Mounted failure calls ComposerHandle.restoreDraft
+    const onSendMounted = vi.fn().mockRejectedValueOnce(new Error("upload failed"))
+    const mountedView = render(makeChannelComposer({ onSend: onSendMounted }))
+    const acceptMounted = mocks.composerProps?.onAcceptSend as (
+      markdown: string,
+      attachments?: SendAttachment[],
+    ) => boolean
+    await act(async () => {
+      expect(acceptMounted("Keep this reply", [attachment])).toBe(true)
+      await Promise.resolve()
+    })
+    expect(mocks.restoreDraft).toHaveBeenCalledWith("Keep this reply", [attachment])
+    mountedView.unmount()
+
+    // Unmounted failure restores text draft + attachment session for next Inbox open
+    let rejectUnmounted!: (err: Error) => void
+    const onSendUnmounted = vi.fn(() => new Promise<void>((_res, rej) => { rejectUnmounted = rej }))
+    const unmountedView = render(makeChannelComposer({ onSend: onSendUnmounted }))
+    const acceptUnmounted = mocks.composerProps?.onAcceptSend as (
+      markdown: string,
+      attachments?: SendAttachment[],
+    ) => boolean
+    act(() => {
+      expect(acceptUnmounted("Recover after close", [attachment])).toBe(true)
+    })
+    unmountedView.unmount()
+    await act(async () => {
+      rejectUnmounted(new Error("network lost"))
+      await Promise.resolve()
+    })
+    expect(readComposerDraft("u_me:inbox/ch_pub")).toEqual({
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Recover after close" }] }],
+    })
+    expect(readComposerAttachmentSession("u_me:inbox/ch_pub").map((e) => e.file)).toEqual([attachment.file])
+  })
+
+  it(
+    "blocks cross-channel corruption & post-logout leaks, revokes only blob URLs, and preserves on failed restore",
+    async () => {
+      const revoked: string[] = []
+      const origRevoke = URL.revokeObjectURL
+      URL.revokeObjectURL = vi.fn((url: string) => { revoked.push(url) })
+      try {
+        const videoAtt: SendAttachment = {
+          file: new File(["vid"], "clip.mp4", { type: "video/mp4" }),
+          previewObjectUrl: "blob:inbox-vid-1",
+          thumbnailObjectUrl: "blob:inbox-thumb-1",
+        }
+        const stickerAtt: SendAttachment = {
+          file: new File([], "alook-cooking.gif", { type: "image/gif" }),
+          previewObjectUrl: "/api/community/memes/builtin/alook-cooking",
+        }
+
+        // 1. Switching channelId mid-send must NOT call restoreDraft or show alert on the new channel
+        let rejectSwitch!: (err: Error) => void
+        const onSendSwitch = vi.fn(() => new Promise<void>((_res, rej) => { rejectSwitch = rej }))
+        const view = render(makeChannelComposer({ channelId: "ch_pub", onSend: onSendSwitch }))
+        const acceptSwitch = mocks.composerProps?.onAcceptSend as (
+          markdown: string,
+          attachments?: SendAttachment[],
+        ) => boolean
+        act(() => {
+          expect(acceptSwitch("For ch_pub", [videoAtt, stickerAtt])).toBe(true)
+        })
+        view.rerender(makeChannelComposer({ channelId: "ch_other", onSend: onSendSwitch }))
+        await act(async () => {
+          rejectSwitch(new Error("network drop"))
+          await Promise.resolve()
+        })
+        expect(mocks.restoreDraft).not.toHaveBeenCalled()
+        expect(view.queryByRole("alert")).toBeNull()
+        expect(readComposerDraft("u_me:inbox/ch_pub")).toEqual({
+          type: "doc",
+          content: [{ type: "paragraph", content: [{ type: "text", text: "For ch_pub" }] }],
+        })
+        expect(readComposerAttachmentSession("u_me:inbox/ch_pub").map((e) => e.file)).toEqual([
+          videoAtt.file,
+          stickerAtt.file,
+        ])
+        expect(revoked).toEqual(["blob:inbox-vid-1", "blob:inbox-thumb-1"])
+        view.unmount()
+
+        // 2. Logout / lifecycle retirement mid-send writes NOTHING to localStorage or attachment session
+        clearComposerDraft("u_me:inbox/ch_pub")
+        resetComposerAttachmentSessionsForTest()
+        let rejectLogout!: (err: Error) => void
+        const onSendLogout = vi.fn(() => new Promise<void>((_res, rej) => { rejectLogout = rej }))
+        const logoutView = render(makeChannelComposer({ channelId: "ch_pub", onSend: onSendLogout }))
+        const acceptLogout = mocks.composerProps?.onAcceptSend as (
+          markdown: string,
+          attachments?: SendAttachment[],
+        ) => boolean
+        act(() => {
+          expect(acceptLogout("Secret before logout", [videoAtt])).toBe(true)
+        })
+        mocks.lifecycle = { active: false, generation: 1 }
+        logoutView.unmount()
+        await act(async () => {
+          rejectLogout(new Error("network drop"))
+          await Promise.resolve()
+        })
+        expect(readComposerDraft("u_me:inbox/ch_pub")).toBeNull()
+        expect(readComposerAttachmentSession("u_me:inbox/ch_pub")).toEqual([])
+
+        // 3. When restoreDraft returns false on the SAME live scope (user already typed new text),
+        // backing draft & attachment storage must NOT be mutated behind the live composer (no ghost files on remount)
+        mocks.lifecycle = { active: true, generation: 2 }
+        mocks.restoreDraft.mockReturnValue(false)
+        const onSendBusy = vi.fn().mockRejectedValueOnce(new Error("upload failed"))
+        const busyView = render(makeChannelComposer({ channelId: "ch_pub", onSend: onSendBusy }))
+        const acceptBusy = mocks.composerProps?.onAcceptSend as (
+          markdown: string,
+          attachments?: SendAttachment[],
+        ) => boolean
+        await act(async () => {
+          expect(acceptBusy("Original failed", [videoAtt])).toBe(true)
+          await Promise.resolve()
+        })
+        expect(mocks.restoreDraft).toHaveBeenCalledWith("Original failed", [videoAtt])
+        expect(readComposerDraft("u_me:inbox/ch_pub")).toBeNull()
+        expect(readComposerAttachmentSession("u_me:inbox/ch_pub")).toEqual([])
+        busyView.unmount()
+
+        // 4. Null registry (standalone render): switching channelId still guards against cross-channel corruption
+        mocks.hasRegistry = false
+        mocks.restoreDraft.mockReset().mockReturnValue(true)
+        let rejectStandalone!: (err: Error) => void
+        const onSendStandalone = vi.fn(() => new Promise<void>((_res, rej) => { rejectStandalone = rej }))
+        const standaloneView = render(makeChannelComposer({ channelId: "ch_pub", onSend: onSendStandalone }))
+        const acceptStandalone = mocks.composerProps?.onAcceptSend as (markdown: string) => boolean
+        act(() => {
+          expect(acceptStandalone("Standalone reply")).toBe(true)
+        })
+        standaloneView.rerender(makeChannelComposer({ channelId: "ch_other", onSend: onSendStandalone }))
+        await act(async () => {
+          rejectStandalone(new Error("network drop"))
+          await Promise.resolve()
+        })
+        expect(mocks.restoreDraft).not.toHaveBeenCalled()
+        expect(standaloneView.queryByRole("alert")).toBeNull()
+        standaloneView.unmount()
+      } finally {
+        URL.revokeObjectURL = origRevoke
+      }
+    },
+  )
 })

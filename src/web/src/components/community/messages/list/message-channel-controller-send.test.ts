@@ -328,7 +328,9 @@ describe("message channel send helpers", () => {
       order.push(`vm:${attachment.id}`)
       return { kind: "file", url: `/api/${channelId}/${attachment.id}`, name: attachment.id, size: 1 }
     })
-    mocks.dispatch.mockImplementation(() => { order.push("dispatch") })
+    mocks.dispatch.mockImplementation((_scope: unknown, event: { type: string }) => {
+      order.push(`dispatch:${event.type}`)
+    })
     const sendMessageAsync = vi.fn(async () => { order.push("send") })
 
     await runAcceptedMessageIntent({ assertCommand: () => {},
@@ -384,7 +386,15 @@ describe("message channel send helpers", () => {
       author: viewer,
     })
     expect(order).toEqual([
-      "upload:a.png", "upload:b.txt", "zip", "vm:a1", "vm:a2", "dispatch", "send",
+      "upload:a.png",
+      "upload:b.txt",
+      "dispatch:uploadFileSettled",
+      "dispatch:uploadFileSettled",
+      "zip",
+      "vm:a1",
+      "vm:a2",
+      "dispatch:uploadSettled",
+      "send",
     ])
   })
 
@@ -550,5 +560,31 @@ describe("message channel send helpers", () => {
     expect(failSpy).toHaveBeenCalledWith("nonce_err", netErr)
     cancelSpy.mockRestore()
     failSpy.mockRestore()
+  })
+
+  it("dispatches postFail when assertCommand throws after prepareMessageIntent resolves", async () => {
+    mocks.getRetryPayload.mockReturnValueOnce({
+      localUploads: [],
+      uploadStatus: "none",
+      message: { content: "hi" },
+    })
+    let calls = 0
+    const sendMessageAsync = vi.fn(async () => ({}))
+    await runAcceptedMessageIntent({
+      assertCommand: () => {
+        calls += 1
+        if (calls >= 3) throw new DOMException("Transient snapshot drift", "AbortError")
+      },
+      runtime,
+      messageScope: scope,
+      nonce: "nonce_post_prep_assert",
+      uploadFileAsync: vi.fn(),
+      sendMessageAsync,
+      channelId: "channel_1",
+      serverId: "server_1",
+      viewer,
+    })
+    expect(sendMessageAsync).not.toHaveBeenCalled()
+    expect(mocks.dispatch).toHaveBeenCalledWith(scope, { type: "postFail", nonce: "nonce_post_prep_assert" })
   })
 })

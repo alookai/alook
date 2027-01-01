@@ -35,12 +35,18 @@ type AttachmentDraftFile = {
 };
 
 type AddPendingFilesOptions = {
-  materialize?: boolean;
+  materialize?: boolean | "picker"
 };
 
 type PreparationDraft = AttachmentDraftFile & {
   materialized?: Promise<File>;
+  materializeSequentially?: boolean;
 };
+
+const PICKER_MATERIALIZE_MAX_BYTES = 10 * 1024 * 1024;
+const shouldMaterializePickerFile = (file: File): boolean =>
+  file.size <= PICKER_MATERIALIZE_MAX_BYTES
+  && (isInlineAttachmentContentType(file.type) || file.type.startsWith("image/"));
 
 class UnreadableAttachmentError extends Error {}
 class OversizedAttachmentError extends Error {}
@@ -152,7 +158,7 @@ export function useFileAttachments(draftSessionScope?: string) {
     mutationFn: async ({ drafts, generation, signal }: Preparation) => {
       const eligible = () => protocol.get().active && protocol.get().generation === generation && !signal.aborted;
       if (!eligible()) return;
-      for (const { draftId, file, materialized } of drafts) {
+      for (const { draftId, file, materialized, materializeSequentially } of drafts) {
         const lease = protocol.get().queued.get(draftId);
         const owns = () => eligible() && protocol.get().queued.get(draftId) === lease && !lease?.controller.signal.aborted;
         if (!lease || lease.generation !== generation || !owns()) continue;
@@ -161,8 +167,10 @@ export function useFileAttachments(draftSessionScope?: string) {
         let prepared: PendingFile | null = null;
         let removeUnreadable = false;
         try {
-          if (materialized) {
-            effectiveFile = await awaitMaterializedFile(materialized, fileSignal);
+          const pendingMaterialized = materialized
+            ?? (materializeSequentially ? startFileMaterialization(file) : undefined);
+          if (pendingMaterialized) {
+            effectiveFile = await awaitMaterializedFile(pendingMaterialized, fileSignal);
             if (!owns()) continue;
             const activeScope = protocol.get().scope;
             if (activeScope) replaceComposerAttachmentSessionFile(activeScope, draftId, effectiveFile);
@@ -297,7 +305,11 @@ export function useFileAttachments(draftSessionScope?: string) {
     }
     const preparedDrafts: PreparationDraft[] = drafts.map((draft) => ({
       ...draft,
-      ...(options?.materialize ? { materialized: startFileMaterialization(draft.file) } : {}),
+      ...(options?.materialize === true
+        ? { materialized: startFileMaterialization(draft.file) }
+        : options?.materialize === "picker" && shouldMaterializePickerFile(draft.file)
+          ? { materializeSequentially: true }
+          : {}),
     }));
     protocol.setState((current) => ({ ...current, files: [...current.files, ...drafts.map(pendingDraft)], queued: new Map([...current.queued, ...drafts.map((draft) => [draft.draftId, { generation: state.generation, controller: new AbortController() }] as const)]) }));
     await queuePreparation(preparedDrafts, state.generation);
@@ -340,7 +352,12 @@ export function useFileAttachments(draftSessionScope?: string) {
     if (files.some((file) => file.preparationFailed)) throw new Error("Attachment preparation failed");
     return files;
   }, [client, key, protocol]);
-  const handleFileSelect = useCallback((event: React.ChangeEvent<HTMLInputElement>) => { if (event.target.files) void addPendingFiles(Array.from(event.target.files)).catch(() => undefined); event.target.value = ""; }, [addPendingFiles]);
+  const handleFileSelect = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+    if (event.target.files) {
+      void addPendingFiles(Array.from(event.target.files), { materialize: "picker" }).catch(() => undefined);
+    }
+    event.target.value = "";
+  }, [addPendingFiles]);
   const removePendingFile = useCallback((index: number) => {
     const state = protocol.get(), removed = state.files[index];
     const queued = new Map(state.queued);

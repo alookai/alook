@@ -524,4 +524,33 @@ describe("Composer deferred mobile mount", () => {
     }, { timeout: 5_000 })
     retainedMobileParent.unmount()
   })
+
+  it(
+    "returns false from ComposerHandle.restoreDraft while deferred editor is unready and true once ready",
+    async () => {
+      const ref = createRef<ComposerHandle>()
+      const pausedProps = baseProps({
+        deferEditorMount: true,
+        deferEditorDelayMs: 10,
+        deferEditorPaused: true,
+      })
+      const activeProps = baseProps({
+        deferEditorMount: true,
+        deferEditorDelayMs: 10,
+        deferEditorPaused: false,
+      })
+      const view = renderWithQueryClient(<Composer ref={ref} {...pausedProps} />)
+      expect(ref.current?.restoreDraft("keep me", [])).toBe(false)
+      view.rerender(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <Composer ref={ref} {...activeProps} />
+        </QueryClientProvider>,
+      )
+      await waitFor(() => {
+        expect(view.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]')).not.toBeNull()
+      }, { timeout: 5_000 })
+      expect(ref.current?.restoreDraft("restored after mount", [])).toBe(true)
+      view.unmount()
+    },
+  )
 })

@@ -2,7 +2,11 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { MentionType } from "@alook/shared"
 import type { SendAttachment } from "../composer/composer"
 import type { ReplyTarget, Viewer } from "./message-channel-controller-types"
-import { acceptMessageIntent, prepareMessageIntent } from "@/lib/community/messages/message-send-intent"
+import {
+  acceptMessageIntent,
+  markOutboxPostFailedIfLive,
+  prepareMessageIntent,
+} from "@/lib/community/messages/message-send-intent"
 import {
   cancelBotReplyTtftForNonce,
   failBotReplyTtftForNonce,
@@ -51,7 +55,17 @@ export async function runAcceptedMessageIntent({
     if (!state.active || state.generation !== generation) throw new DOMException("Retired send owner", "AbortError")
   }
   const assert = assertOwner
-  const prepared = await prepareMessageIntent({ runtime, scope: messageScope, nonce, assertOwner, assertActive, assertCommand, uploadFileAsync, target: { channelId } })
+  const prepared = await prepareMessageIntent({
+    runtime,
+    scope: messageScope,
+    nonce,
+    parentChannelId: forumParentChannelId,
+    assertOwner,
+    assertActive,
+    assertCommand,
+    uploadFileAsync,
+    target: { channelId },
+  })
   if (!prepared.ok) {
     if (isAbortError(prepared.error)) cancelBotReplyTtftForNonce(nonce)
     else failBotReplyTtftForNonce(nonce, prepared.error)
@@ -63,7 +77,7 @@ export async function runAcceptedMessageIntent({
     assert()
   } catch {
     cancelBotReplyTtftForNonce(nonce)
-    try { assertOwner(); runtime.messageStream.actions.dispatch(messageScope, { type: "postFail", nonce }) } catch {}
+    markOutboxPostFailedIfLive(runtime, messageScope, nonce, forumParentChannelId)
     return
   }
   try {

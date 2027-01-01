@@ -3,7 +3,7 @@ import { createStore as createNativeStore } from "@tanstack/store"
 import type { PersistedClient, Persister } from "@tanstack/react-query-persist-client"
 import { get, promisifyRequest } from "idb-keyval"
 import { recordClientErrorBreadcrumb } from "@alook/shared/client-errors/collector"
-import { registerAccountStorageResetListener } from "./account-storage-reset"
+import { notifyAccountStorageReset, registerAccountStorageResetListener } from "./account-storage-reset"
 import {
   PERSIST_VERSION,
   PERSIST_BUSTER,
@@ -126,6 +126,7 @@ function makeAccountChannelCacheKeyMatcher(prefix: string) {
 export const isHtmlPreviewHeightCacheKey = makeAccountChannelCacheKeyMatcher("alook:html-preview-height:")
 export const isHtmlPreviewSourceCacheKey = makeAccountChannelCacheKeyMatcher("alook:html-preview-source:")
 export const isGenUiSourceCacheKey = makeAccountChannelCacheKeyMatcher("alook:genui-source:")
+export const isMessageOutboxCacheKey = makeAccountChannelCacheKeyMatcher("alook:outbox:")
 
 export type PersistedAccountEligibility = {
   device: string
@@ -208,6 +209,7 @@ export async function clearAccountRows(store: IDBObjectStore, userId: string | n
           || isHtmlPreviewHeightCacheKey(cursor.key, userId)
           || isHtmlPreviewSourceCacheKey(cursor.key, userId)
           || isGenUiSourceCacheKey(cursor.key, userId)
+          || isMessageOutboxCacheKey(cursor.key, userId)
         )
       ) {
         store.delete(cursor.primaryKey)
@@ -522,7 +524,10 @@ export function createAccountIdbPersisterCore(options: {
         await clearAccountRows(store, userId)
         return true
       }, { timeoutMs: IDB_RETIRE_TIMEOUT_MS })
-      if (retired) publishCacheInvalidation()
+      if (retired) {
+        notifyAccountStorageReset()
+        publishCacheInvalidation()
+      }
     },
   }
 }

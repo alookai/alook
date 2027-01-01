@@ -1,7 +1,8 @@
 "use client"
 
-import { forwardRef, useCallback, useContext, useMemo, useState, type ReactNode } from "react"
+import { forwardRef, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react"
 import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import { usePreloadWhen } from "@/hooks/use-preload-when"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import type { CommunityChannelResource, MentionType } from "@alook/shared"
@@ -13,6 +14,12 @@ import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-
 import { isAbortError } from "@/lib/errors"
 import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 import type { MentionContext } from "@/lib/community/messages/mention-extension"
+import { appendComposerAttachmentSession } from "@/lib/community/messages/composer-attachment-session"
+import {
+  buildPlainTextComposerDoc,
+  readComposerDraft,
+  writeComposerDraft,
+} from "@/lib/community/messages/composer-draft"
 import type { InboxChannelReplyOptions, InboxMessageReplyTarget } from "@/lib/community/models/inbox"
 import type { SendAttachment } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
@@ -82,6 +89,16 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
     const [replyCommitSeq, setReplyCommitSeq] = useState(0)
     useFinishAnalyticsTimerOnPaint("inbox.reply_optimistic", replyCommitSeq > 0, String(replyCommitSeq))
     const registry = useOptionalCommunityDbRegistry()
+    const composerRef = useRef<ComposerHandle | null>(null)
+    const bindComposerRef = useCallback((handle: ComposerHandle | null) => {
+      composerRef.current = handle
+      if (typeof ref === "function") ref(handle)
+      else if (ref) ref.current = handle
+    }, [ref])
+    const draftKey = channelId ? `inbox/${channelId}` : undefined
+    const scopedDraftKey = registry?.accountId && draftKey ? `${registry.accountId}:${draftKey}` : undefined
+    const scopeKey = scopedDraftKey ?? draftKey
+    const activeScopeRef = useLatestRef(scopeKey)
     const activateRoster = useCallback(() => {
       setRosterActivated(true)
     }, [])
@@ -133,23 +150,47 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
           ...(attachments && attachments.length > 0 ? { attachments } : {}),
         }
         const hasOptions = Boolean(options.replyToId || options.mentionType || options.attachments)
-        const previewUrls = attachments
-          ?.map((attachment) => attachment.previewObjectUrl)
-          .filter((url): url is string => Boolean(url))
+        const sendLifecycle = registry?.runtime?.lifecycle
+        const sendGeneration = sendLifecycle?.get().generation
+        const isSameSession = () => {
+          if (!sendLifecycle) return true
+          const state = sendLifecycle.get()
+          return state.active && state.generation === sendGeneration
+        }
+        const blobUrls = attachments
+          ? [...new Set(attachments.flatMap(({ previewObjectUrl, thumbnailObjectUrl }) => [
+              ...(previewObjectUrl?.startsWith("blob:") ? [previewObjectUrl] : []),
+              ...(thumbnailObjectUrl?.startsWith("blob:") ? [thumbnailObjectUrl] : []),
+            ]))]
+          : []
         void runWithAutoReloadBlocker(() => onSend(markdown, nonce, hasOptions ? options : undefined))
           .catch((error) => {
-            if (!isAbortError(error)) {
+            if (isAbortError(error) || !isSameSession()) return
+            const activeComposer = composerRef.current
+            const sameScope = activeScopeRef.current === scopeKey
+            if (activeComposer && sameScope) {
               setErrorMessage(formatInlineReplyError(error))
+              activeComposer.restoreDraft(markdown, attachments)
+            } else if (scopedDraftKey) {
+              if (markdown && !readComposerDraft(scopedDraftKey)) {
+                writeComposerDraft(scopedDraftKey, buildPlainTextComposerDoc(markdown))
+              }
+              if (attachments && attachments.length > 0) {
+                appendComposerAttachmentSession(
+                  scopedDraftKey,
+                  attachments.map((att, idx) => ({ draftId: `inbox-retry-${nonce}-${idx}`, file: att.file })),
+                )
+              }
             }
           })
           .finally(() => {
-            if (!previewUrls || previewUrls.length === 0) return
+            if (blobUrls.length === 0) return
             if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") return
-            for (const url of previewUrls) URL.revokeObjectURL(url)
+            for (const url of blobUrls) URL.revokeObjectURL(url)
           })
         return true
       },
-      [onCancelReply, onSend, replyingTo?.id, replyingTo?.seq],
+      [activeScopeRef, onCancelReply, onSend, registry, replyingTo?.id, replyingTo?.seq, scopeKey, scopedDraftKey],
     )
 
     const composerReplyingTo = useMemo(() => (
@@ -161,7 +202,6 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
           }
         : undefined
     ), [replyingTo])
-    const draftKey = channelId ? `inbox/${channelId}` : undefined
     usePreloadWhen(true, preloadComposer)
 
     return (
@@ -175,7 +215,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
           className={cn("flex min-w-0 flex-col gap-1.5", className)}
         >
           <Composer
-            ref={ref}
+            ref={bindComposerRef}
             mode="chat"
             sendContract="accepted"
             channel={channel}

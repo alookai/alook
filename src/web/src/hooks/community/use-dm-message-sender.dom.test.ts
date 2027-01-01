@@ -338,4 +338,30 @@ describe("confirmed native DM receipt", () => {
       analytics.restore()
     }
   })
+
+  it("dispatches postFail when post-prep assert fails after uploadSettled while scope remains live", async () => {
+    const owner = await setup()
+    mocks.upload.mockResolvedValueOnce({ id: "att_live", filename: "x.txt", contentType: "text/plain", size: 1 })
+    const origDispatch = owner.runtime.messageStream.actions.dispatch
+    const dispatchSpy = vi.spyOn(owner.runtime.messageStream.actions, "dispatch").mockImplementation((s, ev) => {
+      origDispatch(s, ev)
+      // Bump channel access generation AFTER uploadSettled so prepareMessageIntent succeeds
+      // and use-dm-message-sender's post-prep assert() throws -> markOutboxPostFailedIfLive dispatches postFail
+      if (ev.type === "uploadSettled") {
+        owner.runtime.ws.actions.beginChannelMembershipChange(null, scope.id)
+      }
+    })
+    try {
+      const receipt = owner.accept({
+        content: "hi",
+        attachments: [{ file: new File(["x"], "x.txt"), previewObjectUrl: "blob:x" }],
+      })
+      expect(await owner.settle(receipt)).toMatchObject({ ok: false })
+      expect(dispatchSpy).toHaveBeenCalledWith(scope, expect.objectContaining({ type: "uploadSettled" }))
+      expect(dispatchSpy).toHaveBeenCalledWith(scope, { type: "postFail", nonce: "fresh_nonce" })
+      expect(owner.overlay().outboxByNonce.get("fresh_nonce")?.status).toBe("failed")
+    } finally {
+      dispatchSpy.mockRestore()
+    }
+  })
 })

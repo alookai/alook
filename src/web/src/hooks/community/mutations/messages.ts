@@ -9,7 +9,7 @@ import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { toastApiError } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
 import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
-import { uploadFormWithVideoThumbFallback, type UploadFileResult } from "@/lib/community/media/attachment-upload"
+import type { UploadFileResult } from "@/lib/community/media/attachment-upload"
 import {
   type ActiveViewGuard,
   type SendDmMessageArgs,
@@ -18,11 +18,13 @@ import {
 } from "@/lib/community/messages/message-send-input"
 import { appendContiguousTailMessageToWindow } from "@/lib/community/messages/message-reconcile"
 import type { CanonicalMessage, MessageStreamScope } from "@/lib/community/messages/message-stream"
+import { markOutboxPostFailedIfLive } from "@/lib/community/messages/message-send-intent"
 import { projectPostedMessage, type PostedMessage } from "@/lib/community/messages/message-wire"
 import {
   preloadCanonicalMessageSignContext,
   resolveCanonicalMessageSignSpec,
 } from "@/lib/community/messages/owner-message-sign-context"
+import { uploadAttachmentsWithRetry } from "./uploads"
 import type { SendAttachment } from "@/lib/community/models/message"
 import { seedCreatedThreadEntry } from "@/lib/community/navigation/conversation-entry"
 import { dismissInboxConversationIfCleared } from "@/lib/community/notifications/native-system-notification-dismissal"
@@ -63,15 +65,11 @@ import { useCommunityMutationOrigin } from "../community-origin"
 import { beginOptimisticInboxReplyClear } from "@/hooks/community/inbox-read-reservation"
 import { reconcileAccountAttention } from "@/hooks/community/use-account-attention"
 import {
-  getForumSidebarBase,
-  hasForumSidebarThread,
-  invalidateForumSidebarBaseExact,
-  isForumSidebarParent,
-  patchForumSidebarActivityExact,
+  getForumSidebarBase, hasForumSidebarThread, invalidateForumSidebarBaseExact,
+  isForumSidebarParent, patchForumSidebarActivityExact,
 } from "@/hooks/community/use-forum-sidebar-threads"
 import {
-  clearNativeSystemNotificationsForViewer,
-  type RequestNativeConversationDismissal,
+  clearNativeSystemNotificationsForViewer, type RequestNativeConversationDismissal,
 } from "@/hooks/community/use-native-system-notifications"
 
 function sendMessageScope(input: SendMessageArgs | SendDmMessageArgs): MessageStreamScope {
@@ -291,10 +289,19 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       })
     },
     onError: (error, args) => {
-      try { origin.assert(args.original); args.assertCommand?.() } catch { return }
       const scope = sendMessageScope(args)
-      const stream = getCommunityRuntime(queryClient).messageStream.actions
+      const runtime = getCommunityRuntime(queryClient)
+      const stream = runtime.messageStream.actions
       const nonce = args.nonce ?? ""
+      try {
+        origin.assert(args.original)
+        args.assertCommand?.()
+      } catch {
+        const parentId = ("forumParentChannelId" in args ? args.forumParentChannelId : undefined)
+          ?? origin.registry?.collections.channels.get(scope.id)?.parentChannelId
+        if (scope.kind === "dm" || args.nonce) markOutboxPostFailedIfLive(runtime, scope, nonce, parentId)
+        return
+      }
       if (scope.kind === "dm" && error instanceof ApiError && error.status === 403 && isBlocked(error.message)) {
         stream.dispatch(scope, { type: "terminalReject", nonce })
         try { args.assertActive?.() } catch { return }
@@ -307,7 +314,11 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
         stream.dispatch(scope, { type: "wsMessage", message: confirmed })
         return
       }
-      if (scope.kind === "dm" || args.nonce) stream.dispatch(scope, { type: "postFail", nonce })
+      if (scope.kind === "dm" || args.nonce) {
+        const resetUploads = error instanceof ApiError && error.status === 400
+          && stream.getRetryPayload(scope, nonce)?.localUploads.some((u) => u.file.size > 0 && u.uploadedAttachmentId)
+        stream.dispatch(scope, { type: "postFail", nonce, ...(resetUploads ? { resetUploads: true } : {}) })
+      }
       try { args.assertActive?.() } catch { return }
       if (isAbortError(error)) return
       if (error instanceof ApiError && error.status === 429) toast.error(m.community_shell_inbox_reply_rate_limited())
@@ -516,26 +527,12 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
         origin.assert(original)
         let uploadedIds: string[] | undefined
         if (attachments && attachments.length > 0) {
-          const uploads = await Promise.all(
-            attachments.map((attachment) => (
-              measureAnalyticsOperation(
-                "attachment.upload",
-                () => uploadFormWithVideoThumbFallback(
-                  {
-                    file: attachment.file,
-                    thumbnailBlob: attachment.thumbnailBlob,
-                    width: attachment.width,
-                    height: attachment.height,
-                    ...(attachment.displayMode != null ? { displayMode: attachment.displayMode } : {}),
-                  },
-                  (body) => origin.runWith(
-                    original,
-                    (options) => webSdk.channels.uploadAttachment<UploadFileResult>(channelId, body, options),
-                  ),
-                ),
-                { surface: "inbox" },
-              )
-            )),
+          const uploads = await uploadAttachmentsWithRetry(attachments, "inbox", () => { origin.assert(original) },
+            (body, signal) => origin.runWith(
+              original,
+              (options) => webSdk.channels.uploadAttachment<UploadFileResult>(channelId, body, options),
+              { signal },
+            ),
           )
           origin.assert(original)
           uploadedIds = uploads.map((upload) => upload.id)

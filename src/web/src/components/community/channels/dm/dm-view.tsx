@@ -8,7 +8,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQueryClient } from "@tanstack/react-query"
 import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
 import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
-import { deriveThreadName, messagePreviewText, type MentionType } from "@alook/shared"
+import { deriveThreadName, type MentionType } from "@alook/shared"
 import { dmHref, normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import {
   buildTextSelectionQuote,
@@ -51,9 +51,7 @@ import { ConversationSurface } from "../conversation-surface"
 import { buildMessageListProps } from "../build-message-list-props"
 import type { FileAttachment, ImagePreview, ReplyTarget } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import {
-  useUiHandlers,
-} from "@/stores/community"
+import { useUiHandlers } from "@/stores/community"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import { tid } from "@/lib/community/testids"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
@@ -85,10 +83,10 @@ import {
   communityWsSendTyping,
   communityWsEndTyping,
 } from "@/hooks/community/use-community-ws"
-
 import { notifLevelDisplay, type NotifLevel } from "@alook/shared"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { useSetChannelNotif } from "@/hooks/community/mutations"
+import { toReplyTarget } from "@/lib/community/messages/reply-preview"
 import { toastApiError } from "@/lib/api/client"
 import {
   useCanonicalCommunityProfile, useChannelRosterRows, useRouteChannelProjection,
@@ -411,13 +409,14 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   const replyIds = useMemo(() => replyIntent ? [replyIntent.id] : [], [replyIntent])
   const replyResources = useCanonicalMessagesById(replyIds)
   const replyMessage = replyIntent ? replyResources?.get(replyIntent.id) : undefined
-  const replyTo = useMemo(() => replyIntent && replyMessage ? { ...replyIntent, text: messagePreviewText(replyMessage) } : replyIntent, [replyIntent, replyMessage])
+  const replyTo = useMemo(() => (
+    replyIntent && replyMessage ? toReplyTarget(replyMessage, replyIntent) : replyIntent
+  ), [replyIntent, replyMessage])
   const [localSubmitVersion, setLocalSubmitVersion] = useAtom(useCreateAtom(0))
 
   useEffect(() => {
     setReplyTo(null)
   }, [communityRuntime, dmId, setReplyTo])
-
 
   const openProfile = useCallback<OpenProfile>((name, e, discriminator, userId) => {
     uiHandlers.openProfile?.(name, e, discriminator, userId)
@@ -484,14 +483,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       addReaction({ dmId, messageId: id, emoji, userId: currentUser.id }),
     onReply: (id: string) => {
       const m = messagesRef.current.find((x) => x.id === id)
-      if (m) {
-        setReplyTo({
-          id: m.id,
-          ...(m.authorId ? { authorId: m.authorId } : {}),
-          authorName: m.authorName ?? "",
-          text: messagePreviewText(m),
-        })
-      }
+      if (m) setReplyTo(toReplyTarget(m))
     },
     onQuote: (id: string, quotedText: string) => {
       const m = messagesRef.current.find((x) => x.id === id)
@@ -582,12 +574,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       content,
       nonce,
       analyticsOperation: "decision_card.respond",
-      replyTo: {
-        id: messageId,
-        ...(target?.authorId ? { authorId: target.authorId } : {}),
-        authorName: target?.authorName ?? "",
-        text: target ? messagePreviewText(target) : "",
-      },
+      replyTo: target ? toReplyTarget(target) : { id: messageId, authorName: "", text: "" },
       author: {
         id: currentUser.id,
         name: currentUser.name,
@@ -614,14 +601,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     let effectiveReplyTo = replyTo ?? undefined
     if (!effectiveReplyTo && meta?.inferredReplyToId) {
       const target = messagesRef.current.find((x) => x.id === meta.inferredReplyToId)
-      if (target && !target.failed) {
-        effectiveReplyTo = {
-          id: target.id,
-          ...(target.authorId ? { authorId: target.authorId } : {}),
-          authorName: target.authorName ?? "",
-          text: messagePreviewText(target),
-        }
-      }
+      if (target && !target.failed) effectiveReplyTo = toReplyTarget(target)
     }
     const receipt = acceptDmMessage({
       assertActive,
