@@ -994,7 +994,9 @@ describe("useCommunityWs — machines", () => {
     const observers = [botsObs, tasksObs, friendsObs, dmsObs, profileObs]
     try {
       await vi.waitFor(() => {
-        for (const obs of observers) expect(obs.isSuccess()).toBe(true)
+        for (const obs of observers) {
+          expect(obs.isSuccess()).toBe(true)
+        }
       })
       expect(botsObs.calls).toBe(1)
       expect(tasksObs.calls).toBe(1)
@@ -1025,7 +1027,9 @@ describe("useCommunityWs — machines", () => {
         statusText: null,
       })
       await vi.waitFor(() => {
-        for (const obs of observers) expect(obs.calls).toBe(2)
+        for (const obs of observers) {
+          expect(obs.calls).toBe(2)
+        }
       })
 
       capturedQueryClient.setQueryData(communityKeys.machines(), {
@@ -1034,7 +1038,9 @@ describe("useCommunityWs — machines", () => {
       await dispatchMachine({ type: "community:machine.removed", machineId: "m_del" } satisfies CommunityMachineRemoved)
       await vi.waitFor(() => expect(botsObs.calls).toBe(3))
     } finally {
-      for (const obs of observers) obs.unsubscribe()
+      for (const obs of observers) {
+        obs.unsubscribe()
+      }
     }
   })
 
@@ -1133,10 +1139,14 @@ describe("useCommunityWs — machines", () => {
         // P1-7 & P2-1: unknown bot + dropped bot invalidate bots(), botTasks(), friends(), dms(), profile().
         await vi.waitFor(() => {
           expect(botsObs.calls).toBe(2)
-          for (const obs of droppedObservers) expect(obs.calls).toBe(2)
+          for (const obs of droppedObservers) {
+            expect(obs.calls).toBe(2)
+          }
         })
       } finally {
-        for (const obs of droppedObservers) obs.unsubscribe()
+        for (const obs of droppedObservers) {
+          obs.unsubscribe()
+        }
       }
 
       // P1-7: cached isActive === false bot coming online invalidates communityKeys.bots().

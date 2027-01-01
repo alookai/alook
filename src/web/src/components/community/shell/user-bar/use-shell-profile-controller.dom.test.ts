@@ -340,6 +340,8 @@ async function openProfileAt(
 
 const hasQueryCall = (fragment: string) =>
   mocks.query.mock.calls.some(([path]) => String(path).includes(fragment))
+const hasQueryPrefix = (prefix: string) =>
+  mocks.query.mock.calls.some(([path]) => String(path).startsWith(prefix))
 
 function makeAvatarFile(name = "avatar.png", type = "image/png", body = "image") {
   return new File([body], name, { type })
@@ -415,7 +417,7 @@ describe("useShellProfileController", () => {
       }], hook.registry)
     }
     await openProfileAt(hook, "Alice", { discriminator: "0042", x: 4, y: 5 })
-    await waitFor(() => expect(hasQueryCall("/api/community/users/search?")).toBe(true))
+    await waitFor(() => expect(hasQueryPrefix("/api/community/users/search?")).toBe(true))
     if (mode === "newer") {
       writeCommunityProfilePatches([{
         id: "lookup",

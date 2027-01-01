@@ -377,7 +377,9 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       [{ blocked: true, blockedBy: Array.from({ length: 11 }, (_, i) => `@u${i}#0001`) }],
       [{ blocked: false, blockedBy: ["@gus#1813"] }],
     ]
-    for (const [prop, method] of invalidBlocked) expect((await sendMark(env, prop, method)).status).toBe(400)
+    for (const [prop, method] of invalidBlocked) {
+      expect((await sendMark(env, prop, method)).status).toBe(400)
+    }
     expect(await expectMark(env, { blocked: true }, 400)).toMatchObject({
       error: expect.stringContaining("blockedBy is required"),
       hint: expect.stringContaining('"blockedBy":["@handle#NNNN"]'),
@@ -500,7 +502,9 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       [{ blockedBy: ["@gus#1813"], holdBy: ["@gus#1813"] }],
       [{ holdBy: ["bad"] }],
     ]
-    for (const [prop, method] of invalidHold) expect((await sendMark(env, prop, method)).status).toBe(400)
+    for (const [prop, method] of invalidHold) {
+      expect((await sendMark(env, prop, method)).status).toBe(400)
+    }
     expect(await expectMark(env, { blocked: true, blockedBy: ["@gus#1813"], hold: true }, 400)).toMatchObject({
       error: "blocked and hold cannot both be true",
     })
@@ -1072,24 +1076,32 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       event?: Obj | null
       ws?: { count: number; messageId?: string; state?: string }
     }
-    const runGate = async (c: GateCase) => {
-      if (c.clear) q.communityBotTask.appendBotTaskEvent.mockClear()
-      if (c.unmark) {
-        q.communityMessageMark.unmarkMessage.mockResolvedValueOnce(c.unmark)
-        expect((await sendMark(env, {}, "DELETE", c.seq ?? 9)).status).toBe(200)
+    const runGate = async (gateCase: GateCase) => {
+      if (gateCase.clear) q.communityBotTask.appendBotTaskEvent.mockClear()
+      if (gateCase.unmark) {
+        q.communityMessageMark.unmarkMessage.mockResolvedValueOnce(gateCase.unmark)
+        expect((await sendMark(env, {}, "DELETE", gateCase.seq ?? 9)).status).toBe(200)
       } else {
-        stepMark(c.prev ?? null, c.next!, { handles: c.handles, users: c.users, clear: c.clear })
-        expect((await sendMark(env, c.prop ?? {}, "PUT", c.seq ?? 9)).status).toBe(200)
+        stepMark(gateCase.prev ?? null, gateCase.next!, {
+          handles: gateCase.handles,
+          users: gateCase.users,
+          clear: gateCase.clear,
+        })
+        expect((await sendMark(env, gateCase.prop ?? {}, "PUT", gateCase.seq ?? 9)).status).toBe(200)
       }
-      if (c.event) expectTaskEvent(c.event)
-      else if (c.event === null) expect(q.communityBotTask.appendBotTaskEvent).not.toHaveBeenCalled()
-      if (c.ws?.count === 0) {
+      if (gateCase.event) expectTaskEvent(gateCase.event)
+      else if (gateCase.event === null) expect(q.communityBotTask.appendBotTaskEvent).not.toHaveBeenCalled()
+      if (gateCase.ws?.count === 0) {
         expect(wsEvents).toEqual([])
-      } else if (c.ws) {
-        const { count, messageId, state } = c.ws
+      } else if (gateCase.ws) {
+        const { count, messageId, state } = gateCase.ws
         await vi.waitFor(() => expect(wsEvents).toHaveLength(count))
-        if (messageId && state) {
-          expect(wsEvents[count - 1]).toMatchObject({ type: "community:bot_task.update", messageId, state })
+        if (messageId !== undefined || state !== undefined) {
+          expect(wsEvents[count - 1]).toMatchObject({
+            type: "community:bot_task.update",
+            ...(messageId !== undefined ? { messageId } : {}),
+            ...(state !== undefined ? { state } : {}),
+          })
         }
       }
     }
@@ -1221,7 +1233,9 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
         ws: { count: 7 },
       },
     ]
-    for (const c of botCases) await runGate(c)
+    for (const gateCase of botCases) {
+      await runGate(gateCase)
+    }
   })
 
   it("keeps canReply=true for archived forum post tasks while rejecting archived non-forum targets", async () => {

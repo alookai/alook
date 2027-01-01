@@ -333,7 +333,9 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
   const extraBotIds = opts.extraBotIds ?? [];
   const server = await startMockAlookServer(botId, extraBotIds, opts);
   const workingDirectoryBase = mkdtempSync(join(tmpdir(), "alook-unread-contract-"));
-  for (const id of [botId, ...extraBotIds]) mkdirSync(join(workingDirectoryBase, id), { recursive: true });
+  for (const id of [botId, ...extraBotIds]) {
+    mkdirSync(join(workingDirectoryBase, id), { recursive: true });
+  }
 
   const sockets: FakeSocket[] = [];
   const sessions: ControlledSessionHandle[] = [];
@@ -740,7 +742,9 @@ async function openHarness(opts?: HarnessOptions, beforeCleanup?: (h: ContractHa
 const addMsg = (h: ContractHarness, ch: string, seq: number, text: string, chId = defaultChId(ch)) =>
   h.server.addMessage({ channel: ch, channelId: chId, seq, sender: "@gus#1813", text });
 const addMsgRange = (h: ContractHarness, ch: string, from: number, to: number, makeText: (seq: number) => string) => {
-  for (let i = from; i <= to; i += 1) addMsg(h, ch, i, makeText(i));
+  for (let i = from; i <= to; i += 1) {
+    addMsg(h, ch, i, makeText(i));
+  }
 };
 const pushAndWake = (h: ContractHarness, ch: string, seq: number, text: string, opts?: PushOpts) => {
   addMsg(h, ch, seq, text, opts?.chId);
@@ -1823,7 +1827,9 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     expect(h.server.pullRequests).toHaveLength(1);
 
     const bystander = CH("ch-bystander");
-    for (let seq = 1; seq <= 5; seq++) pushAndWake(h, bystander, seq, `chatter-${seq}`, { direct: false });
+    for (let seq = 1; seq <= 5; seq++) {
+      pushAndWake(h, bystander, seq, `chatter-${seq}`, { direct: false });
+    }
     await delay(50);
     expect(h.sessions[0]!.deliveredPrompts).toHaveLength(1);
     expect(h.server.pullRequests).toHaveLength(1);
@@ -1833,7 +1839,9 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     expect(h.server.pullRequests).toHaveLength(2);
     expect(h.server.pullRequests[1]?.ackPulled).toBe(true);
     expect(promptAt(h, 1).delivery).toBe("prompt");
-    for (let seq = 1; seq <= 5; seq++) expect(promptText(h, 1)).toContain(`chatter-${seq}`);
+    for (let seq = 1; seq <= 5; seq++) {
+      expect(promptText(h, 1)).toContain(`chatter-${seq}`);
+    }
     expect(h.server.readSeq(bystander)).toBe(5);
 
     await h.sessions[0]!.completeTurn();
@@ -1917,6 +1925,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     await parkBystanderBehindTurn2Event(h, "l_nb_ev", "nb-turn-2-event", "nb-bystander-w1");
     await delay(50);
     expect(h.sessions[0]!.deliveredPrompts).toHaveLength(3);
+    expect(h.server.pullRequests).toHaveLength(1);
 
     await completeAndWait(h, 4);
     expect(promptAt(h, 3).delivery).toBe("prompt");

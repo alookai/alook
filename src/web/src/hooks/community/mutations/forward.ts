@@ -37,8 +37,7 @@ type SignedTargetBaseArgs = {
 }
 
 type SignedMessageRunOptions = {
-  options: Parameters<typeof withOwnerSign>[0]
-  signSpec: ReturnType<typeof resolveCanonicalMessageSignSpec>
+  signedOptions: ReturnType<typeof withOwnerSign>
   nonce: string
 }
 
@@ -72,7 +71,7 @@ export function useSignedTargetMessageMutation<TArgs extends SignedTargetBaseArg
         run: (fn) =>
           origin.runWith(
             original,
-            (options) => fn({ options, signSpec, nonce }),
+            (options) => fn({ signedOptions: withOwnerSign(options, signSpec), nonce }),
             { signal: assertActive?.signal, assertActive },
           ),
       })
@@ -110,7 +109,7 @@ export function useForwardMessages() {
   return useSignedTargetMessageMutation<ForwardMessagesArgs, ForwardMessagesResult>(
     ["community", "forward-messages"],
     ({ sourceChannelId, messageIds, targetChannelId, comment }, { run }) =>
-      run(({ options, signSpec, nonce }) =>
+      run(({ signedOptions, nonce }) =>
         webSdk.messages.forward<ForwardMessagesResult>(
           {
             sourceChannelId,
@@ -119,7 +118,7 @@ export function useForwardMessages() {
             ...(comment?.trim() ? { comment: comment.trim() } : {}),
             nonce,
           },
-          withOwnerSign(options, signSpec),
+          signedOptions,
         ),
       ),
   )

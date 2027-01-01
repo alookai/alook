@@ -69,7 +69,9 @@ function pushCommandReturned(session: FakeCloneSession, callIndex = 0): void {
 function queueEventsOnSend(session: FakeCloneSession, events: CloneTestEvent[]): void {
   session.sendImpl = async () => {
     queueMicrotask(() => {
-      for (const e of events) session.emit(e);
+      for (const event of events) {
+        session.emit(event);
+      }
     });
   };
 }
@@ -255,7 +257,7 @@ function createTestCloneRuntime(opts: TestCloneRuntimeOptions = {}) {
   const runTurn = async (
     handle: string,
     text: string,
-    o: {
+    turnOpts: {
       session?: FakeCloneSession;
       externalSessionId?: string;
       expectedSent?: number;
@@ -264,25 +266,28 @@ function createTestCloneRuntime(opts: TestCloneRuntimeOptions = {}) {
       waitClosed?: boolean;
     } = {},
   ) => {
-    sendMain(`@${handle} ${text}`, { agentId: o.agentId, threadSeq: o.threadSeq });
-    const target = o.session ?? sessions.at(-1)!;
-    await vi.waitFor(() => expect(target.sent).toHaveLength(o.expectedSent ?? 1));
-    finishTurn(target, o.externalSessionId);
-    const aid = o.agentId ?? defaultAgent;
-    if (o.externalSessionId !== undefined) {
-      await vi.waitFor(() => expect(getClone(handle, aid)?.externalSessionId).toBe(o.externalSessionId));
+    sendMain(`@${handle} ${text}`, { agentId: turnOpts.agentId, threadSeq: turnOpts.threadSeq });
+    const target = turnOpts.session ?? sessions.at(-1)!;
+    await vi.waitFor(() => expect(target.sent).toHaveLength(turnOpts.expectedSent ?? 1));
+    finishTurn(target, turnOpts.externalSessionId);
+    const agentId = turnOpts.agentId ?? defaultAgent;
+    if (turnOpts.externalSessionId !== undefined) {
+      await vi.waitFor(() => expect(getClone(handle, agentId)?.externalSessionId).toBe(turnOpts.externalSessionId));
     }
-    if (o.waitClosed) await vi.waitFor(() => expect(target.closed).toBe(true));
-    else await vi.waitFor(() => expect(runtime.hasWorkingClones(aid)).toBe(false));
+    if (turnOpts.waitClosed) {
+      await vi.waitFor(() => expect(target.closed).toBe(true));
+    } else {
+      await vi.waitFor(() => expect(runtime.hasWorkingClones(agentId)).toBe(false));
+    }
     return target;
   };
   const wakeAndWait = async (
     handle: string,
     text: string,
-    o: { threadSeq?: number | null; agentId?: string; expectedSessions?: number } = {},
+    wakeOpts: { threadSeq?: number | null; agentId?: string; expectedSessions?: number } = {},
   ) => {
-    const targetLen = o.expectedSessions ?? sessions.length + 1;
-    sendMain(`@${handle} ${text}`, { agentId: o.agentId, threadSeq: o.threadSeq });
+    const targetLen = wakeOpts.expectedSessions ?? sessions.length + 1;
+    sendMain(`@${handle} ${text}`, { agentId: wakeOpts.agentId, threadSeq: wakeOpts.threadSeq });
     await vi.waitFor(() => expect(sessions).toHaveLength(targetLen));
     const session = sessions[targetLen - 1]!;
     await vi.waitFor(() => expect(session.sent).toHaveLength(1));
@@ -305,8 +310,10 @@ function createTestCloneRuntime(opts: TestCloneRuntimeOptions = {}) {
     (runtime.store as unknown as {
       agents: Map<string, { usedHandles: Set<string> }>;
     }).agents.get(agentId)!.usedHandles;
-  const isVoucherValid = (v: string | OpenCloneSessionInput) =>
-    broker.check(`Bearer ${typeof v === "string" ? v : v.voucher.voucher}`).ok;
+  const isVoucherValid = (voucherOrInput: string | OpenCloneSessionInput) =>
+    broker.check(
+      `Bearer ${typeof voucherOrInput === "string" ? voucherOrInput : voucherOrInput.voucher.voucher}`,
+    ).ok;
   const deletedHandles = (agentId = defaultAgent) => runtime.listDeletedClones(agentId).map((c) => c.handle);
   const resumeIds = () => openedInputs.map((i) => i.resumeSessionId);
   const expectSnaps = (expected: Array<Record<string, unknown>>, exact = false, agentId = defaultAgent) => {
@@ -1250,13 +1257,25 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       idleTimeoutMs: 30,
       log: noopLog as never,
     });
-    const sendAndWaitOpen = async (d: ReturnType<typeof makeDaemonClones>, text: string, expectedOpens: number) => {
-      d.runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text });
+    const sendAndWaitOpen = async (
+      daemonClones: ReturnType<typeof makeDaemonClones>,
+      text: string,
+      expectedOpens: number,
+    ) => {
+      daemonClones.runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text });
       await vi.waitFor(() => expect(openedSessions).toHaveLength(expectedOpens));
     };
-    const expectStored = (d: ReturnType<typeof makeDaemonClones>, handle: string, sid: string, backendId: string) =>
+    const expectStored = (
+      daemonClones: ReturnType<typeof makeDaemonClones>,
+      handle: string,
+      sid: string,
+      backendId: string,
+    ) =>
       vi.waitFor(() => {
-        expect(d.runtime.store.getClone("bot-1", handle)).toMatchObject({ externalSessionId: sid, backendId });
+        expect(daemonClones.runtime.store.getClone("bot-1", handle)).toMatchObject({
+          externalSessionId: sid,
+          backendId,
+        });
       });
 
     // 1. Create & run clone on codex-cli -> persists { externalSessionId: "th_codex_1", backendId: "codex-cli" }
@@ -1700,7 +1719,9 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       finishTurn(sessions[1]!, "sid-wake");
 
       const expectAllHibernated = (...closed: FakeCloneSession[]) => {
-        for (const s of closed) expect(s.closed).toBe(true);
+        for (const session of closed) {
+          expect(session.closed).toBe(true);
+        }
         expect(runtime.activeCloneCount()).toBe(0);
         expect(runtime.hasWorkingClones("bot-1")).toBe(false);
       };
@@ -2278,7 +2299,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     await withFakeNow(Date.parse("2026-12-18T00:00:00.000Z"), async (clock) => {
       const rCap = makeR1({ storeOptions: { maxDeletedClonesPerAgent: 2 } });
       const created: Array<{ handle: string }> = [];
-      for (const p of ["First", "Second", "Third"]) created.push(await rCap.runtime.createClone("bot-1", p));
+      for (const purpose of ["First", "Second", "Third"]) {
+        created.push(await rCap.runtime.createClone("bot-1", purpose));
+      }
       const [c1, c2, c3] = created as [{ handle: string }, { handle: string }, { handle: string }];
       for (const c of created) {
         await rCap.runtime.deleteClone("bot-1", c.handle);

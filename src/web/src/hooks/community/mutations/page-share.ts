@@ -6,7 +6,6 @@ import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { webSdk } from "@/lib/alook-sdk"
 import { describePageType } from "@/lib/community/media/open-artifact"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
-import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { useSignedTargetMessageMutation } from "./forward"
 
 type SharePageToChatArgs = {
@@ -26,11 +25,11 @@ export function useSharePageToChat() {
       return measureAnalyticsOperation(
         "page.share_in_chat",
         () =>
-          run(({ options, signSpec, nonce }) =>
+          run(({ signedOptions, nonce }) =>
             webSdk.messages.send(
               targetChannelId,
               { content: note?.trim() ?? "", page: { id: pageId }, nonce },
-              withOwnerSign(options, signSpec),
+              signedOptions,
             ),
           ),
         { surface, target: targetKind },

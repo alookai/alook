@@ -1726,7 +1726,9 @@ describe("createDaemon — merge local clones working status and token usage int
       expect(cfg.runtime).toBe(expected.runtime);
       expect(cfg.model).toEqual(expected.model);
       expect(cfg.mode).toEqual(expected.mode);
-      for (const k of ["provider", "reasoningEffort", ...extraCleared] as const) expect(cfg[k]).toBeUndefined();
+      for (const key of ["provider", "reasoningEffort", ...extraCleared] as const) {
+        expect(cfg[key]).toBeUndefined();
+      }
     };
 
     // 1. Cross-backend clone without --model: fresh RuntimeConfig (0 parent provider/mode/reasoningEffort/model!)

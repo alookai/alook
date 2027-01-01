@@ -2167,19 +2167,19 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         }),
       ],
     })
-    const ev = (
+    const makeBotEvent = (
       id: string, botId: string, botName: string, kind: BotTaskEvent["kind"],
       note: string, minute: string, extra?: Partial<BotTaskEvent>,
     ) => makeEvent(id, kind, { botId, botName, note, createdAt: `2026-12-22T01:${minute}:00.000Z`, ...extra })
     const events: BotTaskEvent[] = [
-      ev("ev_m1", "b_mira", "Mira", "marked", "Started work", "00"),
-      ev("ev_s1", "b_sam", "Sam", "marked", "Started checks", "02"),
-      ev("ev_a1", "b_alex", "Alex", "marked", "Started profiling", "04"),
-      ev("ev_m2", "b_mira", "Mira", "progress", "Halfway through", "10"),
-      ev("ev_m3", "b_mira", "Mira", "resumed", "Resumed after rebase", "12"),
-      ev("ev_s2", "b_sam", "Sam", "done", "Checks green", "15"),
-      ev("ev_a2", "b_alex", "Alex", "progress", "Still profiling", "18"),
-      ev("ev_m4", "b_mira", "Mira", "blocked", "Waiting on visual sign-off", "20", {
+      makeBotEvent("ev_m1", "b_mira", "Mira", "marked", "Started work", "00"),
+      makeBotEvent("ev_s1", "b_sam", "Sam", "marked", "Started checks", "02"),
+      makeBotEvent("ev_a1", "b_alex", "Alex", "marked", "Started profiling", "04"),
+      makeBotEvent("ev_m2", "b_mira", "Mira", "progress", "Halfway through", "10"),
+      makeBotEvent("ev_m3", "b_mira", "Mira", "resumed", "Resumed after rebase", "12"),
+      makeBotEvent("ev_s2", "b_sam", "Sam", "done", "Checks green", "15"),
+      makeBotEvent("ev_a2", "b_alex", "Alex", "progress", "Still profiling", "18"),
+      makeBotEvent("ev_m4", "b_mira", "Mira", "blocked", "Waiting on visual sign-off", "20", {
         blockedBy: [{ id: "u_1", name: "Lin" }],
       }),
     ]
@@ -2197,8 +2197,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(glyphFor("ev_m4")).toBe("blocked")
 
     // Every event keeps status slot free of bot avatar AND renders bot avatar inline right before botName
-    for (const ev of events) {
-      const row = view.getByTestId(`task-event-${ev.id}`)
+    for (const eventItem of events) {
+      const row = view.getByTestId(`task-event-${eventItem.id}`)
       const statusSlot = slotOf(row, "task-event-status")!
       const headerRow = slotOf(row, "task-event-header")!
       const botAvatar = slotOf(headerRow, "task-event-bot-avatar")!
@@ -2224,7 +2224,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const staleView = render(
       <TaskDetailView
         task={staleTask}
-        events={[ev("ev_stale", "b_mira", "Mira", "progress", "Old progress", "05")]}
+        events={[makeBotEvent("ev_stale", "b_mira", "Mira", "progress", "Old progress", "05")]}
       />,
     )
     expect(staleView.getByTestId("task-event-ev_stale").querySelector('[data-task-status-glyph="done"]')).not.toBeNull()
@@ -2300,7 +2300,9 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       const row = view.getByTestId(`overview-task-row-${c.task.id}`)
       expect(row.getAttribute("title")).toBe(c.title)
       expect(row.getAttribute("aria-label")).toBe(c.aria)
-      for (const snippet of c.snippets) expect(row.textContent).toContain(snippet)
+      for (const snippet of c.snippets) {
+        expect(row.textContent).toContain(snippet)
+      }
       expect(slotOf(row, "overview-task-waiting-on")).toBeNull()
       const statusFallback = row.querySelector('[data-fallback="true"]:not([data-slot="overview-task-avatar"])')
       expect(Boolean(statusFallback)).toBe(c.fallbackStatus)
@@ -2662,16 +2664,21 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const longTask = MULTI_BOT_TASKS[0]!
     const shortReply = { ...sourceMsg, id: "short_r_1", seq: 2, content: "Short task reply" }
     const makeSheetNode = (
-      t: BotTask,
-      src: typeof sourceMsg,
-      reps: typeof replies,
-      evs: BotTaskEvent[],
+      taskItem: BotTask,
+      sourceMessage: typeof sourceMsg,
+      taskReplies: typeof replies,
+      taskEvents: BotTaskEvent[],
     ) => (
       <TaskDetailSheet
         open
-        messageId={t.messageId}
+        messageId={taskItem.messageId}
         onOpenChange={vi.fn()}
-        previewData={makeDetailPage(t, { sourceMessage: src, replies: reps, events: evs, canReply: false })}
+        previewData={makeDetailPage(taskItem, {
+          sourceMessage,
+          replies: taskReplies,
+          events: taskEvents,
+          canReply: false,
+        })}
       />
     )
     const sheetView = render(

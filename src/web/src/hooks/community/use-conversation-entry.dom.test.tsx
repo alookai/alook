@@ -83,7 +83,7 @@ const newTarget = (afterSeq: number, targetSeq: number | null, authorId = "peer"
   afterSeq,
   target: targetSeq == null ? null : { id: `m${targetSeq}`, channelId: "c1", seq: targetSeq, authorId },
 })
-const TAIL_SELECTION = { reason: "tail" as const, anchorMessageId: null }
+const TAIL_SELECTION = Object.freeze({ reason: "tail" as const, anchorMessageId: null })
 const closedPage = (latestSeq: number, extra: Record<string, unknown> = {}) =>
   ({ olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq, ...extra })
 const ingestRead = (registry: QueryOwner["registry"], revision: number, seq: number, lastReadAt = ts(seq)) =>
@@ -103,23 +103,39 @@ function makeTail(opts: {
   viewerProfile?: boolean
   count?: number
 } = {}): EntryPacket {
-  const v = opts.kind === "dm" ? dmConversationEntryFixture() : fixture()
-  const base = v.messages[0]
-  const ov = opts.authorId ? { authorId: opts.authorId } : {}
-  if (opts.range) v.messages = makeSeqMessages(base, opts.range[0], opts.range[1], ov)
-  else if (opts.seqs) v.messages = opts.seqs.map((s) => makeMsg(base, s, ov))
-  if (opts.viewerProfile) v.profiles = [...v.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
-  if (opts.readSeq !== undefined) v.readState = readPtr(opts.readSeq, opts.readAt)
-  if (opts.rev !== undefined) v.readStateRevision = opts.rev
-  v.selection = TAIL_SELECTION
-  if (opts.boundary) v.newBoundary = newTarget(opts.boundary[0], opts.boundary[1])
-  if (opts.latestSeq !== undefined) v.page = closedPage(opts.latestSeq, opts.page)
-  else if (opts.page) v.page = { ...v.page, ...opts.page }
-  if (opts.count !== undefined) {
-    v.channel.messageCount = opts.count
-    if (v.messages.length > 0) v.channel.lastMessageAt = v.messages.at(-1)!.createdAt
+  const packet = opts.kind === "dm" ? dmConversationEntryFixture() : fixture()
+  const baseMessage = packet.messages[0]
+  const authorOverride = opts.authorId ? { authorId: opts.authorId } : {}
+  if (opts.range) {
+    packet.messages = makeSeqMessages(baseMessage, opts.range[0], opts.range[1], authorOverride)
+  } else if (opts.seqs) {
+    packet.messages = opts.seqs.map((seq) => makeMsg(baseMessage, seq, authorOverride))
   }
-  return v
+  if (opts.viewerProfile) {
+    packet.profiles = [...packet.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
+  }
+  if (opts.readSeq !== undefined) {
+    packet.readState = readPtr(opts.readSeq, opts.readAt)
+  }
+  if (opts.rev !== undefined) {
+    packet.readStateRevision = opts.rev
+  }
+  packet.selection = { ...TAIL_SELECTION }
+  if (opts.boundary) {
+    packet.newBoundary = newTarget(opts.boundary[0], opts.boundary[1])
+  }
+  if (opts.latestSeq !== undefined) {
+    packet.page = closedPage(opts.latestSeq, opts.page)
+  } else if (opts.page) {
+    packet.page = { ...packet.page, ...opts.page }
+  }
+  if (opts.count !== undefined) {
+    packet.channel.messageCount = opts.count
+    if (packet.messages.length > 0) {
+      packet.channel.lastMessageAt = packet.messages.at(-1)!.createdAt
+    }
+  }
+  return packet
 }
 
 function holdLoad<T = EntryPacket>() {
@@ -382,7 +398,9 @@ function dispatchWsMessages(
   messages: EntryPacket["messages"],
 ) {
   ingestMessages(owner.registry, scope.id, messages)
-  for (const message of messages) owner.runtime.messageStream.actions.dispatch(scope, { type: "wsMessage", message })
+  for (const message of messages) {
+    owner.runtime.messageStream.actions.dispatch(scope, { type: "wsMessage", message })
+  }
 }
 
 function appendCanonicalTail(owner: SetupOwner, message: EntryPacket["messages"][number]) {
@@ -1199,7 +1217,9 @@ describe("conversation entry return during accepted reading", () => {
     try {
       await run({ ...owner, mount }, (fn) => cleanups.push(fn))
     } finally {
-      while (cleanups.length > 0) cleanups.pop()!()
+      while (cleanups.length > 0) {
+        cleanups.pop()!()
+      }
       releaseReadSurface(owner.lease)
       await owner.finish()
     }

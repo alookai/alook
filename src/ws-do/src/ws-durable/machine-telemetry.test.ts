@@ -1270,12 +1270,15 @@ describe("WebSocketDurableObject", () => {
   describe("bot_memory_updated DM messages", () => {
     const setup = () => {
       const ctx = setupAudit({ binding: HELPER_BOT_BINDING, userId: "owner_1" })
-      const sendMem = (eventId: string, overrides: Obj = {}, occurredAt = "2026-12-19T08:30:00.000Z") =>
+      const sendMem = (eventId: string, overrides: Obj = {}, occurredAt?: string | null) =>
         sendMemoryAudit(
           ctx.durable,
           ctx.ws,
           { memoryChanged: true, addedLines: 1, removedLines: 0, ...overrides },
-          { eventId, occurredAt },
+          {
+            eventId,
+            ...(occurredAt === null ? {} : { occurredAt: occurredAt ?? "2026-12-19T08:30:00.000Z" }),
+          },
         )
       return { ...ctx, sendMem }
     }
@@ -1310,14 +1313,14 @@ describe("WebSocketDurableObject", () => {
     it("acks duplicate clientNonce replays without re-broadcasting and withholds ack on transient D1 write errors", async () => {
       const { env, ws, sendMem } = setup()
       mockCreateMessage.mockRejectedValueOnce(new Error("D1 write timeout"))
-      await sendMem("ev_mem_fail", { piiFiltered: true })
+      await sendMem("ev_mem_fail", { piiFiltered: true }, null)
       expect(ws.send).not.toHaveBeenCalledWith(auditAck("ev_mem_fail"))
 
       mockCreateMessage.mockRejectedValueOnce(
         new Error("UNIQUE constraint failed: community_message.author_id, community_message.client_nonce"),
       )
       mockGetMessageByAuthorAndNonce.mockResolvedValueOnce({ id: "msg_existing", seq: 9 })
-      await sendMem("ev_mem_dup", { piiFiltered: true })
+      await sendMem("ev_mem_dup", { piiFiltered: true }, null)
       expect(mockGetMessageByAuthorAndNonce).toHaveBeenCalledWith(expect.anything(), "bot_1", "srv:bot-memory:ev_mem_dup")
       expect(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).not.toHaveBeenCalled()
       expect(ws.send).toHaveBeenCalledWith(auditAck("ev_mem_dup"))

@@ -157,7 +157,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       stamp?: string
     },
   ) => {
-    const t = opts?.stamp ?? oldIso
+    const stamp = opts?.stamp ?? oldIso
     const isBot = opts?.isBot ?? 0
     const email = opts?.email ?? `${id}@${isBot ? "bots.alook.local" : "hmb.test"}`
     sqlRun(
@@ -166,7 +166,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
          createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt)
        VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       id, name, email, opts?.image ?? null, opts?.avatarVersion ?? 0,
-      opts?.avatarObjectKey ?? null, t, t, disc, isBot, opts?.ownerUserId ?? null,
+      opts?.avatarObjectKey ?? null, stamp, stamp, disc, isBot, opts?.ownerUserId ?? null,
     )
   }
   const seedProfile = (
@@ -279,17 +279,21 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
 
   const expectMaskedBot = (
     profile: Obj | undefined,
-    opts?: { botId?: string; compact?: boolean; avatarKey?: "image" | "avatar"; label?: string },
+    opts?: { botId?: string; compact?: boolean; avatarKey?: "image" | "avatar"; avatarUrl?: string; label?: string },
   ) => {
     const botId = opts?.botId ?? "bot_stealth"
     const preset = pickMaskedBotStatus(botId)
     const msg = opts?.label ? `${opts.label}: ` : ""
+    const expectedAvatar = opts?.avatarUrl ?? (botId === "bot_stealth" ? STEALTH_AVATAR : undefined)
+    if (opts?.avatarKey && expectedAvatar === undefined) {
+      throw new Error(`avatarUrl required when asserting ${opts.avatarKey} for non-default botId ${botId}`)
+    }
     expect(profile, `${msg}${botId} profile present`).toBeDefined()
     expect(profile, `${msg}masked human fields`).toMatchObject({
       id: botId,
       kind: "human",
       ...(opts?.compact ? {} : { aboutMe: "" }),
-      ...(opts?.avatarKey ? { [opts.avatarKey]: STEALTH_AVATAR } : {}),
+      ...(opts?.avatarKey ? { [opts.avatarKey]: expectedAvatar } : {}),
       statusEmoji: preset.statusEmoji,
       statusText: preset.statusText,
     })
@@ -1316,9 +1320,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       userProfileByUser: new Map(),
     })
     for (const id of ["bot_stealth", "bot_missing_sm"]) {
-      const p = serverProjected.find((x) => x.id === id)
-      expect(p).toMatchObject({ id, kind: "human" })
-      expect(p?.ownerUserId).toBeUndefined()
+      const projected = serverProjected.find((entry) => entry.id === id)
+      expect(projected).toMatchObject({ id, kind: "human" })
+      expect(projected?.ownerUserId).toBeUndefined()
     }
     expect(serverProjected.find((p) => p.id === "bot_open_sm")).toMatchObject({ id: "bot_open_sm", kind: "bot" })
   })
