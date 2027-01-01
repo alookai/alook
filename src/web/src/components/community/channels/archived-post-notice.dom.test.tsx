@@ -59,7 +59,7 @@ describe("ArchivedPostNotice & ArchivedForumPostNotice", () => {
       await screen.findByText("This post is archived. Restore it to move it back to active posts."),
     ).toBeInTheDocument()
     fireEvent.click(screen.getByTestId(tid.archivedPostRestoreConfirm))
-    expect(await screen.findByText("Only post authors or admins can restore posts")).toBeInTheDocument()
+    expect(await screen.findByText("You don't have permission.")).toBeInTheDocument()
     expect(toastSpy).toHaveBeenCalledWith(apiErr, "Couldn't restore post")
     expect(trackSpy).not.toHaveBeenCalled()
 

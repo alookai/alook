@@ -50,14 +50,26 @@ function makeApiErr(
 }
 
 describe("getErrorMessage & formatApiError", () => {
-  it("returns the ApiError's message when non-empty", () => {
+  it("uses caller localized fallback for uncoded 4xx ApiError instead of leaking raw server English", () => {
     const err = new ApiError("File too large", 413)
-    expect(getErrorMessage(err, "Upload failed")).toBe("File too large")
+    expect(getErrorMessage(err, "Upload failed")).toBe("Upload failed")
   })
 
-  it("returns the fallback when the ApiError's message is empty", () => {
+  it("maps domainCode via FeatureErrorMap before core keys and fallback", () => {
+    const err = new ApiError("raw", 413, undefined, "/api/community/upload", {
+      domainCode: "file_too_large",
+      params: { maxMb: 25 },
+    })
+    expect(
+      getErrorMessage(err, "Upload failed", {
+        file_too_large: (params) => `Max ${String(params?.maxMb ?? 0)} MB`,
+      }),
+    ).toBe("Max 25 MB")
+  })
+
+  it("returns localized core server message for 500 ApiError even when raw message is empty", () => {
     const err = new ApiError("", 500)
-    expect(getErrorMessage(err, "Something went wrong")).toBe("Something went wrong")
+    expect(getErrorMessage(err, "Custom fallback")).toBe("Something went wrong.")
   })
 
   it("hides arbitrary internal Error messages behind the safe fallback", () => {
@@ -65,11 +77,11 @@ describe("getErrorMessage & formatApiError", () => {
     expect(getErrorMessage(new Error(""), "Failed to save")).toBe("Failed to save")
   })
 
-  it("preserves safe messages from CommunityResourceError and BusinessSchemaMismatch", () => {
+  it("preserves localized messages from CommunityResourceError and BusinessSchemaMismatch", () => {
     const resErr = new CommunityResourceError(new Error("raw"))
     expect(getErrorMessage(resErr, "Fallback")).toBe("Couldn't load this content. Try again.")
     const mismatch = new BusinessSchemaMismatch(99)
-    expect(getErrorMessage(mismatch, "Fallback")).toBe(mismatch.message)
+    expect(getErrorMessage(mismatch, "Fallback")).toBe("This page needs an update")
   })
 
   it("preserves traceId metadata on formatted errors without exposing UI Ref strings", () => {
@@ -125,6 +137,7 @@ describe("getErrorMessage & formatApiError", () => {
       retryable: false,
       kind: "permission",
       code: "not_allowed",
+      domainCode: "machine_limit_reached",
       traceId: "req-403-1",
     })
     expect(isApiErrorCode(perm, "MACHINE_LIMIT_REACHED")).toBe(true)
@@ -149,16 +162,28 @@ describe("toastApiError", () => {
 
   // `toastApiError` lazily `import("sonner")`s (see client.ts's doc comment
   // on why) — flush the microtask queue before asserting.
-  it("calls toast.error with the resolved message from an ApiError", async () => {
-    toastApiError(new ApiError("Name already taken", 409), "Failed to create server")
+  it("calls toast.error with feature map message or localized fallback", async () => {
+    toastApiError(
+      new ApiError("Name already taken", 409, undefined, "/api/community/servers", {
+        domainCode: "server_name_taken",
+      }),
+      "Failed to create server",
+      { map: { server_name_taken: () => "Server name already taken" } },
+    )
     await new Promise((r) => setTimeout(r, 0))
-    expect(toastErrorMock).toHaveBeenCalledWith("Name already taken")
+    expect(toastErrorMock).toHaveBeenCalledWith("Server name already taken")
   })
 
-  it("calls toast.error with the fallback when the error carries no message", async () => {
-    toastApiError(new ApiError("", 500), "Failed to create server")
+  it("calls toast.error with localized fallback for uncoded 409 ApiError", async () => {
+    toastApiError(new ApiError("Raw server text", 409), "Failed to create server")
     await new Promise((r) => setTimeout(r, 0))
     expect(toastErrorMock).toHaveBeenCalledWith("Failed to create server")
+  })
+
+  it("calls toast.error with localized server message for 500 ApiError", async () => {
+    toastApiError(new ApiError("", 500), "Failed to create server")
+    await new Promise((r) => setTimeout(r, 0))
+    expect(toastErrorMock).toHaveBeenCalledWith("Something went wrong.")
   })
 
   it("calls toast.error with the fallback for a non-Error value", async () => {
@@ -184,7 +209,7 @@ describe("toast eligibility at publication", () => {
     toastApiError(new ApiError("current failure", 400), "Failed", assertActive)
     await new Promise((done) => setTimeout(done, 0))
     expect(assertActive).toHaveBeenCalledOnce()
-    expect(toastErrorMock).toHaveBeenCalledWith("current failure")
+    expect(toastErrorMock).toHaveBeenCalledWith("Failed")
   })
   it("keeps normal owner retirement silent", async () => {
     toastApiError(new DOMException("retired", "AbortError"), "Failed")

@@ -66,11 +66,13 @@ describe("actual public invite join caller", () => {
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/sign-in?redirect=%2Fc%2Finvite%2Finvite%3Fautojoin%3D1"))
     expect(mocks.update).not.toHaveBeenCalled(); expect(mocks.toast).not.toHaveBeenCalled()
   })
-  it("reads the current error message rather than an error object", async () => {
+  it("uses localized fallback for uncoded 4xx errors rather than leaking raw server prose", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(info()).mockResolvedValueOnce(error("Already a member", 400)))
     render(<InviteAcceptClient token="invite" />)
     await join()
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Already a member"))
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith("Couldn't join this server right now. Try again."),
+    )
     expect(mocks.push).not.toHaveBeenCalled(); expect(mocks.update).not.toHaveBeenCalled()
   })
   it("autojoin performs only one current operation", async () => {

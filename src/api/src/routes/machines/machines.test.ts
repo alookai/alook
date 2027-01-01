@@ -228,7 +228,12 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     expect(hasBots.status).toBe(409)
     await expect(hasBots.json()).resolves.toEqual({
       contractVersion: BUSINESS_SCHEMA_VERSION,
-      error: { code: "idempotency_conflict", message: "MACHINE_HAS_BOTS", retryable: false },
+      error: {
+        code: "idempotency_conflict",
+        domainCode: "MACHINE_HAS_BOTS",
+        message: "MACHINE_HAS_BOTS",
+        retryable: false,
+      },
     })
 
     m.listBotsBoundToMachine.mockResolvedValueOnce([{ id: "b1", name: "Helper" }])

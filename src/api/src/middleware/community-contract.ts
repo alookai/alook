@@ -7,6 +7,11 @@ import {
   requestsCommunityContract,
 } from "@alook/shared"
 import type { MiddlewareHandler } from "hono"
+import {
+  extractLegacyErrorCode,
+  normalizeApiDomainCode,
+  sanitizeApiErrorParams,
+} from "../services/api-error"
 import type { AppEnv } from "../types"
 
 export function isCommunityMediaReadRequest(request: Request): boolean {
@@ -86,23 +91,24 @@ async function protectCommunityJsonResponse(
     const body: unknown = await result.clone().json()
     const alreadyVersioned = schema.safeParse(body)
     if (!alreadyVersioned.success) {
-      const raw = typeof body === "object" && body !== null && "error" in body ? body.error : undefined
+      const rec = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : null
+      const raw = rec ? rec.error : undefined
       const message = typeof raw === "string" ? raw : "request failed"
       const details =
-        typeof body === "object"
-        && body !== null
-        && "details" in body
-        && Array.isArray(body.details)
-        && body.details.every((detail) => typeof detail === "string")
-          ? body.details
+        rec
+        && Array.isArray(rec.details)
+        && rec.details.every((detail) => typeof detail === "string")
+          ? (rec.details as string[])
           : undefined
+      const domainCode = normalizeApiDomainCode(rec?.code) ?? extractLegacyErrorCode(raw)
+      const params = sanitizeApiErrorParams(rec?.params)
       const code =
         response.status === 401
           ? "unauthenticated"
           : response.status === 404
             ? "not_found"
             : response.status === 403
-              ? message === "blocked" ? "blocked" : "not_allowed"
+              ? message === "blocked" || domainCode === "blocked" ? "blocked" : "not_allowed"
               : response.status === 409
                 ? "idempotency_conflict"
                 : response.status === 429
@@ -119,6 +125,8 @@ async function protectCommunityJsonResponse(
               message,
               retryable: response.status === 429 || response.status >= 500,
               ...(details ? { details } : {}),
+              ...(domainCode ? { domainCode } : {}),
+              ...(params ? { params } : {}),
             },
           }),
         ),

@@ -402,7 +402,7 @@ describe("machine daemon update UI", () => {
     mocks.apiFetch.mockRejectedValueOnce(new ApiError(message, 400)).mockResolvedValueOnce({ dispatched: true })
     const view = render(React.createElement(MachineList))
     confirmMachineStop(view)
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(message))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't disconnect this machine"))
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
     expect(view.getByTestId("machine-row-machine-1")).toHaveAttribute("data-status", "online")
     confirmMachineStop(view)
@@ -445,7 +445,7 @@ describe("machine daemon update UI", () => {
       .mockResolvedValueOnce({ dispatched: true })
     const view = render(React.createElement(MachineList))
     confirmMachineRefresh(view)
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("could not deliver the daemon refresh command"))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't restart this machine"))
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
     confirmMachineRefresh(view)
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Restart requested"))
@@ -790,7 +790,7 @@ describe("machine daemon update UI", () => {
       await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith("Update requested — the machine will restart and reconnect"))
       expect(mocks.toastError).not.toHaveBeenCalled()
     } else if (outcome === "error") {
-      await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Machine is offline"))
+      await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't start the update"))
       expect(mocks.toastSuccess).not.toHaveBeenCalled()
     } else {
       expect(mocks.toastSuccess).not.toHaveBeenCalled()

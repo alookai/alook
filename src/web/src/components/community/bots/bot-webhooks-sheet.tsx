@@ -423,7 +423,11 @@ function BotWebhooksSheetContent({
                 const fallback = m.community_bots_email_trigger_err_verify_password()
                 const res = await runEmailConnectSafely(webhooksApi.connectEmail, webhookId, emailConnect, fallback)
                 if (!res.ok) {
-                  if (!res.aborted) throw new ApiError(res.error || fallback, 400)
+                  if (!res.aborted) {
+                    throw new ApiError(res.error || fallback, 400, undefined, undefined, {
+                      domainCode: "email_password_verify_failed",
+                    })
+                  }
                   return
                 }
               }

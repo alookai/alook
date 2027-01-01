@@ -203,7 +203,7 @@ describe("Automation form", () => {
     await user.click(screen.getByRole("switch", { name: "Create servers" }))
     await user.click(screen.getByRole("button", { name: "Save changes" }))
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ permissions: [{ permission: "server.create", limit: 64, period: "hour" }] }), false)
-    expect(await screen.findByRole("alert")).toHaveTextContent("Try again later")
+    expect(await screen.findByRole("alert")).toHaveTextContent("Too many requests. Try again shortly.")
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Build script")
   })
   it("uses native integer boundaries and disables controls during submit", async () => {
@@ -363,7 +363,7 @@ describe("Automation settings", () => {
     await user.click(screen.getByRole("button", { name: "Delete Build script" }))
     await user.click(screen.getByRole("button", { name: "Delete code" }))
     await waitFor(() => expect(state.execute).toHaveBeenCalledWith({ kind: "delete", id: fixture.id }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("Deletion unavailable")
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't delete this access code. Try again.")
     expect(screen.getByText("Build script")).toBeInTheDocument()
   })
   it("shows contracted fallback copy when saving or deleting an access code throws a non-API error", async () => {

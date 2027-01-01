@@ -373,4 +373,47 @@ describe("community read schemas forward compatibility", () => {
     expect(parsedWithLegacyFields).not.toHaveProperty("authorRole")
     expect(parsedWithLegacyFields).not.toHaveProperty("futureUnknownField")
   })
+
+  it("validates additive domainCode and bounded 0-PII params on CommunityReadErrorSchema", () => {
+    const withDomain = CommunityReadErrorSchema.parse({
+      contractVersion: COMMUNITY_RESOURCE_CONTRACT_VERSION,
+      error: {
+        code: "idempotency_conflict",
+        message: "Limit reached",
+        retryable: false,
+        domainCode: "machine_limit_reached",
+        params: { max: 5, plan: "free", active: true },
+      },
+    })
+    expect(withDomain.error.domainCode).toBe("machine_limit_reached")
+    expect(withDomain.error.params).toEqual({ max: 5, plan: "free", active: true })
+
+    const withLegacyUpper = CommunityReadErrorSchema.parse({
+      contractVersion: COMMUNITY_RESOURCE_CONTRACT_VERSION,
+      error: {
+        code: "not_allowed",
+        message: "Denied",
+        retryable: false,
+        domainCode: "MACHINE_OFFLINE",
+      },
+    })
+    expect(withLegacyUpper.error.domainCode).toBe("MACHINE_OFFLINE")
+
+    const invalidCases = [
+      { domainCode: "invalid space" },
+      { domainCode: "x" },
+      { params: { BAD_KEY: 1 } },
+      { params: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7 } },
+      { params: { note: "x".repeat(65) } },
+      { params: { count: Number.POSITIVE_INFINITY } },
+    ]
+    for (const extra of invalidCases) {
+      expect(
+        CommunityReadErrorSchema.safeParse({
+          contractVersion: COMMUNITY_RESOURCE_CONTRACT_VERSION,
+          error: { code: "invalid_input", message: "bad", retryable: false, ...extra },
+        }).success,
+      ).toBe(false)
+    }
+  })
 })
