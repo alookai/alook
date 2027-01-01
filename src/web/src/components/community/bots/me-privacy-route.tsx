@@ -95,7 +95,10 @@ export function PrivacyPageShell({
                   {securityBlockCount ? (
                     <span
                       data-slot="privacy-tab-count"
-                      className="inline-flex min-w-4 items-center justify-center rounded-full bg-warning/16 px-1.5 text-xs font-semibold leading-snug text-warning tabular-nums"
+                      className={[
+                        "inline-flex min-w-4 items-center justify-center rounded-full",
+                        "bg-warning/16 px-1.5 text-xs font-semibold leading-snug text-warning tabular-nums",
+                      ].join(" ")}
                     >
                       {securityBlockCount}
                     </span>
