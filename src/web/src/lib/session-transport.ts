@@ -120,17 +120,8 @@ function isTimeoutAbortReason(reason: unknown): boolean {
   )
 }
 
-function abortErrOrHeadersPath(
-  input: RequestInfo | URL,
-  init: RequestInit | undefined,
-  origin: string,
-): { isAuthPath: boolean; hasUploadBody: boolean } {
-  const url = new URL(input instanceof Request ? input.url : String(input), origin)
-  const body = init?.body !== undefined ? init.body : (input instanceof Request ? input.body : undefined)
-  return {
-    isAuthPath: url.pathname.startsWith("/api/auth/"),
-    hasUploadBody: isAbortableUploadBody(body),
-  }
+function resolveRequestUrl(input: RequestInfo | URL, origin: string): URL {
+  return new URL(input instanceof Request ? input.url : String(input), origin)
 }
 
 export function createSessionTransport(nativeFetch: typeof fetch, origin: string) {
@@ -139,10 +130,9 @@ export function createSessionTransport(nativeFetch: typeof fetch, origin: string
   let identityGeneration = 0
   const identities = new Set<Promise<void>>()
 
-  function carriesSession(input: RequestInfo | URL, init?: RequestInit) {
+  function carriesSession(input: RequestInfo | URL, init?: RequestInit, url = resolveRequestUrl(input, origin)) {
     const credentials = init?.credentials ?? (input instanceof Request ? input.credentials : undefined)
     if (credentials === "omit") return false
-    const url = new URL(input instanceof Request ? input.url : String(input), origin)
     return url.origin === origin && url.pathname.startsWith("/api/")
   }
 
@@ -155,12 +145,21 @@ export function createSessionTransport(nativeFetch: typeof fetch, origin: string
     })
   }
 
-  function execute(input: RequestInfo | URL, init?: RequestInit, lease?: symbol, finish?: () => void, timeoutMs?: number): Promise<Response> {
-    if (!carriesSession(input, init)) return nativeFetch(input, init)
+  function execute(
+    input: RequestInfo | URL,
+    init?: RequestInit,
+    lease?: symbol,
+    finish?: () => void,
+    timeoutMs?: number,
+    url = resolveRequestUrl(input, origin),
+  ): Promise<Response> {
+    if (!carriesSession(input, init, url)) return nativeFetch(input, init)
     if (activeLease !== undefined && activeLease.key !== lease) { finish?.(); return Promise.reject(aborted()) }
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
     if (signal?.aborted) { finish?.(); return Promise.reject(signal.reason) }
-    const { isAuthPath, hasUploadBody } = abortErrOrHeadersPath(input, init, origin)
+    const isAuthPath = url.pathname.startsWith("/api/auth/")
+    const body = init?.body !== undefined ? init.body : (input instanceof Request ? input.body : undefined)
+    const hasUploadBody = isAbortableUploadBody(body)
     const wire = new AbortController()
     let receivedHeaders = false
     let rejectCaller: (reason: unknown) => void = () => {}
@@ -225,9 +224,10 @@ export function createSessionTransport(nativeFetch: typeof fetch, origin: string
 
   return {
     fetch: (async (input, init) => {
-      const url = new URL(input instanceof Request ? input.url : String(input), origin)
-      const method = init?.method ?? (input instanceof Request ? input.method : "GET")
-      const identityRequest = carriesSession(input, init) && method.toUpperCase() === "POST"
+      const url = resolveRequestUrl(input, origin)
+      const hasSession = carriesSession(input, init, url)
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
+      const identityRequest = hasSession && method === "POST"
         && url.pathname.startsWith("/api/auth/") && url.pathname !== "/api/auth/sign-out"
       const originalSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
       const cancellation = () => {
@@ -251,19 +251,19 @@ export function createSessionTransport(nativeFetch: typeof fetch, origin: string
           } while (activeLease)
           if (signal.aborted) throw signal.reason
           dispatched = true
-          return await execute(input, init, undefined, finishIdentity)
+          return await execute(input, init, undefined, finishIdentity, undefined, url)
         } finally { if (!dispatched) finishIdentity() }
       }
-      if (carriesSession(input, init) && identities.size) {
+      if (hasSession && identities.size) {
         // Never replay a mutation under the account that is about to replace it.
-        if (!["GET", "HEAD"].includes(method.toUpperCase())) throw aborted()
+        if (!["GET", "HEAD"].includes(method)) throw aborted()
         const signal = cancellation()
         do { await waitFor(Promise.all([...identities]), signal) } while (identities.size)
       }
-      const getSessionRequest = carriesSession(input, init)
-        && ["GET", "HEAD"].includes(method.toUpperCase())
+      const getSessionRequest = hasSession
+        && ["GET", "HEAD"].includes(method)
         && url.pathname === "/api/auth/get-session"
-      return execute(input, init, undefined, undefined, getSessionRequest ? GET_SESSION_TIMEOUT_MS : undefined)
+      return execute(input, init, undefined, undefined, getSessionRequest ? GET_SESSION_TIMEOUT_MS : undefined, url)
     }) as typeof fetch,
     identityGeneration: () => identityGeneration,
     beginSignOut(assertActive: () => void): SignOutLease {

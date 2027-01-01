@@ -1,32 +1,34 @@
 import { promisifyRequest } from "idb-keyval"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
-import { isVideoUploadFile } from "@/lib/community/media/video-upload-prep"
+import { resolveAttachmentPresentation } from "@/lib/community/media/attachment-presentation"
 import {
-  deleteIdbPrefixCacheChannels,
-  previewRecordSizeBytes,
-  readCurrentPreviewOwner,
-  samePersistedPreviewOwner,
-  type PersistedPreviewOwner,
+  deleteIdbPrefixCacheChannels, parseAccountAttachmentKey, previewRecordSizeBytes,
+  samePersistedPreviewOwner, type PersistedPreviewOwner,
 } from "@/lib/community/media/preview-cache-utils"
 import type { MessageStreamScope, OutboxIntent } from "@/lib/community/messages/message-stream"
 import type { Msg, SendAttachment } from "@/lib/community/models/message"
 import {
-  channelFenceKey,
-  isPersistedChannelFences,
-  readPersistedAccountClaim,
+  accountEpochKey, blobKeyFor, channelFenceKey, communityScopeEpoch, DEVICE_EPOCH_KEY,
+  isEpoch, isPersistedChannelFences, PERSIST_VERSION, readPersistedAccountClaim,
+  scopeEpochKey, type PersistedChannelFence,
 } from "@/lib/persisted-account-identity"
 import { isMessageOutboxCacheKey } from "@/lib/persisted-account-store"
 import { cacheTransaction } from "@/lib/query-cache-store"
+import { messageScopeKey } from "@/stores/community/message-stream-store"
 
 const CACHE_PREFIX = "alook:outbox:"
 const PREFIX = `${CACHE_PREFIX}v1:`
+const OUTBOX_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
-type PersistedOutboxUpload = Omit<SendAttachment, "file" | "previewObjectUrl" | "thumbnailObjectUrl"> & {
-  blob: Blob
+type PersistedOutboxUpload = Omit<SendAttachment, "file" | "thumbnailBlob"> & {
+  bytes: ArrayBuffer
   name: string
   type: string
   lastModified: number
+  expectedSize: number
+  thumbnailBytes?: ArrayBuffer
+  thumbnailType?: string
 }
 
 type PersistedOutboxRecord = Pick<
@@ -40,26 +42,93 @@ type PersistedOutboxRecord = Pick<
   savedAt: number
 }
 
-let storageResetEpoch = 0
-registerAccountStorageResetListener(() => { storageResetEpoch += 1 })
+type AccountOwnerAccess = {
+  ownerBase: Omit<PersistedPreviewOwner, "channelId" | "channelEpoch">
+  fences: Map<string, PersistedChannelFence>
+}
 
-export function validateNonEmptyChannelId(channelId: string): string | undefined {
+let storageResetEpoch = 0
+let nextOpVersion = 0
+const opVersions = new Map<string, number>()
+const opQueues = new Map<string, Promise<unknown>>()
+
+registerAccountStorageResetListener(() => {
+  storageResetEpoch += 1
+  opVersions.clear()
+})
+
+function validateNonEmptyChannelId(channelId: string): string | undefined {
   const trimmed = channelId.trim()
   return trimmed.length > 0 ? trimmed : undefined
 }
 
+const accountPrefixFor = (accountId: string): string => `${PREFIX}${encodeURIComponent(accountId)}:`
 const keyFor = (accountId: string, channelId: string, nonce: string): string =>
-  `${PREFIX}${encodeURIComponent(accountId)}:${encodeURIComponent(channelId)}:${encodeURIComponent(nonce)}`
+  `${accountPrefixFor(accountId)}${encodeURIComponent(channelId)}:${encodeURIComponent(nonce)}`
+const nonBlobUrl = (url: string | undefined): string | undefined => (url && !url.startsWith("blob:") ? url : undefined)
+const isExpired = (savedAt: unknown, now: number): boolean =>
+  typeof savedAt !== "number" || !Number.isFinite(savedAt) || now - savedAt > OUTBOX_TTL_MS
 
 function channelFromKey(key: string): string | undefined {
   if (!key.startsWith(PREFIX)) return undefined
-  const rest = key.slice(PREFIX.length)
-  const firstSep = rest.indexOf(":")
-  const secondSep = firstSep === -1 ? -1 : rest.indexOf(":", firstSep + 1)
-  if (firstSep === -1 || secondSep === -1) return undefined
-  try { return validateNonEmptyChannelId(decodeURIComponent(rest.slice(firstSep + 1, secondSep))) }
-  catch { return undefined }
+  const sep = key.indexOf(":", PREFIX.length)
+  if (sep === -1) return undefined
+  const parsed = parseAccountAttachmentKey(key, key.slice(0, sep + 1))
+  return parsed?.channelId ? validateNonEmptyChannelId(parsed.channelId) : undefined
 }
+
+function enqueueOp<T>(opKey: string, version: number, run: () => Promise<T>): Promise<T> {
+  const prev = opQueues.get(opKey) ?? Promise.resolve()
+  const task = prev.catch(() => undefined).then(run)
+  const tracked = task.finally(() => {
+    if (opQueues.get(opKey) === tracked) opQueues.delete(opKey)
+    if (opVersions.get(opKey) === version) opVersions.delete(opKey)
+  })
+  opQueues.set(opKey, tracked)
+  return task
+}
+
+function scanAccountRecords(
+  store: IDBObjectStore,
+  accountPrefix: string,
+  visit: (cursor: IDBCursorWithValue) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const req = store.openCursor(IDBKeyRange.bound(accountPrefix, `${accountPrefix}\uffff`))
+    req.onerror = () => reject(req.error)
+    req.onsuccess = () => {
+      const cursor = req.result
+      if (!cursor) { resolve(); return }
+      visit(cursor)
+      cursor.continue()
+    }
+  })
+}
+
+async function readOutboxAccountOwner(store: IDBObjectStore, accountId: string): Promise<AccountOwnerAccess | null> {
+  const claim = await readPersistedAccountClaim(store)
+  if (claim && claim.id !== accountId) return null
+  const fences = await promisifyRequest<unknown>(store.get(channelFenceKey(accountId)))
+  if (!isPersistedChannelFences(fences)) return null
+  if (claim) {
+    const { id, version, device, account, scope } = claim
+    return { ownerBase: { id, version, device, account, scope }, fences }
+  }
+  const [device, account, rawScope] = await Promise.all([
+    promisifyRequest<unknown>(store.get(DEVICE_EPOCH_KEY)),
+    promisifyRequest<unknown>(store.get(accountEpochKey(accountId))),
+    promisifyRequest<unknown>(store.get(scopeEpochKey(blobKeyFor(accountId)))),
+  ])
+  const scope = communityScopeEpoch(rawScope)
+  if (!isEpoch(device) || !isEpoch(account) || !scope) return null
+  return { ownerBase: { id: accountId, version: PERSIST_VERSION, device, account, scope }, fences }
+}
+
+const ownerForChannel = (access: AccountOwnerAccess, channelId: string): PersistedPreviewOwner => ({
+  ...access.ownerBase,
+  channelId,
+  channelEpoch: access.fences.get(channelId)?.epoch,
+})
 
 function stripTransientAttachments(message: Msg, uploadStatus: OutboxIntent["uploadStatus"]): Msg {
   if (uploadStatus === "settled") return { ...message }
@@ -67,24 +136,45 @@ function stripTransientAttachments(message: Msg, uploadStatus: OutboxIntent["upl
   return rest
 }
 
-function serializeUploads(uploads: readonly SendAttachment[]): PersistedOutboxUpload[] {
-  return uploads.map(({ file, previewObjectUrl: _p, thumbnailObjectUrl: _t, ...meta }) => ({
-    ...meta,
-    blob: file,
-    name: file.name,
-    type: file.type,
-    lastModified: file.lastModified,
-  }))
+async function serializeUploads(uploads: readonly SendAttachment[]): Promise<PersistedOutboxUpload[]> {
+  const out: PersistedOutboxUpload[] = []
+  for (const { file, thumbnailBlob, previewObjectUrl, thumbnailObjectUrl, ...meta } of uploads) {
+    const bytes = await file.arrayBuffer()
+    if (bytes.byteLength !== file.size) throw new Error("Attachment byte length mismatch")
+    const thumbnailBytes = thumbnailBlob ? await thumbnailBlob.arrayBuffer() : undefined
+    if (thumbnailBlob && thumbnailBytes && thumbnailBytes.byteLength !== thumbnailBlob.size) {
+      throw new Error("Thumbnail byte length mismatch")
+    }
+    const preservedPreview = nonBlobUrl(previewObjectUrl)
+    const preservedThumb = nonBlobUrl(thumbnailObjectUrl)
+    out.push({
+      ...meta,
+      bytes,
+      name: file.name,
+      type: file.type,
+      lastModified: file.lastModified,
+      expectedSize: file.size,
+      ...(preservedPreview ? { previewObjectUrl: preservedPreview } : {}),
+      ...(preservedThumb ? { thumbnailObjectUrl: preservedThumb } : {}),
+      ...(thumbnailBytes ? { thumbnailBytes, thumbnailType: thumbnailBlob?.type ?? "" } : {}),
+    })
+  }
+  return out
 }
 
 function isValidUpload(raw: unknown): raw is PersistedOutboxUpload {
   if (!raw || typeof raw !== "object") return false
   const u = raw as Partial<PersistedOutboxUpload>
-  return u.blob instanceof Blob && typeof u.name === "string" && typeof u.type === "string"
-    && typeof u.lastModified === "number" && (u.thumbnailBlob === undefined || u.thumbnailBlob instanceof Blob)
+  return u.bytes instanceof ArrayBuffer && typeof u.expectedSize === "number" && u.expectedSize >= 0
+    && u.bytes.byteLength === u.expectedSize && typeof u.name === "string" && typeof u.type === "string"
+    && typeof u.lastModified === "number"
+    && (
+      u.thumbnailBytes === undefined
+      || (u.thumbnailBytes instanceof ArrayBuffer && typeof u.thumbnailType === "string")
+    )
 }
 
-function parseStoredRecord(raw: unknown, owner: PersistedPreviewOwner): PersistedOutboxRecord | undefined {
+function parseStoredRecord(raw: unknown, owner: PersistedPreviewOwner, now: number): PersistedOutboxRecord | undefined {
   if (!raw || typeof raw !== "object") return undefined
   const r = raw as Partial<PersistedOutboxRecord>
   const scope = r.scope as Partial<MessageStreamScope> | undefined
@@ -96,28 +186,31 @@ function parseStoredRecord(raw: unknown, owner: PersistedPreviewOwner): Persiste
     r.version !== 1 || !r.owner || !samePersistedPreviewOwner(r.owner, owner) || !scopeValid
     || typeof r.nonce !== "string" || !r.nonce || typeof r.tempId !== "string" || !r.tempId
     || typeof r.localOrdinal !== "number" || !r.message || typeof r.message !== "object"
-    || !Array.isArray(r.localUploads) || !r.localUploads.every(isValidUpload) || typeof r.savedAt !== "number"
+    || !Array.isArray(r.localUploads) || !r.localUploads.every(isValidUpload) || isExpired(r.savedAt, now)
   ) return undefined
   return r as PersistedOutboxRecord
 }
 
 function restoreUploads(uploads: readonly PersistedOutboxUpload[], createUrls: boolean): SendAttachment[] {
   const canCreate = createUrls && typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
-  return uploads.map(({ blob, name, type, lastModified, ...meta }) => {
-    const file = new File([blob], name, { type, lastModified })
-    let previewObjectUrl = meta.sourceUrl
-    let thumbnailObjectUrl: string | undefined
+  return uploads.map((u) => {
+    const { bytes, name, type, lastModified, expectedSize: _s, thumbnailBytes, thumbnailType, ...meta } = u
+    const file = new File([bytes], name, { type, lastModified })
+    const thumbnailBlob = thumbnailBytes ? new Blob([thumbnailBytes], { type: thumbnailType ?? "" }) : undefined
+    let previewObjectUrl = nonBlobUrl(meta.previewObjectUrl) ?? nonBlobUrl(meta.sourceUrl)
+    let thumbnailObjectUrl = nonBlobUrl(meta.thumbnailObjectUrl)
     if (canCreate && !previewObjectUrl) {
-      if (isVideoUploadFile(file)) {
+      if (resolveAttachmentPresentation(file.name, file.type).category === "video") {
         previewObjectUrl = URL.createObjectURL(file)
-        if (meta.thumbnailBlob) thumbnailObjectUrl = URL.createObjectURL(meta.thumbnailBlob)
+        if (thumbnailBlob && !thumbnailObjectUrl) thumbnailObjectUrl = URL.createObjectURL(thumbnailBlob)
       } else {
-        previewObjectUrl = URL.createObjectURL(meta.thumbnailBlob ?? file)
+        previewObjectUrl = URL.createObjectURL(thumbnailBlob ?? file)
       }
     }
     return {
       ...meta,
       file,
+      ...(thumbnailBlob ? { thumbnailBlob } : {}),
       ...(previewObjectUrl ? { previewObjectUrl } : {}),
       ...(thumbnailObjectUrl ? { thumbnailObjectUrl } : {}),
     }
@@ -128,35 +221,62 @@ export async function savePersistedOutboxIntent(
   accountId: string | null,
   scope: MessageStreamScope,
   intent: OutboxIntent,
+  isLive?: () => boolean,
 ): Promise<boolean> {
   const channelId = accountId ? validateNonEmptyChannelId(scope.id) : undefined
   if (!accountId || !channelId || !intent.nonce) return false
   const epoch = storageResetEpoch
+  const opKey = keyFor(accountId, channelId, intent.nonce)
+  const version = ++nextOpVersion
+  opVersions.set(opKey, version)
+  const stillCurrent = () => epoch === storageResetEpoch && opVersions.get(opKey) === version && (!isLive || isLive())
+  const clearVersion = () => { if (opVersions.get(opKey) === version) opVersions.delete(opKey) }
+
+  let localUploads: PersistedOutboxUpload[]
   try {
-    return await cacheTransaction("readwrite", async (store) => {
-      if (epoch !== storageResetEpoch) return false
-      const owner = await readCurrentPreviewOwner(store, accountId, channelId)
-      if (!owner) return false
-      const record: PersistedOutboxRecord = {
-        version: 1,
-        owner,
-        scope,
-        nonce: intent.nonce,
-        tempId: intent.tempId,
-        localOrdinal: intent.localOrdinal,
-        message: stripTransientAttachments(intent.message, intent.uploadStatus),
-        uploadStatus: intent.uploadStatus,
-        ...(intent.mentionType ? { mentionType: intent.mentionType } : {}),
-        ...(intent.analyticsOperation ? { analyticsOperation: intent.analyticsOperation } : {}),
-        localUploads: serializeUploads(intent.localUploads),
-        savedAt: Date.now(),
-      }
-      store.put(record, keyFor(accountId, channelId, intent.nonce))
-      return true
-    })
+    if (!stillCurrent()) { clearVersion(); return false }
+    localUploads = await serializeUploads(intent.localUploads)
   } catch {
+    clearVersion()
     return false
   }
+  if (!stillCurrent()) { clearVersion(); return false }
+
+  return enqueueOp(opKey, version, async () => {
+    if (!stillCurrent()) return false
+    try {
+      return await cacheTransaction("readwrite", async (store) => {
+        if (!stillCurrent()) return false
+        const access = await readOutboxAccountOwner(store, accountId)
+        if (!access || access.fences.get(channelId)?.deleted || !stillCurrent()) return false
+        const now = Date.now()
+        await scanAccountRecords(store, accountPrefixFor(accountId), (cursor) => {
+          if (cursor.key !== opKey && isExpired((cursor.value as { savedAt?: unknown } | null)?.savedAt, now)) {
+            store.delete(cursor.primaryKey)
+          }
+        })
+        if (!stillCurrent()) return false
+        const record: PersistedOutboxRecord = {
+          version: 1,
+          owner: ownerForChannel(access, channelId),
+          scope,
+          nonce: intent.nonce,
+          tempId: intent.tempId,
+          localOrdinal: intent.localOrdinal,
+          message: stripTransientAttachments(intent.message, intent.uploadStatus),
+          uploadStatus: intent.uploadStatus,
+          ...(intent.mentionType ? { mentionType: intent.mentionType } : {}),
+          ...(intent.analyticsOperation ? { analyticsOperation: intent.analyticsOperation } : {}),
+          localUploads,
+          savedAt: now,
+        }
+        store.put(record, opKey)
+        return true
+      })
+    } catch {
+      return false
+    }
+  })
 }
 
 export async function deletePersistedOutboxIntent(
@@ -166,11 +286,14 @@ export async function deletePersistedOutboxIntent(
 ): Promise<void> {
   const validChannel = accountId ? validateNonEmptyChannelId(channelId) : undefined
   if (!accountId || !validChannel || !nonce) return
-  try {
-    await cacheTransaction("readwrite", async (store) => {
-      store.delete(keyFor(accountId, validChannel, nonce))
-    })
-  } catch {}
+  const opKey = keyFor(accountId, validChannel, nonce)
+  const version = ++nextOpVersion
+  opVersions.set(opKey, version)
+  await enqueueOp(opKey, version, async () => {
+    try {
+      await cacheTransaction("readwrite", async (store) => { store.delete(opKey) })
+    } catch {}
+  })
 }
 
 function hasConfirmedCanonicalNonce(
@@ -194,43 +317,26 @@ export async function hydratePersistedMessageOutbox(registry: CommunityDbRegistr
   if (!accountId || !registry.runtime.lifecycle.get().active) return 0
   const generation = registry.runtime.lifecycle.get().generation
   const resetEpoch = storageResetEpoch
-  const accountPrefix = `${PREFIX}${encodeURIComponent(accountId)}:`
+  const accountPrefix = accountPrefixFor(accountId)
+  const now = Date.now()
   const staleKeys: string[] = []
   let records: PersistedOutboxRecord[] = []
   try {
     records = await cacheTransaction("readonly", async (store) => {
-      const claim = await readPersistedAccountClaim(store)
-      if (!claim || claim.id !== accountId) return []
-      const fences = await promisifyRequest<unknown>(store.get(channelFenceKey(accountId)))
-      if (!isPersistedChannelFences(fences)) return []
+      const access = await readOutboxAccountOwner(store, accountId)
+      if (!access) return []
       const found: PersistedOutboxRecord[] = []
-      await new Promise<void>((resolve, reject) => {
-        const req = store.openCursor(IDBKeyRange.bound(accountPrefix, `${accountPrefix}\uffff`))
-        req.onerror = () => reject(req.error)
-        req.onsuccess = () => {
-          const cursor = req.result
-          if (!cursor) { resolve(); return }
-          const key = typeof cursor.key === "string" ? cursor.key : ""
-          const channelId = channelFromKey(key)
-          if (!channelId || fences.get(channelId)?.deleted) {
-            if (key) staleKeys.push(key)
-            cursor.continue()
-            return
-          }
-          const owner: PersistedPreviewOwner = {
-            id: claim.id,
-            version: claim.version,
-            device: claim.device,
-            account: claim.account,
-            scope: claim.scope,
-            channelId,
-            channelEpoch: fences.get(channelId)?.epoch,
-          }
-          const parsed = parseStoredRecord(cursor.value, owner)
-          if (parsed) found.push(parsed)
-          else if (key) staleKeys.push(key)
-          cursor.continue()
+      await scanAccountRecords(store, accountPrefix, (cursor) => {
+        const key = typeof cursor.key === "string" ? cursor.key : ""
+        const parsedKey = parseAccountAttachmentKey(key, accountPrefix)
+        const channelId = parsedKey?.channelId ? validateNonEmptyChannelId(parsedKey.channelId) : undefined
+        if (!channelId || access.fences.get(channelId)?.deleted) {
+          if (key) staleKeys.push(key)
+          return
         }
+        const parsed = parseStoredRecord(cursor.value, ownerForChannel(access, channelId), now)
+        if (parsed) found.push(parsed)
+        else if (key) staleKeys.push(key)
       })
       return found
     })
@@ -244,10 +350,17 @@ export async function hydratePersistedMessageOutbox(registry: CommunityDbRegistr
   records.sort((a, b) => a.savedAt - b.savedAt || a.localOrdinal - b.localOrdinal)
   let hydrated = 0
   for (const record of records) {
-    if (hasConfirmedCanonicalNonce(registry, record.scope.id, record.message.authorId, record.nonce)) {
+    const serverId = record.scope.kind === "channel" ? record.scope.serverId : null
+    const parentId = registry.collections.channels.get(record.scope.id)?.parentChannelId ?? undefined
+    if (
+      registry.runtime.ws.actions.isChannelAccessRevoked(record.scope.id, serverId, parentId)
+      || hasConfirmedCanonicalNonce(registry, record.scope.id, record.message.authorId, record.nonce)
+    ) {
       staleKeys.push(keyFor(accountId, record.scope.id, record.nonce))
       continue
     }
+    const existing = registry.runtime.messageStream.get().entries.get(messageScopeKey(record.scope))
+    if (existing?.state.outboxByNonce.has(record.nonce)) continue
     const uploadStatus = record.uploadStatus === "settled"
       ? "settled"
       : record.localUploads.length === 0 ? "none" : "failed"
@@ -286,23 +399,19 @@ export async function clearMessageOutboxChannels(
   channelIds: readonly string[],
 ): Promise<void> {
   await deleteIdbPrefixCacheChannels(
-    store,
-    CACHE_PREFIX,
-    (key) => isMessageOutboxCacheKey(key, accountId),
-    channelFromKey,
-    channelIds,
+    store, CACHE_PREFIX, (key) => isMessageOutboxCacheKey(key, accountId), channelFromKey, channelIds,
   )
 }
 
 export function messageOutboxSizeBytes(value: unknown): number {
   if (!value || typeof value !== "object") return 0
   const record = value as Partial<PersistedOutboxRecord>
-  let blobBytes = 0
+  let byteTotal = 0
   if (Array.isArray(record.localUploads)) {
     for (const u of record.localUploads) {
-      if (u?.blob instanceof Blob) blobBytes += u.blob.size
-      if (u?.thumbnailBlob instanceof Blob) blobBytes += u.thumbnailBlob.size
+      if (u?.bytes instanceof ArrayBuffer) byteTotal += u.bytes.byteLength
+      if (u?.thumbnailBytes instanceof ArrayBuffer) byteTotal += u.thumbnailBytes.byteLength
     }
   }
-  return blobBytes + previewRecordSizeBytes({ ...record, localUploads: undefined })
+  return byteTotal + previewRecordSizeBytes({ ...record, localUploads: undefined })
 }

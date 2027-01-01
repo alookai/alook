@@ -37,6 +37,7 @@ import {
   createAccountIdbPersisterCore,
   decodeDiskSnapshot,
   invalidateColdIdentityHandoff,
+  isMessageOutboxCacheKey,
   publishCacheInvalidation,
   readEligibility,
   rememberColdIdentityHandoff,
@@ -67,7 +68,6 @@ import {
   clearMessageOutboxChannels,
   messageOutboxSizeBytes,
 } from "./community/messages/outbox-persistence"
-import { isMessageOutboxCacheKey } from "./persisted-account-store"
 import { PERSIST_MAX_AGE_MS } from "./query-client"
 import { DEHYDRATE_COALESCE_MS } from "./coalesced-query-persist"
 export { PERSIST_VERSION, PERSIST_BUSTER, PERSIST_CACHE_PREFIX, PERSIST_ACCOUNT_PREFIX, type PersistedAccountIdentity } from "./persisted-account-identity"

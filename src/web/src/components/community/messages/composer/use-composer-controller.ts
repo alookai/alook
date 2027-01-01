@@ -868,11 +868,9 @@ export function useComposerController(
       resetPopups()
     },
     restoreDraft: (text, restoredAttachments) => {
-      const hasAttachments = Boolean(
-        restoredAttachments && restoredAttachments.length > 0 && !protocol.get().hideAttach,
-      )
-      if (!protocol.get().active || !editor || (!text && !hasAttachments)) return
-      if (hasSendableContent(editor.state.doc) || latestRef.current.readPendingFiles().length > 0) return
+      const hasAttachments = Boolean(restoredAttachments?.length && !protocol.get().hideAttach)
+      if (!protocol.get().active || !editor || (!text && !hasAttachments)) return false
+      if (hasSendableContent(editor.state.doc) || latestRef.current.readPendingFiles().length > 0) return false
       if (text) {
         const doc: JSONContent = buildPlainTextComposerDoc(text)
         suppressSuggestions(() => {
@@ -880,9 +878,8 @@ export function useComposerController(
           syncDocState(editor)
         })
       }
-      if (hasAttachments && restoredAttachments) {
-        latestRef.current.restorePendingFiles?.(restoredAttachments)
-      }
+      if (hasAttachments && restoredAttachments) latestRef.current.restorePendingFiles?.(restoredAttachments)
+      return true
     },
     isEmpty: () => !editor || (!hasSendableContent(editor.state.doc) && latestRef.current.readPendingFiles().length === 0),
     openFilePicker: () => {

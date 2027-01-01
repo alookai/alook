@@ -391,6 +391,7 @@ function MessageContextSheetContent({
     if (!m) return
     onReply({
       id: m.id,
+      ...(m.seq != null ? { seq: m.seq } : {}),
       ...(m.authorId ? { authorId: m.authorId } : {}),
       authorName: m.authorName ?? "",
       text: messagePreviewText(m),

@@ -128,13 +128,39 @@ describe("useFileAttachments — DOM drop ownership", () => {
     expect(prepareCommunityImageMock).toHaveBeenCalledTimes(2)
   })
 
-  it("materializes file-picker selections eagerly so bytes survive transient picker handle invalidation", async () => {
+  it(
+    "materializes picker photos sequentially (<= 10 MiB) without reading > 10 MiB or non-image files eagerly",
+    async () => {
     prepareCommunityImageMock.mockResolvedValue(null)
     const hook = await renderCapture("server/picker-channel")
-    const originalBytes = new Uint8Array([10, 20, 30, 40])
-    const selected = new File([originalBytes], "ios-photo.jpg", { type: "image/jpeg" })
-    const arrayBufferSpy = vi.spyOn(selected, "arrayBuffer")
-    const target = { files: [selected], value: "ios-photo.jpg" }
+    const bytes1 = new Uint8Array([10, 20, 30, 40])
+    const bytes2 = new Uint8Array([50, 60, 70, 80])
+    const photo1 = new File([bytes1], "ios-photo-1.jpg", { type: "image/jpeg" })
+    const photo2 = new File([bytes2], "ios-photo-2.png", { type: "image/png" })
+    const largePhoto = new File(["p"], "raw-huge.png", { type: "image/png" })
+    Object.defineProperty(largePhoto, "size", { value: 12 * 1024 * 1024 })
+    const largeDoc = new File(["d"], "archive.pdf", { type: "application/pdf" })
+    Object.defineProperty(largeDoc, "size", { value: 12 * 1024 * 1024 })
+
+    let inFlight = 0
+    let maxConcurrent = 0
+    const spy1 = vi.spyOn(photo1, "arrayBuffer").mockImplementation(async () => {
+      inFlight += 1
+      maxConcurrent = Math.max(maxConcurrent, inFlight)
+      await Promise.resolve()
+      inFlight -= 1
+      return bytes1.slice().buffer
+    })
+    const spy2 = vi.spyOn(photo2, "arrayBuffer").mockImplementation(async () => {
+      inFlight += 1
+      maxConcurrent = Math.max(maxConcurrent, inFlight)
+      await Promise.resolve()
+      inFlight -= 1
+      return bytes2.slice().buffer
+    })
+    const largePhotoSpy = vi.spyOn(largePhoto, "arrayBuffer")
+    const largeDocSpy = vi.spyOn(largeDoc, "arrayBuffer")
+    const target = { files: [photo1, photo2, largePhoto, largeDoc], value: "ios-photo-1.jpg" }
 
     act(() => {
       hook.current.handleFileSelect({ target } as unknown as React.ChangeEvent<HTMLInputElement>)
@@ -143,12 +169,17 @@ describe("useFileAttachments — DOM drop ownership", () => {
       await hook.current.awaitPendingFiles()
     })
 
-    expect(arrayBufferSpy).toHaveBeenCalledTimes(1)
-    const materialized = hook.current.pendingFiles[0]?.file
-    expect(materialized).toBeDefined()
-    expect(materialized).not.toBe(selected)
-    expect(new Uint8Array(await materialized!.arrayBuffer())).toEqual(originalBytes)
-    expect(readComposerAttachmentSession("server/picker-channel")[0]?.file).toBe(materialized)
+    expect(spy1).toHaveBeenCalledTimes(1)
+    expect(spy2).toHaveBeenCalledTimes(1)
+    expect(maxConcurrent).toBe(1)
+    expect(largePhotoSpy).not.toHaveBeenCalled()
+    expect(largeDocSpy).not.toHaveBeenCalled()
+    const materialized1 = hook.current.pendingFiles[0]?.file
+    expect(materialized1).not.toBe(photo1)
+    expect(new Uint8Array(await materialized1!.arrayBuffer())).toEqual(bytes1)
+    expect(hook.current.pendingFiles[2]?.file).toBe(largePhoto)
+    expect(hook.current.pendingFiles[3]?.file).toBe(largeDoc)
+    expect(readComposerAttachmentSession("server/picker-channel")[0]?.file).toBe(materialized1)
   })
 
   it("keeps oversize DOM drops out of pending state and shows the existing error", async () => {

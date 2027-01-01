@@ -215,7 +215,7 @@ function createAttemptTimeout(
 
   const timer = setTimeout(() => {
     timedOut = true
-    controller.abort()
+    controller.abort(new DOMException("Request timed out", "TimeoutError"))
     rejectTimeout?.(new AttemptTimeoutError())
   }, timeoutMs)
 

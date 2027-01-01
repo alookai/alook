@@ -84,7 +84,9 @@ describe("useUploadFile timeout and transient retry", () => {
     expect(api).toHaveBeenCalledTimes(1)
   })
 
-  it("scales timeout with payload size: retries small TimeoutError once after backoff, extends large-file timeout without blind retry", async () => {
+  it(
+    "scales timeout by size: retries <= 10 MiB TimeoutError once, extends > 10 MiB without blind retry",
+    async () => {
     vi.useFakeTimers()
     const { result } = renderHook(() => useUploadFile(), { wrapper: Owner })
 
@@ -112,29 +114,29 @@ describe("useUploadFile timeout and transient retry", () => {
     const batches = await Promise.all(sendBeacon.mock.calls.map(async (call) => JSON.parse(await (call[1] as Blob).text()) as { events: Array<Record<string, unknown>> }))
     expect(batches.flatMap((b) => b.events)).toContainEqual(expect.objectContaining({ name: "attachment.upload", outcome: "timeout", errorCode: "timeout" }))
 
-    // Large file (5 MiB -> 30s + 20s = 50s timeout): stays alive past 31s, retries once on TimeoutError and recovers
+    // Mobile photo (5 MiB <= 10 MiB -> 30s + 20s = 50s timeout): retries once on TimeoutError and recovers
     api.mockReset()
     api.mockImplementationOnce(stallUntilAbort).mockResolvedValueOnce(okResult)
-    let largeSettled = false
-    const recoverLarge = result.current.mutateAsync({ target: { channelId: "ch_1" }, file: sizedFile(5 * 1024 * 1024) })
-      .finally(() => { largeSettled = true })
+    let photoSettled = false
+    const recoverPhoto = result.current.mutateAsync({ target: { channelId: "ch_1" }, file: sizedFile(5 * 1024 * 1024) })
+      .finally(() => { photoSettled = true })
     await act(async () => { await vi.advanceTimersByTimeAsync(40_000) })
-    expect(largeSettled).toBe(false)
+    expect(photoSettled).toBe(false)
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000 + 350) })
-    await expect(recoverLarge).resolves.toEqual(okResult)
+    await expect(recoverPhoto).resolves.toEqual(okResult)
     expect(api).toHaveBeenCalledTimes(2)
 
-    // Large file (4 MiB PNG -> 46s timeout) timing out twice fails with TimeoutError after 2 attempts
+    // Large file (12 MiB > 10 MiB -> 30s + 48s = 78s timeout): fails after 1 attempt without blind retry
     api.mockReset()
     api.mockImplementation(stallUntilAbort)
-    const failLargeTwice = result.current.mutateAsync({
+    const failLargeOnce = result.current.mutateAsync({
       target: { channelId: "ch_1" },
-      file: sizedFile(4 * 1024 * 1024),
+      file: sizedFile(12 * 1024 * 1024),
     })
-    const settledLargeTwice = expect(failLargeTwice).rejects.toMatchObject({ name: "TimeoutError" })
-    await act(async () => { await vi.advanceTimersByTimeAsync(46_000 + 350 + 46_000) })
-    await settledLargeTwice
-    expect(api).toHaveBeenCalledTimes(2)
+    const settledLargeOnce = expect(failLargeOnce).rejects.toMatchObject({ name: "TimeoutError" })
+    await act(async () => { await vi.advanceTimersByTimeAsync(78_000) })
+    await settledLargeOnce
+    expect(api).toHaveBeenCalledTimes(1)
   })
 
   it("reports cancelled (not timeout) when the account origin retires concurrently with an upload timeout", async () => {

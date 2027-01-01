@@ -2,6 +2,7 @@
 
 import { forwardRef, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react"
 import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import { usePreloadWhen } from "@/hooks/use-preload-when"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import type { CommunityChannelResource, MentionType } from "@alook/shared"
@@ -96,6 +97,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
     }, [ref])
     const draftKey = channelId ? `inbox/${channelId}` : undefined
     const scopedDraftKey = registry?.accountId && draftKey ? `${registry.accountId}:${draftKey}` : undefined
+    const activeScopeRef = useLatestRef(scopedDraftKey)
     const activateRoster = useCallback(() => {
       setRosterActivated(true)
     }, [])
@@ -147,37 +149,49 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
           ...(attachments && attachments.length > 0 ? { attachments } : {}),
         }
         const hasOptions = Boolean(options.replyToId || options.mentionType || options.attachments)
-        const previewUrls = attachments
-          ?.map((attachment) => attachment.previewObjectUrl)
-          .filter((url): url is string => Boolean(url))
+        const sendLifecycle = registry?.runtime?.lifecycle
+        const sendGeneration = sendLifecycle?.get().generation
+        const isSameSession = () => {
+          if (!sendLifecycle) return true
+          const state = sendLifecycle.get()
+          return state.active && state.generation === sendGeneration
+        }
+        const blobUrls = attachments
+          ? [...new Set(attachments.flatMap(({ previewObjectUrl, thumbnailObjectUrl }) => [
+              ...(previewObjectUrl?.startsWith("blob:") ? [previewObjectUrl] : []),
+              ...(thumbnailObjectUrl?.startsWith("blob:") ? [thumbnailObjectUrl] : []),
+            ]))]
+          : []
         void runWithAutoReloadBlocker(() => onSend(markdown, nonce, hasOptions ? options : undefined))
           .catch((error) => {
-            if (!isAbortError(error)) {
-              const activeComposer = composerRef.current
-              if (activeComposer) {
-                setErrorMessage(formatInlineReplyError(error))
-                activeComposer.restoreDraft(markdown, attachments)
-              } else if (scopedDraftKey) {
-                if (markdown && !readComposerDraft(scopedDraftKey)) {
-                  writeComposerDraft(scopedDraftKey, buildPlainTextComposerDoc(markdown))
-                }
-                if (attachments && attachments.length > 0) {
-                  appendComposerAttachmentSession(
-                    scopedDraftKey,
-                    attachments.map((att, idx) => ({ draftId: `inbox-retry-${nonce}-${idx}`, file: att.file })),
-                  )
-                }
+            if (isAbortError(error) || !isSameSession()) return
+            const activeComposer = composerRef.current
+            const sameScope = activeScopeRef.current === scopedDraftKey
+            let restored = false
+            if (activeComposer && sameScope) {
+              setErrorMessage(formatInlineReplyError(error))
+              restored = activeComposer.restoreDraft(markdown, attachments) === true
+            }
+            if (!restored && scopedDraftKey) {
+              if (markdown && !readComposerDraft(scopedDraftKey)) {
+                writeComposerDraft(scopedDraftKey, buildPlainTextComposerDoc(markdown))
+              }
+              if (attachments && attachments.length > 0) {
+                appendComposerAttachmentSession(
+                  scopedDraftKey,
+                  attachments.map((att, idx) => ({ draftId: `inbox-retry-${nonce}-${idx}`, file: att.file })),
+                )
               }
             }
           })
           .finally(() => {
-            if (!previewUrls || previewUrls.length === 0) return
+            if (blobUrls.length === 0) return
             if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") return
-            for (const url of previewUrls) URL.revokeObjectURL(url)
+            for (const url of blobUrls) URL.revokeObjectURL(url)
           })
         return true
       },
-      [onCancelReply, onSend, replyingTo?.id, replyingTo?.seq, scopedDraftKey],
+      [activeScopeRef, onCancelReply, onSend, registry, replyingTo?.id, replyingTo?.seq, scopedDraftKey],
     )
 
     const composerReplyingTo = useMemo(() => (

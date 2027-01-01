@@ -279,7 +279,9 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
         origin.assert(args.original)
         args.assertCommand?.()
       } catch {
-        if ((scope.kind === "dm" || args.nonce) && canMarkOutboxScopeFailed(runtime, scope)) {
+        const parentId = ("forumParentChannelId" in args ? args.forumParentChannelId : undefined)
+          ?? origin.registry?.collections.channels.get(scope.id)?.parentChannelId
+        if ((scope.kind === "dm" || args.nonce) && canMarkOutboxScopeFailed(runtime, scope, parentId)) {
           stream.dispatch(scope, { type: "postFail", nonce })
         }
         return

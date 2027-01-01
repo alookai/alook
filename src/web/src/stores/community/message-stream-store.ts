@@ -14,7 +14,7 @@ import {
   type CanonicalMessage,
 } from "@/lib/community/messages/message-stream"
 
-export type MessageOutboxPersistence = {
+type MessageOutboxPersistence = {
   save: (scope: MessageStreamScope, intent: OutboxIntent) => void
   remove: (channelId: string, nonce: string) => void
 }

@@ -145,6 +145,7 @@ export function createMessageActions({
       if (message) {
         setReplyTo({
           id: message.id,
+          ...(message.seq != null ? { seq: message.seq } : {}),
           ...(message.authorId ? { authorId: message.authorId } : {}),
           authorName: message.authorName ?? "",
           text: messagePreviewText(message),

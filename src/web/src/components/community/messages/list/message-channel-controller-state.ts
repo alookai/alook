@@ -105,7 +105,13 @@ export function useMessageChannelController({
   const replyMessage = replyIntent ? replyResources?.get(replyIntent.id) : undefined
   const replyTo = useMemo(() => {
     if (!replyIntent || replyMessage?.deletedAt) return null
-    return replyMessage ? { ...replyIntent, text: messagePreviewText(replyMessage) } : replyIntent
+    return replyMessage
+      ? {
+          ...replyIntent,
+          ...(replyMessage.seq != null ? { seq: replyMessage.seq } : {}),
+          text: messagePreviewText(replyMessage),
+        }
+      : replyIntent
   }, [replyIntent, replyMessage])
   const [localSubmitVersion, setLocalSubmitVersion] = useAtom(useCreateAtom(0))
   const resolvedAnchorMessageId = feed.resolvedAnchorMessageId ?? anchorMessageId ?? null
@@ -475,6 +481,7 @@ export function useMessageChannelController({
       if (target && !target.failed) {
         effectiveReplyTo = {
           id: target.id,
+          ...(target.seq != null ? { seq: target.seq } : {}),
           ...(target.authorId ? { authorId: target.authorId } : {}),
           authorName: target.authorName ?? "",
           text: messagePreviewText(target),
@@ -517,6 +524,7 @@ export function useMessageChannelController({
     const target = getMessage(messageId)
     const decisionReplyTo: ReplyTarget = {
       id: messageId,
+      ...(target?.seq != null ? { seq: target.seq } : {}),
       ...(target?.authorId ? { authorId: target.authorId } : {}),
       authorName: target?.authorName ?? "",
       text: target ? messagePreviewText(target) : "",

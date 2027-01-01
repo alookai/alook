@@ -291,6 +291,7 @@ describe("@alook/sdk transport", () => {
     const safePromise = safeTransport.get<{ recovered: boolean }>("/api/community/bots")
     await vi.advanceTimersByTimeAsync(15_000)
     expect(safeRetry.signals[0]?.aborted).toBe(true)
+    expect(safeRetry.signals[0]?.reason).toMatchObject({ name: "TimeoutError" })
     await vi.advanceTimersByTimeAsync(250)
     await expect(safePromise).resolves.toEqual({ recovered: true })
     expect(safeRetry.fn).toHaveBeenCalledTimes(2)

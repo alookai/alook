@@ -93,8 +93,8 @@ function unchanged(state: MessageOverlayIds): MessageOverlayTransition {
   return { state, effects: [] }
 }
 
-function revokeEffects(intent: OutboxIntent): MessageOverlayEffect[] {
-  const urls = intent.localUploads.flatMap(({ previewObjectUrl, thumbnailObjectUrl }) => [
+function revokeEffects(uploads: readonly LocalUploadInput[]): MessageOverlayEffect[] {
+  const urls = uploads.flatMap(({ previewObjectUrl, thumbnailObjectUrl }) => [
     ...(previewObjectUrl !== undefined && previewObjectUrl.startsWith("blob:") ? [previewObjectUrl] : []),
     ...(thumbnailObjectUrl !== undefined && thumbnailObjectUrl.startsWith("blob:") ? [thumbnailObjectUrl] : []),
   ])
@@ -102,6 +102,34 @@ function revokeEffects(intent: OutboxIntent): MessageOverlayEffect[] {
     type: "revokeObjectUrl" as const,
     url,
   }))
+}
+
+function buildOutboxIntent(
+  intent: NewOutboxIntent,
+  status: OutboxIntent["status"],
+  uploadStatus: OutboxIntent["uploadStatus"],
+  attachments?: Msg["attachments"],
+): OutboxIntent {
+  const resolvedAttachments = attachments ?? localUploadAttachments(intent.localUploads)
+  const message: Msg = {
+    ...intent.message,
+    id: intent.tempId,
+    clientNonce: intent.nonce,
+    failed: status === "failed",
+    ...(resolvedAttachments !== undefined ? { attachments: resolvedAttachments } : {}),
+  }
+  delete message.seq
+  return {
+    nonce: intent.nonce,
+    tempId: intent.tempId,
+    localOrdinal: intent.localOrdinal,
+    localUploads: intent.localUploads.map((upload) => ({ ...upload })),
+    status,
+    uploadStatus,
+    message,
+    mentionType: intent.mentionType,
+    ...(intent.analyticsOperation ? { analyticsOperation: intent.analyticsOperation } : {}),
+  }
 }
 
 function updateIntent(
@@ -309,72 +337,20 @@ export function reduceMessageOverlay(
     case "submit": {
       if (state.outboxByNonce.has(event.intent.nonce)) return unchanged(state)
       const outboxByNonce = new Map(state.outboxByNonce)
-      const optimisticAttachments = localUploadAttachments(event.intent.localUploads)
-      const message: Msg = {
-        ...event.intent.message,
-        id: event.intent.tempId,
-        clientNonce: event.intent.nonce,
-        failed: false,
-        ...(optimisticAttachments !== undefined
-          ? { attachments: optimisticAttachments }
-          : {}),
-      }
-      delete message.seq
-      outboxByNonce.set(event.intent.nonce, {
-        nonce: event.intent.nonce,
-        tempId: event.intent.tempId,
-        localOrdinal: event.intent.localOrdinal,
-        localUploads: event.intent.localUploads.map((upload) => ({ ...upload })),
-        status: "pending",
-        uploadStatus: event.intent.localUploads.length === 0 ? "none" : "pending",
-        message,
-        mentionType: event.intent.mentionType,
-        ...(event.intent.analyticsOperation ? { analyticsOperation: event.intent.analyticsOperation } : {}),
-      })
+      const uploadStatus = event.intent.localUploads.length === 0 ? "none" : "pending"
+      outboxByNonce.set(event.intent.nonce, buildOutboxIntent(event.intent, "pending", uploadStatus))
       return { state: { ...state, outboxByNonce }, effects: [] }
     }
 
     case "hydrateFailed": {
       if (state.outboxByNonce.has(event.intent.nonce)) {
-        return {
-          state,
-          effects: revokeEffects({
-            nonce: event.intent.nonce,
-            tempId: event.intent.tempId,
-            localOrdinal: event.intent.localOrdinal,
-            localUploads: event.intent.localUploads,
-            status: "failed",
-            uploadStatus: event.uploadStatus,
-            message: {
-              ...event.intent.message,
-              id: event.intent.tempId,
-              clientNonce: event.intent.nonce,
-              failed: true,
-            },
-          }),
-        }
+        return { state, effects: revokeEffects(event.intent.localUploads) }
       }
       const outboxByNonce = new Map(state.outboxByNonce)
-      const attachments = event.settledAttachments ?? localUploadAttachments(event.intent.localUploads)
-      const message: Msg = {
-        ...event.intent.message,
-        id: event.intent.tempId,
-        clientNonce: event.intent.nonce,
-        failed: true,
-        ...(attachments !== undefined ? { attachments } : {}),
-      }
-      delete message.seq
-      outboxByNonce.set(event.intent.nonce, {
-        nonce: event.intent.nonce,
-        tempId: event.intent.tempId,
-        localOrdinal: event.intent.localOrdinal,
-        localUploads: event.intent.localUploads.map((upload) => ({ ...upload })),
-        status: "failed",
-        uploadStatus: event.uploadStatus,
-        message,
-        mentionType: event.intent.mentionType,
-        ...(event.intent.analyticsOperation ? { analyticsOperation: event.intent.analyticsOperation } : {}),
-      })
+      outboxByNonce.set(
+        event.intent.nonce,
+        buildOutboxIntent(event.intent, "failed", event.uploadStatus, event.settledAttachments),
+      )
       return { state: { ...state, outboxByNonce }, effects: [] }
     }
 
@@ -422,7 +398,7 @@ export function reduceMessageOverlay(
       outboxByNonce.delete(event.nonce)
       return {
         state: { ...state, outboxByNonce },
-        effects: revokeEffects(intent),
+        effects: revokeEffects(intent.localUploads),
       }
     }
 
@@ -443,7 +419,7 @@ export function reduceMessageOverlay(
         const intent = outboxByNonce.get(event.message.clientNonce)
         if (intent && intent.message.authorId === event.message.authorId) {
           outboxByNonce.delete(event.message.clientNonce)
-          effects.push(...revokeEffects(intent))
+          effects.push(...revokeEffects(intent.localUploads))
         }
       }
 
@@ -462,7 +438,7 @@ export function reduceMessageOverlay(
       for (const [nonce, intent] of outboxByNonce) {
         if (intent.tempId !== event.messageId) continue
         outboxByNonce.delete(nonce)
-        effects.push(...revokeEffects(intent))
+        effects.push(...revokeEffects(intent.localUploads))
         changed = true
       }
       return changed
@@ -514,7 +490,7 @@ export function reduceMessageOverlay(
         if (!matched) continue
         outboxByNonce.delete(nonce)
         if (!pruneContained) upsertLiveCanonical(liveIds, matched, read, liveIdsByIdentity)
-        effects.push(...revokeEffects(intent))
+        effects.push(...revokeEffects(intent.localUploads))
       }
       trimLiveDeltas(liveIds, read)
       const nextLiveIds = [...liveIds]
@@ -548,12 +524,12 @@ export function reduceMessageOverlay(
       outboxByNonce.delete(event.nonce)
       return {
         state: { ...state, outboxByNonce },
-        effects: revokeEffects(intent),
+        effects: revokeEffects(intent.localUploads),
       }
     }
 
     case "clear": {
-      const effects = [...state.outboxByNonce.values()].flatMap(revokeEffects)
+      const effects = [...state.outboxByNonce.values()].flatMap((intent) => revokeEffects(intent.localUploads))
       return { state: emptyMessageOverlay(), effects }
     }
   }

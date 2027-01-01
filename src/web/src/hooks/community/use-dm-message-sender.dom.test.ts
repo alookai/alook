@@ -338,4 +338,20 @@ describe("confirmed native DM receipt", () => {
       analytics.restore()
     }
   })
+
+  it("dispatches postFail when assert fails after upload preparation while scope remains live", async () => {
+    const owner = await setup()
+    let releaseUpload!: (v: unknown) => void
+    mocks.upload.mockImplementationOnce(() => new Promise((resolve) => { releaseUpload = resolve }))
+    const receipt = owner.accept({
+      content: "hi",
+      attachments: [{ file: new File(["x"], "x.txt"), previewObjectUrl: "blob:x" }],
+    })
+    await waitFor(() => expect(mocks.upload).toHaveBeenCalledOnce())
+    // Bump channel access generation without revoking access (transient snapshot drift)
+    owner.runtime.ws.actions.beginChannelMembershipChange(null, scope.id)
+    releaseUpload({ id: "att_live", filename: "x.txt", contentType: "text/plain", size: 1 })
+    expect(await owner.settle(receipt)).toMatchObject({ ok: false })
+    expect(owner.overlay().outboxByNonce.get("fresh_nonce")?.status).toBe("failed")
+  })
 })

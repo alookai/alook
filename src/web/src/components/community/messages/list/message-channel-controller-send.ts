@@ -55,7 +55,17 @@ export async function runAcceptedMessageIntent({
     if (!state.active || state.generation !== generation) throw new DOMException("Retired send owner", "AbortError")
   }
   const assert = assertOwner
-  const prepared = await prepareMessageIntent({ runtime, scope: messageScope, nonce, assertOwner, assertActive, assertCommand, uploadFileAsync, target: { channelId } })
+  const prepared = await prepareMessageIntent({
+    runtime,
+    scope: messageScope,
+    nonce,
+    parentChannelId: forumParentChannelId,
+    assertOwner,
+    assertActive,
+    assertCommand,
+    uploadFileAsync,
+    target: { channelId },
+  })
   if (!prepared.ok) {
     if (isAbortError(prepared.error)) cancelBotReplyTtftForNonce(nonce)
     else failBotReplyTtftForNonce(nonce, prepared.error)
@@ -67,7 +77,7 @@ export async function runAcceptedMessageIntent({
     assert()
   } catch {
     cancelBotReplyTtftForNonce(nonce)
-    if (canMarkOutboxScopeFailed(runtime, messageScope)) {
+    if (canMarkOutboxScopeFailed(runtime, messageScope, forumParentChannelId)) {
       runtime.messageStream.actions.dispatch(messageScope, { type: "postFail", nonce })
     }
     return

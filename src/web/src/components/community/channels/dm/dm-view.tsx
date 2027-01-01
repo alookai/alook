@@ -40,10 +40,7 @@ import { Button } from "@/components/ui/button"
 import { LazyMessageContextSheet as MessageContextSheet } from "@/components/community/messages/message-context-sheet-lazy"
 import { MessagePaneNavigationProvider } from "@/components/community/messages/message-pane-navigation"
 import {
-  Composer,
-  ComposerSkeleton,
-  type ComposerHandle,
-  type SendAttachment,
+  Composer, ComposerSkeleton, type ComposerHandle, type SendAttachment,
 } from "@/components/community/messages/composer/composer"
 import { useAuthorMentionInsertion } from "@/components/community/messages/use-author-mention-insertion"
 import type { ComposerSendMeta } from "@/components/community/messages/composer/composer-types"
@@ -51,9 +48,7 @@ import { ConversationSurface } from "../conversation-surface"
 import { buildMessageListProps } from "../build-message-list-props"
 import type { FileAttachment, ImagePreview, ReplyTarget } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import {
-  useUiHandlers,
-} from "@/stores/community"
+import { useUiHandlers } from "@/stores/community"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import { tid } from "@/lib/community/testids"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
@@ -69,26 +64,17 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
 import { orderMembersByRecentSpeakers } from "@/lib/community/messages/composer-candidate-helpers"
 import {
-  useAddReactionApi,
-  useCreateThread,
-  useToggleReactionApi,
-  useDeleteMessage,
-  useToggleMark,
-  useUnblockUser,
+  useAddReactionApi, useCreateThread, useDeleteMessage, useSetChannelNotif,
+  useToggleMark, useToggleReactionApi, useUnblockUser,
 } from "@/hooks/community/mutations"
 import { useSecondaryDmChannelClaim } from "@/hooks/community/use-group-dm-thread-route"
 import { useDmMessageSender } from "@/hooks/community/use-dm-message-sender"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import {
-  communityWsSubscribe,
-  communityWsUnsubscribe,
-  communityWsSendTyping,
-  communityWsEndTyping,
+  communityWsEndTyping, communityWsSendTyping, communityWsSubscribe, communityWsUnsubscribe,
 } from "@/hooks/community/use-community-ws"
-
 import { notifLevelDisplay, type NotifLevel } from "@alook/shared"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
-import { useSetChannelNotif } from "@/hooks/community/mutations"
 import { toastApiError } from "@/lib/api/client"
 import {
   useCanonicalCommunityProfile, useChannelRosterRows, useRouteChannelProjection,
@@ -411,13 +397,20 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   const replyIds = useMemo(() => replyIntent ? [replyIntent.id] : [], [replyIntent])
   const replyResources = useCanonicalMessagesById(replyIds)
   const replyMessage = replyIntent ? replyResources?.get(replyIntent.id) : undefined
-  const replyTo = useMemo(() => replyIntent && replyMessage ? { ...replyIntent, text: messagePreviewText(replyMessage) } : replyIntent, [replyIntent, replyMessage])
+  const replyTo = useMemo(() => (
+    replyIntent && replyMessage
+      ? {
+          ...replyIntent,
+          ...(replyMessage.seq != null ? { seq: replyMessage.seq } : {}),
+          text: messagePreviewText(replyMessage),
+        }
+      : replyIntent
+  ), [replyIntent, replyMessage])
   const [localSubmitVersion, setLocalSubmitVersion] = useAtom(useCreateAtom(0))
 
   useEffect(() => {
     setReplyTo(null)
   }, [communityRuntime, dmId, setReplyTo])
-
 
   const openProfile = useCallback<OpenProfile>((name, e, discriminator, userId) => {
     uiHandlers.openProfile?.(name, e, discriminator, userId)
@@ -487,6 +480,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       if (m) {
         setReplyTo({
           id: m.id,
+          ...(m.seq != null ? { seq: m.seq } : {}),
           ...(m.authorId ? { authorId: m.authorId } : {}),
           authorName: m.authorName ?? "",
           text: messagePreviewText(m),
@@ -584,6 +578,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       analyticsOperation: "decision_card.respond",
       replyTo: {
         id: messageId,
+        ...(target?.seq != null ? { seq: target.seq } : {}),
         ...(target?.authorId ? { authorId: target.authorId } : {}),
         authorName: target?.authorName ?? "",
         text: target ? messagePreviewText(target) : "",
@@ -617,6 +612,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       if (target && !target.failed) {
         effectiveReplyTo = {
           id: target.id,
+          ...(target.seq != null ? { seq: target.seq } : {}),
           ...(target.authorId ? { authorId: target.authorId } : {}),
           authorName: target.authorName ?? "",
           text: messagePreviewText(target),

@@ -1,10 +1,11 @@
 import "fake-indexeddb/auto"
 import { QueryClient } from "@tanstack/react-query"
-import { keys } from "idb-keyval"
+import { get, keys, set } from "idb-keyval"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { acceptMessageIntent, prepareMessageIntent } from "@/lib/community/messages/message-send-intent"
 import { materializeIntent } from "@/lib/community/messages/message-stream"
+import { resolveCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
 import { isMessageOutboxCacheKey } from "@/lib/persisted-account-store"
 import * as storage from "@/lib/query-cache-store"
 import {
@@ -14,7 +15,11 @@ import {
   getPersistedCacheSizeBytes,
 } from "@/lib/query-persister"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
-import { hydratePersistedMessageOutbox } from "./outbox-persistence"
+import {
+  deletePersistedOutboxIntent,
+  hydratePersistedMessageOutbox,
+  savePersistedOutboxIntent,
+} from "./outbox-persistence"
 
 let accountId: string
 let channelId: string
@@ -320,5 +325,178 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
     expect(intent?.status).toBe("failed")
     expect(intent?.uploadStatus).toBe("failed")
     expect(intent?.localUploads[0]?.uploadedAttachmentId).toBe("att_seq_1")
+  })
+
+  it(
+    "stores ArrayBuffer bytes (not File/Blob) in IDB and rejects/purges truncated or expired (>7d) records on hydrate",
+    async () => {
+    await qualifyAccount(accountId)
+    const reg1 = await makeRegistry(accountId)
+    const scope = { kind: "channel" as const, id: channelId, serverId }
+    const img = new File([new Uint8Array([11, 22, 33, 44])], "ios.jpg", { type: "image/jpeg" })
+    const thumb = new Blob([new Uint8Array([9, 8])], { type: "image/jpeg" })
+    acceptMessageIntent(reg1.runtime, scope, {
+      content: "arraybuffer test",
+      author: { id: accountId, name: "B", avatar: "B" },
+      attachments: [{ file: img, thumbnailBlob: thumb }],
+    })
+
+    let storedKey!: IDBValidKey
+    await vi.waitFor(async () => {
+      const found = (await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))
+      expect(found).toHaveLength(1)
+      storedKey = found[0]!
+    })
+    const raw = await get<Record<string, unknown>>(storedKey, storage.cacheStore)
+    const storedUploads = (raw?.localUploads ?? []) as Array<Record<string, unknown>>
+    expect(storedUploads[0]?.bytes).toBeInstanceOf(ArrayBuffer)
+    expect(storedUploads[0]?.expectedSize).toBe(4)
+    expect(storedUploads[0]?.thumbnailBytes).toBeInstanceOf(ArrayBuffer)
+    expect(storedUploads[0]?.blob).toBeUndefined()
+
+    // Corrupt byteLength mismatch -> rejected & purged on hydrate
+    const corrupted = {
+      ...raw,
+      localUploads: [{ ...storedUploads[0], bytes: new Uint8Array([11, 22]).buffer }],
+    }
+    await set(storedKey, corrupted, storage.cacheStore)
+    const reg2 = await makeRegistry(accountId)
+    expect(await hydratePersistedMessageOutbox(reg2)).toBe(0)
+    await vi.waitFor(async () => {
+      expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(0)
+    })
+
+    // Expired (>7 days) record -> rejected & purged on hydrate
+    const expired = { ...raw, savedAt: Date.now() - 8 * 24 * 60 * 60 * 1000 }
+    await set(storedKey, expired, storage.cacheStore)
+    expect(await hydratePersistedMessageOutbox(reg2)).toBe(0)
+    await vi.waitFor(async () => {
+      expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(0)
+    })
+  })
+
+  it(
+    "serializes save vs delete races so a slow save never resurrects a deleted intent, and drops revoked channels",
+    async () => {
+    await qualifyAccount(accountId)
+    const reg1 = await makeRegistry(accountId)
+    const scope = { kind: "channel" as const, id: channelId, serverId }
+    let releaseRead!: (buf: ArrayBuffer) => void
+    const slowFile = new File([new Uint8Array([1, 2, 3])], "slow.png", { type: "image/png" })
+    vi.spyOn(slowFile, "arrayBuffer").mockImplementation(
+      () => new Promise<ArrayBuffer>((resolve) => { releaseRead = resolve }),
+    )
+
+    const slowSave = savePersistedOutboxIntent(accountId, scope, {
+      nonce: "race_nonce",
+      tempId: "temp_race",
+      localOrdinal: 1,
+      status: "pending",
+      uploadStatus: "pending",
+      message: { id: "temp_race", type: "chat", authorId: accountId, content: "raced" },
+      localUploads: [{ file: slowFile }],
+    })
+    const fastDelete = deletePersistedOutboxIntent(accountId, channelId, "race_nonce")
+    releaseRead(new Uint8Array([1, 2, 3]).buffer)
+    expect(await slowSave).toBe(false)
+    await fastDelete
+    expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(0)
+
+    // Post-kick channel revocation skips hydration, purges stale record, and blocks late saves
+    acceptMessageIntent(reg1.runtime, scope, {
+      content: "private msg",
+      author: { id: accountId, name: "B", avatar: "B" },
+    })
+    await vi.waitFor(async () => {
+      expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(1)
+    })
+    const reg2 = await makeRegistry(accountId)
+    reg2.runtime.ws.actions.revokeChannelAccess(serverId, channelId)
+    expect(await hydratePersistedMessageOutbox(reg2)).toBe(0)
+    await vi.waitFor(async () => {
+      expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(0)
+    })
+  })
+
+  it(
+    "persists on cold login before claim, keeps static stickers & replyTo.seq, and skips duplicate hydrate counts",
+    async () => {
+    // Cold login: only durable epochs exist (NO rememberAccountIdentity call yet)
+    const persister = createIdbPersister(accountId)
+    expect(await persister.isCurrent()).toBe(true)
+
+    const reg1 = await makeRegistry(accountId)
+    const scope = { kind: "channel" as const, id: channelId, serverId }
+    const stickerUrl = "/api/community/memes/builtin/alook-cooking"
+    const nonce = acceptMessageIntent(reg1.runtime, scope, {
+      content: "reply outside window",
+      author: { id: accountId, name: "Bryan", avatar: "B" },
+      replyTo: { id: "old_parent_msg", seq: 41, authorId: "u_other", authorName: "Other", text: "old" },
+      attachments: [{
+        file: new File([], "alook-cooking.gif", { type: "image/gif" }),
+        previewObjectUrl: stickerUrl,
+        builtinMemeSlug: "alook-cooking",
+        sourceUrl: stickerUrl,
+        displayMode: "sticker",
+      }],
+    })!
+    await vi.waitFor(async () => {
+      expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(1)
+    })
+
+    // Reopen into a fresh registry where old_parent_msg is NOT in communityDb.messages
+    persister.stopPersisting()
+    await reg1.cleanup()
+    const reg2 = await makeRegistry(accountId)
+    reg2.collections.servers.utils.writeUpsert({
+      id: serverId,
+      name: "Lab",
+      discriminator: "1234",
+      ownerId: accountId,
+      icon: null,
+      position: 0,
+      description: "",
+      official: false,
+      isOwner: true,
+    })
+    reg2.collections.channels.utils.writeUpsert({
+      id: channelId,
+      serverId,
+      categoryId: null,
+      name: "general",
+      topic: "",
+      type: "text",
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: null,
+      position: 0,
+      archived: false,
+      createdAt: "2027-01-01T00:00:00.000Z",
+      lastMessageAt: null,
+      messageCount: 0,
+      muted: false,
+      tags: [],
+      pending: false,
+      memberPreviewIds: [],
+    })
+    expect(await hydratePersistedMessageOutbox(reg2)).toBe(1)
+    // Second hydration call for already-present nonce returns 0 (no duplicate count)
+    expect(await hydratePersistedMessageOutbox(reg2)).toBe(0)
+
+    const hydrated = reg2.runtime.messageStream.get()
+      .entries.get(messageScopeKey(scope))?.state.outboxByNonce.get(nonce)
+    expect(hydrated?.localUploads[0]?.previewObjectUrl).toBe(stickerUrl)
+    expect(hydrated?.message.replyTo?.seq).toBe(41)
+
+    // Trusted Devices canonical ownerSign resolves cleanly even when old_parent_msg is outside messages window
+    const signSpec = resolveCanonicalMessageSignSpec(reg2, channelId, accountId, {
+      replyToId: hydrated?.message.replyTo?.id,
+      replyToSeq: hydrated?.message.replyTo?.seq,
+    })
+    expect(signSpec).toEqual({
+      kind: "message",
+      conversationRef: "/Lab#1234/general",
+      replyToRef: "#41",
+    })
   })
 })

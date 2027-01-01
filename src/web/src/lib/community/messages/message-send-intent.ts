@@ -88,10 +88,11 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
 export function canMarkOutboxScopeFailed(
   runtime: CommunityRuntime,
   scope: MessageStreamScope,
+  parentChannelId?: string | null,
 ): boolean {
   if (!runtime.lifecycle.get().active) return false
   const serverId = scope.kind === "channel" ? scope.serverId : null
-  return !runtime.ws.actions.isChannelAccessRevoked(scope.id, serverId)
+  return !runtime.ws.actions.isChannelAccessRevoked(scope.id, serverId, parentChannelId ?? undefined)
 }
 
 function uploadConcurrencyLimit(): number {
@@ -126,11 +127,12 @@ async function runWithConcurrency<T, R>(
 }
 
 export async function prepareMessageIntent<Target extends UploadFileArgs["target"]>({
-  runtime, scope, nonce, assertOwner, assertActive, assertCommand, uploadFileAsync, target,
+  runtime, scope, nonce, parentChannelId, assertOwner, assertActive, assertCommand, uploadFileAsync, target,
 }: {
   runtime: CommunityRuntime
   scope: MessageStreamScope
   nonce: string
+  parentChannelId?: string | null
   assertOwner: () => void
   assertActive?: UploadFileArgs["assertActive"]
   assertCommand?: () => void
@@ -148,13 +150,16 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
     const projected = payload.message.attachments
     if (projected?.length === payload.localUploads.length) {
       uploadedAttachments = projected.map((attachment, index) => {
-        const local = payload.localUploads[index]
+        const local = payload.localUploads[index]!
         return {
-          id: attachment.id ?? attachment.url.slice(attachment.url.lastIndexOf("/") + 1),
+          id: local.uploadedAttachmentId
+            ?? local.existingAttachmentId
+            ?? attachment.id
+            ?? attachment.url.slice(attachment.url.lastIndexOf("/") + 1),
           filename: local.file.name,
           contentType: local.file.type,
           size: local.file.size,
-          ...(attachment.thumbnailUrl != null
+          ...(attachment.thumbnailUrl != null || local.uploadedHasThumbnail || local.hasThumbnail
             ? { hasThumbnail: true }
             : {}),
           width: local.width,
@@ -183,7 +188,7 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
           }
         }
         const recordUploaded = (uploaded: UploadFileResult): UploadFileResult => {
-          if (canMarkOutboxScopeFailed(runtime, scope)) {
+          if (canMarkOutboxScopeFailed(runtime, scope, parentChannelId)) {
             streamStore.dispatch(scope, {
               type: "uploadFileSettled",
               nonce,
@@ -238,7 +243,7 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
       },
     )
     if (results.some((result) => result === null)) {
-      if (canMarkOutboxScopeFailed(runtime, scope)) {
+      if (canMarkOutboxScopeFailed(runtime, scope, parentChannelId)) {
         streamStore.dispatch(scope, { type: "uploadFailed", nonce })
       }
       try { assertOwner() } catch (error) { return { ok: false as const, error: messageSendError(error) } }
@@ -249,7 +254,7 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
       [...payload.localUploads],
     )
     try { assert() } catch (error) {
-      if (canMarkOutboxScopeFailed(runtime, scope)) {
+      if (canMarkOutboxScopeFailed(runtime, scope, parentChannelId)) {
         streamStore.dispatch(scope, { type: "uploadFailed", nonce })
       }
       return { ok: false as const, error: messageSendError(error) }

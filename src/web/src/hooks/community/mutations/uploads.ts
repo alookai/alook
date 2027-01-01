@@ -1,5 +1,4 @@
 "use client"
-import { MAX_ATTACHMENT_SIZE_BYTES } from "@alook/shared"
 import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import {
   buildAttachmentUploadFormData, isVideoThumbnailRejectError,
@@ -22,6 +21,7 @@ const ATTACHMENT_UPLOAD_BASE_TIMEOUT_MS = 30_000
 const ATTACHMENT_UPLOAD_MAX_TIMEOUT_MS = 180_000
 const ATTACHMENT_UPLOAD_TIMEOUT_BYTES_STEP = 256 * 1024
 const ATTACHMENT_UPLOAD_TIMEOUT_STEP_MS = 1_000
+const ATTACHMENT_UPLOAD_SMALL_TIMEOUT_RETRY_MAX_BYTES = 10 * 1024 * 1024
 const ATTACHMENT_UPLOAD_RETRY_BACKOFF_MS = 350
 const ATTACHMENT_UPLOAD_MAX_RETRIES = 1
 
@@ -37,7 +37,7 @@ function computeUploadTimeoutMs(payloadSizeBytes: number): number {
 function isRetryableUploadError(error: unknown, payloadSizeBytes: number): boolean {
   if (isAbortError(error)) return false
   if (error && typeof error === "object" && "name" in error && error.name === "TimeoutError") {
-    return payloadSizeBytes <= MAX_ATTACHMENT_SIZE_BYTES
+    return payloadSizeBytes <= ATTACHMENT_UPLOAD_SMALL_TIMEOUT_RETRY_MAX_BYTES
   }
   if (error instanceof ApiError) return error.status === 0
   return false
