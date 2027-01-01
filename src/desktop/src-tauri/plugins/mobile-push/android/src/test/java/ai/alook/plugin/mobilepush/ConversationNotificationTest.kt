@@ -182,4 +182,18 @@ class ConversationNotificationTest {
         assertTrue(noneLeft.isEmpty())
         assertNull(rebuildRouteFromStackedMessages(noneLeft, "ch_1", "viewer_a", "srv_1", "server"))
     }
+
+    @Test
+    fun disablesSystemGeneratedContextualActionsViaSharedPolicyHelper() {
+        assertFalse(ALOOK_ALLOW_SYSTEM_GENERATED_CONTEXTUAL_ACTIONS)
+
+        val recorded = mutableListOf<Boolean>()
+        val fakeBuilder = Any()
+        val configured = applyAlookNotificationPolicy(fakeBuilder) { builder, allow ->
+            recorded.add(allow)
+            builder
+        }
+        assertEquals(fakeBuilder, configured)
+        assertEquals(listOf(false), recorded)
+    }
 }
