@@ -946,3 +946,12 @@ export function findRawOwnerMessageAuthEmbed(
       Boolean(item && typeof item === "object" && (item as { kind?: unknown }).kind === OWNER_MESSAGE_AUTH_EMBED_KIND),
   );
 }
+
+/** Fail-closed check for `GET /owner-security/inventory` JSON: returns `true` when `rootKeyId` is set or payload/inventory is missing/malformed. */
+export function isOwnerSecurityInventoryProtected(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return true;
+  const inv = (payload as { inventory?: unknown }).inventory;
+  if (!inv || typeof inv !== "object" || Array.isArray(inv)) return true;
+  const rootKeyId = (inv as { rootKeyId?: unknown }).rootKeyId;
+  return typeof rootKeyId === "string" && rootKeyId.trim().length > 0;
+}

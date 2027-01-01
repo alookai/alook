@@ -237,6 +237,7 @@ mod platform {
 
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod linux_secret_service {
+    pub(crate) const DEFAULT_COLL_ALIAS_PATH: &str = "/org/freedesktop/secrets/aliases/default";
     pub(crate) const NO_KEYRING_MSG: &str =
         "[keychain_unavailable] Linux Secret Service keyring is unavailable; \
         start gnome-keyring or KWallet to protect your root key";
@@ -253,6 +254,21 @@ pub(crate) mod linux_secret_service {
             LOCKED_KEYRING_MSG.to_string()
         } else {
             NO_KEYRING_MSG.to_string()
+        }
+    }
+
+    pub(crate) fn classify_unlock_dbus_error(err: &str, known_locked: bool) -> String {
+        if known_locked {
+            LOCKED_KEYRING_MSG.to_string()
+        } else {
+            classify_dbus_error(err)
+        }
+    }
+
+    pub(crate) fn resolve_default_collection_path<'a>(alias_result: Result<&'a str, &str>) -> &'a str {
+        match alias_result {
+            Ok(path) if !path.is_empty() && path != "/" => path,
+            _ => DEFAULT_COLL_ALIAS_PATH,
         }
     }
 
@@ -286,8 +302,9 @@ pub(crate) mod linux_secret_service {
 #[cfg(target_os = "linux")]
 mod platform {
     use super::linux_secret_service::{
-        classify_dbus_error, classify_empty_search_lock_probe, ensure_no_prompt,
-        ensure_non_interactive_unlock, is_locked_dbus_error, NO_KEYRING_MSG,
+        classify_dbus_error, classify_empty_search_lock_probe, classify_unlock_dbus_error,
+        ensure_no_prompt, ensure_non_interactive_unlock, is_locked_dbus_error,
+        resolve_default_collection_path, DEFAULT_COLL_ALIAS_PATH, LOCKED_KEYRING_MSG,
     };
     use super::SERVICE_NAME;
     use std::collections::HashMap;
@@ -298,7 +315,6 @@ mod platform {
 
     const DEST: &str = "org.freedesktop.secrets";
     const ROOT_PATH: &str = "/org/freedesktop/secrets";
-    const COLL_PATH: &str = "/org/freedesktop/secrets/aliases/default";
     const IFACE_SVC: &str = "org.freedesktop.Secret.Service";
     const IFACE_COLL: &str = "org.freedesktop.Secret.Collection";
     const IFACE_ITEM: &str = "org.freedesktop.Secret.Item";
@@ -323,9 +339,22 @@ mod platform {
         HashMap::from([("service", SERVICE_NAME), ("account", account)])
     }
 
-    fn unlock_non_interactive(svc: &Proxy<'_>, obj_path: OwnedObjectPath) -> Result<(), String> {
-        let (unlocked_out, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
-            svc.call("Unlock", &(vec![obj_path],)).map_err(map_dbus_err)?;
+    fn default_collection_path(svc: &Proxy<'_>) -> String {
+        let alias = svc
+            .call::<_, _, OwnedObjectPath>("ReadAlias", &("default",))
+            .map(|p| p.to_string())
+            .map_err(|e| e.to_string());
+        resolve_default_collection_path(alias.as_deref().map_err(String::as_str)).to_string()
+    }
+
+    fn unlock_non_interactive(
+        svc: &Proxy<'_>,
+        obj_path: OwnedObjectPath,
+        known_locked: bool,
+    ) -> Result<(), String> {
+        let (unlocked_out, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = svc
+            .call("Unlock", &(vec![obj_path],))
+            .map_err(|e| classify_unlock_dbus_error(&e.to_string(), known_locked))?;
         ensure_non_interactive_unlock(unlocked_out.len(), prompt.as_str())
     }
 
@@ -361,16 +390,14 @@ mod platform {
         let svc = svc_proxy(&conn)?;
         let mut found = search_items(&svc, account)?;
         if found.is_none() {
-            let locked_probe = Proxy::new(&conn, DEST, COLL_PATH, IFACE_COLL)
+            let coll_path_str = default_collection_path(&svc);
+            let locked_probe = Proxy::new(&conn, DEST, coll_path_str.as_str(), IFACE_COLL)
                 .and_then(|coll| coll.get_property::<bool>("Locked"))
                 .map_err(|e| e.to_string());
-            let probe_ref = match &locked_probe {
-                Ok(&locked) => Ok(locked),
-                Err(err) => Err(err.as_str()),
-            };
-            if classify_empty_search_lock_probe(probe_ref)? {
-                let coll_path = OwnedObjectPath::try_from(COLL_PATH).map_err(|_| NO_KEYRING_MSG.to_string())?;
-                unlock_non_interactive(&svc, coll_path)?;
+            if classify_empty_search_lock_probe(locked_probe.as_ref().copied().map_err(String::as_str))? {
+                let coll_path = OwnedObjectPath::try_from(coll_path_str.as_str())
+                    .map_err(|_| LOCKED_KEYRING_MSG.to_string())?;
+                unlock_non_interactive(&svc, coll_path, true)?;
                 found = search_items(&svc, account)?;
             }
         }
@@ -378,7 +405,7 @@ mod platform {
             return Ok(None);
         };
         if needs_unlock {
-            unlock_non_interactive(&svc, item_path.clone())?;
+            unlock_non_interactive(&svc, item_path.clone(), true)?;
         }
         let item = Proxy::new(&conn, DEST, item_path, IFACE_ITEM).map_err(map_dbus_err)?;
         let (_s, _p, secret, _ct): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
@@ -388,12 +415,15 @@ mod platform {
 
     pub(super) fn store_pkcs8(_dir: &Path, account: &str, pkcs8: &[u8]) -> Result<(), String> {
         let (conn, session) = open_session()?;
-        let coll = Proxy::new(&conn, DEST, COLL_PATH, IFACE_COLL).map_err(map_dbus_err)?;
+        let coll = Proxy::new(&conn, DEST, DEFAULT_COLL_ALIAS_PATH, IFACE_COLL).map_err(map_dbus_err)?;
         let prompt = match create_item(&coll, &session, account, pkcs8) {
             Ok(prompt) => prompt,
             Err(err) if is_locked_dbus_error(&err.to_string()) => {
-                let coll_path = OwnedObjectPath::try_from(COLL_PATH).map_err(|_| NO_KEYRING_MSG.to_string())?;
-                unlock_non_interactive(&svc_proxy(&conn)?, coll_path)?;
+                let svc = svc_proxy(&conn).map_err(|_| LOCKED_KEYRING_MSG.to_string())?;
+                let coll_path_str = default_collection_path(&svc);
+                let coll_path = OwnedObjectPath::try_from(coll_path_str.as_str())
+                    .map_err(|_| LOCKED_KEYRING_MSG.to_string())?;
+                unlock_non_interactive(&svc, coll_path, true)?;
                 create_item(&coll, &session, account, pkcs8).map_err(map_dbus_err)?
             }
             Err(err) => return Err(map_dbus_err(err)),

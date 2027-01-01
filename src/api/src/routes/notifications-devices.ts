@@ -1,6 +1,7 @@
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { encrypt } from "@alook/shared/crypto"
+import { isOwnerSecurityInventoryProtected } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { requireCommunityActor, requireCookieHumanAuth } from "../middleware/auth"
 import { validateJson } from "../middleware/validation"
@@ -180,20 +181,12 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
         authedDevice.userId,
       )
     ) {
-      const fetched = await fetchUserOwnerSecurity<{ inventory?: unknown }>(
+      const fetched = await fetchUserOwnerSecurity<unknown>(
         c.env,
         authedDevice.userId,
         "inventory",
       )
-      const inv =
-        fetched.ok && fetched.data && typeof fetched.data === "object" && !Array.isArray(fetched.data)
-          ? fetched.data.inventory
-          : null
-      const validInv = Boolean(inv && typeof inv === "object" && !Array.isArray(inv))
-      const rootKeyId = validInv ? (inv as { rootKeyId?: unknown }).rootKeyId : undefined
-      const protectionEnabled =
-        !validInv || (typeof rootKeyId === "string" && rootKeyId.trim().length > 0)
-      if (protectionEnabled) {
+      if (!fetched.ok || isOwnerSecurityInventoryProtected(fetched.data)) {
         return c.json(
           { error: "open app to reply when device protection is enabled", code: "OWNER_AUTH_REQUIRED" },
           428,

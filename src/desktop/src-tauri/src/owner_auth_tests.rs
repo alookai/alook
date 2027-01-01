@@ -1083,7 +1083,17 @@ fn control_signing_confirms_only_high_risk_actions_and_signs_routine_silently() 
         ("im:policy", serde_json::json!({
             "type": "im:config_sync", "botId": "bot_1", "provider": "gmail",
             "action": "upsert", "accessPolicy": "allowlist", "outboundPolicy": "approval_required",
-            "readScope": "allowed_senders", "allowedSenders": ["a@example.com"],
+            "replyMode": "read_only", "readScope": "allowed_senders", "allowedSenders": ["a@example.com"],
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "botId": "bot_1", "provider": "gmail",
+            "action": "upsert", "accessPolicy": "allowlist", "outboundPolicy": "approval_required",
+            "replyMode": "draft_only", "readScope": "allowed_senders", "allowedSenders": ["a@example.com"],
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "botId": "bot_1", "provider": "gmail",
+            "action": "upsert", "accessPolicy": "allowlist", "outboundPolicy": "approval_required",
+            "replyMode": "ask_first", "readScope": "allowed_senders", "allowedSenders": ["a@example.com"],
         })),
     ];
     for (scope, payload) in routine {
@@ -1115,6 +1125,8 @@ fn control_signing_confirms_only_high_risk_actions_and_signs_routine_silently() 
         ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "accessPolicy": "org_wide" })),
         ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "accessPolicy": true })),
         ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "outboundPolicy": "scheduled" })),
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "replyMode": "auto_reply" })),
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "replyMode": 123 })),
         ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "readScope": "all_mail" })),
     ] {
         assert!(control_requires_native_confirm(scope, &payload), "expected fail-closed confirm for {scope}: {payload}");
@@ -1149,8 +1161,9 @@ fn control_signing_confirms_only_high_risk_actions_and_signs_routine_silently() 
 #[test]
 fn linux_secret_service_classifies_all_locked_keyring_paths_as_keychain_locked() {
     use owner_auth_keystore::linux_secret_service::{
-        classify_dbus_error, classify_empty_search_lock_probe, ensure_no_prompt,
-        ensure_non_interactive_unlock, is_locked_dbus_error,
+        classify_dbus_error, classify_empty_search_lock_probe, classify_unlock_dbus_error,
+        ensure_no_prompt, ensure_non_interactive_unlock, is_locked_dbus_error,
+        resolve_default_collection_path, DEFAULT_COLL_ALIAS_PATH,
     };
 
     let is_locked_err = "MethodError(OwnedErrorName(\"org.freedesktop.Secret.Error.IsLocked\"), Some(\"Cannot create an item in a locked collection\"))";
@@ -1163,6 +1176,20 @@ fn linux_secret_service_classifies_all_locked_keyring_paths_as_keychain_locked()
     assert!(!is_locked_dbus_error(unavailable_err));
     let mapped_unavail = classify_dbus_error(unavailable_err);
     assert!(mapped_unavail.starts_with("[keychain_unavailable]"), "got: {mapped_unavail}");
+
+    // ReadAlias("default") canonical resolution with fallback to alias path.
+    assert_eq!(
+        resolve_default_collection_path(Ok("/org/freedesktop/secrets/collection/login")),
+        "/org/freedesktop/secrets/collection/login",
+    );
+    assert_eq!(resolve_default_collection_path(Ok("/")), DEFAULT_COLL_ALIAS_PATH);
+    assert_eq!(resolve_default_collection_path(Ok("")), DEFAULT_COLL_ALIAS_PATH);
+    assert_eq!(resolve_default_collection_path(Err("unsupported")), DEFAULT_COLL_ALIAS_PATH);
+
+    // Once keyring is known locked, preserve [keychain_locked] even on generic Unlock DBus failures.
+    assert!(classify_unlock_dbus_error(unavailable_err, true).starts_with("[keychain_locked]"));
+    assert!(classify_unlock_dbus_error(unavailable_err, false).starts_with("[keychain_unavailable]"));
+    assert!(classify_unlock_dbus_error(is_locked_err, false).starts_with("[keychain_locked]"));
 
     // Unlock returning a prompt path OR zero unlocked items MUST map to [keychain_locked].
     assert!(ensure_non_interactive_unlock(1, "/org/freedesktop/secrets/prompt/p1").unwrap_err().starts_with("[keychain_locked]"));

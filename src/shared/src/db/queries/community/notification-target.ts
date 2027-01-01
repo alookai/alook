@@ -358,5 +358,5 @@ export async function isOwnedBotDmChannel(
   const hasOwner = rows.some((r) => r.userId === ownerUserId);
   const hasOwnedBot = rows.some((r) => r.isBot && r.ownerUserId === ownerUserId);
   if (!hasOwner || !hasOwnedBot) return false;
-  return !rows.some((r) => !r.isBot && r.userId !== ownerUserId);
+  return rows.every((r) => r.userId === ownerUserId || (r.isBot && r.ownerUserId === ownerUserId));
 }

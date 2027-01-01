@@ -114,6 +114,9 @@ internal fun applyDirectReplyOutcomeToStackedMessages(
     } else {
         emptyList()
     }
+    if (outcome is DirectReplyOutcome.AppRequired) {
+        return base.map { it.copy(canDirectReply = false) }
+    }
     if (outcome !is DirectReplyOutcome.Sent) return base
     val replyNid = UUID.nameUUIDFromBytes(
         "dr:${meta.route.notificationId}:$nowMs:$replyText".toByteArray(Charsets.UTF_8),
@@ -276,7 +279,7 @@ class DirectReplyReceiver : BroadcastReceiver() {
         }
         val icons = active?.let { extractCachedSenderIcons(it.notification) } ?: emptyMap()
         val keepReplyAction = outcome is DirectReplyOutcome.Sent || outcome is DirectReplyOutcome.TransientFailure
-        val entriesForBuild = updatedEntries.ifEmpty {
+        val rawEntriesForBuild = updatedEntries.ifEmpty {
             listOf(
                 StackedPushMessage(
                     notificationId = updatedRoute.notificationId,
@@ -288,6 +291,11 @@ class DirectReplyReceiver : BroadcastReceiver() {
                     isSelf = false,
                 ),
             )
+        }
+        val entriesForBuild = if (outcome is DirectReplyOutcome.AppRequired) {
+            rawEntriesForBuild.map { it.copy(canDirectReply = false) }
+        } else {
+            rawEntriesForBuild
         }
         val rebuilt = buildConversationNotification(
             context = context,

@@ -495,5 +495,27 @@ describe("community notification target query", () => {
     expect(await isOwnedBotDmChannel(db, "gdm-pure-bot-thread", "owner-1")).toBe(true);
     expect(await isOwnedBotDmChannel(db, "gdm-mixed", "owner-1")).toBe(false);
     expect(await isOwnedBotDmChannel(db, "gdm-human", "owner-1")).toBe(false);
+
+    // Zero Hide My Bots oracle: group_dm containing a foreign bot or orphan bot is treated identically to a human peer (false).
+    sqlite.prepare(
+      "INSERT INTO user (id, name, email, discriminator, isBot, ownerUserId) VALUES "
+      + "('bot-orphan', 'OrphanBot', 'orphan@bot.test', '8702', 1, NULL)",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, created_at) VALUES "
+      + "('gdm-mixed-foreign-bot', NULL, 'Cross Bots', 'group_dm', NULL, '2026-09-12T00:00:00Z'), "
+      + "('gdm-mixed-orphan-bot', NULL, 'Orphan Group', 'group_dm', NULL, '2026-09-12T00:00:00Z')",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES "
+      + "('cm-16', 'gdm-mixed-foreign-bot', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-17', 'gdm-mixed-foreign-bot', 'bot-owned', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-18', 'gdm-mixed-foreign-bot', 'bot-other', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-19', 'gdm-mixed-orphan-bot', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-20', 'gdm-mixed-orphan-bot', 'bot-owned', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-21', 'gdm-mixed-orphan-bot', 'bot-orphan', 'access', 'added', '2026-09-12T00:00:00Z')",
+    ).run();
+    expect(await isOwnedBotDmChannel(db, "gdm-mixed-foreign-bot", "owner-1")).toBe(false);
+    expect(await isOwnedBotDmChannel(db, "gdm-mixed-orphan-bot", "owner-1")).toBe(false);
   });
 });

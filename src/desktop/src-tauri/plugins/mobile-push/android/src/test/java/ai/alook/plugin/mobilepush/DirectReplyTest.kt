@@ -292,14 +292,25 @@ class DirectReplyTest {
         assertEquals(existing, afterTransient)
 
         val afterAppRequired = applyDirectReplyOutcomeToStackedMessages(
-            existing = existing,
+            existing = existing.map { it.copy(canDirectReply = true) },
             meta = meta,
             replyText = "Open app",
             selfName = "You",
             outcome = DirectReplyOutcome.AppRequired,
             nowMs = 3000L,
         )
-        assertEquals(existing, afterAppRequired)
+        assertEquals(existing.map { it.text }, afterAppRequired.map { it.text })
+        assertTrue(afterAppRequired.all { it.canDirectReply == false })
+        // Even after pruning the newest entry, remaining stacked entries stay non-replyable.
+        val afterPrune = pruneStackedMessagesByNotificationId(afterAppRequired, notifId)
+        assertEquals(1, afterPrune.size)
+        assertFalse(
+            resolveStackedCanDirectReply(
+                entries = afterPrune,
+                hasDirectReplyToken = true,
+                fallbackCanDirectReply = true,
+            ),
+        )
 
         // Swiped card fallback reconstructs original body + reply.
         val fromSwiped = applyDirectReplyOutcomeToStackedMessages(

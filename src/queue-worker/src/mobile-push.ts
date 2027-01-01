@@ -6,6 +6,7 @@ import {
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { decrypt } from "@alook/shared/crypto"
+import { isOwnerSecurityInventoryProtected } from "@alook/shared/owner-auth"
 import {
   createPushMetricRecorder,
   getApnsConfig,
@@ -107,20 +108,8 @@ async function fetchOwnerProtectionEnabled(
       void response.body?.cancel?.().catch?.(() => {})
       return true
     }
-    const body = (await response.json()) as { inventory?: unknown } | null
-    if (
-      !body
-      || typeof body !== "object"
-      || Array.isArray(body)
-      || !body.inventory
-      || typeof body.inventory !== "object"
-      || Array.isArray(body.inventory)
-    ) {
-      log.warn("mobile_push_owner_protection_check_failed", { reason: "malformed_response" })
-      return true
-    }
-    const rootKeyId = (body.inventory as { rootKeyId?: unknown }).rootKeyId
-    return typeof rootKeyId === "string" && rootKeyId.trim().length > 0
+    const body: unknown = await response.json()
+    return isOwnerSecurityInventoryProtected(body)
   } catch (error) {
     log.warn("mobile_push_owner_protection_check_failed", {
       reason: "fetch_error",

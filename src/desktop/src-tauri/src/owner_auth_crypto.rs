@@ -379,9 +379,9 @@ fn clip_preview(clean: &str, with_total: bool) -> String {
 /// Native OS confirmation on Main Computer is fail-closed: only explicitly allowlisted
 /// routine daily controls sign silently; high-risk, widening, and unknown scopes confirm.
 pub(crate) fn control_requires_native_confirm(scope: &str, payload: &Value) -> bool {
-    let is_absent_or = |key: &str, allowed: &str| match payload.get(key) {
+    let is_absent_or_in = |key: &str, allowed: &[&str]| match payload.get(key) {
         None | Some(Value::Null) => true,
-        Some(Value::String(s)) => s == allowed,
+        Some(Value::String(s)) => allowed.contains(&s.as_str()),
         Some(_) => false,
     };
     match scope {
@@ -400,9 +400,10 @@ pub(crate) fn control_requires_native_confirm(scope: &str, payload: &Value) -> b
                 payload.get("action").and_then(Value::as_str),
                 Some("upsert" | "allow_sender" | "set_enabled" | "delete")
             )
-            && is_absent_or("accessPolicy", "allowlist")
-            && is_absent_or("outboundPolicy", "approval_required")
-            && is_absent_or("readScope", "allowed_senders")
+            && is_absent_or_in("accessPolicy", &["allowlist"])
+            && is_absent_or_in("outboundPolicy", &["approval_required"])
+            && is_absent_or_in("replyMode", &["read_only", "draft_only", "ask_first"])
+            && is_absent_or_in("readScope", &["allowed_senders"])
         ),
         _ => true,
     }
@@ -432,7 +433,8 @@ pub(crate) fn format_control_confirm_dialog(
         ("label", "Label", false), ("accountEmail", "Email", false), ("folderOrLabel", "Folder", false),
         ("provider", "Service", false), ("decision", "Decision", false), ("action", "Action", false),
         ("accessPolicy", "Access", false), ("outboundPolicy", "Outbound", false),
-        ("readScope", "Read scope", false), ("description", "Description", true),
+        ("replyMode", "Reply mode", false), ("readScope", "Read scope", false),
+        ("description", "Description", true),
         ("instruction", "Instruction", true), ("seedMemoryMd", "Initial memory", true),
     ] {
         if let Some(val) = sources.iter().find_map(|s| clean_str(s.get(field))) {
