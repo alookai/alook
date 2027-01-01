@@ -11,6 +11,7 @@ import {
   ANALYTICS_PUBLIC_MAX_VALUE,
   BOT_REPLY_TTFT_EVENT,
   BOT_STEER_ACK_EVENT,
+  DAEMON_CLONE_LIFECYCLE_EVENT,
   HISTORY_PAGINATE_OLDER_EVENT,
   NATIVE_SSH_ENROLL_EVENT,
   isPrivacyOptOutExempt,
@@ -381,6 +382,34 @@ describe("unified analytics contract", () => {
         outcome: "ok",
       },
       op(HISTORY_PAGINATE_OLDER_EVENT, "dm", "underfill"),
+    ]
+    for (const ev of invalid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
+  })
+
+  it("enforces strict 0-PII allowlist for daemon.clone_lifecycle events", () => {
+    const defaults = {
+      actorId: "u_123",
+      clientType: "daemon" as const,
+      platform: "windows" as const,
+      appVersion: "26.12.3102",
+    }
+    const base = { kind: "operation", name: DAEMON_CLONE_LIFECYCLE_EVENT, surface: "clone_ctl" }
+    const valid = [
+      { ...base, target: "create", outcome: "error", errorCode: "clone_limit_reached" },
+      { ...base, target: "create", outcome: "error", errorCode: "clone_handle_exhausted" },
+      { ...base, target: "create", outcome: "error", errorCode: "clone_cancelled" },
+      { ...base, target: "delete", outcome: "error", errorCode: "clone_not_found" },
+      { ...base, target: "restore", outcome: "error", errorCode: "clone_already_active" },
+      { ...base, target: "restore", outcome: "error", errorCode: "unknown" },
+    ]
+    for (const ev of valid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).not.toBeNull()
+
+    const invalid = [
+      { ...base, surface: "other", target: "create", outcome: "error", errorCode: "clone_limit_reached" },
+      { ...base, target: "Maia_6751_1234", outcome: "error", errorCode: "clone_not_found" },
+      { ...base, target: "create", outcome: "error", errorCode: "raw_error_message" },
+      { ...base, kind: "lifecycle", target: "create", outcome: "error", errorCode: "clone_not_found" },
+      { ...base, target: "delete", errorCode: "clone_not_found" },
     ]
     for (const ev of invalid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
   })

@@ -92,6 +92,17 @@ const NATIVE_SSH_ENROLL_TARGETS = ["prepare", "activate"] as const
 export type MachineSshEnrollTarget = (typeof MACHINE_SSH_ENROLL_TARGETS)[number]
 export type MachineSshEnrollErrorCode = (typeof MACHINE_SSH_ENROLL_ERROR_CODES)[number]
 
+export const DAEMON_CLONE_LIFECYCLE_EVENT = "daemon.clone_lifecycle" as const
+export const DAEMON_CLONE_LIFECYCLE_SURFACES = ["clone_ctl"] as const
+export const DAEMON_CLONE_LIFECYCLE_TARGETS = ["create", "delete", "restore"] as const
+export const DAEMON_CLONE_LIFECYCLE_ERROR_CODES = [
+  "", "daemon_stopping", "agent_unavailable", "clone_cancelled", "invalid_handle", "clone_not_found",
+  "clone_already_active", "clone_limit_reached", "clone_handle_exhausted", "purpose_required", "purpose_too_long",
+  "invalid_backend", "backend_not_available", "backend_unhealthy", "invalid_model", "model_required", "unknown",
+] as const
+export type DaemonCloneLifecycleTarget = (typeof DAEMON_CLONE_LIFECYCLE_TARGETS)[number]
+export type DaemonCloneLifecycleErrorCode = (typeof DAEMON_CLONE_LIFECYCLE_ERROR_CODES)[number]
+
 export type AnalyticsEventKind = (typeof ANALYTICS_EVENT_KINDS)[number]
 export type AnalyticsEventOutcome = (typeof ANALYTICS_EVENT_OUTCOMES)[number]
 export type AnalyticsClientType = (typeof ANALYTICS_CLIENT_TYPES)[number]
@@ -355,6 +366,11 @@ export function parseAnalyticsEvent(
     ) {
       return null
     }
+  } else if (r.name === DAEMON_CLONE_LIFECYCLE_EVENT) {
+    const okSurface = (DAEMON_CLONE_LIFECYCLE_SURFACES as readonly string[]).includes(surface)
+    const okTarget = (DAEMON_CLONE_LIFECYCLE_TARGETS as readonly string[]).includes(target)
+    const okErr = (DAEMON_CLONE_LIFECYCLE_ERROR_CODES as readonly string[]).includes(errorCode)
+    if (r.kind !== "operation" || !okSurface || !okTarget || outcome === "" || !okErr) return null
   }
 
   let value = 1

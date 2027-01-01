@@ -317,9 +317,9 @@ describe("Daemon & WS-DO canonical write-fence AST contract", () => {
     // Single-point deletion of catch addPendingOwnerDmDelete alone (pre-persist call remains intact).
     assertMutationsViolate(F.clonesRuntime, "clone-and-wsdo-write-fence", [
       [
-        "        && !this.store.findByOwnerDmChannelId(agentId, ownerDm.channelId)\n      ) {\n"
-          + "        this.store.addPendingOwnerDmDelete(agentId, ownerDm.channelId);",
-        "        && !this.store.findByOwnerDmChannelId(agentId, ownerDm.channelId)\n      ) {",
+        "          && !this.store.findByOwnerDmChannelId(agentId, ownerDm.channelId)\n        ) {\n"
+          + "          this.store.addPendingOwnerDmDelete(agentId, ownerDm.channelId);",
+        "          && !this.store.findByOwnerDmChannelId(agentId, ownerDm.channelId)\n        ) {",
         "createClone",
       ],
     ])

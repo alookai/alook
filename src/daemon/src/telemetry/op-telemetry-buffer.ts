@@ -5,6 +5,7 @@ import {
   ANALYTICS_PUBLIC_MAX_VALUE,
   BOT_STEER_EVENT,
   BOT_TTFT_EVENT,
+  DAEMON_CLONE_LIFECYCLE_EVENT,
   sanitizeAnalyticsSlug as sharedSanitizeAnalyticsSlug,
   type AnalyticsEventInput,
   type AnalyticsEventOutcome,
@@ -148,6 +149,7 @@ const COUNTER_AGGREGATED_OP_NAMES = new Set<string>([
   "daemon.local_bridge",
   "daemon.wake_cooldown",
   "daemon.account_login",
+  DAEMON_CLONE_LIFECYCLE_EVENT,
 ]);
 
 export class OpTelemetryBuffer {

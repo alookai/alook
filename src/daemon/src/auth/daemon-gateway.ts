@@ -105,6 +105,19 @@ export const PROXY_OWNER_INGRESS_POLICIES = [
 ] as const;
 export type ProxyOwnerIngressPolicy = (typeof PROXY_OWNER_INGRESS_POLICIES)[number];
 const VALID_PROXY_INGRESS_SET = new Set<string>(PROXY_OWNER_INGRESS_POLICIES);
+const KNOWN_LOCAL_TRUST_PATHS = new Set<string>([
+  "/v1/owner-trust/status", "/v1/owner-trust/bootstrap", "/v1/owner-trust/rebind",
+  "/v1/owner-trust/machine-cert", "/v1/owner-trust/revoke",
+]);
+
+export function emitLocalTrustBridgeReject(
+  onTelemetry: ((event: DaemonOpEvent) => void) | undefined, pathname: string, errorCode: string,
+): void {
+  const target = KNOWN_LOCAL_TRUST_PATHS.has(pathname) ? pathname : "unknown_route";
+  try {
+    onTelemetry?.({ kind: "operation", name: "owner_auth.bridge_reject", target, outcome: "error", errorCode });
+  } catch {}
+}
 
 /** Compile-time exhaustive ingress classification covering EVERY `HostCommand["type"]`. */
 export const HOST_COMMAND_INGRESS_POLICY = {
@@ -582,13 +595,24 @@ export class DaemonGateway {
     };
   }): LocalTrustRequestOutcome {
     const store = this.store;
-    if (!store) return { status: 404, body: { error: "owner trust store unavailable" } };
-    if (args.method === "GET" && args.pathname === "/v1/owner-trust/status") {
+    if (!store || !KNOWN_LOCAL_TRUST_PATHS.has(args.pathname)) {
+      emitLocalTrustBridgeReject(this.onTelemetry, args.pathname, store ? "unknown_route" : "store_unavailable");
+      return { status: 404, body: { error: store ? "not found" : "owner trust store unavailable" } };
+    }
+    if (args.pathname === "/v1/owner-trust/status") {
+      if (args.method !== "GET") {
+        this.emitReject("owner_auth.bridge_reject", args.pathname, "invalid_method");
+        return { status: 404, body: { error: "not found" } };
+      }
       const st = store.getStatus();
       const safeStatus = st.pinned && !("corrupt" in st) ? { ...st, trust: stripPrivateMachineAuth(st.trust) } : st;
       return { status: 200, body: { ...safeStatus, machineAuth: store.getMachineAuthPublicInfo() } };
     }
-    if (args.method !== "POST" || !args.record) return { status: 404, body: { error: "not found" } };
+    if (args.method !== "POST" || !args.record) {
+      const code = args.method !== "POST" ? "invalid_method" : "invalid_body";
+      this.emitReject("owner_auth.bridge_reject", args.pathname, code);
+      return { status: 404, body: { error: "not found" } };
+    }
     const t0 = performance.now();
     const { record } = args;
     const str = (k: string): string => (typeof record[k] === "string" ? (record[k] as string).trim() : "");
@@ -630,10 +654,8 @@ export class DaemonGateway {
     } else if (args.pathname === "/v1/owner-trust/machine-cert") {
       outcome = store.installMachineBotCert("cert" in record ? record.cert : record);
       readyChanged = outcome.ok;
-    } else if (args.pathname === "/v1/owner-trust/revoke") {
-      outcome = store.applyRevocationList("revocationList" in record ? record.revocationList : record);
     } else {
-      return { status: 404, body: { error: "not found" } };
+      outcome = store.applyRevocationList("revocationList" in record ? record.revocationList : record);
     }
     if (!outcome.ok) {
       this.emitReject("owner_auth.bridge_reject", args.pathname, outcome.code);

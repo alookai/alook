@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { buildScheduleEventPrompt as buildSchedPrompt } from "@alook/shared";
+import { parseAnalyticsEvent } from "@alook/shared/analytics";
 import { HostCommandSchema, type HostCommand } from "../server/contract.js";
 import { PROXY_ROUTE_TABLE } from "../credentials/route-policy.js";
 import { OpTelemetryBuffer, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
@@ -268,6 +269,58 @@ describe("DaemonGateway permanent anti-regression contracts", () => {
       });
       expect(throwingGw.gateWsCommand(schedCmd).ok).toBe(true);
       expect(throwingGw.gateWsCommand({ type: "future:unknown" } as never).ok).toBe(false);
+
+      // #582: handleLocalTrustRequest emits 0-PII owner_auth.bridge_reject on store_unavailable/method/body/route
+      const rejectEvents: DaemonOpEvent[] = [];
+      const rejectBuf = new OpTelemetryBuffer();
+      const onRejectTel = (ev: DaemonOpEvent) => {
+        rejectEvents.push(ev);
+        rejectBuf.record(ev);
+      };
+      const noStoreGw = new DaemonGateway(undefined, { onTelemetry: onRejectTel });
+      expect(noStoreGw.handleLocalTrustRequest({
+        method: "POST", pathname: "/v1/owner-trust/bootstrap", req: { headers: {} }, record: {},
+      }).status).toBe(404);
+      expect(noStoreGw.handleLocalTrustRequest({
+        method: "POST", pathname: "/v1/owner-trust/alice@example.com", req: { headers: {} }, record: {},
+      }).status).toBe(404);
+
+      const liveRejectGw = new DaemonGateway(store, { now: () => now, onTelemetry: onRejectTel });
+      expect(liveRejectGw.handleLocalTrustRequest({
+        method: "POST", pathname: "/v1/owner-trust/status", req: { headers: {} }, record: {},
+      }).status).toBe(404);
+      expect(liveRejectGw.handleLocalTrustRequest({
+        method: "GET", pathname: "/v1/owner-trust/nonexistent", req: { headers: {} },
+      }).status).toBe(404);
+      expect(liveRejectGw.handleLocalTrustRequest({
+        method: "DELETE", pathname: "/v1/owner-trust/bootstrap", req: { headers: {} },
+      }).status).toBe(404);
+      expect(liveRejectGw.handleLocalTrustRequest({
+        method: "POST", pathname: "/v1/owner-trust/bootstrap", req: { headers: {} },
+      }).status).toBe(404);
+      expect(liveRejectGw.handleLocalTrustRequest({
+        method: "POST", pathname: "/v1/owner-trust/secret-user-path", req: { headers: {} }, record: {},
+      }).status).toBe(404);
+
+      const mkReject = (target: string, errorCode: string) => ({
+        kind: "operation", name: "owner_auth.bridge_reject", target, outcome: "error", errorCode,
+      });
+      expect(rejectEvents).toEqual([
+        mkReject("/v1/owner-trust/bootstrap", "store_unavailable"),
+        mkReject("unknown_route", "store_unavailable"),
+        mkReject("/v1/owner-trust/status", "invalid_method"),
+        mkReject("unknown_route", "unknown_route"),
+        mkReject("/v1/owner-trust/bootstrap", "invalid_method"),
+        mkReject("/v1/owner-trust/bootstrap", "invalid_body"),
+        mkReject("unknown_route", "unknown_route"),
+      ]);
+      const rejectDrained = rejectBuf.drain();
+      expect(rejectDrained).toHaveLength(7);
+      for (const ev of rejectDrained) {
+        expect(parseAnalyticsEvent(ev)).not.toBeNull();
+        expect(JSON.stringify(ev)).not.toContain("alice");
+        expect(JSON.stringify(ev)).not.toContain("secret-user-path");
+      }
     } finally {
       fetchSpy.mockRestore();
       tmp.cleanup();
