@@ -148,6 +148,7 @@ describe("PR 2B localized message branch coverage", () => {
     expect(toastApiErrorSpy).toHaveBeenCalledWith(
       expect.any(Error),
       m.community_messages_meme_remove_error(),
+      expect.objectContaining({ map: expect.any(Object) }),
     )
     unmount()
     client.clear()

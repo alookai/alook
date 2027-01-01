@@ -16,7 +16,7 @@ import {
 } from "@alook/shared"
 import { webSdk } from "@/lib/alook-sdk"
 import { toastApiError } from "@/lib/api/client"
-import { ApiError } from "@/lib/errors"
+import { ApiError, getErrorDomainCode, type FeatureErrorMap } from "@/lib/errors"
 import { prepareMemeUpload } from "@/lib/community/memes/meme-media"
 import { communityKeys } from "@/lib/query-keys"
 
@@ -99,13 +99,26 @@ export function isAnimatedMeme(item: { contentType?: string | null; url?: string
   return mime === "image/gif" || (mime === "image/webp" && Boolean(item.thumbnailUrl && item.thumbnailUrl !== item.url))
 }
 
+const MEME_ERROR_MAP: FeatureErrorMap = {
+  meme_limit_reached: (params) =>
+    i18n.community_messages_meme_limit_reached({ max: String(params?.max ?? MAX_USER_MEMES) }),
+  meme_size_limit: () => i18n.community_messages_meme_size_limit(),
+  meme_invalid_type: () => i18n.community_messages_err_meme_invalid_type(),
+  meme_animated_too_large: () => i18n.community_messages_err_meme_animated_too_large(),
+  meme_still_too_large: () => i18n.community_messages_err_meme_still_too_large(),
+  meme_not_found: () => i18n.community_messages_err_meme_not_found(),
+  attachment_too_large: () => i18n.community_messages_err_attachment_too_large(),
+}
+
 function toastMemeMutationError(error: unknown, fallback: string): void {
-  if (error instanceof ApiError && error.status === 409) {
+  const code = getErrorDomainCode(error)
+  const hasMappedCode = Boolean(code && Object.hasOwn(MEME_ERROR_MAP, code))
+  if (!hasMappedCode && error instanceof ApiError && error.status === 409) {
     toast.error(i18n.community_messages_meme_limit_reached({ max: String(MAX_USER_MEMES) }))
-  } else if (error instanceof ApiError && error.status === 413) {
+  } else if (!hasMappedCode && error instanceof ApiError && error.status === 413) {
     toast.error(i18n.community_messages_meme_size_limit())
   } else {
-    toastApiError(error, error instanceof Error ? error.message : fallback)
+    toastApiError(error, fallback, { map: MEME_ERROR_MAP })
   }
 }
 
@@ -168,7 +181,7 @@ export function useMemesPanel(enabled: boolean) {
     onError: (error, _id, ctx) => {
       if (ctx?.previous) queryClient.setQueryData(memesKey, ctx.previous)
       if (ctx?.previousCollected) queryClient.setQueryData(COLLECTED_KEY, ctx.previousCollected)
-      toastApiError(error, i18n.community_messages_meme_remove_error())
+      toastApiError(error, i18n.community_messages_meme_remove_error(), { map: MEME_ERROR_MAP })
     },
   })
 

@@ -8,6 +8,7 @@ import {
   communityChannelResourceFromStorage,
   communityMessageProfileIds,
   createLogger,
+  isBlocked,
   scopeForChannel,
   type ActorVisibilityScope,
   type AgentWakeCommand,
@@ -20,6 +21,7 @@ import {
 import { queries, type Database } from "@alook/shared/db"
 import { headDocMetadataFromR2, isDocBackedPageType } from "@alook/shared/doc-storage"
 import { OwnerMessageAuthInputSchema } from "@alook/shared/owner-auth"
+import { apiErrorResponse } from "./api-error"
 import { createMessageWithThread } from "./create-channels"
 import { fanOutToChannel } from "./fanout"
 import {
@@ -51,6 +53,15 @@ export { handleBotSend, sendBotForwardedMessage } from "./message-send-bot"
 export type { ApiMessageSendDeps } from "./message-send-bot-helpers"
 
 const log = createLogger({ service: "api-community-message-send" })
+
+function classifyMessageFailureCode(status: number, error: string): string {
+  if (status === 403 && isBlocked(error)) return "user_blocked"
+  if (status === 404) return "channel_not_found"
+  if (status === 403) return "forbidden"
+  if (status === 409) return "message_conflict"
+  if (status === 429) return "rate_limited"
+  return "invalid_message"
+}
 
 async function resolveConfirmationProfiles(
   db: Database,
@@ -180,7 +191,7 @@ export async function handleHumanSend(
         : undefined
     const trimmed = typeof rawId === "string" ? rawId.trim() : ""
     if (!trimmed || trimmed.length > 128) {
-      return Response.json({ error: "invalid page" }, { status: 400 })
+      return apiErrorResponse(400, "invalid_page", "invalid page")
     }
     requestedPageId = trimmed
   }
@@ -189,7 +200,7 @@ export async function handleHumanSend(
   if (body?.ownerMessageAuth !== undefined) {
     const parsedAuth = OwnerMessageAuthInputSchema.safeParse(body.ownerMessageAuth)
     if (!parsedAuth.success) {
-      return Response.json({ error: "invalid ownerMessageAuth" }, { status: 400 })
+      return apiErrorResponse(400, "invalid_owner_message_auth", "invalid ownerMessageAuth")
     }
     parsedOwnerMessageAuth = parsedAuth.data
     parsedOwnerMessageAuthEmbed = appendOwnerMessageAuthEmbed(undefined, parsedAuth.data)
@@ -214,10 +225,9 @@ export async function handleHumanSend(
   ): Response | null =>
     rateLimit.allowed
       ? null
-      : Response.json(
-          { error: "rate limited" },
-          { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } },
-        )
+      : apiErrorResponse(429, "rate_limited", "rate limited", undefined, {
+          "Retry-After": String(rateLimit.retryAfterSec),
+        })
   const ensureRateLimitAllowed = async (): Promise<Response | null> =>
     toRateLimitResponse(await rateLimitPromise)
   const checkSettledRateLimit = (): Extract<ApiCreateMessageResult, { ok: false }> | null =>
@@ -255,14 +265,15 @@ export async function handleHumanSend(
   if (!resolved.ok) {
     const rateLimited = await ensureRateLimitAllowed()
     if (rateLimited) return rateLimited
-    return Response.json({ error: resolved.error }, { status: resolved.status })
+    const code = classifyMessageFailureCode(resolved.status, resolved.error)
+    return apiErrorResponse(resolved.status, code, resolved.error)
   }
 
   const target = resolved.value.target
   if (clientNonce?.startsWith("srv:")) {
     const rateLimited = await ensureRateLimitAllowed()
     if (rateLimited) return rateLimited
-    return Response.json({ error: "invalid clientNonce" }, { status: 400 })
+    return apiErrorResponse(400, "invalid_client_nonce", "invalid clientNonce")
   }
   let attachmentIds = Array.isArray(body.attachments)
     ? (body.attachments as unknown[]).filter((x): x is string => typeof x === "string")
@@ -272,23 +283,25 @@ export async function handleHumanSend(
     if (requestedPageId) {
       const rateLimited = await ensureRateLimitAllowed()
       if (rateLimited) return rateLimited
-      return Response.json({ error: "Pages cannot be posted directly to a forum" }, { status: 400 })
+      return apiErrorResponse(400, "forum_page_post_forbidden", "Pages cannot be posted directly to a forum")
     }
     if (parsedOwnerMessageAuth && attachmentIds.length > 0) {
       const rateLimited = await ensureRateLimitAllowed()
       if (rateLimited) return rateLimited
-      return Response.json(
-        { error: "forum openers cannot include attachments; attach files in the forum reply" },
-        { status: 400 },
+      return apiErrorResponse(
+        400,
+        "forum_opener_attachments_forbidden",
+        "forum openers cannot include attachments; attach files in the forum reply",
       )
     }
     const rawReplyToId = (raw as { replyToId?: unknown })?.replyToId
     if (parsedOwnerMessageAuth && typeof rawReplyToId === "string" && rawReplyToId.trim().length > 0) {
       const rateLimited = await ensureRateLimitAllowed()
       if (rateLimited) return rateLimited
-      return Response.json(
-        { error: "forum openers cannot reply to another message" },
-        { status: 400 },
+      return apiErrorResponse(
+        400,
+        "forum_opener_reply_forbidden",
+        "forum openers cannot reply to another message",
       )
     }
     const forumBody = raw as { content?: unknown; mentionType?: unknown; initialReply?: unknown }
@@ -296,7 +309,7 @@ export async function handleHumanSend(
     if (!content.trim()) {
       const rateLimited = await ensureRateLimitAllowed()
       if (rateLimited) return rateLimited
-      return Response.json({ error: "content is required" }, { status: 400 })
+      return apiErrorResponse(400, "message_content_required", "content is required")
     }
     const rawReply =
       forumBody.initialReply && typeof forumBody.initialReply === "object"
@@ -306,7 +319,7 @@ export async function handleHumanSend(
     if (replyNonce?.startsWith("srv:")) {
       const rateLimited = await ensureRateLimitAllowed()
       if (rateLimited) return rateLimited
-      return Response.json({ error: "invalid clientNonce" }, { status: 400 })
+      return apiErrorResponse(400, "invalid_client_nonce", "invalid clientNonce")
     }
     const replyContent = typeof rawReply?.content === "string" ? rawReply.content : ""
     const replyAttachmentIds = Array.isArray(rawReply?.attachments)
@@ -578,7 +591,7 @@ export async function handleHumanSend(
     if (rateLimited) return rateLimited
     const readablePage = await queries.communityPage.getReadableResource(db, requestedPageId, userId)
     if (!readablePage) {
-      return Response.json({ error: "Page not found" }, { status: 404 })
+      return apiErrorResponse(404, "page_not_found", "Page not found")
     }
     if (readablePage.ownerUserId !== userId && !readablePage.publicShareToken) {
       const canShare = await queries.communityPage.canHumanSharePageToChannel(
@@ -588,9 +601,10 @@ export async function handleHumanSend(
         target.channelId,
       )
       if (!canShare) {
-        return Response.json(
-          { error: "Only the Page owner can share a private 1:1 DM Page to another chat" },
-          { status: 403 },
+        return apiErrorResponse(
+          403,
+          "private_page_share_forbidden",
+          "Only the Page owner can share a private 1:1 DM Page to another chat",
         )
       }
     }
@@ -660,12 +674,12 @@ export async function handleHumanSend(
   })
   if (!result.ok) {
     if (result.status === 429) {
-      return Response.json(
-        { error: result.error },
-        { status: 429, headers: { "Retry-After": String(result.retryAfterSec ?? 60) } },
-      )
+      return apiErrorResponse(429, "rate_limited", result.error, undefined, {
+        "Retry-After": String(result.retryAfterSec ?? 60),
+      })
     }
-    return Response.json({ error: result.error }, { status: result.status })
+    const code = result.code ?? classifyMessageFailureCode(result.status, result.error)
+    return apiErrorResponse(result.status, code, result.error)
   }
   const [prefetchedLocalBots, unblockResult] = await Promise.all([
     localBotsPromise,
@@ -767,7 +781,7 @@ export async function sendHumanForwardedMessage(
   },
 ): Promise<Response> {
   if (params.clientNonce?.startsWith("srv:")) {
-    return Response.json({ error: "invalid clientNonce" }, { status: 400 })
+    return apiErrorResponse(400, "invalid_client_nonce", "invalid clientNonce")
   }
   const archivedForumPost = params.archivedForumPost
   const created = await createCommunityMessage(deps, {

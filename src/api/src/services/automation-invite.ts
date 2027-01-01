@@ -1,6 +1,7 @@
 import { formatHandle, MAX_ACTIVE_INVITES_PER_SERVER, parseNameAndTag, WS_EVENTS } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { z } from "zod"
+import { apiErrorResponse } from "./api-error"
 import type { ApiAutomationMessageEnv } from "./automation-message"
 import { parseJsonWithSchema } from "./bot-creation"
 import { getPrimaryDb } from "./db"
@@ -35,7 +36,7 @@ export async function inviteAutomationFriend(
   if (error) return error
   const serverRef = ctx.serverRef
   if (!parseNameAndTag(serverRef)) {
-    return Response.json({ error: "Use a full server handle" }, { status: 400 })
+    return apiErrorResponse(400, "invalid_server_handle", "Use a full server handle")
   }
   const denied = await ctx.beforeCreate()
   if (denied) return denied
@@ -51,9 +52,9 @@ export async function inviteAutomationFriend(
     ctx.userId,
     serverRef,
   )
-  if (!server) return Response.json({ error: "Server not found" }, { status: 404 })
+  if (!server) return apiErrorResponse(404, "server_not_found", "Server not found")
   const friend = await queries.automation.getFriendByHandle(db, ctx.userId, body.friend)
-  if (!friend) return Response.json({ error: "Friend not found" }, { status: 404 })
+  if (!friend) return apiErrorResponse(404, "friend_not_found", "Friend not found")
 
   if (friend.isBot && friend.ownerUserId === ctx.userId) {
     const joined = await addOwnedBotToServer(deps, {
@@ -82,10 +83,9 @@ export async function inviteAutomationFriend(
 
   const messageLimit = await checkRateLimit(ctx.env, "community:msgSend", ctx.userId)
   if (!messageLimit.allowed) {
-    return Response.json(
-      { error: "Message rate limit exceeded" },
-      { status: 429, headers: { "Retry-After": String(messageLimit.retryAfterSec) } },
-    )
+    return apiErrorResponse(429, "rate_limited", "Message rate limit exceeded", undefined, {
+      "Retry-After": String(messageLimit.retryAfterSec),
+    })
   }
 
   const now = new Date().toISOString()
@@ -126,7 +126,7 @@ export async function inviteAutomationFriend(
     }
   }
   if (!invite) {
-    return Response.json({ error: "Server has reached its active invite limit" }, { status: 409 })
+    return apiErrorResponse(409, "server_invite_limit_reached", "Server has reached its active invite limit")
   }
 
   const dm = await queries.communityDm.createOrGetDM(db, {

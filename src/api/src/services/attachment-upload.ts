@@ -19,11 +19,13 @@ import {
   readBoundedJsonRequest,
   sniffStickerImage,
   validateMemeThumbnailBytes,
+  type ApiErrorParams,
   type AttachmentDisplayMode,
   type BuiltinMemeSlug,
   type CommunityMemeResource,
 } from "@alook/shared"
 import { isTransientD1Error, queries, withD1Retry, type AttachmentUploadScope, type Database } from "@alook/shared/db"
+import { apiErrorResponse } from "./api-error"
 import {
   isInlineAttachmentContentType,
   isVideoContentType,
@@ -49,12 +51,12 @@ type ApiAttachmentUploadResult =
       height?: number
       displayMode?: AttachmentDisplayMode
     }
-  | { ok: false; status: 400 | 413; error: string }
+  | { ok: false; status: 400 | 413; code: string; error: string; params?: ApiErrorParams }
 
 export type MemeMutationResult =
   | { ok: true; status: 200 | 201; meme: CommunityMemeResource; deduped: boolean }
   | { ok: true; status: 200; meme: null; deduped: true; builtin: true; builtinSlug: BuiltinMemeSlug }
-  | { ok: false; status: 400 | 404 | 409 | 413 | 502; error: string }
+  | { ok: false; status: 400 | 404 | 409 | 413 | 502; code: string; error: string; params?: ApiErrorParams }
 
 type MemeThumbnailPayload = {
   bytes: Uint8Array
@@ -132,9 +134,9 @@ async function readBoundedR2Bytes(obj: R2ObjectBody, maxBytes: number): Promise<
 
 async function validateStickerThumbnailFile(
   thumbnail: File,
-): Promise<{ ok: true; payload: MemeThumbnailPayload } | { ok: false; status: 400; error: string }> {
+): Promise<{ ok: true; payload: MemeThumbnailPayload } | { ok: false; status: 400; code: string; error: string }> {
   const bytes = await readBoundedFile(thumbnail, MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES)
-  if (!bytes) return { ok: false, status: 400, error: "thumbnail too large" }
+  if (!bytes) return { ok: false, status: 400, code: "thumbnail_too_large", error: "thumbnail too large" }
   const validated = validateMemeThumbnailBytes(bytes)
   return validated.ok
     ? {
@@ -146,12 +148,12 @@ async function validateStickerThumbnailFile(
           height: validated.height,
         },
       }
-    : { ok: false, status: 400, error: validated.error }
+    : { ok: false, status: 400, code: "thumbnail_invalid", error: validated.error }
 }
 
 async function readUploadFile(
   req: Request,
-): Promise<ParsedUpload | { ok: false; status: 400 | 413; error: string }> {
+): Promise<ParsedUpload | { ok: false; status: 400 | 413; code: string; error: string }> {
   const uploaded = await readMultipartFileUpload(req, {
     allowedFields: ALLOWED_ATTACHMENT_UPLOAD_FIELDS,
     parseErrorMessage: "could not read uploaded file — try saving it locally and uploading again",
@@ -163,14 +165,16 @@ async function readUploadFile(
       })
     },
   })
-  if (!uploaded.ok) return uploaded
+  if (!uploaded.ok) {
+    return { ...uploaded, code: uploaded.status === 413 ? "attachment_too_large" : "invalid_upload" }
+  }
 
   const { formData, file, thumbnail } = uploaded
   const rawDisplayMode = formData.get("displayMode")
   let displayMode: AttachmentDisplayMode | undefined
   if (rawDisplayMode !== null) {
     if (rawDisplayMode !== ATTACHMENT_DISPLAY_MODE_STICKER) {
-      return { ok: false, status: 400, error: "invalid displayMode" }
+      return { ok: false, status: 400, code: "invalid_display_mode", error: "invalid displayMode" }
     }
     displayMode = ATTACHMENT_DISPLAY_MODE_STICKER
   }
@@ -265,10 +269,13 @@ export async function handleAttachmentUpload(
   const maxSizeBytes =
     displayMode === ATTACHMENT_DISPLAY_MODE_STICKER ? MAX_MEME_SIZE_BYTES : MAX_ATTACHMENT_SIZE_BYTES
   if (file.size > maxSizeBytes) {
+    const maxMb = Math.floor(maxSizeBytes / 1024 / 1024)
     return {
       ok: false,
       status: 413,
-      error: `file too large (max ${Math.floor(maxSizeBytes / 1024 / 1024)}MB)`,
+      code: displayMode === ATTACHMENT_DISPLAY_MODE_STICKER ? "meme_size_limit" : "attachment_too_large",
+      error: `file too large (max ${maxMb}MB)`,
+      params: { maxMb },
     }
   }
 
@@ -276,10 +283,15 @@ export async function handleAttachmentUpload(
   let mainData: File | Uint8Array = file
   if (displayMode === ATTACHMENT_DISPLAY_MODE_STICKER) {
     const fileBytes = await readBoundedFile(file, MAX_MEME_SIZE_BYTES)
-    if (!fileBytes) return { ok: false, status: 413, error: "file too large (max 2MB)" }
+    if (!fileBytes) return { ok: false, status: 413, code: "meme_size_limit", error: "file too large (max 2MB)" }
     const sniffed = sniffStickerImage(fileBytes)
     if (!sniffed) {
-      return { ok: false, status: 400, error: "sticker must be a valid webp, gif, png, or jpeg image" }
+      return {
+        ok: false,
+        status: 400,
+        code: "meme_invalid_type",
+        error: "sticker must be a valid webp, gif, png, or jpeg image",
+      }
     }
     mainData = fileBytes
     contentType = sniffed.contentType
@@ -300,14 +312,19 @@ export async function handleAttachmentUpload(
       || (height !== undefined && height > MAX_ATTACHMENT_THUMBNAIL_EDGE_PX))
 
   if (thumbnailRequired && !thumbnail) {
-    return { ok: false, status: 400, error: "thumbnail required" }
+    return { ok: false, status: 400, code: "thumbnail_required", error: "thumbnail required" }
   }
 
   let thumbnailContentType: string | undefined
   let thumbnailData: File | Uint8Array | undefined = thumbnail
   if (thumbnail) {
     if (!isInlineAttachmentContentType(contentType) && !isVideo) {
-      return { ok: false, status: 400, error: "thumbnail requires a supported raster image or video" }
+      return {
+        ok: false,
+        status: 400,
+        code: "thumbnail_unsupported_media",
+        error: "thumbnail requires a supported raster image or video",
+      }
     }
     if (displayMode === ATTACHMENT_DISPLAY_MODE_STICKER || isVideo) {
       const validated = await validateStickerThumbnailFile(thumbnail)
@@ -320,16 +337,16 @@ export async function handleAttachmentUpload(
       }
     } else {
       if (thumbnail.size > MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES) {
-        return { ok: false, status: 400, error: "thumbnail too large" }
+        return { ok: false, status: 400, code: "thumbnail_too_large", error: "thumbnail too large" }
       }
       if (thumbnail.type !== "image/jpeg") {
-        return { ok: false, status: 400, error: "thumbnail must be image/jpeg" }
+        return { ok: false, status: 400, code: "thumbnail_invalid", error: "thumbnail must be image/jpeg" }
       }
       const thumbBytes = new Uint8Array(await thumbnail.arrayBuffer())
       const dimensions = parseJpegDimensions(thumbBytes)
-      if (!dimensions) return { ok: false, status: 400, error: "invalid jpeg thumbnail" }
+      if (!dimensions) return { ok: false, status: 400, code: "thumbnail_invalid", error: "invalid jpeg thumbnail" }
       if (Math.max(dimensions.width, dimensions.height) > MAX_ATTACHMENT_THUMBNAIL_EDGE_PX) {
-        return { ok: false, status: 400, error: "thumbnail dimensions too large" }
+        return { ok: false, status: 400, code: "thumbnail_too_large", error: "thumbnail dimensions too large" }
       }
       thumbnailData = thumbBytes
       thumbnailContentType = "image/jpeg"
@@ -369,13 +386,13 @@ async function attachBuiltinMeme(
   const raw = await readBoundedJsonRequest(req, BUILTIN_MEME_BODY_MAX_BYTES)
   if (!raw.ok) {
     return raw.reason === "oversized"
-      ? Response.json({ error: "request body too large" }, { status: 413 })
-      : Response.json({ error: "invalid JSON body" }, { status: 400 })
+      ? apiErrorResponse(413, "payload_too_large", "request body too large")
+      : apiErrorResponse(400, "invalid_request_body", "invalid JSON body")
   }
   const parsed = AttachBuiltinMemeBodySchema.safeParse(raw.value)
-  if (!parsed.success) return Response.json({ error: "invalid builtin meme payload" }, { status: 400 })
+  if (!parsed.success) return apiErrorResponse(400, "invalid_builtin_meme", "invalid builtin meme payload")
   const builtin = findBuiltinMemeBySlug(parsed.data.builtinMemeSlug)
-  if (!builtin) return Response.json({ error: "builtin meme not found" }, { status: 400 })
+  if (!builtin) return apiErrorResponse(400, "builtin_meme_not_found", "builtin meme not found")
   let r2Key = builtinMemeR2Key(builtin.slug)
   let contentType: string = builtin.contentType
   let filename = `${builtin.slug}.webp`
@@ -423,7 +440,7 @@ export async function uploadAndPersistAttachment(
     return attachBuiltinMeme(req, db, bucket, uploaderId, provenance)
   }
   const result = await handleAttachmentUpload(req, bucket)
-  if (!result.ok) return Response.json({ error: result.error }, { status: result.status })
+  if (!result.ok) return apiErrorResponse(result.status, result.code, result.error, result.params)
   const row = await queries.communityAttachment.createAttachment(db, {
     uploaderId,
     r2Key: result.r2Key,
@@ -462,13 +479,12 @@ export async function runHumanAttachmentUpload(
     if (deps.rateLimitPromise) {
       const rate = await deps.rateLimitPromise
       if (!rate.allowed) {
-        return Response.json(
-          { error: "Upload limit reached. Try again shortly." },
-          { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } },
-        )
+        return apiErrorResponse(429, "rate_limited", "Upload limit reached. Try again shortly.", undefined, {
+          "Retry-After": String(rate.retryAfterSec),
+        })
       }
     }
-    return Response.json({ error: "missing channel id" }, { status: 400 })
+    return apiErrorResponse(400, "missing_channel_id", "missing channel id")
   }
 
   const [rateSettled, authSettled] = await Promise.allSettled([
@@ -477,21 +493,23 @@ export async function runHumanAttachmentUpload(
   ])
   if (rateSettled.status === "rejected") throw rateSettled.reason
   if (!rateSettled.value.allowed) {
-    return Response.json(
-      { error: "Upload limit reached. Try again shortly." },
-      { status: 429, headers: { "Retry-After": String(rateSettled.value.retryAfterSec) } },
-    )
+    return apiErrorResponse(429, "rate_limited", "Upload limit reached. Try again shortly.", undefined, {
+      "Retry-After": String(rateSettled.value.retryAfterSec),
+    })
   }
   if (authSettled.status === "rejected") throw authSettled.reason
   const auth = authSettled.value
-  if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
+  if (!auth.ok) {
+    const code = auth.status === 404 ? "channel_not_found" : "forbidden"
+    return apiErrorResponse(auth.status, code, auth.error)
+  }
 
   if (auth.value.surface !== "dm") {
     const channelType = auth.value.channel.type
     const surface = isThread(channelType)
       ? requireChildSurface(channelType)
       : requireMessageBearingSurface(channelType)
-    if (!surface.ok) return Response.json({ error: surface.error }, { status: surface.status })
+    if (!surface.ok) return apiErrorResponse(surface.status, "invalid_channel_surface", surface.error)
   }
 
   try {
@@ -541,7 +559,12 @@ async function persistOwnedMeme(input: {
 }): Promise<MemeMutationResult> {
   const sniffed = sniffStickerImage(input.bytes)
   if (!sniffed) {
-    return { ok: false, status: 400, error: "unsupported meme image format (allowed: webp, gif, png, jpeg)" }
+    return {
+      ok: false,
+      status: 400,
+      code: "meme_invalid_type",
+      error: "unsupported meme image format (allowed: webp, gif, png, jpeg)",
+    }
   }
   const sourceHash = sha256Hex(input.bytes)
   const builtin = findBuiltinMemeByHash(sourceHash)
@@ -559,7 +582,13 @@ async function persistOwnedMeme(input: {
   )
   if (existing) return { ok: true, status: 200, meme: mapUserMemeRowToDto(existing), deduped: true }
   if (count >= MAX_USER_MEMES) {
-    return { ok: false, status: 409, error: `meme limit reached (max ${MAX_USER_MEMES})` }
+    return {
+      ok: false,
+      status: 409,
+      code: "meme_limit_reached",
+      error: `meme limit reached (max ${MAX_USER_MEMES})`,
+      params: { max: MAX_USER_MEMES },
+    }
   }
 
   const thumbnail = input.thumbnail ?? (await input.loadThumbnail?.())
@@ -585,7 +614,9 @@ async function persistOwnedMeme(input: {
   if (created.kind === "created") {
     return { ok: true, status: 201, meme: mapUserMemeRowToDto(created.row), deduped: false }
   }
-  if (created.kind === "uploader_missing") return { ok: false, status: 404, error: "account not found" }
+  if (created.kind === "uploader_missing") {
+    return { ok: false, status: 404, code: "account_not_found", error: "account not found" }
+  }
 
   const raced = await withD1Retry(
     () => queries.communityMeme.getUserMemeByOwnerAndHash(input.db, input.userId, sourceHash),
@@ -593,7 +624,13 @@ async function persistOwnedMeme(input: {
   )
   return raced
     ? { ok: true, status: 200, meme: mapUserMemeRowToDto(raced), deduped: true }
-    : { ok: false, status: 409, error: `meme limit reached (max ${MAX_USER_MEMES})` }
+    : {
+        ok: false,
+        status: 409,
+        code: "meme_limit_reached",
+        error: `meme limit reached (max ${MAX_USER_MEMES})`,
+        params: { max: MAX_USER_MEMES },
+      }
 }
 
 export async function collectAttachmentToUserMeme(input: {
@@ -606,15 +643,17 @@ export async function collectAttachmentToUserMeme(input: {
     () => queries.communityAttachment.getReadableAttachmentById(input.db, input.sourceAttachmentId, input.userId),
     { route: "community/memes:collect-authz" },
   )
-  if (!source) return { ok: false, status: 404, error: "attachment not found" }
+  if (!source) return { ok: false, status: 404, code: "attachment_not_found", error: "attachment not found" }
   if (source.size !== null && source.size > MAX_MEME_SIZE_BYTES) {
-    return { ok: false, status: 413, error: "meme file too large (max 2MB)" }
+    return { ok: false, status: 413, code: "meme_size_limit", error: "meme file too large (max 2MB)" }
   }
 
   const sourceObj = await withR2Retry(() => input.bucket.get(source.r2Key), { op: "get", retryNetworkLoss: true })
-  if (!sourceObj) return { ok: false, status: 502, error: "attachment storage unavailable" }
+  if (!sourceObj) {
+    return { ok: false, status: 502, code: "attachment_storage_unavailable", error: "attachment storage unavailable" }
+  }
   const bytes = await readBoundedR2Bytes(sourceObj, MAX_MEME_SIZE_BYTES)
-  if (!bytes) return { ok: false, status: 413, error: "meme file too large (max 2MB)" }
+  if (!bytes) return { ok: false, status: 413, code: "meme_size_limit", error: "meme file too large (max 2MB)" }
 
   const dropJpegThumbnail = sniffStickerImage(bytes)?.contentType === "image/png"
   const loadThumbnail = source.thumbnailR2Key
@@ -654,10 +693,12 @@ export async function uploadUserMeme(input: {
     maxBytes: MEME_MULTIPART_MAX_BYTES,
     parseErrorMessage: "could not read uploaded meme file",
   })
-  if (!uploaded.ok) return uploaded
+  if (!uploaded.ok) {
+    return { ...uploaded, code: uploaded.status === 413 ? "meme_size_limit" : "invalid_upload" }
+  }
 
   const bytes = await readBoundedFile(uploaded.file, MAX_MEME_SIZE_BYTES)
-  if (!bytes) return { ok: false, status: 413, error: "meme file too large (max 2MB)" }
+  if (!bytes) return { ok: false, status: 413, code: "meme_size_limit", error: "meme file too large (max 2MB)" }
 
   let thumbnail: MemeThumbnailPayload | undefined
   if (uploaded.thumbnail) {

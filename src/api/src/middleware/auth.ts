@@ -1,6 +1,7 @@
 import { COMMUNITY_BOT_ACTOR_HEADER } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import type { Context, MiddlewareHandler, Next } from "hono"
+import { apiErrorResponse } from "../services/api-error"
 import { hashAutomationSecret } from "../services/automation-crypto"
 import {
   resolveBotActor,
@@ -72,11 +73,17 @@ export function resolveSdkRouteAccess(
   return SDK_WRITE_DOMAINS.has(domain) ? "sdk.write" : null
 }
 
-function sdkAuthErrorResponse(error: string, status: number, extraHeaders?: Record<string, string>): Response {
-  return Response.json(
-    { error },
-    { status, headers: { "Cache-Control": "private, no-store, max-age=0", Vary: "Cookie, Authorization", ...extraHeaders } },
-  )
+function sdkAuthErrorResponse(
+  error: string,
+  status: number,
+  code: string,
+  extraHeaders?: Record<string, string>,
+): Response {
+  return apiErrorResponse(status, code, error, undefined, {
+    "Cache-Control": "private, no-store, max-age=0",
+    Vary: "Cookie, Authorization",
+    ...extraHeaders,
+  })
 }
 
 function extractBearerToken(authHeader: string | null): string | null {
@@ -102,10 +109,13 @@ export async function authenticateSdkBearerRequest(
 > {
   const token = extractBearerToken(request.headers.get("Authorization"))
   if (!token || !SDK_ACCESS_CODE_RE.test(token)) {
-    return { ok: false, response: sdkAuthErrorResponse("invalid access code", 401) }
+    return { ok: false, response: sdkAuthErrorResponse("invalid access code", 401, "invalid_access_code") }
   }
   if (!requiredScope) {
-    return { ok: false, response: sdkAuthErrorResponse("forbidden: endpoint requires sign-in session", 403) }
+    return {
+      ok: false,
+      response: sdkAuthErrorResponse("forbidden: endpoint requires sign-in session", 403, "session_required"),
+    }
   }
   let access: Awaited<ReturnType<typeof queries.automation.authenticateSdkAccessCode>>
   try {
@@ -114,20 +124,26 @@ export async function authenticateSdkBearerRequest(
       await hashAutomationSecret(token),
     )
   } catch {
-    return { ok: false, response: sdkAuthErrorResponse("session validation failed", 503, { "Retry-After": "1" }) }
+    return {
+      ok: false,
+      response: sdkAuthErrorResponse("session validation failed", 503, "service_unavailable", { "Retry-After": "1" }),
+    }
   }
   if (!access) {
-    return { ok: false, response: sdkAuthErrorResponse("invalid access code", 401) }
+    return { ok: false, response: sdkAuthErrorResponse("invalid access code", 401, "invalid_access_code") }
   }
   const allowed = requiredScope === "sdk.read" ? access.canRead : access.canWrite
   if (!allowed) {
-    return { ok: false, response: sdkAuthErrorResponse(`forbidden: ${requiredScope} required`, 403) }
+    return {
+      ok: false,
+      response: sdkAuthErrorResponse(`forbidden: ${requiredScope} required`, 403, "insufficient_scope"),
+    }
   }
   const requestedAccountId = request.headers.get(API_SESSION_ACCOUNT_HEADER)?.trim()
   if (requestedAccountId && requestedAccountId !== access.userId) {
     return {
       ok: false,
-      response: sdkAuthErrorResponse("Request account no longer matches session", 409, {
+      response: sdkAuthErrorResponse("Request account no longer matches session", 409, "account_mismatch", {
         [API_SESSION_ACCOUNT_MISMATCH_HEADER]: "1",
       }),
     }
@@ -138,7 +154,9 @@ export async function authenticateSdkBearerRequest(
   if (!rate.allowed) {
     return {
       ok: false,
-      response: sdkAuthErrorResponse("SDK rate limit exceeded", 429, { "Retry-After": String(rate.retryAfterSec) }),
+      response: sdkAuthErrorResponse("SDK rate limit exceeded", 429, "rate_limited", {
+        "Retry-After": String(rate.retryAfterSec),
+      }),
     }
   }
   return {
@@ -149,17 +167,11 @@ export async function authenticateSdkBearerRequest(
   }
 }
 
-function cookieHumanAuthError(error: string, status: number): Response {
-  return Response.json(
-    { error },
-    {
-      status,
-      headers: {
-        "Cache-Control": "no-store, max-age=0",
-        ...(status === 503 ? { "Retry-After": "1" } : {}),
-      },
-    },
-  )
+function cookieHumanAuthError(error: string, status: number, code: string): Response {
+  return apiErrorResponse(status, code, error, undefined, {
+    "Cache-Control": "no-store, max-age=0",
+    ...(status === 503 ? { "Retry-After": "1" } : {}),
+  })
 }
 
 export function appendCookiesToResponse(response: Response, cookies: readonly string[]): Response {
@@ -172,12 +184,12 @@ export function appendCookiesToResponse(response: Response, cookies: readonly st
 }
 
 function accountMismatchResponse(): Response {
-  const response = Response.json(
-    { error: "Request account no longer matches session" },
-    {
-      status: 409,
-      headers: { [API_SESSION_ACCOUNT_MISMATCH_HEADER]: "1" },
-    },
+  const response = apiErrorResponse(
+    409,
+    "account_mismatch",
+    "Request account no longer matches session",
+    undefined,
+    { [API_SESSION_ACCOUNT_MISMATCH_HEADER]: "1" },
   )
   return varyPrivateResponseByCredentials(response)
 }
@@ -208,7 +220,7 @@ export async function authenticateHumanRequest(
 > {
   const authHeader = request.headers.get("Authorization")
   if (authHeader?.startsWith("Bearer al_") || authHeader?.startsWith("Bearer adr_")) {
-    return { ok: false, response: sdkAuthErrorResponse("invalid token", 401) }
+    return { ok: false, response: sdkAuthErrorResponse("invalid token", 401, "invalid_token") }
   }
 
   const unsupported = rejectUnknownCommunityContract(request, false)
@@ -245,11 +257,11 @@ export async function authenticateHumanRequest(
   if (session.kind === "none") {
     return {
       ok: false,
-      response: Response.json({ error: "unauthorized" }, { status: 401 }),
+      response: apiErrorResponse(401, "unauthorized", "unauthorized"),
     }
   }
   if (session.kind === "invalid") {
-    const response = Response.json({ error: "session no longer valid" }, { status: 401 })
+    const response = apiErrorResponse(401, "session_invalid", "session no longer valid")
     const isHttps = new URL(request.url).protocol === "https:"
     for (const cookie of buildClearAuthCookies(isHttps)) {
       response.headers.append("Set-Cookie", cookie)
@@ -276,16 +288,10 @@ export function requireHumanAuth(): MiddlewareHandler<AppEnv> {
     const endAuthTiming = beginAuthTiming()
     try {
       if (isMachineKeyBearer(c.req.raw.headers.get("Authorization"))) {
-        return Response.json(
-          { error: "forbidden: not available to work threads" },
-          { status: 403 },
-        )
+        return apiErrorResponse(403, "machine_key_forbidden", "forbidden: not available to work threads")
       }
       if (c.req.raw.headers.has(COMMUNITY_BOT_ACTOR_HEADER)) {
-        return Response.json(
-          { error: "bot selection is not supported by this endpoint" },
-          { status: 403 },
-        )
+        return apiErrorResponse(403, "bot_selection_unsupported", "bot selection is not supported by this endpoint")
       }
 
       const result = await authenticateHumanRequest(c.req.raw, c.env)
@@ -327,17 +333,19 @@ export function requireCommunityActor(
       const authHeader = request.headers.get("Authorization")
 
       if (isMachineKeyBearer(authHeader)) {
-        return Response.json(
-          { error: "forbidden: machine keys are not accepted by this endpoint" },
-          { status: 403 },
+        return apiErrorResponse(
+          403,
+          "machine_key_forbidden",
+          "forbidden: machine keys are not accepted by this endpoint",
         )
       }
 
       if (isRunnerKeyBearer(authHeader)) {
         if (request.headers.has(COMMUNITY_BOT_ACTOR_HEADER)) {
-          return Response.json(
-            { error: "runner keys cannot select another bot" },
-            { status: 403 },
+          return apiErrorResponse(
+            403,
+            "runner_key_bot_selection_forbidden",
+            "runner keys cannot select another bot",
           )
         }
 
@@ -348,7 +356,7 @@ export function requireCommunityActor(
           return resolved.response
         }
         if (resolved.kind === "not_bot") {
-          return Response.json({ error: "invalid runner key" }, { status: 401 })
+          return apiErrorResponse(401, "runner_key_invalid", "invalid runner key")
         }
 
         const unsupported = rejectUnknownCommunityContract(request, true)
@@ -426,17 +434,14 @@ export function requireCookieHumanAuth(
     try {
       const request = c.req.raw
       if (request.headers.has(COMMUNITY_BOT_ACTOR_HEADER)) {
-        return Response.json(
-          { error: "bot selection is not supported by this endpoint" },
-          { status: 403 },
-        )
+        return apiErrorResponse(403, "bot_selection_unsupported", "bot selection is not supported by this endpoint")
       }
 
       if (!allowedMethods.has(request.method.toUpperCase()) || !isCookieHumanSameOrigin(request)) {
-        return cookieHumanAuthError("FORBIDDEN", 403)
+        return cookieHumanAuthError("FORBIDDEN", 403, "forbidden")
       }
       if (request.headers.has("Authorization")) {
-        return cookieHumanAuthError("UNAUTHORIZED", 401)
+        return cookieHumanAuthError("UNAUTHORIZED", 401, "unauthorized")
       }
 
       const unsupported = rejectUnknownCommunityContract(request, false)
@@ -451,14 +456,14 @@ export function requireCookieHumanAuth(
       })
 
       if (session.kind === "error") {
-        return cookieHumanAuthError("SESSION_VALIDATION_FAILED", 503)
+        return cookieHumanAuthError("SESSION_VALIDATION_FAILED", 503, "service_unavailable")
       }
       if (session.kind === "none") {
-        return cookieHumanAuthError("UNAUTHORIZED", 401)
+        return cookieHumanAuthError("UNAUTHORIZED", 401, "unauthorized")
       }
       if (session.kind === "invalid") {
         return appendCookiesToResponse(
-          cookieHumanAuthError("UNAUTHORIZED", 401),
+          cookieHumanAuthError("UNAUTHORIZED", 401, "unauthorized"),
           buildClearAuthCookies(true),
         )
       }
@@ -488,10 +493,7 @@ export function optionalHumanAuth(): MiddlewareHandler<AppEnv> {
         return unsupported
       }
       if (request.headers.has(COMMUNITY_BOT_ACTOR_HEADER)) {
-        return Response.json(
-          { error: "bot selection is not supported by this endpoint" },
-          { status: 403 },
-        )
+        return apiErrorResponse(403, "bot_selection_unsupported", "bot selection is not supported by this endpoint")
       }
 
       const disableCookieCache = !isCommunityMediaReadRequest(request)
@@ -532,7 +534,7 @@ export function requireAutomationManagementAuth(): MiddlewareHandler<AppEnv> {
   const humanMiddleware = requireHumanAuth()
   return async (c, next) => {
     if (c.req.raw.headers.has("Authorization")) {
-      return Response.json({ error: "Sign in to manage access codes" }, { status: 401 })
+      return apiErrorResponse(401, "session_required", "Sign in to manage access codes")
     }
     return humanMiddleware(c, next)
   }

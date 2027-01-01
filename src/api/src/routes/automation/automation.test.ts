@@ -35,11 +35,13 @@ const q = vi.hoisted(() => ({
   communityServer: {
     resolveServerByNameForMember: vi.fn(),
     createServer: vi.fn(),
+    getServer: vi.fn(),
   },
   communityMember: {
     listMembersPaginated: vi.fn(),
     addMember: vi.fn(),
     listMemberUserIds: vi.fn(),
+    getMember: vi.fn(),
   },
   communityMachine: {
     getMachineByIdForUser: vi.fn(),
@@ -541,6 +543,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     expect(authRejectedAccessCodes.headers.get("Cache-Control")).toBeNull()
     await expect(authRejectedAccessCodes.json()).resolves.toEqual({
       error: "Sign in to manage access codes",
+      code: "session_required",
     })
 
     const cookieAccessCodesValidation = await autoReq("/access-codes", env, {
@@ -725,5 +728,53 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     })
     expect(wtRes.status).toBe(400)
     expect(q.communityMessage.createMessage).not.toHaveBeenCalled()
+
+    // automation-invite.ts: invalid server handle 400 + message rate limit 429
+    const badSrv = await autoReq("/servers/badhandle/invites", env, {
+      method: "POST",
+      json: { friend: "Bob#0002" },
+    })
+    expect(badSrv.status).toBe(400)
+    await expect(badSrv.json()).resolves.toMatchObject({ code: "invalid_server_handle" })
+
+    const rlEnv = makeEnv(
+      vi.fn(async (_input: string, init?: RequestInit) =>
+        String(init?.body ?? "").includes("msgSend")
+          ? Response.json({ allowed: false, retryAfterSec: 15 })
+          : Response.json({ allowed: true }),
+      ),
+    )
+    const msgRl = await autoReq("/messages", rlEnv, {
+      method: "POST",
+      json: { target: "/demo#0001/general", as: "me", content: "Hi", nonce: "auto_rl_1" },
+    })
+    expect(msgRl.status).toBe(429)
+    await expect(msgRl.json()).resolves.toMatchObject({ code: "rate_limited" })
+
+    // automation-invite.ts: rate limited 429 & invite limit 409
+    const humanFriend = { id: "friend_1", name: "Bob", discriminator: "0002", isBot: false, ownerUserId: null }
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([DEMO_SERVER])
+    q.automation.getFriendByHandle.mockResolvedValueOnce(humanFriend)
+    q.communityServer.getServer.mockResolvedValueOnce({ ...DEMO_SERVER, ownerId: "u_owner" })
+    q.communityMember.getMember.mockResolvedValueOnce({ role: "owner", userId: "u_owner" })
+    const invRl = await autoReq("/servers/demo%230001/invites", rlEnv, {
+      method: "POST",
+      json: { friend: "Bob#0002" },
+    })
+    expect(invRl.status).toBe(429)
+    await expect(invRl.json()).resolves.toMatchObject({ code: "rate_limited" })
+
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([DEMO_SERVER])
+    q.automation.getFriendByHandle.mockResolvedValueOnce(humanFriend)
+    q.communityServer.getServer.mockResolvedValueOnce({ ...DEMO_SERVER, ownerId: "u_owner" })
+    q.communityMember.getMember.mockResolvedValueOnce({ role: "owner", userId: "u_owner" })
+    q.communityInvite.listServerInvites.mockResolvedValueOnce([])
+    q.communityInvite.createInvite.mockResolvedValueOnce(null)
+    const invLimit = await autoReq("/servers/demo%230001/invites", env, {
+      method: "POST",
+      json: { friend: "Bob#0002" },
+    })
+    expect(invLimit.status).toBe(409)
+    await expect(invLimit.json()).resolves.toMatchObject({ code: "server_invite_limit_reached" })
   })
 })

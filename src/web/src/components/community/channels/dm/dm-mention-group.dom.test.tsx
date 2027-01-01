@@ -524,7 +524,11 @@ describe("DmView 1:1 DM @mention and create-group-chat interception", () => {
       expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/grp_created_1")
     })
     expect(mocks.toastApiError).toHaveBeenCalledTimes(1)
-    expect(mocks.toastApiError).toHaveBeenCalledWith(expect.any(Error), "Failed to send message", expect.any(Function))
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Failed to send message",
+      expect.objectContaining({ assertActive: expect.any(Function), map: expect.any(Object) }),
+    )
     expect(mocks.resetAfterSubmit).toHaveBeenCalledExactlyOnceWith({ transferFiles: true })
     view.unmount()
   })

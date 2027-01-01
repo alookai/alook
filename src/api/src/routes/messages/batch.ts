@@ -1,6 +1,7 @@
 import { scopeForChannel } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
 import { getDb } from "../../services/db"
@@ -24,16 +25,19 @@ export const messageBatchRoutes = new Hono<AppEnv>()
       ? [...new Set(body.firstInChannelIds.filter((id): id is string => typeof id === "string"))]
       : []
     if (ids.length > 100 || firstInChannelIds.length > 100) {
-      return c.json({ error: "too many ids" }, 400)
+      return apiError(c, 400, "batch_too_many_ids", "too many ids")
     }
     if (typeof body.channelId !== "string") {
-      return c.json({ error: "channelId is required" }, 400)
+      return apiError(c, 400, "missing_channel_id", "channelId is required")
     }
 
     const userId = c.get("humanAuth")!.userId
     const db = getDb(c.env.DB)
     const parentAccess = await requireMessageSurfaceAccess(db, body.channelId, userId)
-    if (!parentAccess.ok) return c.json({ error: parentAccess.error }, parentAccess.status)
+    if (!parentAccess.ok) {
+      const code = parentAccess.status === 404 ? "channel_not_found" : "forbidden"
+      return apiError(c, parentAccess.status, code, parentAccess.error)
+    }
     const parentChannel = parentAccess.value.channel
     const [rawMessages, childThreads] = await Promise.all([
       ids.length > 0
@@ -46,7 +50,7 @@ export const messageBatchRoutes = new Hono<AppEnv>()
         : Promise.resolve([]),
     ])
     if (childThreads.length !== firstInChannelIds.length) {
-      return c.json({ error: "thread not found" }, 404)
+      return apiError(c, 404, "thread_not_found", "thread not found")
     }
     const firstMessageRows = firstInChannelIds.length > 0
       ? await queries.communityMessage.getFirstMessageResourcesByChannelIds(db, firstInChannelIds)
@@ -68,14 +72,16 @@ export const messageBatchRoutes = new Hono<AppEnv>()
     const ids = Array.isArray(body.messageIds)
       ? body.messageIds.filter((id): id is string => typeof id === "string")
       : []
-    if (ids.length > 100) return c.json({ error: "too many ids" }, 400)
+    if (ids.length > 100) return apiError(c, 400, "batch_too_many_ids", "too many ids")
     if (typeof body.channelId !== "string") {
-      return c.json({ error: "channelId is required" }, 400)
+      return apiError(c, 400, "missing_channel_id", "channelId is required")
     }
     const userId = c.get("humanAuth")!.userId
     const db = getDb(c.env.DB)
     const access = await requireMessageSurfaceAccess(db, body.channelId, userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
+    if (!access.ok) {
+      return apiError(c, access.status, access.status === 404 ? "channel_not_found" : "forbidden", access.error)
+    }
     const messages = await queries.communityMessage.getMessagesByIdsInScope(db, ids, {
       channelId: body.channelId,
     })

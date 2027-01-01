@@ -3,6 +3,7 @@ import {
   verifyRasterAssetMagicBytes,
   type PartnerThemeRasterExtension,
 } from "@alook/shared/partner-theme-pack"
+import { apiErrorResponse } from "./api-error"
 import { withR2Retry } from "./r2-retry"
 
 const MAGIC_PEEK_MIN_BYTES = 16
@@ -95,7 +96,9 @@ export async function getConditionalMediaResponse(
 
   if (options.maxBytes !== undefined && result.obj.size > options.maxBytes) {
     if ("body" in result.obj) void result.obj.body.cancel().catch(() => undefined)
-    return new Response(null, { status: 413, headers: { "Cache-Control": "no-store" } })
+    return apiErrorResponse(413, "media_too_large", "Media asset exceeds maximum size", undefined, {
+      "Cache-Control": "no-store",
+    })
   }
 
   const headers = {

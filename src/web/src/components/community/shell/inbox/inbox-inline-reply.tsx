@@ -8,7 +8,7 @@ import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useInboxInlineReplyDraftState } from "@/lib/community/inbox/inbox-todo-drafts"
 import { ComposerSendButton } from "../../messages/composer/composer-send-button"
-import { ApiError, isAbortError } from "@/lib/errors"
+import { ApiError, getErrorMessage, isAbortError, type FeatureErrorMap } from "@/lib/errors"
 import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 import { cn } from "@/lib/utils"
 
@@ -19,13 +19,16 @@ export function generateReplyNonce(): string {
   return `ir-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
+const INLINE_REPLY_ERROR_MAP: FeatureErrorMap = {
+  rate_limited: () => m.community_shell_inbox_reply_rate_limited(),
+  user_blocked: () => m.community_messages_toast_cannot_send_user(),
+}
+
 export function formatInlineReplyError(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.status === 429) return m.community_shell_inbox_reply_rate_limited()
-    if (error.message.trim()) return error.message
+  if (error instanceof ApiError && error.status === 429) {
+    return m.community_shell_inbox_reply_rate_limited()
   }
-  if (error instanceof Error && error.message.trim()) return error.message
-  return m.community_shell_inbox_reply_send_failed()
+  return getErrorMessage(error, m.community_shell_inbox_reply_send_failed(), INLINE_REPLY_ERROR_MAP)
 }
 
 export type InboxInlineReplyOutcome = void | { accepted?: boolean; error?: string }

@@ -10,16 +10,13 @@ import { toastApiError } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
 import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import type { UploadFileResult } from "@/lib/community/media/attachment-upload"
-import {
-  type ActiveViewGuard,
-  type SendDmMessageArgs,
-  type SendMessageArgs,
-  type SendMessageResult,
+import type {
+  ActiveViewGuard, SendDmMessageArgs, SendMessageArgs, SendMessageResult,
 } from "@/lib/community/messages/message-send-input"
 import { appendContiguousTailMessageToWindow } from "@/lib/community/messages/message-reconcile"
 import type { CanonicalMessage, MessageStreamScope } from "@/lib/community/messages/message-stream"
 import { markOutboxPostFailedIfLive } from "@/lib/community/messages/message-send-intent"
-import { projectPostedMessage, type PostedMessage } from "@/lib/community/messages/message-wire"
+import { projectPostedMessage } from "@/lib/community/messages/message-wire"
 import {
   preloadCanonicalMessageSignContext,
   resolveCanonicalMessageSignSpec,
@@ -31,7 +28,7 @@ import { dismissInboxConversationIfCleared } from "@/lib/community/notifications
 import { withMobilePushInstallationHeader } from "@/lib/community/notifications/mobile-system-notification"
 import { applyChildThreadDeleteClientEffects } from "@/lib/community/ws/channel-scope-projection"
 import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
-import { ApiError, isAbortError } from "@/lib/errors"
+import { ApiError, getErrorDomainCode, isAbortError, type FeatureErrorMap } from "@/lib/errors"
 import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { captureFirstHumanMessage } from "@/lib/product-analytics"
 import type { FirstHumanMessageConversationType } from "@/lib/product-analytics-contract"
@@ -120,10 +117,6 @@ export function getConfirmedSentMessage(
   }
 }
 
-function postedMessageForIntent(message: PostedMessage, nonce: string, channelId: string) {
-  return projectPostedMessage(message, nonce, channelId)
-}
-
 type CommunityOrigin = ReturnType<typeof useCommunityMutationOrigin>
 type CommunityOriginToken = ReturnType<CommunityOrigin["begin"]>["token"]
 
@@ -139,7 +132,7 @@ async function publishPostedChannelMessage(
   await origin.registry!.collections.messages.preload()
   origin.assert(token)
   opts?.afterPreload?.()
-  const message = postedMessageForIntent(result.message, nonce, channelId)
+  const message = projectPostedMessage(result.message, nonce, channelId)
   await publishCommunityMessages(queryClient, {
     channelId,
     profiles: result.profiles,
@@ -242,6 +235,12 @@ function runScopedSendFifo<T>(
   return run()
 }
 
+const MESSAGE_SEND_ERROR_MAP: FeatureErrorMap = {
+  rate_limited: () => m.community_shell_inbox_reply_rate_limited(),
+  user_blocked: () => m.community_messages_toast_cannot_send_user(),
+  attachment_too_large: () => m.community_messages_err_attachment_too_large(),
+}
+
 function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(_kind: MessageStreamScope["kind"]) {
   const origin = useCommunityMutationOrigin()
   const queryClient = useQueryClient()
@@ -305,7 +304,9 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
         if (scope.kind === "dm" || args.nonce) markOutboxPostFailedIfLive(runtime, scope, nonce, parentId)
         return
       }
-      if (scope.kind === "dm" && error instanceof ApiError && error.status === 403 && isBlocked(error.message)) {
+      const blockedDm = getErrorDomainCode(error) === "user_blocked"
+        || (error instanceof ApiError && error.status === 403 && isBlocked(error.message))
+      if (scope.kind === "dm" && blockedDm) {
         stream.dispatch(scope, { type: "terminalReject", nonce })
         try { args.assertActive?.() } catch { return }
         toast(m.community_messages_toast_cannot_send_user())
@@ -325,14 +326,13 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       try { args.assertActive?.() } catch { return }
       if (isAbortError(error)) return
       if (error instanceof ApiError && error.status === 429) toast.error(m.community_shell_inbox_reply_rate_limited())
-      else toastApiError(
-        error,
-        m.community_shell_profile_message_send_failed(),
-        () => {
+      else toastApiError(error, m.community_shell_profile_message_send_failed(), {
+        assertActive: () => {
           origin.assert(args.original)
           args.assertActive?.()
         },
-      )
+        map: MESSAGE_SEND_ERROR_MAP,
+      })
     },
     onSuccess: async (data, args) => {
       try { origin.assert(args.original); args.assertCommand?.() } catch { return }
@@ -370,7 +370,7 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       const scope = sendMessageScope(args)
       const nonce = args.nonce ?? ""
       if (scope.kind === "dm" || args.nonce) getCommunityRuntime(queryClient).messageStream.actions.dispatch(scope, {
-        type: "postAck", nonce, message: postedMessageForIntent(data.message, nonce, scope.id),
+        type: "postAck", nonce, message: projectPostedMessage(data.message, nonce, scope.id),
       })
     },
   })
@@ -493,7 +493,7 @@ export function useSubmitInboxDecisionCard() {
       try { origin.assert(original) } catch { return }
       if (isAbortError(err)) return
       if (registry) void reconcileAccountAttention(registry).catch(() => undefined)
-      toastApiError(err, m.community_messages_toast_send_answer_failed())
+      toastApiError(err, m.community_messages_toast_send_answer_failed(), { map: MESSAGE_SEND_ERROR_MAP })
     },
   })
   return wrapOriginInputMutation(origin, mutation)
@@ -620,11 +620,8 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
       try { origin.assert(original) } catch { return }
       if (isAbortError(err)) return
       if (registry) void reconcileAccountAttention(registry).catch(() => undefined)
-      if (err instanceof ApiError && err.status === 429) {
-        toast.error(m.community_shell_inbox_reply_rate_limited())
-      } else {
-        toastApiError(err, m.community_messages_toast_send_reply_failed())
-      }
+      if (err instanceof ApiError && err.status === 429) toast.error(m.community_shell_inbox_reply_rate_limited())
+      else toastApiError(err, m.community_messages_toast_send_reply_failed(), { map: MESSAGE_SEND_ERROR_MAP })
     },
   })
   return wrapOriginInputMutation(origin, mutation)

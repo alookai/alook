@@ -9,6 +9,7 @@ import {
 import { queries } from "@alook/shared/db"
 import { z } from "zod"
 import type { ApiAutomationSetupPermission } from "../types"
+import { apiErrorResponse } from "./api-error"
 import { sendAutomationMessage, type ApiAutomationMessageEnv } from "./automation-message"
 import { parseJsonWithSchema } from "./bot-creation"
 import { getPrimaryDb } from "./db"
@@ -64,7 +65,7 @@ export async function runAutomationSetup(
     const bots: Array<{ id: string; handle: string }> = []
     for (const handle of input.bots) {
       const bot = await queries.automation.getOwnedBotByHandle(db, ctx.userId, handle)
-      if (!bot) throw Response.json({ error: "Owned bot not found" }, { status: 404 })
+      if (!bot) throw apiErrorResponse(404, "bot_not_found", "Owned bot not found")
       bots.push({ id: bot.id, handle })
     }
 
@@ -85,7 +86,7 @@ export async function runAutomationSetup(
       const denied = await ctx.beforeAction("server.invite")
       if (denied) throw denied
       const owned = await queries.communityBot.getBotOwnedBy(db, bot.id, ctx.userId)
-      if (!owned) throw Response.json({ error: "Owned bot not found" }, { status: 404 })
+      if (!owned) throw apiErrorResponse(404, "bot_not_found", "Owned bot not found")
       bot.handle = formatHandle(owned.name, owned.discriminator)
       const member = await queries.communityMember.addMember(db, {
         serverId: server.id,

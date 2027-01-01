@@ -10,7 +10,9 @@ import {
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { apiErrorResponse } from "../../services/api-error"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastDeliveriesSafe,
@@ -52,14 +54,16 @@ async function handleHumanGet(
   contract: CommunityContract,
 ): Promise<Response> {
   if (!messageId || messageId === REF_PLACEHOLDER_ID) {
-    return Response.json({ error: "missing message id" }, { status: 400 })
+    return apiErrorResponse(400, "missing_message_id", "missing message id")
   }
 
   const message = await queries.communityMessage.getMessage(db, messageId)
-  if (!message) return Response.json({ error: "message not found" }, { status: 404 })
+  if (!message) return apiErrorResponse(404, "message_not_found", "message not found")
 
   const auth = await requireMessageSurfaceAccess(db, message.channelId, userId)
-  if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
+  if (!auth.ok) {
+    return apiErrorResponse(auth.status, auth.status === 404 ? "message_not_found" : "forbidden", auth.error)
+  }
   const messageServerId = auth.value.channel?.serverId ?? null
   const messageChannelType = auth.value.channel?.type ?? null
 
@@ -116,22 +120,28 @@ async function handleBotResolve(
   const params = url.searchParams
   const ref = params.get("ref")
   const seqRaw = params.get("seq")
-  if (!ref) return Response.json({ error: "channel ref required" }, { status: 400 })
+  if (!ref) return apiErrorResponse(400, "channel_ref_required", "channel ref required")
   if (seqRaw === null || !/^(0|[1-9]\d*)$/.test(seqRaw)) {
-    return Response.json({ error: "valid seq required" }, { status: 400 })
+    return apiErrorResponse(400, "invalid_seq", "valid seq required")
   }
   const seq = Number(seqRaw)
   if (!Number.isSafeInteger(seq)) {
-    return Response.json({ error: "valid seq required" }, { status: 400 })
+    return apiErrorResponse(400, "invalid_seq", "valid seq required")
   }
-  if (seq === 0) return Response.json({ error: "seq 0 is not a real message" }, { status: 404 })
+  if (seq === 0) return apiErrorResponse(404, "message_not_found", "seq 0 is not a real message")
 
   const resolved = await resolveMessageTarget(db, botUserId, { ref }, "bot", "read")
-  if (!resolved.ok) return Response.json({ error: resolved.error }, { status: resolved.status })
+  if (!resolved.ok) {
+    return apiErrorResponse(
+      resolved.status,
+      resolved.status === 404 ? "channel_not_found" : resolved.status === 403 ? "forbidden" : "invalid_channel_ref",
+      resolved.error,
+    )
+  }
   const ch = resolved.value.access.channel
   const row = await queries.communityMessage.getMessageByChannelAndSeq(db, { channelId: ch.id }, seq)
   if (!row || row.deletedAt) {
-    return Response.json({ error: `no message with seq #${seq} in ${ref}` }, { status: 404 })
+    return apiErrorResponse(404, "message_not_found", `no message with seq #${seq} in ${ref}`)
   }
 
   const prefetchedChannels = new Map([
@@ -189,22 +199,24 @@ export const messageItemRoutes = new Hono<AppEnv>()
   })
   .delete("/:id", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind !== "human") return c.json({ error: "human session required" }, 401)
+    if (actor.kind !== "human") return apiError(c, 401, "human_session_required", "human session required")
     const messageId = c.req.param("id")
     if (!messageId || messageId === REF_PLACEHOLDER_ID) {
-      return c.json({ error: "missing message id" }, 400)
+      return apiError(c, 400, "missing_message_id", "missing message id")
     }
 
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
     const message = await queries.communityMessage.getMessage(db, messageId)
-    if (!message) return c.json({ error: "message not found" }, 404)
+    if (!message) return apiError(c, 404, "message_not_found", "message not found")
 
     const access = await requireMessageSurfaceAccess(db, message.channelId, actor.userId)
     if (!access.ok) {
-      return c.json(
-        { error: access.status === 404 ? "message not found" : access.error },
+      return apiError(
+        c,
         access.status,
+        access.status === 404 ? "message_not_found" : "forbidden",
+        access.status === 404 ? "message not found" : access.error,
       )
     }
 
@@ -223,13 +235,20 @@ export const messageItemRoutes = new Hono<AppEnv>()
         || !forum.serverId
         || child.serverId !== forum.serverId
       ) {
-        return c.json({ error: "forum opener required" }, 409)
+        return apiError(c, 409, "forum_opener_required", "forum opener required")
       }
 
       const membership = await requireServerMember(db, forum.serverId, actor.userId)
-      if (!membership.ok) return c.json({ error: membership.error }, membership.status)
+      if (!membership.ok) {
+        return apiError(
+          c,
+          membership.status,
+          membership.status === 404 ? "server_not_found" : "forbidden",
+          membership.error,
+        )
+      }
       if (message.authorId !== actor.userId && !canManageServer(membership.value.role)) {
-        return c.json({ error: "forbidden" }, 403)
+        return apiError(c, 403, "message_delete_forbidden", "forbidden")
       }
 
       const isPrivate = await queries.communityChannel.isChannelPrivate(db, forum.id)
@@ -264,7 +283,7 @@ export const messageItemRoutes = new Hono<AppEnv>()
     }
 
     if (isSystemMessageType(message.type)) {
-      return c.json({ error: "system messages cannot be deleted" }, 409)
+      return apiError(c, 409, "system_message_delete_forbidden", "system messages cannot be deleted")
     }
 
     let allowed = message.authorId === actor.userId
@@ -286,7 +305,7 @@ export const messageItemRoutes = new Hono<AppEnv>()
         allowed = true
       }
     }
-    if (!allowed) return c.json({ error: "forbidden" }, 403)
+    if (!allowed) return apiError(c, 403, "message_delete_forbidden", "forbidden")
 
     if (message.deletedAt) {
       return new Response(null, { status: 204 })
@@ -357,7 +376,7 @@ export const messageItemRoutes = new Hono<AppEnv>()
   })
   .put("/:id/tags", requireHumanAuth(), async (c) => {
     const messageId = c.req.param("id")
-    if (!messageId) return c.json({ error: "missing message id" }, 400)
+    if (!messageId) return apiError(c, 400, "missing_message_id", "missing message id")
     const userId = c.get("humanAuth")!.userId
 
     const [raw, rawErr] = await parseJsonBody<unknown>(c.req.raw)
@@ -368,14 +387,21 @@ export const messageItemRoutes = new Hono<AppEnv>()
       userId,
       tags: raw && typeof raw === "object" ? (raw as { tags?: unknown }).tags : undefined,
     })
-    if (!result.ok) return c.json({ error: result.error }, result.status)
+    if (!result.ok) {
+      return apiError(
+        c,
+        result.status,
+        result.status === 404 ? "message_not_found" : result.status === 403 ? "forbidden" : "invalid_tags",
+        result.error,
+      )
+    }
 
     return c.json({ tags: result.value.tags })
   })
   .delete("/:id/tags/:tag", requireHumanAuth(), async (c) => {
     const messageId = c.req.param("id")
     const tag = c.req.param("tag")
-    if (!messageId || !tag) return c.json({ error: "missing message id or tag" }, 400)
+    if (!messageId || !tag) return apiError(c, 400, "missing_tag_params", "missing message id or tag")
     const db = getPrimaryDb(c.env.DB)
     const result = await mutateForumTagsForActor(makeFanoutDeps(c, db), {
       messageId,
@@ -383,7 +409,14 @@ export const messageItemRoutes = new Hono<AppEnv>()
       action: "remove",
       tags: [tag],
     })
-    if (!result.ok) return c.json({ error: result.error }, result.status)
+    if (!result.ok) {
+      return apiError(
+        c,
+        result.status,
+        result.status === 404 ? "message_not_found" : result.status === 403 ? "forbidden" : "invalid_tags",
+        result.error,
+      )
+    }
 
     return c.json({ tags: result.value.remainingTags })
   })

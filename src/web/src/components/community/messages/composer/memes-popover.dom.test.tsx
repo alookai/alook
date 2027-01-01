@@ -831,4 +831,41 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     fireEvent.pointerDown(jpgTile)
     expect(warmedSrcs).not.toContain(staticJpegMeme.url)
   })
+
+  it("maps every canonical meme domain code to localized copy via MEME_ERROR_MAP", async () => {
+    const apiClient = await import("@/lib/api/client")
+    const toastSpy = vi.spyOn(apiClient, "toastApiError").mockImplementation(() => {})
+    mocks.apiFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") throw new Error("delete failed")
+      return { memes: sampleMemes }
+    })
+    const queryClient = createQueryClient()
+    const view = render(
+      createElement(QueryClientProvider, { client: queryClient },
+        createElement(MemesPopoverContent, { onSelectMeme: vi.fn(), onClose: vi.fn() })),
+    )
+    try {
+      await waitFor(() => expect(view.getByTestId(tid.memeTile("meme_1"))).toBeVisible())
+      const removeButtons = screen.getAllByRole("button", { name: "Remove meme" })
+      fireEvent.click(removeButtons[0]!)
+      await waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(1))
+      const opts = toastSpy.mock.calls[0]?.[2] as
+        | { map?: Record<string, (p?: Record<string, unknown>) => string> }
+        | undefined
+      expect(opts?.map?.meme_limit_reached?.({ max: 200 })).toMatch(/200/)
+      expect(opts?.map?.meme_limit_reached?.()).toMatch(/\d+/)
+      for (const code of [
+        "meme_size_limit",
+        "meme_invalid_type",
+        "meme_animated_too_large",
+        "meme_still_too_large",
+        "meme_not_found",
+        "attachment_too_large",
+      ]) {
+        expect(opts?.map?.[code]?.()).toMatch(/\S/)
+      }
+    } finally {
+      toastSpy.mockRestore()
+    }
+  })
 })

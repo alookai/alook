@@ -141,17 +141,20 @@ describe("community/messages marks, reactions, properties, and external-send rou
   it("enforces bot 401 on GET /reactions and opaque 404 on PUT/DELETE /reactions/:emoji (RedTeam P1-3)", async () => {
     const getRes = await req.bot("GET", "/api/community/messages/msg_1/reactions")
     expect(getRes.status).toBe(401)
-    await expect(getRes.json()).resolves.toEqual({ error: "human session required" })
+    await expect(getRes.json()).resolves.toEqual({
+      error: "human session required",
+      code: "human_session_required",
+    })
 
     const putRes = await req.bot("PUT", "/api/community/messages/msg_1/reactions/%F0%9F%91%8D", {
       body: { message: "/srv#1234/ch#1" },
     })
     expect(putRes.status).toBe(404)
-    await expect(putRes.json()).resolves.toEqual({ error: "not found" })
+    await expect(putRes.json()).resolves.toEqual({ error: "not found", code: "not_found" })
 
     const delRes = await req.bot("DELETE", "/api/community/messages/msg_1/reactions/%F0%9F%91%8D")
     expect(delRes.status).toBe(404)
-    await expect(delRes.json()).resolves.toEqual({ error: "not found" })
+    await expect(delRes.json()).resolves.toEqual({ error: "not found", code: "not_found" })
   })
 
   it("single-decodes %25 without throwing 500 and rejects malformed percent sequences with 400 on PUT and DELETE /reactions/:emoji", async () => {
@@ -465,12 +468,20 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
 
   it("rejects malformed property payloads on PUT /messages/resolve/properties", async () => {
     const { env } = setupMarkEnv()
-    const cases: Array<{ property: unknown; expectedError: string }> = [
-      { property: "not-an-object", expectedError: "property must be an object" },
-      { property: { type: "unknown", value: true }, expectedError: "unknown property type" },
-      { property: { type: "emoji", value: "👍", extra: 1 }, expectedError: "invalid property fields" },
+    const cases: Array<{ property: unknown; expectedError: string; expectedCode: string }> = [
+      { property: "not-an-object", expectedError: "property must be an object", expectedCode: "invalid_property" },
+      {
+        property: { type: "unknown", value: true },
+        expectedError: "unknown property type",
+        expectedCode: "unknown_property_type",
+      },
+      {
+        property: { type: "emoji", value: "👍", extra: 1 },
+        expectedError: "invalid property fields",
+        expectedCode: "invalid_property_fields",
+      },
     ]
-    for (const { property, expectedError } of cases) {
+    for (const { property, expectedError, expectedCode } of cases) {
       mockResolveMessageRefForBot.mockResolvedValueOnce({
         ok: true,
         channelId: "ch_1",
@@ -482,7 +493,7 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
         body: { channel: "/team#1234/general", seq: 1, property },
       })
       expect(res.status).toBe(400)
-      await expect(res.json()).resolves.toEqual({ error: expectedError })
+      await expect(res.json()).resolves.toEqual({ error: expectedError, code: expectedCode })
     }
   })
 
@@ -1111,5 +1122,235 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     } finally {
       fetchSpy.mockRestore()
     }
+  })
+
+  it("emits canonical domain codes across marks, reactions, properties, and external-send guard branches", async () => {
+    // marks-and-reactions.ts: PUT /marks missing channelId, access error, deleted target
+    const markNoCh = await req.human("PUT", "/api/community/messages/msg_1/marks", { body: {} })
+    expect(markNoCh.status).toBe(400)
+    await expect(markNoCh.json()).resolves.toMatchObject({ error: { domainCode: "missing_channel_id" } })
+
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(null)
+    const markNoAccess = await req.human("PUT", "/api/community/messages/msg_1/marks", {
+      body: { channelId: "ch_missing" },
+    })
+    expect(markNoAccess.status).toBe(404)
+    await expect(markNoAccess.json()).resolves.toMatchObject({ error: { domainCode: "channel_not_found" } })
+
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext())
+    q.communityMessage.getMessage.mockResolvedValueOnce(null)
+    const markNoMsg = await req.human("PUT", "/api/community/messages/msg_1/marks", {
+      body: { channelId: "ch_1" },
+    })
+    expect(markNoMsg.status).toBe(404)
+    await expect(markNoMsg.json()).resolves.toMatchObject({ error: { domainCode: "message_not_found" } })
+
+    // GET /reactions: empty emoji, invalid cursor, missing message
+    const emptyEmoji = await req.human("GET", "/api/community/messages/msg_1/reactions?emoji=%20")
+    expect(emptyEmoji.status).toBe(400)
+    await expect(emptyEmoji.json()).resolves.toMatchObject({ error: { domainCode: "invalid_emoji" } })
+
+    const badCursor = await req.human("GET", "/api/community/messages/msg_1/reactions?emoji=ok&cursor=bad")
+    expect(badCursor.status).toBe(400)
+    await expect(badCursor.json()).resolves.toMatchObject({ error: { domainCode: "invalid_cursor" } })
+
+    q.communityMessage.getMessage.mockResolvedValueOnce(null)
+    const reactNoMsg = await req.human("GET", "/api/community/messages/msg_1/reactions")
+    expect(reactNoMsg.status).toBe(404)
+    await expect(reactNoMsg.json()).resolves.toMatchObject({ error: { domainCode: "message_not_found" } })
+
+    const putResolve = await req.human("PUT", "/api/community/messages/resolve/reactions/ok")
+    expect(putResolve.status).toBe(400)
+    await expect(putResolve.json()).resolves.toMatchObject({ error: { domainCode: "missing_params" } })
+
+    q.communityMessage.getMessage.mockResolvedValueOnce(null)
+    const putReactMiss = await req.human("PUT", "/api/community/messages/msg_1/reactions/ok")
+    expect(putReactMiss.status).toBe(404)
+    await expect(putReactMiss.json()).resolves.toMatchObject({ error: { domainCode: "message_not_found" } })
+
+    q.communityMessage.getMessage.mockResolvedValueOnce(null)
+    const delReactMiss = await req.human("DELETE", "/api/community/messages/msg_1/reactions/ok")
+    expect(delReactMiss.status).toBe(404)
+    await expect(delReactMiss.json()).resolves.toMatchObject({ error: { domainCode: "message_not_found" } })
+
+    // properties.ts: human GET 403, bot GET non-resolve 404, target failure, read-only tag/mark, invalid mark note/flag
+    const propHuman = await req.human("GET", "/api/community/messages/resolve/properties")
+    expect(propHuman.status).toBe(403)
+    await expect(propHuman.json()).resolves.toMatchObject({ error: { domainCode: "bot_only_endpoint" } })
+
+    const propBadId = await req.bot("GET", "/api/community/messages/not_resolve/properties")
+    expect(propBadId.status).toBe(404)
+    await expect(propBadId.json()).resolves.toMatchObject({ code: "not_found" })
+
+    mockResolveMessageRefForBot.mockResolvedValueOnce({ ok: false, status: 404, error: "not found" })
+    const propMiss = await req.bot("GET", "/api/community/messages/resolve/properties?ref=/s%231/c&seq=1")
+    expect(propMiss.status).toBe(404)
+    await expect(propMiss.json()).resolves.toMatchObject({ code: "message_not_found" })
+
+    const { env } = setupMarkEnv()
+    mockResolveMessageRefForBot.mockResolvedValueOnce({
+      ok: true,
+      channelId: "ch_1",
+      messageId: "msg_1",
+      canWrite: false,
+      writeBlockedReason: "server_read_only",
+      channel: { id: "ch_1", type: "forum", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+    })
+    const tagReadOnly = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env,
+      body: { channel: "/s#1/f", seq: 1, property: { type: "tag", value: ["bug"] } },
+    })
+    expect(tagReadOnly.status).toBe(403)
+    await expect(tagReadOnly.json()).resolves.toMatchObject({ code: "channel_read_only" })
+
+    for (const badProp of [
+      { type: "mark", value: false },
+      { type: "mark", value: true, note: 123 },
+      { type: "mark", value: true, note: "x".repeat(20_000) },
+      { type: "mark", value: true, hold: "yes" },
+    ]) {
+      mockResolveMessageRefForBot.mockResolvedValueOnce({
+        ok: true,
+        channelId: "ch_1",
+        messageId: "msg_1",
+        channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+      })
+      const res = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+        env,
+        body: { channel: "/s#1/g", seq: 1, property: badProp },
+      })
+      expect(res.status).toBe(400)
+    }
+
+    // external-send.ts: unknown ref, wechat/gmail daemon required, oversized attachment 413
+    const extUnknown = await req.bot("POST", "/api/community/messages/external-send", {
+      env,
+      body: { externalRef: "ext_unknown_1", text: "hi" },
+    })
+    expect(extUnknown.status).toBe(400)
+    await expect(extUnknown.json()).resolves.toMatchObject({ code: "unknown_external_ref" })
+
+    for (const daemonRef of ["ext_wx_123", "ext_gm_123"]) {
+      const res = await req.bot("POST", "/api/community/messages/external-send", {
+        env,
+        body: { externalRef: daemonRef, text: "hi" },
+      })
+      expect(res.status).toBe(400)
+      await expect(res.json()).resolves.toMatchObject({ code: "external_reply_daemon_required" })
+    }
+
+    // external-send.ts: attachment exceeds max size (row.size + bytes) + platform mismatch
+    const encTg = await encryptCredsForTest(SECRET, { platform: "telegram", botToken: "tok_tg" })
+    q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
+      externalRef: "ext_tg_big",
+      ownerUserId: "human_1",
+      botUserId: "bot_1",
+      triggerId: "tr_1",
+      platform: "telegram",
+      targetJson: JSON.stringify({ platform: "telegram", chatId: "123" }),
+      expiresAtMs: Date.now() + 60_000,
+    })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
+      id: "tr_1",
+      ownerUserId: "human_1",
+      botUserId: "bot_1",
+      provider: "telegram",
+      enabled: true,
+      outboundCredsEnc: encTg,
+      config: { accessPolicy: "open", allowedSenders: [] },
+    })
+    q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
+      id: "att_huge",
+      filename: "huge.bin",
+      contentType: "application/octet-stream",
+      size: 60 * 1024 * 1024,
+      r2Key: "att/huge",
+      uploadScope: "bot",
+    })
+    const bigAttRes = await req.bot("POST", "/api/community/messages/external-send", {
+      env: { ...env, ENCRYPTION_KEY: SECRET, COMMUNITY_MEDIA: { get: vi.fn() } as unknown as R2Bucket },
+      body: { externalRef: "ext_tg_big", text: "hi", attachments: ["att_huge"] },
+    })
+    expect(bigAttRes.status).toBe(413)
+    await expect(bigAttRes.json()).resolves.toMatchObject({ code: "attachment_too_large" })
+
+    q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
+      externalRef: "ext_tg_mismatch",
+      ownerUserId: "human_1",
+      botUserId: "bot_1",
+      triggerId: "tr_1",
+      platform: "telegram",
+      targetJson: JSON.stringify({ platform: "slack", channelId: "C1" }),
+      expiresAtMs: Date.now() + 60_000,
+    })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
+      id: "tr_1",
+      ownerUserId: "human_1",
+      botUserId: "bot_1",
+      provider: "telegram",
+      enabled: true,
+      outboundCredsEnc: encTg,
+      config: { accessPolicy: "open", allowedSenders: [] },
+    })
+    const mismatchRes = await req.bot("POST", "/api/community/messages/external-send", {
+      env: { ...env, ENCRYPTION_KEY: SECRET },
+      body: { externalRef: "ext_tg_mismatch", text: "hi" },
+    })
+    expect(mismatchRes.status).toBe(400)
+    await expect(mismatchRes.json()).resolves.toMatchObject({ code: "external_reply_platform_mismatch" })
+
+    // properties.ts: extra key -> 400 invalid_property_request
+    mockResolveMessageRefForBot.mockResolvedValueOnce({
+      ok: true,
+      channelId: "ch_1",
+      messageId: "msg_1",
+      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+    })
+    const extraKeyRes = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+      env,
+      body: { channel: "/s#1/c", seq: 1, property: { type: "mark", value: true }, extra: 1 },
+    })
+    expect(extraKeyRes.status).toBe(400)
+    await expect(extraKeyRes.json()).resolves.toMatchObject({ code: "invalid_property_request" })
+
+    // external-send.ts: actual R2 bytes exceed MAX_ATTACHMENT_SIZE_BYTES -> 413 attachment_too_large
+    q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
+      externalRef: "ext_tg_big2",
+      ownerUserId: "human_1",
+      botUserId: "bot_1",
+      triggerId: "tr_1",
+      platform: "telegram",
+      targetJson: JSON.stringify({ platform: "telegram", chatId: "123" }),
+      expiresAtMs: Date.now() + 60_000,
+    })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
+      id: "tr_1",
+      ownerUserId: "human_1",
+      botUserId: "bot_1",
+      provider: "telegram",
+      enabled: true,
+      outboundCredsEnc: encTg,
+      config: { accessPolicy: "open", allowedSenders: [] },
+    })
+    q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
+      id: "att_huge2",
+      filename: "huge2.bin",
+      contentType: "application/octet-stream",
+      size: 100,
+      r2Key: "att/huge2",
+      uploadScope: "bot",
+    })
+    const bigBytesRes = await req.bot("POST", "/api/community/messages/external-send", {
+      env: {
+        ...env,
+        ENCRYPTION_KEY: SECRET,
+        COMMUNITY_MEDIA: {
+          get: vi.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(26 * 1024 * 1024) })),
+        } as unknown as R2Bucket,
+      },
+      body: { externalRef: "ext_tg_big2", text: "hi", attachments: ["att_huge2"] },
+    })
+    expect(bigBytesRes.status).toBe(413)
+    await expect(bigBytesRes.json()).resolves.toMatchObject({ code: "attachment_too_large" })
   })
 })

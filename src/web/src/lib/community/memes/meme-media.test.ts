@@ -189,5 +189,13 @@ describe("meme-media", () => {
 
     const hugeStatic = makeFileWithBytes(new Uint8Array(MAX_MEME_SIZE_BYTES + 100), "huge.png", "image/png")
     await expect(prepareMemeUpload(hugeStatic)).rejects.toThrow(/still over 2 MB after shrinking/i)
+
+    class NullContextCanvas {
+      getContext() { return null }
+    }
+    vi.stubGlobal("OffscreenCanvas", NullContextCanvas)
+    await expect(prepareMemeUpload(hugeStatic)).rejects.toMatchObject({
+      domainCode: "meme_size_limit",
+    })
   })
 })

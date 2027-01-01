@@ -11,6 +11,7 @@ import {
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { projectMemberJoinMember } from "./actor-egress"
+import { apiErrorResponse } from "./api-error"
 import { broadcastToUserSafe, fanOutToServerMembers, type ApiFanoutDeps } from "./fanout"
 import { wakeBotWithPrompt } from "./owner-approval"
 
@@ -45,36 +46,40 @@ export async function createServerForUser(
   try {
     body = (await req.json()) as { name?: unknown; description?: unknown }
   } catch {
-    return Response.json({ error: "invalid request body" }, { status: 400 })
+    return apiErrorResponse(400, "invalid_request_body", "invalid request body")
   }
 
   if (!body || typeof body !== "object" || !body.name || typeof body.name !== "string") {
-    return Response.json({ error: "name is required" }, { status: 400 })
+    return apiErrorResponse(400, "server_name_required", "name is required")
   }
   const trimmed = body.name.trim()
   if (!trimmed || trimmed.length > MAX_SERVER_NAME_LENGTH) {
-    return Response.json(
-      { error: `name must be 1-${MAX_SERVER_NAME_LENGTH} characters` },
-      { status: 400 },
+    return apiErrorResponse(
+      400,
+      "server_name_length",
+      `name must be 1-${MAX_SERVER_NAME_LENGTH} characters`,
+      { max: MAX_SERVER_NAME_LENGTH },
     )
   }
   const name = slugify(trimmed)
   if (!name) {
-    return Response.json({ error: "name is required" }, { status: 400 })
+    return apiErrorResponse(400, "server_name_required", "name is required")
   }
   if (isReservedServerName(name)) {
-    return Response.json({ error: `server name "${name}" is reserved` }, { status: 400 })
+    return apiErrorResponse(400, "server_name_reserved", `server name "${name}" is reserved`)
   }
 
   let description: string | undefined
   if (body.description !== undefined) {
     if (typeof body.description !== "string") {
-      return Response.json({ error: "description must be a string" }, { status: 400 })
+      return apiErrorResponse(400, "server_description_invalid", "description must be a string")
     }
     if (body.description.length > MAX_SERVER_DESCRIPTION_LENGTH) {
-      return Response.json(
-        { error: `description must be ≤ ${MAX_SERVER_DESCRIPTION_LENGTH} characters` },
-        { status: 400 },
+      return apiErrorResponse(
+        400,
+        "server_description_too_long",
+        `description must be ≤ ${MAX_SERVER_DESCRIPTION_LENGTH} characters`,
+        { max: MAX_SERVER_DESCRIPTION_LENGTH },
       )
     }
     description = body.description

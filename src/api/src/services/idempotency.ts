@@ -1,5 +1,6 @@
 import { createLogger, readBoundedTextRequest } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { apiErrorResponse } from "./api-error"
 import { sha256Hex } from "./native-oauth"
 
 const log = createLogger({ service: "api-idempotency" })
@@ -34,9 +35,10 @@ export async function withIdempotency(
   }
 
   if (!VALID_IDEMPOTENCY_KEY_RE.test(rawKey)) {
-    return Response.json(
-      { error: "Idempotency-Key must be 1-128 visible ASCII characters" },
-      { status: 400 },
+    return apiErrorResponse(
+      400,
+      "invalid_idempotency_key",
+      "Idempotency-Key must be 1-128 visible ASCII characters",
     )
   }
 
@@ -44,7 +46,7 @@ export async function withIdempotency(
   const declaredLength = Number(req.headers.get("content-length"))
   if (Number.isSafeInteger(declaredLength) && declaredLength > maxBodyBytes) {
     await req.body?.cancel?.().catch(() => undefined)
-    return Response.json({ error: "request body too large" }, { status: 413 })
+    return apiErrorResponse(413, "payload_too_large", "request body too large")
   }
   let rawBody = ""
   if (req.body !== null) {
@@ -56,8 +58,8 @@ export async function withIdempotency(
         req.body.cancel().catch(() => undefined),
       ])
       return read.reason === "oversized"
-        ? Response.json({ error: "request body too large" }, { status: 413 })
-        : Response.json({ error: "invalid request body" }, { status: 400 })
+        ? apiErrorResponse(413, "payload_too_large", "request body too large")
+        : apiErrorResponse(400, "invalid_request_body", "invalid request body")
     }
     rawBody = read.text
   }
@@ -80,15 +82,19 @@ export async function withIdempotency(
   })
 
   if (claim.kind === "conflict_mismatch") {
-    return Response.json(
-      { error: "Idempotency-Key was already used with a different request payload" },
-      { status: 409 },
+    return apiErrorResponse(
+      409,
+      "idempotency_key_conflict",
+      "Idempotency-Key was already used with a different request payload",
     )
   }
   if (claim.kind === "in_progress") {
-    return Response.json(
-      { error: "A request with this Idempotency-Key is already in progress" },
-      { status: 409, headers: { "Retry-After": "1" } },
+    return apiErrorResponse(
+      409,
+      "idempotency_in_progress",
+      "A request with this Idempotency-Key is already in progress",
+      undefined,
+      { "Retry-After": "1" },
     )
   }
   if (claim.kind === "replay") {

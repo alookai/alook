@@ -13,6 +13,7 @@ import { type OwnerMessageAuthInput } from "@alook/shared/owner-auth"
 import { preparePagePublication } from "@alook/shared/page-publish"
 import { flattenError } from "zod"
 import { recordAnalyticsEvent } from "./analytics"
+import { apiErrorResponse } from "./api-error"
 import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack"
 import { resolveBotSendMentionHint } from "./bot-mention-hint"
 import { createMessageWithThread } from "./create-channels"
@@ -99,7 +100,7 @@ export async function handleBotSend(
   const parsed = CommunityAgentSendRequestSchema.safeParse(raw)
   if (!parsed.success) {
     return Response.json(
-      { error: "invalid payload", details: flattenError(parsed.error) },
+      { error: "invalid payload", code: "invalid_payload", details: flattenError(parsed.error) },
       { status: 400 },
     )
   }
@@ -197,7 +198,7 @@ async function executeBotMessageDelivery(
   )
   const requireAlignment = options.requireAlignment !== false && !skipOwnerDmAlignment
   if (body.nonce?.startsWith("srv:")) {
-    return Response.json({ error: "invalid nonce" }, { status: 400 })
+    return apiErrorResponse(400, "invalid_client_nonce", "invalid nonce")
   }
   const channelId = target.channelId
   const normalizedBodyChannel = body.channelRef.trim().toLowerCase()
@@ -684,15 +685,17 @@ async function executeBotMessageDelivery(
 
   if (target.kind === "forum") {
     if (body.replyToSeq !== undefined) {
-      return Response.json(
-        { error: "forum openers cannot reply to another message" },
-        { status: 400 },
+      return apiErrorResponse(
+        400,
+        "forum_opener_reply_forbidden",
+        "forum openers cannot reply to another message",
       )
     }
     if (body.ownerMessageAuth && body.attachments.length > 0) {
-      return Response.json(
-        { error: "forum openers cannot include attachments; attach files inside the forum thread" },
-        { status: 400 },
+      return apiErrorResponse(
+        400,
+        "forum_opener_attachments_forbidden",
+        "forum openers cannot include attachments; attach files inside the forum thread",
       )
     }
     const attempt = await retryOrBlockOnSeqConflict(
@@ -765,9 +768,10 @@ async function executeBotMessageDelivery(
           { route: "community/messages:reply-lookup" },
         )
     if (!replyTarget || replyTarget.deletedAt) {
-      return Response.json(
-        { error: `reply target #${body.replyToSeq} not found in ${body.channelRef}` },
-        { status: 400 },
+      return apiErrorResponse(
+        400,
+        "reply_target_not_found",
+        `reply target #${body.replyToSeq} not found in ${body.channelRef}`,
       )
     }
     replyToId = replyTarget.id

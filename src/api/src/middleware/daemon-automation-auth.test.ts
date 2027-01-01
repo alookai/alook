@@ -244,6 +244,7 @@ describe("daemon, pairing, and automation auth middleware", () => {
     expect(withBearerAndBot.status).toBe(401)
     await expect(withBearerAndBot.json()).resolves.toEqual({
       error: "Sign in to manage access codes",
+      code: "session_required",
     })
     expect(mockGetSessionWithUserByToken).not.toHaveBeenCalled()
 

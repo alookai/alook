@@ -9,29 +9,5 @@
     "PAGE_ASSET_LIMIT_REACHED",
     "PAGE_FORWARD_FORBIDDEN"
   ],
-  "maxUncoded4xxByFile": {
-    "src/api/src/middleware/auth.ts": 11,
-    "src/api/src/middleware/validation.ts": 4,
-    "src/api/src/routes/attachments.ts": 17,
-    "src/api/src/routes/memes.ts": 6,
-    "src/api/src/routes/messages/batch.ts": 5,
-    "src/api/src/routes/messages/external-send.ts": 10,
-    "src/api/src/routes/messages/forward.ts": 11,
-    "src/api/src/routes/messages/item.ts": 16,
-    "src/api/src/routes/messages/marks-and-reactions.ts": 15,
-    "src/api/src/routes/messages/properties.ts": 24,
-    "src/api/src/routes/route-helpers.ts": 25,
-    "src/api/src/services/attachment-upload.ts": 7,
-    "src/api/src/services/automation-invite.ts": 5,
-    "src/api/src/services/automation-message.ts": 5,
-    "src/api/src/services/automation-setup.ts": 2,
-    "src/api/src/services/avatar-media.ts": 3,
-    "src/api/src/services/html-preview-token.ts": 3,
-    "src/api/src/services/idempotency.ts": 6,
-    "src/api/src/services/message-send-bot.ts": 5,
-    "src/api/src/services/message-send.ts": 13,
-    "src/api/src/services/public-page-html.ts": 1,
-    "src/api/src/services/r2-conditional-media.ts": 1,
-    "src/api/src/services/server-domain.ts": 7
-  }
+  "maxUncoded4xxByFile": {}
 }

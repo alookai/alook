@@ -1,6 +1,7 @@
 import { AutomationMessageSendSchema, CommunityAgentSendRequestSchema, PARTICIPANT_SOURCE, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { flattenError } from "zod"
+import { apiErrorResponse } from "./api-error"
 import { resolveOwnedBotActor } from "./bot-auth"
 import { parseJsonWithSchema } from "./bot-creation"
 import { getPrimaryDb } from "./db"
@@ -35,7 +36,7 @@ async function dispatchAutomationMessage(
   let nonce = input.nonce
 
   if (nonce?.trim().toLowerCase().startsWith("srv:")) {
-    return Response.json({ error: "Nonce prefix 'srv:' is reserved" }, { status: 400 })
+    return apiErrorResponse(400, "invalid_client_nonce", "Nonce prefix 'srv:' is reserved")
   }
 
   if (isBot) {
@@ -46,7 +47,7 @@ async function dispatchAutomationMessage(
     })
     if (!parsed.success) {
       return Response.json(
-        { error: "invalid payload", details: flattenError(parsed.error) },
+        { error: "invalid payload", code: "invalid_payload", details: flattenError(parsed.error) },
         { status: 400 },
       )
     }
@@ -56,10 +57,9 @@ async function dispatchAutomationMessage(
   } else {
     const rateLimit = await checkRateLimit(deps.env, "community:msgSend", input.authorId)
     if (!rateLimit.allowed) {
-      return Response.json(
-        { error: "rate limited" },
-        { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } },
-      )
+      return apiErrorResponse(429, "rate_limited", "rate limited", undefined, {
+        "Retry-After": String(rateLimit.retryAfterSec),
+      })
     }
   }
 
@@ -109,7 +109,7 @@ async function dispatchAutomationMessage(
 
   if (!isBot && target.kind === "forum") {
     if (!content.trim()) {
-      return Response.json({ error: "content is required" }, { status: 400 })
+      return apiErrorResponse(400, "message_content_required", "content is required")
     }
     return createForumReply(target, false)
   }
@@ -184,7 +184,7 @@ export async function sendAutomationMessage(
   let botId: string | undefined
   if (body.as !== "me") {
     const bot = await queries.automation.getOwnedBotByHandle(db, ctx.userId, body.as.slice(1))
-    if (!bot) return Response.json({ error: "Bot not found" }, { status: 404 })
+    if (!bot) return apiErrorResponse(404, "bot_not_found", "Bot not found")
     const actor = await resolveOwnedBotActor(db, bot.id, ctx.userId)
     if (actor.kind === "error") return actor.response
     botId = actor.actor.botUserId

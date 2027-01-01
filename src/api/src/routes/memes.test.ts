@@ -834,4 +834,57 @@ describe("community/memes routes", () => {
     expect(errRes.headers.get("set-cookie")).toBeNull()
     expect(errRes.headers.get("cache-control")).toBe("private, no-store")
   })
+
+  it("emits rate_limited and unsupported_content_type domain codes on POST /memes", async () => {
+    const badType = await memeReq("", {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: "hi",
+    })
+    expect(badType.status).toBe(400)
+    await expect(badType.json()).resolves.toMatchObject({ error: { domainCode: "unsupported_content_type" } })
+
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 11 })
+    const rlRes = await memeReq("", {
+      method: "POST",
+      json: { sourceAttachmentId: "att_1" },
+    })
+    expect(rlRes.status).toBe(429)
+    await expect(rlRes.json()).resolves.toMatchObject({ error: { domainCode: "rate_limited" } })
+
+    const webp = makeAnimatedWebp(128, 128)
+    // Precheck limit reached -> 409 meme_limit_reached with params.max
+    q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
+    q.communityMeme.countUserMemes.mockResolvedValueOnce(500)
+    const preLimit = await memeReq("", {
+      method: "POST",
+      body: makeForm([webp, "lim.webp", "image/webp"]),
+    })
+    expect(preLimit.status).toBe(409)
+    await expect(preLimit.json()).resolves.toMatchObject({
+      error: { domainCode: "meme_limit_reached", params: { max: expect.any(Number) } },
+    })
+
+    // uploader_missing -> 404 account_not_found
+    q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
+    q.communityMeme.countUserMemes.mockResolvedValueOnce(0)
+    q.communityMeme.createUserMemeWithAttachment.mockResolvedValueOnce({ kind: "uploader_missing" })
+    const noUploader = await memeReq("", {
+      method: "POST",
+      body: makeForm([webp, "u.webp", "image/webp"]),
+    })
+    expect(noUploader.status).toBe(404)
+    await expect(noUploader.json()).resolves.toMatchObject({ error: { domainCode: "account_not_found" } })
+
+    // Post-race limit reached without dedupe hit -> 409 meme_limit_reached
+    q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
+    q.communityMeme.countUserMemes.mockResolvedValueOnce(0)
+    q.communityMeme.createUserMemeWithAttachment.mockResolvedValueOnce({ kind: "limit_reached" })
+    const postLimit = await memeReq("", {
+      method: "POST",
+      body: makeForm([webp, "race.webp", "image/webp"]),
+    })
+    expect(postLimit.status).toBe(409)
+    await expect(postLimit.json()).resolves.toMatchObject({ error: { domainCode: "meme_limit_reached" } })
+  })
 })

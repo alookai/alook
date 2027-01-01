@@ -10,6 +10,7 @@ import {
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireCommunityActor } from "../../middleware/auth"
 import { mapWithConcurrency } from "@alook/shared/concurrency"
 import { recordAnalyticsEvent } from "../../services/analytics"
@@ -80,12 +81,22 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
     if (bodyErr) return bodyErr
 
     const platform = parseImReplyRefPlatform(body.externalRef)
-    if (!platform) return c.json({ error: "Unknown external reply ref" }, 400)
+    if (!platform) return apiError(c, 400, "unknown_external_ref", "Unknown external reply ref")
     if (platform === "wechat") {
-      return c.json({ error: "WeChat replies must be routed through the local daemon proxy" }, 400)
+      return apiError(
+        c,
+        400,
+        "external_reply_daemon_required",
+        "WeChat replies must be routed through the local daemon proxy",
+      )
     }
     if (platform === "gmail") {
-      return c.json({ error: "Email replies must be routed through the local daemon proxy" }, 400)
+      return apiError(
+        c,
+        400,
+        "external_reply_daemon_required",
+        "Email replies must be routed through the local daemon proxy",
+      )
     }
 
     const db = getPrimaryDb(c.env.DB)
@@ -94,9 +105,9 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
       botUserId,
       body.externalRef,
     )
-    if (!refRow) return c.json({ error: "External reply ref not found" }, 404)
+    if (!refRow) return apiError(c, 404, "external_ref_not_found", "External reply ref not found")
     if (refRow.expiresAtMs <= Date.now()) {
-      return c.json({ error: "External reply ref expired" }, 410)
+      return apiError(c, 410, "external_ref_expired", "External reply ref expired")
     }
 
     const trigger = await queries.communityBotWebhook.getBotWebhookById(
@@ -105,15 +116,15 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
       botUserId,
       refRow.triggerId,
     )
-    if (!trigger) return c.json({ error: "IM trigger no longer exists" }, 404)
-    if (!trigger.enabled) return c.json({ error: "IM trigger is paused" }, 409)
+    if (!trigger) return apiError(c, 404, "trigger_not_found", "IM trigger no longer exists")
+    if (!trigger.enabled) return apiError(c, 409, "trigger_paused", "IM trigger is paused")
 
     const creds = await decryptOutboundImCreds(c.env, trigger.outboundCredsEnc)
     const credsMatch =
       creds !== null
       && (creds.platform === refRow.platform
         || (creds.platform === "feishu" && isFeishuFamilyProvider(refRow.platform)))
-    if (!credsMatch) return c.json({ error: "Missing outbound IM credentials" }, 409)
+    if (!credsMatch) return apiError(c, 409, "missing_im_credentials", "Missing outbound IM credentials")
 
     let target: ApiCloudImReplyTarget
     try {
@@ -126,7 +137,7 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
       target.senderId
       && !isImSenderAllowed(trigger.config, target.senderId, target.senderUsername)
     ) {
-      return c.json({ error: "IM recipient is no longer allowed by access policy" }, 403)
+      return apiError(c, 403, "im_recipient_not_allowed", "IM recipient is no longer allowed by access policy")
     }
 
     const attachmentIds = body.attachments ?? []
@@ -161,7 +172,11 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
             }
           }
           if (row.size !== null && row.size > MAX_ATTACHMENT_SIZE_BYTES) {
-            return { ok: false, status: 413, body: { error: `Attachment exceeds max size: ${row.filename}` } }
+            return {
+              ok: false,
+              status: 413,
+              body: { error: `Attachment exceeds max size: ${row.filename}`, code: "attachment_too_large" },
+            }
           }
           const obj = await mediaBucket.get(row.r2Key)
           if (!obj) {
@@ -169,7 +184,11 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
           }
           const bytes = new Uint8Array(await obj.arrayBuffer())
           if (bytes.byteLength > MAX_ATTACHMENT_SIZE_BYTES) {
-            return { ok: false, status: 413, body: { error: `Attachment exceeds max size: ${row.filename}` } }
+            return {
+              ok: false,
+              status: 413,
+              body: { error: `Attachment exceeds max size: ${row.filename}`, code: "attachment_too_large" },
+            }
           }
           const contentType = row.contentType || obj.httpMetadata?.contentType || "application/octet-stream"
           return { ok: true, att: { bytes, filename: row.filename, contentType, size: bytes.byteLength } }
@@ -219,7 +238,7 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
           ? await sendSlackAttachments(creds.botToken, target, body.text, resolvedAttachments)
           : await sendSlackMessage(creds.botToken, target, body.text)
     } else {
-      return c.json({ error: "Reply target platform mismatch" }, 400)
+      return apiError(c, 400, "external_reply_platform_mismatch", "Reply target platform mismatch")
     }
 
     const failedAttachments = sendResult.ok ? (sendResult.failedAttachments ?? []) : []

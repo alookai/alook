@@ -16,6 +16,7 @@ import {
 import { queries, type Database } from "@alook/shared/db"
 import type { Context } from "hono"
 import { formatZodIssues } from "../middleware/validation"
+import { apiErrorResponse } from "../services/api-error"
 import type { ApiPrefetchedBundleMessage } from "../services/attention-resources"
 import type { ApiExecutionContextLike } from "../services/broadcast"
 import { getDb, getPrimaryDb } from "../services/db"
@@ -69,16 +70,6 @@ export function tryGetExecutionCtx(c: Context<AppEnv>): ApiExecutionContextLike 
   }
 }
 
-export function rateLimitExceededResponse(
-  retryAfterSec: number,
-  error = "rate limited",
-  headers?: HeadersInit,
-): Response {
-  const next = new Headers(headers)
-  next.set("Retry-After", String(retryAfterSec))
-  return Response.json({ error }, { status: 429, headers: next })
-}
-
 export async function parseJsonBody<T = Record<string, unknown>>(
   req: Request,
   errorMessage = "invalid request body",
@@ -86,7 +77,7 @@ export async function parseJsonBody<T = Record<string, unknown>>(
   try {
     return [(await req.json()) as T, null]
   } catch {
-    return [null, Response.json({ error: errorMessage }, { status: 400 })]
+    return [null, apiErrorResponse(400, "invalid_request_body", errorMessage)]
   }
 }
 
@@ -98,14 +89,17 @@ export async function parseOptionalJsonBody<T = Record<string, unknown>>(
   if (req.body === null) return [undefined, null]
   const read = await readBoundedTextRequest(req, maxBytes)
   if (!read.ok) {
-    const status = read.reason === "oversized" ? 413 : 400
-    return [null, Response.json({ error: errorMessage }, { status })]
+    const oversized = read.reason === "oversized"
+    return [
+      null,
+      apiErrorResponse(oversized ? 413 : 400, oversized ? "payload_too_large" : "invalid_request_body", errorMessage),
+    ]
   }
   if (read.text.trim().length === 0) return [undefined, null]
   try {
     return [JSON.parse(read.text) as T, null]
   } catch {
-    return [null, Response.json({ error: errorMessage }, { status: 400 })]
+    return [null, apiErrorResponse(400, "invalid_request_body", errorMessage)]
   }
 }
 
@@ -121,7 +115,7 @@ export async function parseOptionalValidatedJsonBody<T>(
   const [raw, jsonErr] = await parseOptionalJsonBody<unknown>(req, options?.invalidJsonError ?? errorMessage)
   if (jsonErr || raw === undefined) return jsonErr ? [null, jsonErr] : [undefined, null]
   const parsed = schema.safeParse(raw)
-  if (!parsed.success) return [null, Response.json({ error: errorMessage }, { status: 400 })]
+  if (!parsed.success) return [null, apiErrorResponse(400, "validation_error", errorMessage)]
   return [parsed.data, null]
 }
 
@@ -135,10 +129,16 @@ export async function parseValidatedJsonBody<T>(
   if (jsonErr) return [null, jsonErr]
   const parsed = schema.safeParse(rawBody)
   if (!parsed.success) {
-    const body = fallbackError
-      ? { error: parsed.error.issues[0]?.message ?? fallbackError }
-      : { error: "validation error", details: formatZodIssues(parsed.error.issues) }
-    return [null, Response.json(body, { status: 400 })]
+    if (fallbackError) {
+      return [null, apiErrorResponse(400, "validation_error", parsed.error.issues[0]?.message ?? fallbackError)]
+    }
+    return [
+      null,
+      Response.json(
+        { error: "validation error", code: "validation_error", details: formatZodIssues(parsed.error.issues) },
+        { status: 400 },
+      ),
+    ]
   }
   return [parsed.data, null]
 }
@@ -157,19 +157,14 @@ async function resolveServerRoleWithDb<T>(
   if (!serverId) {
     return [
       null,
-      Response.json(
-        { error: opts?.missingError ?? "missing server id" },
-        { status: 400, headers: opts?.headers },
-      ),
+      apiErrorResponse(400, "missing_server_id", opts?.missingError ?? "missing server id", undefined, opts?.headers),
     ] as const
   }
   const userId = opts?.userId ?? c.get("humanAuth")!.userId
   const auth = await guard(db, serverId, userId)
   if (!auth.ok) {
-    return [
-      null,
-      Response.json({ error: auth.error }, { status: auth.status, headers: opts?.headers }),
-    ] as const
+    const code = auth.status === 404 ? "server_not_found" : "forbidden"
+    return [null, apiErrorResponse(auth.status, code, auth.error, undefined, opts?.headers)] as const
   }
   return [{ serverId, userId, db, member: auth.value }, null] as const
 }
@@ -182,23 +177,24 @@ export const resolveServerMemberRead = (c: Context<AppEnv>) =>
 
 export async function resolveOwnedBotPrimary(c: Context<AppEnv>, notFoundError = "bot not found") {
   const botId = c.req.param("id")
-  if (!botId) return [null, Response.json({ error: "missing bot id" }, { status: 400 })] as const
+  if (!botId) return [null, apiErrorResponse(400, "missing_bot_id", "missing bot id")] as const
   const userId = c.get("humanAuth")!.userId
   const db = getPrimaryDb(c.env.DB)
   const bot = await queries.communityBot.getBotOwnedBy(db, botId, userId)
-  if (!bot) return [null, Response.json({ error: notFoundError }, { status: 404 })] as const
+  if (!bot) return [null, apiErrorResponse(404, "bot_not_found", notFoundError)] as const
   return [{ bot, botId, userId, db }, null] as const
 }
 
 async function resolveChannelAccessWithDb(c: Context<AppEnv>, db: Database, userId?: string) {
   const channelId = c.req.param("id")
   if (!channelId) {
-    return [null, Response.json({ error: "missing channel id" }, { status: 400 })] as const
+    return [null, apiErrorResponse(400, "missing_channel_id", "missing channel id")] as const
   }
   const resolvedUserId = userId ?? c.get("humanAuth")!.userId
   const access = await requireChannelAccess(db, channelId, resolvedUserId)
   if (!access.ok) {
-    return [null, Response.json({ error: access.error }, { status: access.status })] as const
+    const code = access.status === 404 ? "channel_not_found" : "forbidden"
+    return [null, apiErrorResponse(access.status, code, access.error)] as const
   }
   return [{ channelId, userId: resolvedUserId, db, access: access.value }, null] as const
 }
@@ -211,7 +207,7 @@ export const resolveChannelAccessPrimary = (c: Context<AppEnv>, userId?: string)
 
 export function rejectBotResponse(actor: ApiCommunityActor): Response | null {
   if (actor.kind === "bot") {
-    return Response.json({ error: "forbidden: not available to bots" }, { status: 403 })
+    return apiErrorResponse(403, "bots_not_allowed", "forbidden: not available to bots")
   }
   return null
 }
@@ -222,7 +218,7 @@ export function requireHumanActor(
   if (actor.kind !== "human" || actor.isBot) {
     return {
       ok: false,
-      response: Response.json({ error: "forbidden: human-only endpoint" }, { status: 403 }),
+      response: apiErrorResponse(403, "human_only_endpoint", "forbidden: human-only endpoint"),
     }
   }
   return { ok: true, human: actor }
@@ -234,7 +230,7 @@ export function requireBotActor(
   if (actor.kind !== "bot" || actor.delegatedByUserId) {
     return {
       ok: false,
-      response: Response.json({ error: "forbidden: bot-only endpoint" }, { status: 403 }),
+      response: apiErrorResponse(403, "bot_only_endpoint", "forbidden: bot-only endpoint"),
     }
   }
   return { ok: true, bot: actor }
@@ -284,6 +280,11 @@ export function writeCommunityChannelRead(
   )
 }
 
+function channelRefErrorCode(status: number): string {
+  if (status === 404) return "channel_not_found"
+  return status === 403 ? "forbidden" : "invalid_channel_ref"
+}
+
 export async function resolveChannelLeaveTarget(
   db: Database,
   url: URL,
@@ -292,7 +293,7 @@ export async function resolveChannelLeaveTarget(
   pathTargetUserId: string | undefined,
 ): Promise<[{ channelId: string; targetUserId: string }, null] | [null, Response]> {
   if (!pathChannelId || !pathTargetUserId) {
-    return [null, Response.json({ error: "missing params" }, { status: 400 })]
+    return [null, apiErrorResponse(400, "missing_params", "missing params")]
   }
   if (actor.kind !== "bot") {
     return [{ channelId: pathChannelId, targetUserId: pathTargetUserId }, null]
@@ -300,22 +301,22 @@ export async function resolveChannelLeaveTarget(
   if (pathChannelId !== REF_PLACEHOLDER_ID || pathTargetUserId !== "self") {
     return [
       null,
-      Response.json({ error: "bots may only leave themselves by channel ref" }, { status: 403 }),
+      apiErrorResponse(403, "bot_leave_ref_required", "bots may only leave themselves by channel ref"),
     ]
   }
   const ref = url.searchParams.get("ref")
-  if (!ref) return [null, Response.json({ error: "channel ref required" }, { status: 400 })]
-  if (isDmRef(ref)) return [null, Response.json({ error: "DMs cannot be left" }, { status: 400 })]
+  if (!ref) return [null, apiErrorResponse(400, "channel_ref_required", "channel ref required")]
+  if (isDmRef(ref)) return [null, apiErrorResponse(400, "dm_cannot_be_left", "DMs cannot be left")]
   const resolved = await resolveTargetForMember(db, actor.userId, ref, {
     createDmIfMissing: false,
     createThreadIfMissing: false,
     callerKind: "bot",
   })
   if ("error" in resolved) {
-    return [null, Response.json({ error: resolved.message }, { status: resolved.error })]
+    return [null, apiErrorResponse(resolved.error, channelRefErrorCode(resolved.error), resolved.message)]
   }
   if (resolved.kind === "dm") {
-    return [null, Response.json({ error: "DMs cannot be left" }, { status: 400 })]
+    return [null, apiErrorResponse(400, "dm_cannot_be_left", "DMs cannot be left")]
   }
   return [{ channelId: resolved.channelId, targetUserId: actor.userId }, null]
 }
@@ -327,7 +328,7 @@ export async function resolveChannelRenameTarget(
   pathChannelId: string | undefined,
 ): Promise<[string, null] | [null, Response]> {
   if (!pathChannelId) {
-    return [null, Response.json({ error: "missing channel id" }, { status: 400 })]
+    return [null, apiErrorResponse(400, "missing_channel_id", "missing channel id")]
   }
   if (actor.kind === "human") {
     return [pathChannelId, null]
@@ -335,28 +336,29 @@ export async function resolveChannelRenameTarget(
   if (pathChannelId !== REF_PLACEHOLDER_ID) {
     return [
       null,
-      Response.json({ error: "bots may only rename side threads by channel ref" }, { status: 403 }),
+      apiErrorResponse(403, "bot_rename_ref_required", "bots may only rename side threads by channel ref"),
     ]
   }
   const ref = url.searchParams.get("ref")
-  if (!ref) return [null, Response.json({ error: "channel ref required" }, { status: 400 })]
+  if (!ref) return [null, apiErrorResponse(400, "channel_ref_required", "channel ref required")]
   let parsed: ReturnType<typeof parseRef>
   try {
     parsed = parseRef(ref)
   } catch {
-    return [null, Response.json({ error: "malformed channel ref" }, { status: 400 })]
+    return [null, apiErrorResponse(400, "malformed_channel_ref", "malformed channel ref")]
   }
   if (parsed.seq !== undefined) {
     return [
       null,
-      Response.json(
-        { error: "channel ref must not pin a specific message (#N) — use the /#N side thread ref" },
-        { status: 400 },
+      apiErrorResponse(
+        400,
+        "channel_ref_pin_forbidden",
+        "channel ref must not pin a specific message (#N) — use the /#N side thread ref",
       ),
     ]
   }
   if (parsed.threadRootSeq === undefined) {
-    return [null, Response.json({ error: "only side threads can be renamed" }, { status: 400 })]
+    return [null, apiErrorResponse(400, "side_thread_required", "only side threads can be renamed")]
   }
   const resolved = await resolveTargetForMember(db, actor.userId, ref, {
     createDmIfMissing: false,
@@ -364,10 +366,10 @@ export async function resolveChannelRenameTarget(
     callerKind: actor.kind === "bot" ? "bot" : "human",
   })
   if ("error" in resolved) {
-    return [null, Response.json({ error: resolved.message }, { status: resolved.error })]
+    return [null, apiErrorResponse(resolved.error, channelRefErrorCode(resolved.error), resolved.message)]
   }
   if (resolved.kind === "dm") {
-    return [null, Response.json({ error: "only side threads can be renamed" }, { status: 400 })]
+    return [null, apiErrorResponse(400, "side_thread_required", "only side threads can be renamed")]
   }
   return [resolved.channelId, null]
 }
@@ -421,12 +423,10 @@ export async function parseNotificationLevelBody(
   const [body, err] = await parseJsonBody<{ level?: string }>(req)
   if (err) return [null, err]
   if (!body.level || !(NOTIFICATION_LEVEL_VALUES as readonly string[]).includes(body.level)) {
+    const allowedLevels = NOTIFICATION_LEVEL_VALUES.join(", ")
     return [
       null,
-      Response.json(
-        { error: `level must be one of: ${NOTIFICATION_LEVEL_VALUES.join(", ")}` },
-        { status: 400 },
-      ),
+      apiErrorResponse(400, "invalid_notification_level", `level must be one of: ${allowedLevels}`),
     ]
   }
   return [body.level, null]

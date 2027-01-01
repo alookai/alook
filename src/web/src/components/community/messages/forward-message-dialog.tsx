@@ -8,6 +8,7 @@ import { toast } from "sonner"
 import { useForwardMessages } from "@/hooks/community/mutations/forward"
 import type { ForwardServerOption, ForwardTarget } from "@/hooks/community/use-forward-picker"
 import { toastApiError } from "@/lib/api/client"
+import type { FeatureErrorMap } from "@/lib/errors"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { formatPickerTargetLabel } from "./conversation-picker-body"
@@ -68,6 +69,16 @@ function buildForwardShellProps(
   }
 }
 
+const FORWARD_ERROR_MAP: FeatureErrorMap = {
+  rate_limited: () => i18n.community_shell_inbox_reply_rate_limited(),
+  user_blocked: () => i18n.community_messages_toast_cannot_send_user(),
+  system_message_forward_forbidden: () => i18n.community_messages_err_forward_cards_unsupported(),
+  interactive_card_forward_forbidden: () => i18n.community_messages_err_forward_cards_unsupported(),
+  forum_forward_forbidden: () => i18n.community_messages_err_forward_forum_unsupported(),
+  forward_messages_not_found: () => i18n.community_messages_err_forward_missing(),
+  private_page_share_forbidden: () => i18n.community_messages_err_forward_private_page(),
+}
+
 function LiveForwardMessageDialog(props: ForwardMessageDialogProps) {
   const forwardMutation = useForwardMessages()
 
@@ -87,7 +98,7 @@ function LiveForwardMessageDialog(props: ForwardMessageDialogProps) {
           props.onForwarded?.(target)
           close()
         } catch (error) {
-          toastApiError(error, i18n.community_messages_forward_failed_toast())
+          toastApiError(error, i18n.community_messages_forward_failed_toast(), { map: FORWARD_ERROR_MAP })
         }
       }}
     />

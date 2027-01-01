@@ -1,5 +1,6 @@
 import { CACHE_REVALIDATE, communityBotAvatarUrl, communityUserAvatarUrl, createLogger } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { apiErrorResponse } from "./api-error"
 import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "./attachment-media"
 import type { ApiExecutionContextLike } from "./broadcast"
 import {
@@ -290,7 +291,7 @@ export function resolveAvatarMediaDelivery(
   const resolved = resolveAvatarMediaKey(subject, state)
   if (resolved.kind === "invalid") {
     onInvalid()
-    return { kind: "response", response: Response.json({ error: "not found" }, { status: 404 }) }
+    return { kind: "response", response: apiErrorResponse(404, "avatar_not_found", "not found") }
   }
 
   const searchParams = new URL(req.url).searchParams
@@ -341,18 +342,21 @@ export async function uploadAndPublishBotAvatar(
   },
 ): Promise<Response> {
   if (!(await queries.communityBot.getBotOwnedBy(db, input.botId, input.ownerId))) {
-    return Response.json({ error: "bot not found" }, { status: 404 })
+    return apiErrorResponse(404, "bot_not_found", "bot not found")
   }
 
   const upload = await handleBotAvatarUpload(req, bucket, input.botId)
-  if (!upload.ok) return Response.json({ error: upload.error }, { status: upload.status })
+  if (!upload.ok) {
+    const code = upload.status === 413 ? "avatar_too_large" : "invalid_avatar_upload"
+    return apiErrorResponse(upload.status, code, upload.error)
+  }
 
   const persisted = await persistUploadedBotAvatar(db, bucket, {
     botId: input.botId,
     ownerId: input.ownerId,
     objectKey: upload.key,
   })
-  if (persisted.kind === "not_found") return Response.json({ error: "bot not found" }, { status: 404 })
+  if (persisted.kind === "not_found") return apiErrorResponse(404, "bot_not_found", "bot not found")
   if (persisted.kind === "failed") return Response.json({ error: "internal error" }, { status: 500 })
 
   const subject: ApiAvatarSubject = { kind: "bot", id: input.botId }
