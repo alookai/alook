@@ -6,6 +6,7 @@ import {
   requestedCommunityContract,
   requestsCommunityContract,
 } from "@alook/shared"
+import { PAGE_ASSET_PATH_PATTERN } from "@alook/shared/skill-markdown"
 import type { MiddlewareHandler } from "hono"
 import {
   extractLegacyErrorCode,
@@ -13,6 +14,10 @@ import {
   sanitizeApiErrorParams,
 } from "../services/api-error"
 import type { AppEnv } from "../types"
+
+const COMMUNITY_PAGE_MEDIA_PATH_RE = new RegExp(
+  `^\\/api\\/community\\/pages\\/[^/]+\\/(?:cover|assets\\/${PAGE_ASSET_PATH_PATTERN})$`,
+)
 
 export function isCommunityMediaReadRequest(request: Request): boolean {
   if (request.method !== "GET" && request.method !== "HEAD") return false
@@ -22,7 +27,7 @@ export function isCommunityMediaReadRequest(request: Request): boolean {
     /\/(?:users|servers|bots)\/[^/]+\/(?:avatar|icon)$/.test(path)
     || /^\/api\/community\/invites\/[^/]+\/(?:icon|avatars\/[^/]+)$/.test(path)
     || /^\/api\/community\/share-image\/avatar\//.test(path)
-    || /^\/api\/community\/pages\/[^/]+\/(?:cover|assets\/[^/]+)$/.test(path)
+    || COMMUNITY_PAGE_MEDIA_PATH_RE.test(path)
     || /^\/api\/community\/memes\/builtin\/[^/]+$/.test(path)
     || /^\/api\/community\/machines\/transfer-blobs\/[^/]+$/.test(path)
     || /\/channels\/[^/]+\/attachments\/[^/]+(?:\/thumbnail)?$/.test(path)

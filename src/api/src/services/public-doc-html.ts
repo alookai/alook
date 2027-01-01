@@ -7,6 +7,7 @@ import {
   stripLeadingMatchingTitleHeading,
 } from "@alook/shared/doc-markdown"
 import { ALOOK_PUBLIC_LOGO_SVG, PUBLIC_PAGE_TESTIDS } from "@alook/shared/public-share-constants"
+import { encodeAssetPathSegments, parseSkillFrontmatter } from "@alook/shared/skill-markdown"
 
 const ALOOK_HOME_URL = "https://alook.ai"
 const PUBLIC_BADGE_LOGO_SVG = ALOOK_PUBLIC_LOGO_SVG
@@ -28,6 +29,9 @@ export interface ApiPublicDocHtmlInput {
   markdown: string
   updatedAt?: string
   etag?: string
+  kind?: "docs" | "skill"
+  publicToken?: string
+  assets?: ReadonlyArray<{ path: string; size: number }>
 }
 
 function editorialCss(): string {
@@ -343,6 +347,14 @@ body {
 .doc-toc a { display: block; font-size: 0.8125rem; line-height: 1.4; color: var(--muted); text-decoration: none; }
 .doc-toc a:hover { color: var(--ink); }
 .doc-toc li[data-level="3"] a { padding-left: 10px; font-size: 0.78rem; }
+.doc-skill-desc { margin: 8px 0 0; font-size: 0.95rem; line-height: 1.5; color: var(--muted); }
+.doc-assets { margin-top: 32px; }
+.doc-assets h2 { margin: 0 0 12px; font-size: 1rem; font-weight: 600; }
+.doc-assets ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.doc-assets li { display: flex; justify-content: space-between; gap: 12px; font-size: 0.875rem; }
+.doc-assets a { color: var(--primary); text-decoration: none; font-family: ui-monospace, Menlo, monospace; }
+.doc-assets a:hover { text-decoration: underline; }
+.doc-assets span { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
 ${PUBLIC_BADGE_CSS}
 `.trim()
 }
@@ -372,21 +384,40 @@ const PUBLIC_DOC_CSP = [
   "frame-ancestors 'none'",
 ].join("; ")
 
+const formatAssetBytes = (size: number): string =>
+  size >= 1048576 ? `${(size / 1048576).toFixed(1)} MiB`
+    : size >= 1024 ? `${(size / 1024).toFixed(1)} KiB`
+      : `${size} B`
+
 export function renderPublicDocResponse(input: ApiPublicDocHtmlInput): Response {
-  const doc = stripLeadingMatchingTitleHeading(markdownToDocJson(input.markdown), input.title)
+  const isSkill = input.kind === "skill"
+  const parsedSkill = isSkill ? parseSkillFrontmatter(input.markdown) : null
+  const doc = stripLeadingMatchingTitleHeading(
+    markdownToDocJson(parsedSkill?.bodyMarkdown ?? input.markdown),
+    input.title,
+  )
   const headings = extractDocHeadings(doc)
   const showToc = headings.length >= 3
   const bodyHtml = renderDocJsonToHtml(doc)
   const escapedTitle = escapeHtmlText(input.title)
+  const defaultMeta = isSkill ? "Alook Skill" : "Alook Doc"
+  const parsedDate = input.updatedAt ? new Date(input.updatedAt) : null
+  const updatedLabel = parsedDate && Number.isFinite(parsedDate.getTime())
+    ? `${isSkill ? "Skill · " : ""}Updated ${parsedDate.toISOString().slice(0, 10)}`
+    : defaultMeta
 
-  const updatedLabel = input.updatedAt
-    ? (() => {
-        const d = new Date(input.updatedAt)
-        return Number.isFinite(d.getTime())
-          ? `Updated ${d.toISOString().slice(0, 10)}`
-          : "Alook Doc"
-      })()
-    : "Alook Doc"
+  const skillDescHtml = parsedSkill?.meta.description
+    ? `<p class="doc-skill-desc">${escapeHtmlText(parsedSkill.meta.description)}</p>`
+    : ""
+  const assetsHtml = isSkill && input.publicToken && input.assets && input.assets.length > 0
+    ? `<section class="doc-assets"><h2>Attached Files (${input.assets.length})</h2><ul>${input.assets
+        .map((a) => {
+          const href = `/p/${encodeURIComponent(input.publicToken!)}/assets/${encodeAssetPathSegments(a.path)}`
+          return `<li><a href="${escapeHtmlText(href)}" download>${escapeHtmlText(a.path)}</a>`
+            + `<span>${formatAssetBytes(a.size)}</span></li>`
+        })
+        .join("")}</ul></section>`
+    : ""
 
   const tocHtml = showToc
     ? `<nav class="doc-toc" aria-label="On this page"><p class="doc-toc-title">On this page</p><ul>${headings
@@ -394,7 +425,14 @@ export function renderPublicDocResponse(input: ApiPublicDocHtmlInput): Response 
         .join("")}</ul></nav>`
     : ""
 
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">${PUBLIC_FAVICON_HTML}<title>${escapedTitle} · Alook</title><style>${EDITORIAL_CSS}</style></head><body><div class="doc-shell" data-has-toc="${showToc ? "true" : "false"}"><article class="doc-article" data-testid="${PUBLIC_PAGE_TESTIDS.publicDocArticle}"><header><h1 class="doc-title">${escapedTitle}</h1><p class="doc-meta">${escapeHtmlText(updatedLabel)}</p></header><div class="doc-prose">${bodyHtml}</div></article>${tocHtml}</div>${PUBLIC_BADGE_HTML}<script>${PUBLIC_DOC_SCRIPT}</script></body></html>`
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport"`
+    + ` content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin">`
+    + `<meta name="robots" content="noindex,nofollow">${PUBLIC_FAVICON_HTML}<title>${escapedTitle} · Alook</title>`
+    + `<style>${EDITORIAL_CSS}</style></head><body><div class="doc-shell" data-has-toc="${showToc ? "true" : "false"}">`
+    + `<article class="doc-article" data-testid="${PUBLIC_PAGE_TESTIDS.publicDocArticle}">`
+    + `<header><h1 class="doc-title">${escapedTitle}</h1><p class="doc-meta">${escapeHtmlText(updatedLabel)}</p>`
+    + `${skillDescHtml}</header><div class="doc-prose">${bodyHtml}</div>${assetsHtml}</article>${tocHtml}</div>`
+    + `${PUBLIC_BADGE_HTML}<script>${PUBLIC_DOC_SCRIPT}</script></body></html>`
 
   return new Response(html, {
     status: 200,

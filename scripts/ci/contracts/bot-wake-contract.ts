@@ -269,7 +269,7 @@ export const BOT_WAKE_SITE_ALLOWLIST: Readonly<Record<string, BotWakeAllowlistEn
  * Schedule, hidden-bot egress, and webhook signature verification gate functions.
  */
 export const BOT_WAKE_GATE_GUARD_RULES: readonly BotWakeGateGuardRule[] = [
-  gate("src/shared/src/community/doc-storage.ts", "resolvePageDelegation", [
+  gate("src/shared/src/community/doc-storage.ts", "resolvePageAccess", [
     "call:requireMessageSurfaceCommunicationAccessBatch", "call:isArchivedSurface",
   ]),
   gate("src/shared/src/community/doc-storage.ts", "resolvePageCreatorBot", [

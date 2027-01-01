@@ -204,9 +204,14 @@ describe("CLI page kv commands", () => {
       const help = cap.text();
       const normalized = help.replace(/\s+/g, " ");
       for (const s of snippets) expect(normalized).toContain(s);
+      if (argv.length === 2 && argv[1] === "-h") {
+        expect(normalized).not.toContain("Skills");
+        expect(normalized).not.toContain("asset ");
+      }
       if (argv[1] === "upload") {
         const optionsSection = help.split("Options:")[1]?.split("Dashboard JSON")[0] ?? "";
         expect(optionsSection).not.toContain("--id <id>");
+        expect(optionsSection).not.toContain("--skill");
         const exampleMatch = help.match(/Example:\n\s+(\{[^\n]+\})/);
         expect(exampleMatch).not.toBeNull();
         expect(parseDashboardContent(exampleMatch![1]!).ok).toBe(true);
@@ -420,6 +425,15 @@ describe("CLI page upload --dashboard", () => {
         },
       });
       expect(Array.from(await fsp.readFile(outPng1p))).toEqual([137, 80, 78, 71]);
+      // Explicit empty --if-match on page asset upload MUST fail locally (never downgrade to unconditional overwrite)
+      const uploadSpy = vi.fn();
+      setApiForTesting({ pageAssetUpload: uploadSpy } as unknown as ServerApi);
+      const emptyIfMatch = await runCliJson([
+        "page", "asset", "upload", "--id", "pg_1", "--file", join(gameDir, "index.html"),
+        "--path", "notes/a.txt", "--if-match", "   ",
+      ]);
+      expect(String(emptyIfMatch.error)).toContain("--if-match cannot be empty");
+      expect(uploadSpy).not.toHaveBeenCalled();
     } finally {
       setLocalPageCoverCapturerForTesting(null);
       await fsp.rm(gameDir, { recursive: true, force: true });

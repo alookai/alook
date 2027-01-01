@@ -147,6 +147,7 @@ describe("softDeleteBot user.id foreign-key exhaustive contract", () => {
       "community_friendship.addressee_id",
       "community_friendship.requester_id",
       "community_message_mark.user_id",
+      "community_page_writer.user_id",
       "community_schedule_event.created_by_user_id",
       "community_server_member.user_id",
       "community_user_profile.user_id",
@@ -172,7 +173,7 @@ describe("softDeleteBot user.id foreign-key exhaustive contract", () => {
     const handledMigrated = audit.migratedForeignKeys.filter((fk) =>
       handledSet.has(`${fk.sqlTable}.${fk.column}`),
     )
-    expect(handledMigrated.length).toBe(13)
+    expect(handledMigrated.length).toBe(14)
     expect(handledMigrated.every((fk) => fk.indexed)).toBe(true)
   })
 

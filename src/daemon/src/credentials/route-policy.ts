@@ -546,10 +546,30 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     requestTransform: "piiAttachmentUpload",
   }),
   cloudRoute("pages.cover.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/cover$/, "read", PUB),
+  cloudRoute("pages.assets.list", ["GET"], /^\/api\/community\/pages\/[^/]+\/assets$/, "read", PUB),
   cloudRoute("pages.assets.upload", ["POST"], /^\/api\/community\/pages\/[^/]+\/assets$/, "attach", PUB, {
     requestTransform: "piiAttachmentUpload",
   }),
-  cloudRoute("pages.assets.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/assets\/[^/]+$/, "read", PUB),
+  cloudRoute("pages.assets.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/assets\/.+$/, "read", PUB),
+  cloudRoute("pages.assets.delete", ["DELETE"], /^\/api\/community\/pages\/[^/]+\/assets\/.+$/, "send", PUB),
+  cloudRoute(
+    "pages.writers.collection",
+    ["GET", "POST"],
+    /^\/api\/community\/pages\/[^/]+\/writers$/,
+    getReadElseSend,
+    PUB,
+    {
+      mainOnly: nonGetMainOnly,
+      requestTransform: (method) => (method === "POST" ? "piiJsonStrings" : undefined),
+    },
+  ),
+  cloudRoute(
+    "pages.writers.item",
+    ["DELETE"],
+    /^\/api\/community\/pages\/[^/]+\/writers\/[^/]+$/,
+    "send",
+    PUB,
+  ),
   cloudRoute("pages.operations", ["POST"], /^\/api\/community\/pages\/[^/]+\/operations$/, "send", PUB, {
     requestTransform: "piiJsonStrings",
   }),
@@ -606,6 +626,7 @@ const CLOUD_MAIN_ONLY_ROUTE_IDS = new Set([
   "bots.triggerRequests",
   "platform.feedback",
   "pages.delete",
+  "pages.writers.item",
 ]);
 
 export function isMainOnlyRoute(spec: ProxyRouteSpec, method: string): boolean {

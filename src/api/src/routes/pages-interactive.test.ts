@@ -93,6 +93,7 @@ const q = vi.hoisted(() => ({
     getReadablePage: vi.fn(),
     getReadableResource: vi.fn(),
     listReadablePageChannels: vi.fn(),
+    isExplicitPageWriter: vi.fn(),
     deleteOwnedPage: vi.fn(),
     getPageByPublicShareToken: vi.fn(),
     setPagePublicShareToken: vi.fn(),
@@ -232,6 +233,7 @@ describe("interactive Alook Page routes (live KV proxy, private-inbox send, visi
     mockCommAccess.mockResolvedValue({ ok: true, value: {} })
     mockSurfaceAccess.mockResolvedValue({ ok: true, value: {} })
     q.communityPage.isPageBoundToReadOnlyServerForBot.mockResolvedValue(false)
+    q.communityPage.isExplicitPageWriter.mockResolvedValue(false)
     q.communityBan.findBannedUserIdInServer.mockResolvedValue(null)
     q.communityBan.findBannedServerIds.mockImplementation(async (db: unknown, sids: readonly string[], ...u: string[]) =>
       new Set((await Promise.all(sids.map(async (s) => ((await q.communityBan.findBannedUserIdInServer(db, s, ...u)) ? s : null)))).filter(Boolean) as string[]),
@@ -385,6 +387,18 @@ describe("interactive Alook Page routes (live KV proxy, private-inbox send, visi
       body: JSON.stringify({ op: "set", key: "hack", value: 1 }),
     }, env)
     expect(memberPost.status).toBe(403)
+
+    // Explicit writer grant allows POST /kv for exact granted user
+    q.session.getSessionWithUserByToken.mockResolvedValueOnce(
+      makeHumanSession({ userId: "member_1", email: "member@example.test" }),
+    )
+    q.communityPage.isExplicitPageWriter.mockResolvedValueOnce(true)
+    const grantedMemberPost = await app.request("https://alook.ai/api/community/pages/pg_int_1/kv", {
+      method: "POST",
+      headers: contractHeaders({ Cookie: humanCookie("tok_member"), "Content-Type": "application/json" }),
+      body: JSON.stringify({ op: "set", key: "collab", value: 2 }),
+    }, env)
+    expect(grantedMemberPost.status).toBe(200)
 
     // Owner del removes key
     const delRes = await app.request("https://alook.ai/api/community/pages/pg_int_1/kv", {
@@ -690,6 +704,7 @@ describe("interactive Alook Page routes (live KV proxy, private-inbox send, visi
       makeHumanSession({ userId: "member_1", email: "member@example.test" }),
     )
     q.communityPage.getReadablePage.mockResolvedValue(linkedPage({ channelType: "text", channelServerId: "srv_1" }))
+    q.communityPage.isExplicitPageWriter.mockResolvedValue(true)
     q.communityUserProfile.resolveHiddenBotIds.mockResolvedValue(new Set(["bot_1"]))
 
     const hiddenViewer = await app.request("https://alook.ai/api/community/pages/pg_int_1/viewer-token", {
@@ -853,7 +868,7 @@ describe("interactive Alook Page routes (live KV proxy, private-inbox send, visi
   })
 
   it("rejects docs/slides/dashboard on /kv and /send, and enforces bot surface/ban isolation", async () => {
-    for (const nonPageType of ["docs", "slides", "dashboard"] as const) {
+    for (const nonPageType of ["docs", "slides", "dashboard", "skill"] as const) {
       q.communityPage.getReadableResource.mockResolvedValue(basePage({ type: nonPageType }))
       q.communityPage.getReadablePage.mockResolvedValue(linkedPage({ type: nonPageType }))
       q.communityPage.getPageByPublicShareToken.mockResolvedValue(basePage({ type: nonPageType, publicShareToken: "Q".repeat(43) }))
@@ -881,11 +896,12 @@ describe("interactive Alook Page routes (live KV proxy, private-inbox send, visi
       await expect(vt.json()).resolves.toMatchObject({ canWrite: false, canSend: false, botName: null })
     }
 
-    // External member hitting Page whose creator bot lacks surface access or is banned
+    // External member (explicit writer) hitting Page whose creator bot lacks surface access or is banned
     q.session.getSessionWithUserByToken.mockResolvedValue(
       makeHumanSession({ userId: "member_1", email: "member@example.test" }),
     )
     q.communityPage.getReadablePage.mockResolvedValue(linkedPage())
+    q.communityPage.isExplicitPageWriter.mockResolvedValue(true)
     mockCommAccess.mockImplementation(async (_db: unknown, _id: string, uid: string) =>
       uid === "bot_1" ? { ok: false, status: 403, error: "forbidden" } : { ok: true, value: {} },
     )

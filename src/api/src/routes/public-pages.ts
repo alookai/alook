@@ -1,7 +1,7 @@
 import { AlookPagePublicTokenSchema } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import {
-  buildDashboardCompositeEtag,
+  buildBundleCompositeEtag,
   headDocMetadataFromR2,
   matchesIfNoneMatch,
   readDocFromR2,
@@ -48,14 +48,14 @@ export const publicPagesRoutes = new Hono<AppEnv>()
     if (ifNoneMatch) {
       const head = await headDocMetadataFromR2(c.env, page.id)
       if (!head) return Response.json({ error: "Dashboard not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })
-      const headEtag = buildDashboardCompositeEtag(head.etag, page.title)
+      const headEtag = buildBundleCompositeEtag(head.etag, { title: page.title })
       if (matchesIfNoneMatch(ifNoneMatch, headEtag)) {
         return new Response(null, { status: 304, headers: { ...PUBLIC_DASHBOARD_HEADERS, ETag: `"${headEtag}"` } })
       }
     }
     const stored = await readDocFromR2(c.env, page.id)
     if (!stored) return Response.json({ error: "Dashboard not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })
-    const etag = buildDashboardCompositeEtag(stored.etag, page.title)
+    const etag = buildBundleCompositeEtag(stored.etag, { title: page.title })
     return Response.json(
       { title: page.title, markdown: stored.markdown, updatedAt: stored.updatedAt ?? page.createdAt, etag },
       { headers: { ...PUBLIC_DASHBOARD_HEADERS, ETag: `"${etag}"` } },

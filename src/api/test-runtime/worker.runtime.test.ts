@@ -1347,10 +1347,38 @@ describe("alook-api workerd runtime", () => {
       ).status,
     ).toBe(403)
 
+    // Unified permission model: direct channel member defaults to read-only until explicitly granted.
     const directMemberDocRes = await getDoc(forwarder.headers, msgPageId)
     expect(directMemberDocRes.status).toBe(200)
     await expect(directMemberDocRes.json()).resolves.toMatchObject({
+      canEdit: false,
+      canManageShare: false,
+    })
+
+    const [fwdProfile] = await queries.user.getUsersByIdsInternal(primaryDb, [forwarder.user.id])
+    const grantWriterRes = await apiJson(
+      "POST",
+      `/api/community/pages/${docPageId}/writers`,
+      owner.headers,
+      { handle: `${fwdProfile!.name}#${fwdProfile!.discriminator}` },
+    )
+    expect(grantWriterRes.status).toBe(201)
+    const grantedMemberDocRes = await getDoc(forwarder.headers, msgPageId)
+    expect(grantedMemberDocRes.status).toBe(200)
+    await expect(grantedMemberDocRes.json()).resolves.toMatchObject({
       canEdit: true,
+      canManageShare: false,
+    })
+    const revokeWriterRes = await apiJson(
+      "DELETE",
+      `/api/community/pages/${docPageId}/writers/${encodeURIComponent(forwarder.user.id)}`,
+      owner.headers,
+    )
+    expect(revokeWriterRes.status).toBe(200)
+    const revokedMemberDocRes = await getDoc(forwarder.headers, msgPageId)
+    expect(revokedMemberDocRes.status).toBe(200)
+    await expect(revokedMemberDocRes.json()).resolves.toMatchObject({
+      canEdit: false,
       canManageShare: false,
     })
 

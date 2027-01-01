@@ -4,7 +4,7 @@ import {
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import {
-  authorizeHouseholdBotPageMutation, resolvePageCreatorBot, resolvePageInteractiveAccess, type DocAccessActor,
+  resolvePageCreatorBot, resolvePageInteractiveAccess, type DocAccessActor,
 } from "@alook/shared/doc-storage"
 import { proxyPageLiveKv } from "@alook/shared/page-viewer"
 import { Hono, type Context } from "hono"
@@ -116,21 +116,16 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
     const parsed = raw.ok ? AlookPageKvWriteSchema.safeParse(raw.value) : null
     if (!parsed?.success) return interactiveErr(400, "invalid_kv_payload", "Invalid KV payload")
     const db = getPrimaryDb(c.env.DB)
-    const page = await queries.communityPage.getReadableResource(db, c.req.param("id")!, actor.userId)
-    if (!page || !isStaticHtmlPageType(page.type)) {
+    const access = await resolvePageInteractiveAccess(db, c.req.param("id")!, actor)
+    if (!access) {
       return interactiveErr(404, "page_not_found", "Page not found")
     }
-    const isOwnerHousehold = actor.kind === "human"
-      ? page.ownerUserId === actor.userId
-      : page.ownerUserId === actor.ownerUserId
-    if (!isOwnerHousehold) {
-      return interactiveErr(403, "page_kv_owner_only", "Only the page owner can modify KV")
+    if (!access.canWrite) {
+      return access.writeDeniedError
+        ? interactiveErr(403, "page_mutation_forbidden", access.writeDeniedError)
+        : interactiveErr(403, "page_kv_owner_only", "Only authorized page writers can modify KV")
     }
-    if (actor.kind === "bot") {
-      const mutAuth = await authorizeHouseholdBotPageMutation(db, page.id, actor.userId)
-      if (!mutAuth.ok) return interactiveErr(403, "page_mutation_forbidden", mutAuth.error)
-    }
-    const res = await proxyPageLiveKv(c.env, page.artifactId, { method: "POST", body: parsed.data })
+    const res = await proxyPageLiveKv(c.env, access.page.artifactId, { method: "POST", body: parsed.data })
     return forwardLiveKvResponse(res)
   })
   .post("/:id/send", requireHumanAuth(), async (c) => {

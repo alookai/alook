@@ -41,7 +41,8 @@ import { BotInitialMemorySchema } from "./bot-initial-memory";
 import type { DecisionCardInput } from "./decision-card";
 import type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./platform";
 import type {
-  AlookDocPageResult, AlookDocUpdate, AlookPageEmbed, AlookPageType, PageKvServerApi,
+  AlookDocPageResult, AlookDocUpdate, AlookPageEmbed, AlookPageListRequest,
+  AlookPageListResult, AlookPageType, PageKvServerApi,
 } from "./page";
 import type { ScheduleCreateRequest, ScheduleEvent, ScheduleListResponse, ScheduleUpdateRequest } from "./schedule";
 /**
@@ -647,14 +648,13 @@ export interface ServerApi extends MailServerApi, PageKvServerApi {
   send(req: SendRequest): Promise<SendResponse>;
   forward?(req: ForwardRequest): Promise<SendResponse>;
   externalSend?(req: ExternalSendRequest): Promise<ExternalReplySendResponse>;
-  pageList(req: { limit?: number; cursor?: string }): Promise<{ total: number; pages: { id: string; type: string; title: string; createdAt: string; messageCount: number }[]; nextCursor?: string }>;
+  pageList(req: AlookPageListRequest): Promise<AlookPageListResult>;
   pageDelete(req: { id: string }): Promise<{ deleted: true }>;
   pageCover(req: { id: string; data: Uint8Array; contentType: string }): Promise<{ id: string; etag: string }>;
   pageCreate(req: { archiveAttachmentId: string; type?: AlookPageType; title?: string }): Promise<AlookPageEmbed>;
   pageUpdate?(req: { id: string; archiveAttachmentId: string; title?: string }): Promise<AlookPageEmbed>;
   pageDocRead?(req: { id: string }): Promise<AlookDocPageResult>;
   pageDocWrite?(req: { id: string } & AlookDocUpdate): Promise<AlookDocPageResult>;
-  pageAssetUpload?(req: { id: string; data: Uint8Array; contentType: string; filename?: string }): Promise<{ path: string; name: string; contentType: string; size: number; url: string }>;
   /** Read history for a channel with seq-anchored pagination. */
   read(req: ReadRequest): Promise<Page<Message>>;
 

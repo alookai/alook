@@ -968,10 +968,38 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
         mailRead: (c) => run("mailRead", () => c.mailRead!({ mailRef: "ext_gm_1" })),
         mailDraft: (c) => run("mailDraft", () => c.mailDraft!({ to: ["alice@example.com"], subject: "Draft", text: "Hello" })),
         mailSend: (c) => run("mailSend", () => c.mailSend!({ to: ["alice@example.com"], subject: "Hello", text: "World" })),
-        pageList: (c) => run("pageList", () => c.pageList({ limit: 10 })),
+        pageList: async (c) => {
+          await run("pageList:all", () => c.pageList({ limit: 10 }));
+          await run("pageList:skill", () => c.pageList({ type: "skill", limit: 20, includeExcerpt: true }));
+        },
         pageDelete: (c) => run("pageDelete", () => c.pageDelete({ id: "page_1" })),
         pageCover: (c) => run("pageCover", () => c.pageCover({ id: "page_1", data: new Uint8Array([1, 2]), contentType: "image/png" })),
-        pageAssetUpload: (c) => run("pageAssetUpload", () => c.pageAssetUpload!({ id: "page_1", data: new Uint8Array([1, 2]), contentType: "image/png", filename: "hero.png" })),
+        pageAssetList: (c) => run("pageAssetList", () => c.pageAssetList!({ id: "page_1" })),
+        pageAssetUpload: async (c) => {
+          await run("pageAssetUpload:slides", () => c.pageAssetUpload!({
+            id: "page_1", data: new Uint8Array([1, 2]), contentType: "image/png", filename: "hero.png",
+          }));
+          await run("pageAssetUpload:skill", () => c.pageAssetUpload!({
+            id: "page_1",
+            data: new Uint8Array([1, 2]),
+            contentType: "text/x-python",
+            filename: "run.py",
+            path: "scripts/run.py",
+          }));
+        },
+        pageAssetDownload: (c) => run("pageAssetDownload", () => c.pageAssetDownload!({
+          id: "page_1", path: "scripts/run.py", destPath: path.join(tmpDir, "run.py"),
+        })),
+        pageAssetDelete: (c) => run("pageAssetDelete", () => c.pageAssetDelete!({
+          id: "page_1", path: "scripts/run.py",
+        })),
+        pageWriterList: (c) => run("pageWriterList", () => c.pageWriterList!({ id: "page_1" })),
+        pageWriterGrant: (c) => run("pageWriterGrant", () => c.pageWriterGrant!({
+          id: "page_1", handle: "bob#0042",
+        })),
+        pageWriterRevoke: (c) => run("pageWriterRevoke", () => c.pageWriterRevoke!({
+          id: "page_1", userId: "user_bob",
+        })),
         pageCreate: (c) => run("pageCreate", () => c.pageCreate({ type: "docs", title: "Spec" } as never)),
         pageUpdate: (c) => run("pageUpdate", () => c.pageUpdate!({ id: "page_1", archiveAttachmentId: "att_v2", title: "Updated Page" })),
         pageDocRead: (c) => run("pageDocRead", () => c.pageDocRead!({ id: "page_1" })),
@@ -1073,6 +1101,9 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
         "POST users.inbox.pull": null,
         "POST users.inbox.ack": null,
         "DELETE pages.delete": null,
+        "DELETE pages.assets.delete": null,
+        "POST pages.writers.collection": "piiJsonStrings",
+        "DELETE pages.writers.item": null,
         "PUT pages.update": "piiPageUpload",
         "PUT pages.cover": "piiAttachmentUpload",
         "POST pages.assets.upload": "piiAttachmentUpload",
@@ -1231,5 +1262,47 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
       )?.auditOperation,
     ).toBe("createCategory");
     expect(matchProxyRoute("POST", "/api/community/channels")?.auditOperation).toBe("createChannel");
+  });
+
+  it("blocks dot-segment traversal paths in pageAssetDownload and pageAssetDelete with 0 HTTP calls", async () => {
+    const fetchSpy = vi.fn(async () => new Response("should not be called", { status: 200 }));
+    const api = createProxyServerApi({
+      proxyUrl: "http://127.0.0.1:9999",
+      voucher: "v_tok",
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+    });
+    for (const badPath of ["../../pg_other", "../../pg_other/doc", "..", ".", ".hidden", "a\\b"]) {
+      await expect(api.pageAssetDelete!({ id: "skl_1", path: badPath })).rejects.toThrow(/invalid asset path/i);
+      await expect(
+        api.pageAssetDownload!({ id: "skl_1", path: badPath, destPath: "/tmp/out.txt" }),
+      ).rejects.toThrow(/invalid asset path/i);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Explicit empty string ifMatch MUST be forwarded in FormData (never silently dropped)
+    let capturedForm: FormData | null = null;
+    const casFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      capturedForm = init?.body instanceof FormData ? init.body : null;
+      return new Response(
+        JSON.stringify({ path: "notes/a.txt", name: "a.txt", contentType: "text/plain", size: 1, url: "/u" }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    });
+    const casApi = createProxyServerApi({
+      proxyUrl: "http://127.0.0.1:9999",
+      voucher: "v_tok",
+      fetchImpl: casFetch as unknown as typeof fetch,
+    });
+    await casApi.pageAssetUpload!({
+      id: "pg_1",
+      data: new Uint8Array([97]),
+      contentType: "text/plain",
+      filename: "a.txt",
+      path: "notes/a.txt",
+      ifMatch: "",
+    });
+    expect(capturedForm).not.toBeNull();
+    expect(capturedForm!.has("ifMatch")).toBe(true);
+    expect(capturedForm!.get("ifMatch")).toBe("");
   });
 });

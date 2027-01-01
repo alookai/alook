@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import { queries, type Database } from "../db/exports"
-import { resolvePageCreatorBot, resolvePageDelegation } from "./doc-storage"
+import { resolvePageAccess, resolvePageCreatorBot } from "./doc-storage"
 import { isStaticHtmlPageType } from "./page"
 
 const PAGE_VIEWER_TTL_MS = 60_000
@@ -219,7 +219,7 @@ export async function issuePageViewer(
       nodeEnv: options?.nodeEnv,
     }),
     (async () => {
-      const resolvedAccess = await resolvePageDelegation(activeDb, page, linked, { kind: "human", userId })
+      const resolvedAccess = await resolvePageAccess(activeDb, page, linked, { kind: "human", userId })
       const resolvedBot = isInteractivePage ? await resolvePageCreatorBot(activeDb, resolvedAccess, userId) : null
       return { access: resolvedAccess, creatorBot: resolvedBot }
     })(),

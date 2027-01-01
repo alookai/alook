@@ -1146,6 +1146,7 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
     const otherPages = [
       { kind: "alook_page" as const, id: "pg_p", type: "page", title: "Board" },
       { kind: "alook_page" as const, id: "pg_d", type: "docs", title: "Spec" },
+      { kind: "alook_page" as const, id: "pg_sk", type: "skill", title: "Audit Skill" },
     ];
     const unsignedMsg: Message = {
       seq: "#11",
@@ -1162,10 +1163,10 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
     const unpinnedOut = unpinnedTrust.verifyInboxMessage(unsignedMsg, {
       botSelfUserId: BOT_ID, botSelfHandle: BOT_HANDLE, nowMs: NOW,
     });
-    expect(unpinnedOut?.content.pages?.map((p) => p.type)).toEqual(["game", "page", "docs"]);
+    expect(unpinnedOut?.content.pages?.map((p) => p.type)).toEqual(["game", "page", "docs", "skill"]);
     const histUnpinned: { messages: Message[] } = { messages: [structuredClone(unsignedMsg)] };
     expect(sanitizeHistoryJsonBody(histUnpinned, false).ok).toBe(true);
-    expect(histUnpinned.messages[0]?.content.pages?.map((p) => p.type)).toEqual(["game", "page", "docs"]);
+    expect(histUnpinned.messages[0]?.content.pages?.map((p) => p.type)).toEqual(["game", "page", "docs", "skill"]);
 
     // 2. Pinned trust -> unsigned external, owner-signed, household-bot-signed, and history preserve type: "game"
     const { root, store } = makePinnedGateway();
@@ -1173,10 +1174,10 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
     const pinnedUnsigned = pinnedTrust.verifyInboxMessage(unsignedMsg, {
       botSelfUserId: BOT_ID, botSelfHandle: BOT_HANDLE, nowMs: NOW,
     });
-    expect(pinnedUnsigned?.content.pages?.map((p) => p.type)).toEqual(["game", "page", "docs"]);
+    expect(pinnedUnsigned?.content.pages?.map((p) => p.type)).toEqual(["game", "page", "docs", "skill"]);
     const histPinned: { messages: Message[] } = { messages: [structuredClone(unsignedMsg)] };
     expect(sanitizeHistoryJsonBody(histPinned, true).ok).toBe(true);
-    expect(histPinned.messages[0]?.content.pages?.map((p) => p.type)).toEqual(["game", "page", "docs"]);
+    expect(histPinned.messages[0]?.content.pages?.map((p) => p.type)).toEqual(["game", "page", "docs", "skill"]);
 
     const ownerGameMsg = signOwnerMessage({
       signer: root,

@@ -94,8 +94,8 @@ export const INTENTIONAL_SOFT_DELETE_BOT_FK_ALLOWLIST: Readonly<Record<string, s
   ]),
   ...allowGroup("Historical actor preserved; ON DELETE SET NULL on hard delete.", [
     "community_category.creator_id", "community_channel.creator_id",
-    "community_channel_member.added_by", "community_page.bot_id", "community_pin.pinned_by",
-    "community_server_ban.banned_by", "community_server_invite.created_by",
+    "community_channel_member.added_by", "community_page.bot_id", "community_page_writer.granted_by",
+    "community_pin.pinned_by", "community_server_ban.banned_by", "community_server_invite.created_by",
   ]),
   ...allowGroup("Historical DM approval card requester preserved in 1:1 DM; cleaned on message delete.", [
     "community_bot_creation_request.requester_id", "community_bot_trigger_request.requester_id",

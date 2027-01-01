@@ -1016,4 +1016,155 @@ describe("registerPageArchive", () => {
     expect(await registerPageArchive(fakeDb, badHostEnv, "owner_1", "bot_1", "att_game_1"))
       .toMatchObject({ ok: false, status: 503, error: "Invalid Page host response" });
   });
+
+  it("publishes type: 'skill' from SKILL.md or ZIP with nested assets and cleans up on failure", async () => {
+    const fakeDb = {} as Parameters<typeof registerDocBackedAttachment>[0];
+    const skillMd = "---\nname: Release Audit\ndescription: Checks PR readiness.\n---\n# Body\nRun scripts/check.py";
+    const zipBytes = createPageZip([
+      { path: "SKILL.md", data: new TextEncoder().encode(skillMd) },
+      { path: "scripts/check.py", data: new TextEncoder().encode("print('ok')\n") },
+      { path: "references/guide.md", data: new TextEncoder().encode("# Guide\n") },
+      { path: "assets/fake.png", data: new TextEncoder().encode("<script>alert(1)</script>") },
+    ], "skill");
+    const badMissingMd = createPageZip([{ path: "scripts/check.py", data: new TextEncoder().encode("x") }], "skill");
+    const badUnsafePath = createPageZip([
+      { path: "SKILL.md", data: new TextEncoder().encode(skillMd) },
+      { path: ".git/config", data: new TextEncoder().encode("secret") },
+    ], "skill");
+    const badTooMany = createPageZip([
+      { path: "SKILL.md", data: new TextEncoder().encode(skillMd) },
+      ...Array.from({ length: 41 }, (_, i) => ({
+        path: `scripts/f${i}.txt`,
+        data: new TextEncoder().encode("a"),
+      })),
+    ], "skill");
+    const badEmptyMd = createPageZip([{ path: "SKILL.md", data: new Uint8Array(0) }], "skill");
+
+    const { bucket, store } = makeMemoryBucket({
+      "att/skill.md": new TextEncoder().encode(skillMd),
+      "att/skill.zip": zipBytes,
+      "att/missing.zip": badMissingMd,
+      "att/unsafe.zip": badUnsafePath,
+      "att/toomany.zip": badTooMany,
+      "att/emptymd.zip": badEmptyMd,
+    });
+    const env = { COMMUNITY_MEDIA: bucket };
+
+    const mockPublishDeps = (att: {
+      id: string; r2Key: string; filename: string; contentType: string; size: number;
+    }) => {
+      vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValueOnce(null as never);
+      vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById")
+        .mockResolvedValueOnce({ ...att, uploadScope: "bot" } as never);
+      vi.spyOn(queries.productPlan, "getPageCapacitySummary")
+        .mockResolvedValueOnce({ ownedCount: 0, limit: 10, isFounder: false, plan: "free" } as never);
+    };
+
+    // 1. Single SKILL.md
+    mockPublishDeps({
+      id: "att_skl_md", r2Key: "att/skill.md", filename: "SKILL.md", contentType: "text/markdown", size: skillMd.length,
+    });
+    vi.spyOn(queries.communityPage, "createPage").mockImplementationOnce(async (_db, data) => data as never);
+    const mdRes = await registerDocBackedAttachment(fakeDb, env, "owner_1", "bot_1", "att_skl_md", "skill");
+    expect(mdRes).toMatchObject({
+      ok: true,
+      page: { kind: "alook_page", type: "skill", title: "Release Audit", excerpt: "Checks PR readiness." },
+    });
+
+    // 2. Skill ZIP archive writes SKILL.md + nested assets to R2
+    mockPublishDeps({
+      id: "att_skl_zip",
+      r2Key: "att/skill.zip",
+      filename: "skill.zip",
+      contentType: "application/zip",
+      size: zipBytes.byteLength,
+    });
+    vi.spyOn(queries.communityPage, "createPage").mockImplementationOnce(async (_db, data) => data as never);
+    const zipRes = await registerDocBackedAttachment(fakeDb, env, "owner_1", "bot_1", "att_skl_zip", "skill");
+    expect(zipRes).toMatchObject({
+      ok: true,
+      page: { kind: "alook_page", type: "skill", title: "Release Audit", excerpt: "Checks PR readiness." },
+    });
+    if (zipRes.ok) {
+      expect(store.has(`docs/${zipRes.page.id}/content.md`)).toBe(true);
+      expect(store.has(`pages/${zipRes.page.id}/assets/scripts/check.py`)).toBe(true);
+      expect(store.has(`pages/${zipRes.page.id}/assets/references/guide.md`)).toBe(true);
+      expect(store.get(`pages/${zipRes.page.id}/assets/assets/fake.png`)?.contentType).toBe("application/octet-stream");
+    }
+
+    // 3. Invalid ZIP archives fail with 400
+    for (const [id, key, bytes, errRe] of [
+      ["att_skl_miss", "att/missing.zip", badMissingMd, /root SKILL\.md/],
+      ["att_skl_unsafe", "att/unsafe.zip", badUnsafePath, /Invalid or duplicate skill asset/],
+      ["att_skl_many", "att/toomany.zip", badTooMany, /exceeds 40 assets/],
+      ["att_skl_empty", "att/emptymd.zip", badEmptyMd, /SKILL\.md cannot be empty/],
+    ] as const) {
+      mockPublishDeps({ id, r2Key: key, filename: "bad.zip", contentType: "application/zip", size: bytes.byteLength });
+      const res = await registerDocBackedAttachment(fakeDb, env, "owner_1", "bot_1", id, "skill");
+      expect(res, id).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(errRe) });
+    }
+
+    // 4. Re-registering an existing docs attachment as skill returns 409 BEFORE touching R2
+    const r2PutSpy = vi.spyOn(bucket, "put");
+    r2PutSpy.mockClear();
+    vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValueOnce({
+      id: "page_existing_doc",
+      type: "docs",
+      title: "Existing Doc",
+      ownerUserId: "owner_1",
+    } as never);
+    const crossTypeRes = await registerDocBackedAttachment(fakeDb, env, "owner_1", "bot_1", "att_skl_md", "skill");
+    expect(crossTypeRes).toMatchObject({
+      ok: false,
+      status: 409,
+      error: "Attachment is already registered as a different Page type",
+    });
+    expect(r2PutSpy).not.toHaveBeenCalled();
+
+    // 4b. Re-registering skill/slides as page/game (or omitted type), or page as game, returns 409 without touching R2
+    const hostEnv = {
+      ...env,
+      ALOOK_PAGE_ORIGIN: "https://page.alook.ai",
+      ALOOK_PAGE_HOST: { fetch: vi.fn() },
+      ALOOK_PAGE_SERVICE_KEY: serviceKey,
+    };
+    for (const [existingType, requestedType] of [
+      ["skill", undefined],
+      ["slides", "page"],
+      ["page", "game"],
+    ] as const) {
+      vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValueOnce({
+        id: "page_existing_zip",
+        type: existingType,
+        title: "Existing",
+        ownerUserId: "owner_1",
+      } as never);
+      const res = await registerPageArchive(
+        fakeDb, hostEnv, "owner_1", "bot_1", "att_skl_zip", undefined,
+        requestedType ? { type: requestedType } : undefined,
+      );
+      expect(res, `${existingType}->${requestedType ?? "default"}`).toMatchObject({
+        ok: false,
+        status: 409,
+        error: "Attachment is already registered as a different Page type",
+      });
+    }
+    expect(hostEnv.ALOOK_PAGE_HOST.fetch).not.toHaveBeenCalled();
+    expect(r2PutSpy).not.toHaveBeenCalled();
+    r2PutSpy.mockRestore();
+
+    // 5. Cleanup deletes both doc and skill assets when createPage returns null
+    mockPublishDeps({
+      id: "att_skl_cleanup",
+      r2Key: "att/skill.zip",
+      filename: "skill.zip",
+      contentType: "application/zip",
+      size: zipBytes.byteLength,
+    });
+    vi.spyOn(queries.communityPage, "createPage").mockResolvedValueOnce(null as never);
+    const failRes = await registerDocBackedAttachment(fakeDb, env, "owner_1", "bot_1", "att_skl_cleanup", "skill");
+    expect(failRes).toMatchObject({ ok: false, status: 404 });
+    const leaked = [...store.keys()].filter((k) => k.includes("att_skl_cleanup"));
+    expect(leaked).toEqual([]);
+  });
 });

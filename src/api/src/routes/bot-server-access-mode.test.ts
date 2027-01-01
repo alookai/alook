@@ -97,6 +97,7 @@ function makeEnv(): { env: ApiEnv; wsRequests: Array<{ url: string; body: unknow
       }),
       put: vi.fn(async () => ({ etag: '"etag-put"' })),
       delete: vi.fn(async () => undefined),
+      list: vi.fn(async () => ({ objects: [], truncated: false })),
     } as unknown as R2Bucket,
     WS_DO_WORKER: {
       fetch: vi.fn(async (req: string | Request, init?: RequestInit) => {
@@ -832,7 +833,14 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
       expect((await sendPage("pg_rw_open", "msg_pr_1", "wake perm-read")).status).toBe(403)
       expect((await sendPage("pg_rw_open", "msg_admin_1", "wake admins")).status).toBe(403)
 
-      // Positive control: external member CAN wake read_write bot on writable open channel
+      // Default read-only: ungranted external member gets 403 before explicit writer grant
+      expect((await sendPage("pg_rw_open", "msg_open_1", "ungranted")).status).toBe(403)
+
+      // Grant explicit writer access to member on pg_rw_open -> unlocks POST /send on writable open channel
+      store.sqlite.exec(`
+        INSERT INTO community_page_writer (page_id, user_id, granted_by, created_at) VALUES
+          ('pg_rw_open', 'member', 'owner', '${STAMP}');
+      `)
       expect((await sendPage("pg_rw_open", "msg_open_1", "hello")).status).toBe(200)
       // Mute bot_rw on ch_open with level='nothing' -> blocked 403
       store.sqlite.exec(`
@@ -860,6 +868,60 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
           )
         ).status,
       ).toBe(403)
+
+      // 2b. External bot granted community_page_writer MUST still honor bot_access_mode='read_only' on srv
+      store.sqlite.exec(`
+        INSERT INTO user (id, name, email, "createdAt", "updatedAt", "isBot", "ownerUserId", discriminator) VALUES
+          ('bot_ext', 'ExtBot', 'ext@bots.local', '${STAMP}', '${STAMP}', 1, 'member', '0099');
+        INSERT INTO community_server_member (
+          id, server_id, user_id, role, joined_at, bot_access_mode, hide_my_bots
+        ) VALUES
+          ('sm_ext', 'srv', 'bot_ext', 'member', '${STAMP}', 'read_only', 0);
+        INSERT INTO community_page_writer (page_id, user_id, granted_by, created_at) VALUES
+          ('pg_doc', 'bot_ext', 'owner', '${STAMP}'),
+          ('pg_rw_open', 'bot_ext', 'owner', '${STAMP}');
+      `)
+      const extToken = await seedBotToken(store, "bot_ext", "member")
+      const callExtDocPut = () =>
+        app.request(
+          "https://alook.ai/api/community/pages/pg_doc/doc",
+          {
+            method: "PUT",
+            headers: botHeaders(extToken, { "Content-Type": "application/json" }),
+            body: JSON.stringify({ markdown: "# Updated by ExtBot", ifMatch: "etag-1" }),
+          },
+          env,
+        )
+      const callExtAssetPost = () => {
+        const form = new FormData()
+        form.append("file", new Blob(["hello"], { type: "text/plain" }), "note.txt")
+        form.append("path", "notes/note.txt")
+        return app.request(
+          "https://alook.ai/api/community/pages/pg_doc/assets",
+          { method: "POST", headers: botHeaders(extToken), body: form },
+          env,
+        )
+      }
+      const callExtKvPost = () =>
+        app.request(
+          "https://alook.ai/api/community/pages/pg_rw_open/kv",
+          {
+            method: "POST",
+            headers: botHeaders(extToken, { "Content-Type": "application/json" }),
+            body: JSON.stringify({ op: "set", key: "k", value: 1 }),
+          },
+          env,
+        )
+      expect((await callExtDocPut()).status).toBe(403)
+      expect((await callExtAssetPost()).status).toBe(403)
+      expect((await callExtKvPost()).status).toBe(403)
+
+      // Switching external bot to read_write unlocks granted PUT /doc and POST /assets
+      store.sqlite.exec(
+        "UPDATE community_server_member SET bot_access_mode = 'read_write' WHERE id = 'sm_ext';",
+      )
+      expect((await callExtDocPut()).status).toBe(200)
+      expect((await callExtAssetPost()).status).toBe(201)
 
       // 3. Schedule create & rebind blocked on archived, archived parent, archived forum post, and unfriended DM
       const blockedScheduleRefs = [

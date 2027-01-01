@@ -137,16 +137,31 @@ describe("@alook/sdk community domains", () => {
   it("routes all client.pages and client.invites endpoints and verifies bodies", async () => {
     const { client: { pages, invites }, calls } = createRecordedClient("aac_test", true)
     await expectRoutes([
+      [pages.list({ type: "skill", limit: 20, cursor: "c1", includeExcerpt: true }),
+        "GET /pages?type=skill&limit=20&cursor=c1&includeExcerpt=1"],
       [pages.getViewerToken("p1"), "POST /pages/p1/viewer-token"],
       [pages.getViewerToken("p1", " m1 "), "POST /pages/p1/viewer-token"],
       [pages.getShare("p1"), "GET /pages/p1/share"],
       [pages.updateShare("p1", true), "PATCH /pages/p1/share"],
+      [pages.listWriters("p1"), "GET /pages/p1/writers"],
+      [pages.grantWriter("p1", "bob#0042"), "POST /pages/p1/writers"],
+      [pages.revokeWriter("p1", "user_bob"), "DELETE /pages/p1/writers/user_bob"],
       [pages.getDoc("p1"), "GET /pages/p1/doc"],
       [pages.getDoc("p1", "m1"), "GET /pages/p1/doc?sourceMessageId=m1"],
       [pages.saveDoc("p1", { markdown: "# hi", ifMatch: "e1" }), "PUT /pages/p1/doc"],
       [pages.saveDoc("p1", { markdown: "# hi", ifMatch: "e1" }, "m1"), "PUT /pages/p1/doc?sourceMessageId=m1"],
+      [pages.listAssets("p1"), "GET /pages/p1/assets"],
+      [pages.listAssets("p1", "m1"), "GET /pages/p1/assets?sourceMessageId=m1"],
       [pages.uploadAsset("p1", new Blob(["x"], { type: "image/png" })), "POST /pages/p1/assets"],
       [pages.uploadAsset("p1", new Blob(["x"]), "m1"), "POST /pages/p1/assets?sourceMessageId=m1"],
+      [
+        pages.uploadAsset("p1", new Blob(["print(1)"]), {
+          path: "scripts/run.py", sourceMessageId: "m2", ifMatch: "e1",
+        }),
+        "POST /pages/p1/assets?sourceMessageId=m2",
+      ],
+      [pages.deleteAsset("p1", "scripts/run.py"), "DELETE /pages/p1/assets/scripts/run.py"],
+      [pages.deleteAsset("p1", "scripts/run.py", "m1"), "DELETE /pages/p1/assets/scripts/run.py?sourceMessageId=m1"],
       [pages.send("p1", "hi"), "POST /pages/p1/send"],
       [pages.send("p1", "hi", "m1"), "POST /pages/p1/send?sourceMessageId=m1"],
       [invites.getInfo("c1"), "GET /invites/c1/info"],
@@ -158,6 +173,24 @@ describe("@alook/sdk community domains", () => {
     expect(calls.find((c) => c.sig === "POST /pages/p1/assets")?.headers.get("Content-Type")).toBe("image/png")
     expect(calls.find((c) => c.sig === "POST /pages/p1/assets?sourceMessageId=m1")?.headers.get("Content-Type"))
       .toBe("application/octet-stream")
+    const skillUpload = calls.find((c) => c.sig === "POST /pages/p1/assets?sourceMessageId=m2")
+    expect(skillUpload?.init?.body).toBeInstanceOf(FormData)
+    expect((skillUpload?.init?.body as FormData).get("path")).toBe("scripts/run.py")
+    expect((skillUpload?.init?.body as FormData).get("ifMatch")).toBe("e1")
+    expect(skillUpload?.headers.has("Content-Type")).toBe(false)
+
+    // Explicit empty string ifMatch MUST be forwarded in FormData (never dropped to unconditional overwrite)
+    await pages.uploadAsset("p1", new Blob(["x"]), { path: "scripts/run.py", ifMatch: "" })
+    const emptyCasCall = calls.at(-1)
+    expect(emptyCasCall?.init?.body).toBeInstanceOf(FormData)
+    expect((emptyCasCall?.init?.body as FormData).has("ifMatch")).toBe(true)
+    expect((emptyCasCall?.init?.body as FormData).get("ifMatch")).toBe("")
+
+    const countBeforeTraversal = calls.length
+    for (const badPath of ["../../pg_other", ".", "..", ".hidden", "a\\b", "a/b/c/d/e.txt"]) {
+      expect(() => pages.deleteAsset("skl_1", badPath)).toThrow("Invalid page asset path")
+    }
+    expect(calls.length).toBe(countBeforeTraversal)
   })
 
   it("maps pages.saveDoc 409 conflicts and pages.saveDoc/uploadAsset API errors", async () => {
@@ -167,6 +200,7 @@ describe("@alook/sdk community domains", () => {
       Response.json({ error: "Locked" }, { status: 409 }),
       new Response("not-json", { status: 500 }),
       Response.json({ error: "Too large" }, { status: 413 }),
+      new Response("bad-gateway", { status: 502 }),
       new Response("bad-gateway", { status: 502 }),
     ]
     const client = createAlookClient({ token: "aac_test", fetch: async () => queue.shift()! })
@@ -180,6 +214,8 @@ describe("@alook/sdk community domains", () => {
       .rejects.toThrow("Failed to save doc (500)")
     await expect(client.pages.uploadAsset("p1", new Blob(["x"]))).rejects.toThrow("Too large")
     await expect(client.pages.uploadAsset("p1", new Blob(["x"]))).rejects.toThrow("Failed to upload image (502)")
+    await expect(client.pages.uploadAsset("p1", new Blob(["x"]), { path: "scripts/run.py" }))
+      .rejects.toThrow("Failed to upload asset (502)")
   })
 
   it("routes billing, memes, and automation domains", async () => {
