@@ -16,7 +16,11 @@ import {
   type CommunityMachineRuntime,
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
-import { OptionalOwnerAuthBodySchema } from "@alook/shared/owner-auth"
+import {
+  buildBotUpdatedPayloadCandidates,
+  OptionalOwnerAuthBodySchema,
+  type OwnerAuthEnvelope,
+} from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
@@ -34,6 +38,7 @@ import {
   readCommunityBots,
   readCommunityBotUsage,
 } from "../../services/bot-lifecycle"
+import { verifyBotProfileWriteOwnerAuth } from "../../services/bot-owner-profile-auth"
 import { fanOutRemoteLocalClonesTeardown, pushBotEventToMachine } from "../../services/bot-push"
 import {
   pushAgentModelSwitchToMachine,
@@ -137,6 +142,10 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     const nameChanged = body.name !== undefined && body.name !== before.name
     const descriptionChanged =
       body.description !== undefined && body.description !== before.description
+    const profileSignedHeal = Boolean(
+      body.ownerAuth && (body.name !== undefined || body.description !== undefined),
+    )
+    const profileMutationOrHeal = nameChanged || descriptionChanged || profileSignedHeal
     const imageProvided = "image" in body && body.image !== undefined
     const imageChanged = imageProvided && body.image !== (before.image ?? null)
     const allowRemoteMachinesChanged =
@@ -162,6 +171,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     const configRequested = restartChanged || "reasoningEffort" in body
     let runtimeDescriptor: CommunityMachineRuntime | null = null
     let botOnline = false
+    let boundMachine: Awaited<ReturnType<typeof queries.communityBot.getMachineForOwner>> | null = null
 
     if (configRequested) {
       if (!before.machineId || !targetRuntime || !before.runtime) {
@@ -174,13 +184,13 @@ export const botsCoreRoutes = new Hono<AppEnv>()
           409,
         )
       }
-      const machine = await queries.communityBot.getMachineForOwner(
+      boundMachine = await queries.communityBot.getMachineForOwner(
         db,
         before.machineId,
         authUser.userId,
       )
-      if (!machine) return c.json({ error: "machine not found" }, 404)
-      runtimeDescriptor = machine.availableRuntimes.find((item) => item.id === targetRuntime) ?? null
+      if (!boundMachine) return c.json({ error: "machine not found" }, 404)
+      runtimeDescriptor = boundMachine.availableRuntimes.find((item) => item.id === targetRuntime) ?? null
       if (!runtimeDescriptor) {
         return c.json({ error: "This AI agent isn't available on that machine." }, 400)
       }
@@ -220,7 +230,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     const storedEffort = configRequested ? effortResolution.canonicalEffort : before.reasoningEffort
     const effortChanged = storedEffort !== before.reasoningEffort
 
-    const willPush = before.isActive && (nameChanged || descriptionChanged) && Boolean(before.machineId)
+    const willPush = before.isActive && profileMutationOrHeal && Boolean(before.machineId)
     const owner = willPush ? await queries.user.getUserPublic(db, before.ownerUserId) : null
     if (willPush && !owner) {
       return c.json(
@@ -230,6 +240,46 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         500,
       )
     }
+
+    let verifiedProfileOwnerAuth: OwnerAuthEnvelope | undefined
+    let proofCoversDescription = true
+    if (profileMutationOrHeal && before.machineId) {
+      if (!boundMachine) {
+        boundMachine = await queries.communityBot.getMachineForOwner(
+          db,
+          before.machineId,
+          authUser.userId,
+        )
+      }
+      const ownerSigEnforced = boundMachine?.ownerSecurity?.ownerSigEnforced === true
+      if (ownerSigEnforced || body.ownerAuth !== undefined) {
+        const nextName = body.name ?? before.name
+        const effectiveDesc = body.description !== undefined ? body.description : (before.description ?? "")
+        const authCheck = await verifyBotProfileWriteOwnerAuth({
+          env: c.env,
+          ownerUserId: authUser.userId,
+          machineId: before.machineId,
+          ownerSigEnforced,
+          surface: "bot_patch",
+          ownerAuth: body.ownerAuth,
+          candidates: buildBotUpdatedPayloadCandidates({
+            botId: id,
+            name: nextName,
+            description: effectiveDesc,
+            includeDescription: body.description !== undefined,
+          }),
+          persistProof: true,
+        })
+        if (!authCheck.ok) {
+          return c.json({ error: authCheck.error, code: authCheck.code }, authCheck.status)
+        }
+        verifiedProfileOwnerAuth = authCheck.profileOwnerAuth
+        if (authCheck.verified && authCheck.proofCoversDescription !== undefined) {
+          proofCoversDescription = authCheck.proofCoversDescription
+        }
+      }
+    }
+
     const publicProfile =
       nameChanged || descriptionChanged
         ? await queries.communityUserProfile.getProfile(db, id)
@@ -246,6 +296,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       name: body.name,
       description: body.description,
       ...(imageChanged ? { image: body.image } : {}),
+      ...(verifiedProfileOwnerAuth ? { profileOwnerAuth: verifiedProfileOwnerAuth } : {}),
     })
     if (!updated) return c.json({ error: "bot not found" }, 404)
 
@@ -317,12 +368,17 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     }
 
     if (willPush && owner && before.machineId) {
+      const wsDescription = !proofCoversDescription
+        ? undefined
+        : body.description !== undefined
+          ? (updated.description ?? "")
+          : (updated.description || undefined)
       await pushBotEventToMachine(c.env, before.machineId, {
         type: "bot:updated",
         botId: id,
         name: updated.name,
         discriminator: updated.discriminator,
-        description: body.description !== undefined ? (updated.description ?? "") : (updated.description || undefined),
+        ...(wsDescription !== undefined ? { description: wsDescription } : {}),
         ownerName: owner.name,
         ownerDiscriminator: owner.discriminator,
         ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),

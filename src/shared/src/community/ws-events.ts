@@ -792,9 +792,10 @@ export type BotUpdatedFrame = {
   description?: string
   ownerName: string
   ownerDiscriminator: string
+  ownerAuth?: OwnerAuthEnvelope
 }
 
-export type BotRemovedFrame = { type: "bot:removed"; botId: string; reason?: "deleted" }
+export type BotRemovedFrame = { type: "bot:removed"; botId: string; reason?: "deleted"; ownerAuth?: OwnerAuthEnvelope }
 export type SidechatDeletedFrame = { type: "sidechat:deleted"; botId: string; channelId: string }
 export type SidechatRenamedFrame = {
   type: "sidechat:renamed"

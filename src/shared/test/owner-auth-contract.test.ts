@@ -56,6 +56,8 @@ import {
   OwnerSecurityInventoryPutSchema,
   OwnerSecurityInventorySchema,
   base64UrlToBytes,
+  buildBotAddedPayloadCandidates,
+  buildBotUpdatedPayloadCandidates,
   buildOwnerSigningInput,
   buildSpake2PairingContext,
   bytesToBase64Url,
@@ -763,5 +765,95 @@ describe("owner-auth-contract V2", () => {
     expect("instruction" in stripped).toBe(false);
     expect("command" in stripped).toBe(false);
     expect("envVars" in stripped).toBe(false);
+  });
+
+  it("normalizes bot:updated / bot:added payloads and builds canonical + N-1 candidate sets", () => {
+    expect(
+      normalizeOwnerSignedPayload({ type: "bot:updated", botId: "bot_1", name: "  NewName  " }),
+    ).toEqual({ type: "bot:updated", botId: "bot_1", name: "NewName" });
+    expect(
+      normalizeOwnerSignedPayload({ type: "bot:updated", botId: "bot_1", name: "  NewName ", description: "   " }),
+    ).toEqual({ type: "bot:updated", botId: "bot_1", name: "NewName", description: "" });
+    expect(
+      normalizeOwnerSignedPayload({ type: "bot:added", botId: "bot_1", name: " Bot ", description: "   " }),
+    ).toEqual({ type: "bot:added", botId: "bot_1", name: "Bot" });
+    expect(
+      normalizeOwnerSignedPayload({
+        type: "bot:added",
+        botId: "bot_1",
+        name: " Bot ",
+        description: " Bio ",
+        seedMemoryMd: "# Hi",
+      }),
+    ).toEqual({
+      type: "bot:added",
+      botId: "bot_1",
+      name: "Bot",
+      description: "Bio",
+      seedMemoryMd: "# Hi",
+    });
+
+    // Full description candidates (includes raw untrimmed fallback + name-only fallback with coversDescription: false)
+    const fullCands = buildBotUpdatedPayloadCandidates({
+      botId: "bot_1",
+      name: " New ",
+      description: "  Bio  ",
+      includeDescription: true,
+    });
+    expect(fullCands).toEqual([
+      {
+        payload: { type: "bot:updated", botId: "bot_1", name: "New", description: "Bio" },
+        coversDescription: true,
+      },
+      {
+        payload: { type: "bot:updated", botId: "bot_1", name: "New", description: "  Bio  " },
+        coversDescription: true,
+      },
+      {
+        payload: { type: "bot:updated", botId: "bot_1", name: "New" },
+        coversDescription: false,
+      },
+    ]);
+
+    // Rename-only candidates (name-only first, then N-1 legacy non-empty & empty description fallbacks)
+    const renameOnly = buildBotUpdatedPayloadCandidates({
+      botId: "bot_1",
+      name: "New",
+      description: "  Legacy bio  ",
+      includeDescription: false,
+    });
+    expect(renameOnly[0]).toEqual({
+      payload: { type: "bot:updated", botId: "bot_1", name: "New" },
+      coversDescription: false,
+    });
+    expect(renameOnly).toContainEqual({
+      payload: { type: "bot:updated", botId: "bot_1", name: "New", description: "Legacy bio" },
+      coversDescription: true,
+    });
+    expect(renameOnly).toContainEqual({
+      payload: { type: "bot:updated", botId: "bot_1", name: "New", description: "  Legacy bio  " },
+      coversDescription: true,
+    });
+    const renameEmptyDesc = buildBotUpdatedPayloadCandidates({
+      botId: "bot_1",
+      name: "New",
+      description: "   ",
+      includeDescription: false,
+    });
+    expect(renameEmptyDesc).toContainEqual({
+      payload: { type: "bot:updated", botId: "bot_1", name: "New", description: "" },
+      coversDescription: true,
+    });
+
+    // bot:added candidates (trimmed, untrimmed raw, empty "")
+    expect(buildBotAddedPayloadCandidates({ botId: "bot_1", name: " Bot ", description: " Bio " })).toEqual([
+      { type: "bot:added", botId: "bot_1", name: "Bot", description: "Bio" },
+      { type: "bot:added", botId: "bot_1", name: "Bot", description: " Bio " },
+    ]);
+    expect(buildBotAddedPayloadCandidates({ botId: "bot_1", name: "Bot", description: "  " })).toEqual([
+      { type: "bot:added", botId: "bot_1", name: "Bot" },
+      { type: "bot:added", botId: "bot_1", name: "Bot", description: "  " },
+      { type: "bot:added", botId: "bot_1", name: "Bot", description: "" },
+    ]);
   });
 });

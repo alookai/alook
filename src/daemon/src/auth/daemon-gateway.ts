@@ -19,6 +19,7 @@ import {
   OWNER_MSG_SIG_CAPABILITY,
   OWNER_SIG_ENFORCED_CAPABILITY,
   OWNER_SIG_VERIFY_CAPABILITY,
+  buildBotAddedPayloadCandidates,
   normalizeOwnerHandle,
   normalizeOwnerSignedPayload,
   type OwnerAuthErrorCode,
@@ -51,6 +52,11 @@ import {
   tagServerText,
   type OwnerMessageVerifyOpts,
 } from "./owner-message-trust.js";
+import {
+  verifyDurableBotProfileProof,
+  verifyLiveBotUpdatedCommand,
+  type DurableBotProfileSyncOutcome,
+} from "./owner-profile-proof.js";
 import { fetchSchedulesForSeed, type SchedulePinPatch } from "./owner-schedule-ledger.js";
 import {
   createOwnerRevocationSyncController,
@@ -296,11 +302,13 @@ const CONTROL_SPECS: Readonly<
   }),
   "bot:added": (_s, raw) => {
     const c = raw as Extract<HostCommand, { type: "bot:added" }>;
-    return ctrl("bot:bind", {
-      type: "bot:added", botId: c.botId, name: c.name ?? "",
-      ...(c.description !== undefined ? { description: c.description } : {}),
-      ...(c.seedMemoryMd !== undefined ? { seedMemoryMd: c.seedMemoryMd } : {}),
+    const candidates = buildBotAddedPayloadCandidates({
+      botId: c.botId,
+      name: c.name ?? "",
+      description: c.description,
+      seedMemoryMd: c.seedMemoryMd,
     });
+    return ctrl("bot:bind", candidates[0]!, candidates.length > 1 ? { alts: candidates.slice(1) } : undefined);
   },
   "im:config_sync": (store, raw, prevIm) => {
     const c = raw as ImConfigSyncCommand;
@@ -335,6 +343,8 @@ export class DaemonGateway {
   private readonly getPrevImConfig?: (botId: string, triggerId: string) => DaemonImTriggerConfig | undefined;
   private readonly nativeRebindSecret?: string;
   private readonly onTelemetry?: (event: DaemonOpEvent) => void;
+  private readonly nowFn: () => number;
+  private readonly reportedUnsignedDrift = new Map<string, string>();
 
   constructor(
     private readonly store?: OwnerTrustStore,
@@ -349,6 +359,7 @@ export class DaemonGateway {
     this.getPrevImConfig = opts?.getPrevImConfig;
     this.nativeRebindSecret = opts?.nativeRebindSecret;
     this.onTelemetry = opts?.onTelemetry;
+    this.nowFn = opts?.now ?? Date.now;
   }
 
   private emitReject(name: string, target: string, errorCode: string): void {
@@ -396,8 +407,37 @@ export class DaemonGateway {
   getAuthorizedBotProfile(botId: string): OwnerBotProfilePin | undefined {
     return this.store?.isPinned() ? this.store.getAuthorizedBotProfile(botId) : undefined;
   }
-  recordSyncedBot(botId: string, profile?: { name?: string; description?: string; discriminator?: string }): void {
+  recordSyncedBot(
+    botId: string,
+    profile?: { name?: string; description?: string; discriminator?: string; profileSignedAt?: number },
+  ): void {
     if (this.store?.isPinned()) this.store.recordAuthorizedBot(botId, profile);
+  }
+  syncDurableBotProfile(bot: {
+    id: string;
+    name: string;
+    discriminator?: string;
+    description?: string;
+    profileOwnerAuth?: unknown;
+  }): DurableBotProfileSyncOutcome {
+    if (!this.store?.isPinned()) return { kind: "unpinned" };
+    const t0 = performance.now();
+    const outcome = verifyDurableBotProfileProof(this.store, bot, this.nowFn());
+    if (outcome.kind === "applied") {
+      this.reportedUnsignedDrift.delete(bot.id);
+      this.emitOk("owner_auth.bot_profile_sync", "pull_sync", performance.now() - t0);
+    } else if (outcome.kind === "rejected") {
+      this.emitReject("owner_auth.bot_profile_sync", "pull_sync", outcome.code);
+    } else if (outcome.kind === "unsigned_drift") {
+      const sig = `${bot.name.trim()}\0${(bot.description ?? "").trim()}`;
+      if (this.reportedUnsignedDrift.get(bot.id) !== sig) {
+        this.reportedUnsignedDrift.set(bot.id, sig);
+        this.emitReject("owner_auth.bot_profile_sync", "pull_sync_unsigned_drift", "OWNER_SIG_REQUIRED");
+      }
+    } else if (outcome.kind === "unchanged") {
+      this.reportedUnsignedDrift.delete(bot.id);
+    }
+    return outcome;
   }
   removeSyncedBot(botId: string, opts?: { deleted?: boolean }): void {
     if (!this.store?.isPinned() || opts?.deleted) this.store?.removeAuthorizedBot(botId);
@@ -790,13 +830,20 @@ export class DaemonGateway {
           return reject(policy, "OWNER_SIG_REQUIRED", "Rejected bot:updated for unauthorized botId.", cmdType);
         }
         if (command.ownerAuth !== undefined) {
-          return verifyControl(ctrl("bot:bind", {
-            type: "bot:updated", botId: command.botId,
-            ...(command.name !== undefined ? { name: command.name } : {}),
-            ...(command.description !== undefined ? { description: command.description } : {}),
-          }), command.ownerAuth);
+          const t0 = performance.now();
+          const verified = verifyLiveBotUpdatedCommand(this.store, command, this.nowFn());
+          if (!verified.ok) return reject(policy, verified.code, verified.error, cmdType);
+          this.emitOk("owner_auth.ws_control", cmdType, performance.now() - t0);
+          return { ok: true, policy, command: verified.command as T, mode: "enforced" };
         }
         const prof = this.store.getAuthorizedBotProfile(command.botId);
+        if (
+          prof
+          && ((command.name !== undefined && command.name.trim() !== prof.name)
+            || (command.description !== undefined && command.description.trim() !== (prof.description ?? "").trim()))
+        ) {
+          this.emitReject("owner_auth.bot_profile_sync", "ws_unsigned_clamp", "OWNER_SIG_REQUIRED");
+        }
         return {
           ok: true,
           policy,

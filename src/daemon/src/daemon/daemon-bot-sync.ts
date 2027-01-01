@@ -45,7 +45,7 @@ export interface DaemonBotSyncDeps {
     | "getAuthorizedBotProfile"
     | "recordSyncedBot"
     | "removeSyncedBot"
-  >;
+  > & Partial<Pick<DaemonGateway, "syncDurableBotProfile">>;
 }
 
 export interface BotWriteFenceToken {
@@ -279,24 +279,51 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     };
   }
 
+  function stopBotForIdentityChange(botId: string, updatedEpoch: number): void {
+    const manager = deps.getManager();
+    const channel = deps.getChannel();
+    if (!manager) return;
+    deps.invalidateAgentUnreadBoundary(botId, true);
+    void manager.stop(botId).then(() => {
+      if (
+        deps.isStopping()
+        || !botsById.has(botId)
+        || botMutationEpochs.get(botId) !== updatedEpoch
+      ) {
+        return;
+      }
+      const activity = manager.agentActivity(botId);
+      if (!activity || activity === "idle") channel?.recordAgentActivity(botId, "idle");
+    });
+  }
+
   function applyBotCacheSnapshot(
     bots: DaemonBot[],
     options: { knownBotIds: ReadonlySet<string>; mutationEpochSnapshot: ReadonlyMap<string, number> },
   ): void {
     const priorBotIds = botCacheReady ? new Set(botsById.keys()) : null;
+    const priorBots = new Map(botsById);
     const isFresh = (id: string) => (botMutationEpochs.get(id) ?? 0) !== (options.mutationEpochSnapshot.get(id) ?? 0);
     const preserved = new Map<string, Omit<DaemonBot, "id">>();
     for (const [id, entry] of botsById) if (isFresh(id)) preserved.set(id, entry);
 
+    if (deps.ownerIngress?.isPinned() && deps.ownerIngress.syncDurableBotProfile) {
+      for (const b of bots) {
+        if (isFresh(b.id)) continue;
+        deps.ownerIngress.syncDurableBotProfile(b);
+      }
+    }
+
     botsById.clear();
     const filteredBots = deps.ownerIngress ? deps.ownerIngress.filterSyncedBots(bots) : bots;
+    const identityChangedBotIds: string[] = [];
     for (const b of filteredBots) {
       if (isFresh(b.id) && !preserved.has(b.id)) continue;
       const live = preserved.get(b.id);
       const useFetched = Boolean(
         b.runtime && (!live?.runtime || (b.runtimeConfigRevision ?? 0) >= (live.runtimeConfigRevision ?? 0)),
       );
-      botsById.set(b.id, {
+      const nextEntry = {
         runtime: useFetched ? b.runtime : (live?.runtime ?? b.runtime),
         modelName: useFetched ? b.modelName : (live?.modelName ?? b.modelName),
         reasoningEffort: useFetched ? b.reasoningEffort : (live?.reasoningEffort ?? b.reasoningEffort),
@@ -304,10 +331,25 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
           ? b.runtimeConfigRevision
           : (live?.runtimeConfigRevision ?? b.runtimeConfigRevision),
         ...resolveEffectiveBotIdentity(b.id, b, live),
-      });
+      };
+      botsById.set(b.id, nextEntry);
+      const prior = priorBots.get(b.id);
+      if (
+        !live
+        && prior
+        && (prior.name !== nextEntry.name
+          || prior.discriminator !== nextEntry.discriminator
+          || (prior.description ?? "") !== (nextEntry.description ?? ""))
+      ) {
+        identityChangedBotIds.push(b.id);
+      }
       restorePendingIdleResetEvents(b.id);
     }
     for (const [id, entry] of preserved) if (!botsById.has(id)) botsById.set(id, entry);
+    for (const changedId of identityChangedBotIds) {
+      const updatedEpoch = bump(botMutationEpochs, changedId);
+      stopBotForIdentityChange(changedId, updatedEpoch);
+    }
     for (const priorId of options.knownBotIds) {
       if (botsById.has(priorId) || isFresh(priorId)) continue;
       log.debug("bot removed while offline; tearing down", { botId: priorId });
@@ -479,11 +521,12 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       log.warn("ignored bot frame with invalid or reserved botId", { type: cmd.type, botId: cmd.botId });
       return false;
     }
-    const manager = deps.getManager();
-    const channel = deps.getChannel();
     if (cmd.type === "bot:added") {
       deps.ownerIngress?.recordSyncedBot(cmd.botId, {
-        name: cmd.name, description: cmd.description, discriminator: cmd.discriminator,
+        name: cmd.name,
+        description: cmd.description,
+        discriminator: cmd.discriminator,
+        ...(cmd.ownerAuth ? { profileSignedAt: cmd.ownerAuth.iat } : {}),
       });
       bump(botMutationEpochs, cmd.botId);
       stoppedBots.delete(cmd.botId);
@@ -503,7 +546,10 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       const prev = botsById.get(cmd.botId);
       if (cmd.ownerAuth !== undefined) {
         deps.ownerIngress?.recordSyncedBot(cmd.botId, {
-          name: cmd.name, description: cmd.description, discriminator: cmd.discriminator,
+          name: cmd.name,
+          ...(cmd.description !== undefined ? { description: cmd.description } : {}),
+          discriminator: cmd.discriminator,
+          profileSignedAt: cmd.ownerAuth.iat,
         });
       }
       const eff = resolveEffectiveBotIdentity(cmd.botId, cmd);
@@ -520,20 +566,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       );
       log.debug("bot:updated", { botId: cmd.botId, name: cmd.name });
       if (!prev?.runtime) botReconciler.request("bot:updated");
-      if (changed && manager) {
-        deps.invalidateAgentUnreadBoundary(cmd.botId, true);
-        void manager.stop(cmd.botId).then(() => {
-          if (
-            deps.isStopping()
-            || !botsById.has(cmd.botId)
-            || botMutationEpochs.get(cmd.botId) !== updatedEpoch
-          ) {
-            return;
-          }
-          const activity = manager.agentActivity(cmd.botId);
-          if (!activity || activity === "idle") channel?.recordAgentActivity(cmd.botId, "idle");
-        });
-      }
+      if (changed) stopBotForIdentityChange(cmd.botId, updatedEpoch);
     } else {
       deps.ownerIngress?.removeSyncedBot(cmd.botId, { deleted: cmd.reason === "deleted" });
       bump(botMutationEpochs, cmd.botId);

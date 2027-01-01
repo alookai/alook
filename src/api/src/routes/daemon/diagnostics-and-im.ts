@@ -27,8 +27,8 @@ import {
   createDiagnosticUploadService,
   type ApiDiagnosticUploadResult,
 } from "../../services/diagnostic-upload"
+import { fetchUserOwnerSecurity } from "../../services/owner-security"
 import { wsDoFetch } from "../../services/ws-do-client"
-import { fetchUserOwnerSecurity } from "../machines/owner-security"
 import { tryGetExecutionCtx } from "../route-helpers"
 import type { AppEnv } from "../../types"
 

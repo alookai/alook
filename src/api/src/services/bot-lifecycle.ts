@@ -35,10 +35,14 @@ import {
   type ReasoningEffort,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
-import type { OwnerAuthEnvelope } from "@alook/shared/owner-auth"
+import {
+  buildBotAddedPayloadCandidates,
+  type OwnerAuthEnvelope,
+} from "@alook/shared/owner-auth"
 import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { recordAnalyticsEvent } from "./analytics"
 import { fanOutBotActivation } from "./bot-fanout"
+import { verifyBotProfileWriteOwnerAuth } from "./bot-owner-profile-auth"
 import { pushBotEventToMachine } from "./bot-push"
 import type { ApiExecutionContextLike } from "./broadcast"
 import { generateApiId } from "./member-dto"
@@ -394,6 +398,33 @@ export async function createBotFromValidatedBody(
     )
   }
 
+  let verifiedProfileOwnerAuth: OwnerAuthEnvelope | undefined
+  const ownerSigEnforced = machine.ownerSecurity?.ownerSigEnforced === true
+  if (ownerSigEnforced || body.ownerAuth !== undefined) {
+    const candidates = body.botId
+      ? buildBotAddedPayloadCandidates({
+          botId: body.botId,
+          name: body.name,
+          description: body.description,
+          seedMemoryMd: body.memoryMd,
+        }).map((payload) => ({ payload }))
+      : []
+    const authCheck = await verifyBotProfileWriteOwnerAuth({
+      env,
+      ownerUserId: userId,
+      machineId: body.machineId,
+      ownerSigEnforced,
+      surface: "bot_create",
+      ownerAuth: body.ownerAuth,
+      candidates,
+      persistProof: Boolean(body.botId && body.memoryMd === undefined),
+    })
+    if (!authCheck.ok) {
+      return Response.json({ error: authCheck.error, code: authCheck.code }, { status: authCheck.status })
+    }
+    verifiedProfileOwnerAuth = authCheck.profileOwnerAuth
+  }
+
   const allowRemoteMachines = body.allowRemoteMachines ?? true
   let created: Awaited<ReturnType<typeof queries.communityBot.createBot>>
   try {
@@ -408,6 +439,7 @@ export async function createBotFromValidatedBody(
       modelName,
       reasoningEffort: effortResolution.canonicalEffort,
       allowRemoteMachines,
+      ...(verifiedProfileOwnerAuth ? { profileOwnerAuth: verifiedProfileOwnerAuth } : {}),
     })
   } catch (error) {
     if (

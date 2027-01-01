@@ -8,6 +8,12 @@ import {
   extractMachineHostFingerprint,
 } from "../../../contracts/remote-clones-contract";
 import {
+  extractMachineOwnerSecurity,
+  type OwnerAuthEnvelope,
+  type OwnerMachineSecurityMetadata,
+} from "../../../contracts/owner-auth-contract";
+import type { ReasoningEffort } from "../../../runtime-config";
+import {
   CommunityMachineRuntimeSchema,
   type CommunityMachineRuntime,
 } from "../../../schemas";
@@ -82,6 +88,32 @@ export async function updateBotAllowRemoteMachines(
   return rows.length > 0;
 }
 
+export type MachineBotSyncRow = {
+  id: string;
+  name: string;
+  discriminator: string;
+  description: string;
+  ownerName: string;
+  ownerDiscriminator: string;
+  runtime: string;
+  modelName: string | null;
+  reasoningEffort: ReasoningEffort | null;
+  runtimeConfigRevision: number;
+  isActive: boolean;
+  profileOwnerAuth?: OwnerAuthEnvelope;
+};
+
+export function buildUpdateBotProfileOwnerAuthStatement(
+  db: Database,
+  ownerScopedIds: SQLWrapper,
+  profileOwnerAuth: OwnerAuthEnvelope,
+) {
+  return db
+    .update(communityBotBinding)
+    .set({ profileOwnerAuth })
+    .where(eq(communityBotBinding.userId, sql`(${ownerScopedIds})`));
+}
+
 export async function getMachineForOwner(
   db: Database,
   machineId: string,
@@ -93,6 +125,7 @@ export async function getMachineForOwner(
   availableRuntimes: CommunityMachineRuntime[];
   e2eePubKey?: string;
   hostFingerprint?: string;
+  ownerSecurity?: OwnerMachineSecurityMetadata;
 } | null> {
   const rows = await db
     .select({
@@ -110,6 +143,7 @@ export async function getMachineForOwner(
   if (!r) return null;
   const e2eePubKey = extractMachineE2eePubKey(r.metadata);
   const hostFingerprint = extractMachineHostFingerprint(r.metadata, r.deviceFingerprint);
+  const ownerSecurity = extractMachineOwnerSecurity(r.metadata);
   return {
     id: r.id,
     displayName: r.displayName,
@@ -117,6 +151,7 @@ export async function getMachineForOwner(
     availableRuntimes: normalizeMachineRuntimes(r.availableRuntimes ?? []),
     ...(e2eePubKey ? { e2eePubKey } : {}),
     ...(hostFingerprint ? { hostFingerprint } : {}),
+    ...(ownerSecurity ? { ownerSecurity } : {}),
   };
 }
 
