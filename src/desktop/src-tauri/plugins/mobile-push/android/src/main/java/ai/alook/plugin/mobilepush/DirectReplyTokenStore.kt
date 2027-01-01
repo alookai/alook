@@ -103,6 +103,18 @@ internal class SharedPrefsKeyValueStorage(private val prefs: SharedPreferences) 
     override fun allKeys(): Set<String> = prefs.all.keys.toSet()
 }
 
+internal sealed class ReadJsonResult {
+    data class Found(val node: com.fasterxml.jackson.databind.JsonNode) : ReadJsonResult()
+    data object Missing : ReadJsonResult()
+    data object KeystoreError : ReadJsonResult()
+}
+
+internal sealed class DirectReplyTokenReadResult {
+    data class Found(val record: DirectReplyRecord) : DirectReplyTokenReadResult()
+    data object Missing : DirectReplyTokenReadResult()
+    data object KeystoreError : DirectReplyTokenReadResult()
+}
+
 internal class EncryptedJsonPrefs(
     private val storage: KeyValueStorage,
     private val cipher: DirectReplyCipherBridge,
@@ -115,55 +127,54 @@ internal class EncryptedJsonPrefs(
         storage.putString(key, "${base64Encode(iv)}.${base64Encode(ct)}")
     }.getOrDefault(false)
 
-    fun readJson(key: String): com.fasterxml.jackson.databind.JsonNode? {
-        val blob = storage.getString(key) ?: return null
+    fun readJsonDetailed(key: String): ReadJsonResult {
+        val blob = storage.getString(key) ?: return ReadJsonResult.Missing
         val dot = blob.indexOf('.')
         if (dot <= 0 || dot != blob.lastIndexOf('.')) {
             storage.remove(key)
-            return null
+            return ReadJsonResult.Missing
         }
         val iv = try {
             base64Decode(blob.substring(0, dot))
         } catch (_: IllegalArgumentException) {
             storage.remove(key)
-            return null
+            return ReadJsonResult.Missing
         }
         val ct = try {
             base64Decode(blob.substring(dot + 1))
         } catch (_: IllegalArgumentException) {
             storage.remove(key)
-            return null
+            return ReadJsonResult.Missing
         }
         val pt = try {
             cipher.decrypt(iv, ct)
-        } catch (_: javax.crypto.AEADBadTagException) {
-            storage.remove(key)
-            return null
-        } catch (_: javax.crypto.BadPaddingException) {
-            storage.remove(key)
-            return null
-        } catch (_: javax.crypto.IllegalBlockSizeException) {
-            storage.remove(key)
-            return null
-        } catch (_: IllegalArgumentException) {
-            storage.remove(key)
-            return null
-        } catch (_: Throwable) {
-            // Preserve stored key+cert across transient AndroidKeyStore / Keymaster errors.
-            return null
+        } catch (err: Throwable) {
+            // Wipe permanently undecryptable/corrupted entries; preserve stored key+cert across
+            // transient AndroidKeyStore / Keymaster errors.
+            if (err is javax.crypto.AEADBadTagException
+                || err is javax.crypto.BadPaddingException
+                || err is javax.crypto.IllegalBlockSizeException
+                || err is IllegalArgumentException
+            ) {
+                storage.remove(key)
+            }
+            return ReadJsonResult.KeystoreError
         }
         val node = try {
             mapper.readTree(pt)
         } catch (_: Throwable) {
             storage.remove(key)
-            return null
+            return ReadJsonResult.Missing
         }
         if (node == null || !node.isObject) {
             storage.remove(key)
-            return null
+            return ReadJsonResult.Missing
         }
-        return node
+        return ReadJsonResult.Found(node)
     }
+
+    fun readJson(key: String): com.fasterxml.jackson.databind.JsonNode? =
+        (readJsonDetailed(key) as? ReadJsonResult.Found)?.node
 
     fun remove(key: String) = storage.remove(key)
     fun clearAll() = storage.clearAll()
@@ -201,8 +212,12 @@ internal class DirectReplyTokenStore(
         )
     }
 
-    fun read(): DirectReplyRecord? = synchronized(LOCK) {
-        val decoded = prefs.readJson(KEY_RECORD) ?: return@synchronized null
+    fun readDetailed(): DirectReplyTokenReadResult = synchronized(LOCK) {
+        val decoded = when (val res = prefs.readJsonDetailed(KEY_RECORD)) {
+            is ReadJsonResult.Found -> res.node
+            is ReadJsonResult.KeystoreError -> return@synchronized DirectReplyTokenReadResult.KeystoreError
+            is ReadJsonResult.Missing -> return@synchronized DirectReplyTokenReadResult.Missing
+        }
         val token = decoded.path("token").asText("")
         val owner = decoded.get("ownerUserId")?.takeIf { !it.isNull }?.asText("")?.takeIf { it.isNotEmpty() }
         val instId = decoded.path("installationId").asText("")
@@ -210,16 +225,26 @@ internal class DirectReplyTokenStore(
             || (owner != null && !validMobilePushTargetId(owner))
         ) {
             prefs.remove(KEY_RECORD)
-            return@synchronized null
+            return@synchronized DirectReplyTokenReadResult.Missing
         }
-        DirectReplyRecord(token, owner, instId, normalizeTrustedApiBaseUrl(decoded.path("apiBaseUrl").asText("")))
+        DirectReplyTokenReadResult.Found(
+            DirectReplyRecord(token, owner, instId, normalizeTrustedApiBaseUrl(decoded.path("apiBaseUrl").asText(""))),
+        )
     }
 
-    fun readForViewer(viewerUserId: String?): DirectReplyRecord? {
-        val record = read() ?: return null
-        if (record.ownerUserId != null && record.ownerUserId != viewerUserId) return null
-        return record
+    fun read(): DirectReplyRecord? = (readDetailed() as? DirectReplyTokenReadResult.Found)?.record
+
+    fun readForViewerDetailed(viewerUserId: String?): DirectReplyTokenReadResult {
+        val res = readDetailed()
+        if (res !is DirectReplyTokenReadResult.Found) return res
+        if (res.record.ownerUserId != null && res.record.ownerUserId != viewerUserId) {
+            return DirectReplyTokenReadResult.Missing
+        }
+        return res
     }
+
+    fun readForViewer(viewerUserId: String?): DirectReplyRecord? =
+        (readForViewerDetailed(viewerUserId) as? DirectReplyTokenReadResult.Found)?.record
 
     fun clear() = synchronized(LOCK) { storage.remove(KEY_RECORD) }
 

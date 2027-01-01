@@ -28,6 +28,7 @@ internal object AlookCrashTelemetry {
     internal const val PENDING_JVM_CRASH_FILENAME = "pending-crash.json"
     internal const val PENDING_RUST_CRASH_FILENAME = "pending-rust-crash.json"
     internal const val PENDING_RUST_NONFATAL_FILENAME = "pending-rust-nonfatal.jsonl"
+    internal const val PENDING_DIRECT_REPLY_TELEMETRY_FILENAME = "pending-direct-reply-telemetry.jsonl"
     internal const val PENDING_RUST_ANALYTICS_FILENAME = "pending-rust-analytics.jsonl"
     internal const val LAST_EXIT_WATERMARK_FILENAME = "last-exit-info.txt"
 
@@ -1069,6 +1070,16 @@ internal object AlookCrashTelemetry {
         flushRustJsonlFile(
             dir = dir,
             fileName = PENDING_RUST_NONFATAL_FILENAME,
+            endpoint = TELEMETRY_ENDPOINT,
+            maxEvents = MAX_CLIENT_ERROR_BATCH_EVENTS,
+            maxBytes = MAX_PENDING_READ_BYTES.toInt(),
+            preserveOnTransientFailure = true,
+            nowMs = nowMs,
+            poster = poster,
+        )
+        flushRustJsonlFile(
+            dir = dir,
+            fileName = PENDING_DIRECT_REPLY_TELEMETRY_FILENAME,
             endpoint = TELEMETRY_ENDPOINT,
             maxEvents = MAX_CLIENT_ERROR_BATCH_EVENTS,
             maxBytes = MAX_PENDING_READ_BYTES.toInt(),

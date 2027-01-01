@@ -2387,6 +2387,12 @@ async fn daemon_pair_inner(
 
     if let Some(dir) = data_dir.as_deref() {
         crate::managed_runtime::ensure_private_daemon_data_dirs(dir)?;
+        crate::daemon_local_machines::evict_recycled_ownership_files_with(
+            dir,
+            machine_id.as_deref(),
+            crate::daemon_local_machines::raw_process_liveness,
+            crate::daemon_local_machines::process_liveness,
+        )?;
     }
 
     if !crate::app_origin::is_dev_mode() {

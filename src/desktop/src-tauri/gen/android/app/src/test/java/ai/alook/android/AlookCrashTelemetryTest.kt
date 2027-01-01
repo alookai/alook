@@ -312,8 +312,10 @@ class AlookCrashTelemetryTest {
         val dir = createTempDir("alook-rust-queues")
         try {
             val nonFatal = File(dir, AlookCrashTelemetry.PENDING_RUST_NONFATAL_FILENAME)
+            val directReply = File(dir, AlookCrashTelemetry.PENDING_DIRECT_REPLY_TELEMETRY_FILENAME)
             val analytics = File(dir, AlookCrashTelemetry.PENDING_RUST_ANALYTICS_FILENAME)
             nonFatal.writeText("{\"kind\":\"webview_terminated\",\"code\":\"oom\"}\nnot-json\n{\"kind\":\"native_boot_failed\",\"code\":\"boot\"}\n")
+            directReply.writeText("{\"kind\":\"notification_pipeline\",\"code\":\"direct_reply_ok\",\"state\":{\"notifStage\":\"direct_reply\",\"notifOutcome\":\"ok\"}}\n")
             analytics.writeText("{\"kind\":\"lifecycle\",\"name\":\"native.startup\",\"outcome\":\"ok\"}\n")
 
             val posted = mutableListOf<Pair<String, String>>()
@@ -322,14 +324,17 @@ class AlookCrashTelemetryTest {
                 204
             }
 
-            assertEquals(2, posted.size)
+            assertEquals(3, posted.size)
             assertEquals(AlookCrashTelemetry.TELEMETRY_ENDPOINT, posted[0].first)
             assertTrue(posted[0].second.contains("\"webview_terminated\""))
             assertTrue(posted[0].second.contains("\"native_boot_failed\""))
             assertFalse(posted[0].second.contains("not-json"))
-            assertEquals(AlookCrashTelemetry.ANALYTICS_ENDPOINT, posted[1].first)
-            assertTrue(posted[1].second.contains("\"native.startup\""))
+            assertEquals(AlookCrashTelemetry.TELEMETRY_ENDPOINT, posted[1].first)
+            assertTrue(posted[1].second.contains("\"direct_reply_ok\""))
+            assertEquals(AlookCrashTelemetry.ANALYTICS_ENDPOINT, posted[2].first)
+            assertTrue(posted[2].second.contains("\"native.startup\""))
             assertFalse(nonFatal.exists())
+            assertFalse(directReply.exists())
             assertFalse(analytics.exists())
             assertTrue(dir.listFiles().orEmpty().isEmpty())
         } finally {

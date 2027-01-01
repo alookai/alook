@@ -154,6 +154,12 @@ internal fun certAllowsMessageSend(
     return list.isNotEmpty() && !(list.size == 1 && list[0] == "bot:message") && list.contains("message:send")
 }
 
+internal sealed class DirectReplySignResult {
+    data class Signed(val auth: Map<String, Any>) : DirectReplySignResult()
+    data object KeystoreError : DirectReplySignResult()
+    data object AuthRequired : DirectReplySignResult()
+}
+
 internal class OwnerDeviceAuthStore(
     storage: KeyValueStorage, cipher: DirectReplyCipherBridge,
     base64Encode: (ByteArray) -> String = { Base64.encodeToString(it, Base64.NO_WRAP) },
@@ -174,9 +180,13 @@ internal class OwnerDeviceAuthStore(
     private fun writeSecret(r: OwnerDeviceAuthSecretRecord) = prefs.writeJson("$KEY_PREFIX${r.pub.ownerUserId}", r)
     private fun decodeSeed(b64: String) = runCatching { base64UrlDecode(b64) }.getOrNull()?.takeIf { it.size == 32 }
 
-    private fun readSecret(uid: String): OwnerDeviceAuthSecretRecord? {
-        if (!validMobilePushTargetId(uid)) return null
-        val node = prefs.readJson("$KEY_PREFIX$uid") ?: return null
+    private fun readSecretDetailed(uid: String): Pair<OwnerDeviceAuthSecretRecord?, Boolean> {
+        if (!validMobilePushTargetId(uid)) return null to false
+        val node = when (val res = prefs.readJsonDetailed("$KEY_PREFIX$uid")) {
+            is ReadJsonResult.Found -> res.node
+            is ReadJsonResult.KeystoreError -> return null to true
+            is ReadJsonResult.Missing -> return null to false
+        }
         val rec = runCatching { MAPPER.treeToValue(node, OwnerDeviceAuthSecretRecord::class.java) }.getOrNull()
         val pub = rec?.pub?.copy(
             ownerHandle = validOwnerHandle(rec.pub.ownerHandle),
@@ -189,17 +199,39 @@ internal class OwnerDeviceAuthStore(
             || pub.deviceLabel.isEmpty() || pub.ownerUserId != uid
         ) {
             prefs.remove("$KEY_PREFIX$uid")
-            return null
+            return null to false
         }
-        return OwnerDeviceAuthSecretRecord(rec.seedB64, pub)
+        return OwnerDeviceAuthSecretRecord(rec.seedB64, pub) to false
     }
-    private fun directReplyCtx(uid: String?, target: DirectReplySignTarget, nowMs: Long) =
-        uid?.let(::readSecret)?.let { rec ->
-            val cert = rec.pub.certJson?.let { runCatching { MAPPER.readTree(it) }.getOrNull() }
-                ?.takeIf { certAllowsMessageSend(it, uid, rec.pub.deviceKeyId, rec.pub.devicePubKey, nowMs) }
-                ?: return@let null
-            resolveDirectReplyCanonicalTarget(target, rec.pub.ownerHandle)?.let { Triple(rec, cert, it) }
-        }
+
+    private sealed class DirectReplyCtxResult {
+        data class Ready(
+            val rec: OwnerDeviceAuthSecretRecord,
+            val cert: JsonNode,
+            val target: Pair<String, String?>,
+        ) : DirectReplyCtxResult()
+        data object KeystoreError : DirectReplyCtxResult()
+        data object AuthRequired : DirectReplyCtxResult()
+    }
+
+    private fun readSecret(uid: String): OwnerDeviceAuthSecretRecord? = readSecretDetailed(uid).first
+
+    private fun resolveDirectReplyCtx(
+        uid: String?,
+        target: DirectReplySignTarget,
+        nowMs: Long,
+    ): DirectReplyCtxResult {
+        val ownerId = uid ?: return DirectReplyCtxResult.AuthRequired
+        val (rec, keystoreErr) = readSecretDetailed(ownerId)
+        if (keystoreErr) return DirectReplyCtxResult.KeystoreError
+        val secret = rec ?: return DirectReplyCtxResult.AuthRequired
+        val cert = secret.pub.certJson?.let { runCatching { MAPPER.readTree(it) }.getOrNull() }
+            ?.takeIf { certAllowsMessageSend(it, ownerId, secret.pub.deviceKeyId, secret.pub.devicePubKey, nowMs) }
+            ?: return DirectReplyCtxResult.AuthRequired
+        val resolved = resolveDirectReplyCanonicalTarget(target, secret.pub.ownerHandle)
+            ?: return DirectReplyCtxResult.AuthRequired
+        return DirectReplyCtxResult.Ready(secret, cert, resolved)
+    }
     fun hasAnyCert(nowMs: Long = System.currentTimeMillis()): Boolean = synchronized(LOCK) {
         prefs.allKeys().any { k ->
             if (!k.startsWith(KEY_PREFIX)) return@any false
@@ -259,29 +291,42 @@ internal class OwnerDeviceAuthStore(
         writeSecret(ex.copy(pub = ex.pub.copy(ownerRootPubKey = null, certJson = null, minRevocationRev = 0L)))
     }
     fun canSignDirectReply(uid: String?, target: DirectReplySignTarget, nowMs: Long = System.currentTimeMillis()) =
-        synchronized(LOCK) { directReplyCtx(uid, target, nowMs) != null }
-    fun buildSignedDirectReplyAuth(
+        synchronized(LOCK) { resolveDirectReplyCtx(uid, target, nowMs) is DirectReplyCtxResult.Ready }
+    fun buildSignedDirectReplyAuthDetailed(
         ownerUserId: String, content: String, clientMsgId: String,
         signTarget: DirectReplySignTarget, nowMs: Long = System.currentTimeMillis(),
-    ): Map<String, Any>? = synchronized(LOCK) {
-        val (rec, certNode, target) = directReplyCtx(ownerUserId, signTarget, nowMs) ?: return@synchronized null
-        val seed = decodeSeed(rec.seedB64) ?: return@synchronized null
+    ): DirectReplySignResult = synchronized(LOCK) {
+        val ready = when (val ctx = resolveDirectReplyCtx(ownerUserId, signTarget, nowMs)) {
+            is DirectReplyCtxResult.Ready -> ctx
+            is DirectReplyCtxResult.KeystoreError -> return@synchronized DirectReplySignResult.KeystoreError
+            is DirectReplyCtxResult.AuthRequired -> return@synchronized DirectReplySignResult.AuthRequired
+        }
+        val (secret, certNode, target) = ready
+        val seed = decodeSeed(secret.seedB64) ?: return@synchronized DirectReplySignResult.AuthRequired
         val payloadMap = sortedMapOf<String, Any?>(
             "attachmentIds" to emptyList<String>(), "clientMsgId" to clientMsgId, "conversationRef" to target.first,
             "replyToRef" to null, "senderUserId" to ownerUserId,
             "textHash" to sha256Hex(content.toByteArray(Charsets.UTF_8)), "type" to "message:send",
         ).apply { target.second?.let { put("dmRecipientHandle", it) } }
         val signObj = sortedMapOf<String, Any>(
-            "iat" to nowMs, "keyId" to rec.pub.deviceKeyId, "nonce" to randB64Url(16), "ownerUserId" to ownerUserId,
+            "iat" to nowMs, "keyId" to secret.pub.deviceKeyId, "nonce" to randB64Url(16), "ownerUserId" to ownerUserId,
             "payloadHash" to sha256Hex(MAPPER.writeValueAsBytes(payloadMap)), "scope" to "message:send", "v" to 1,
-        ).apply { if (rec.pub.minRevocationRev > 0L) put("minRevocationRev", rec.pub.minRevocationRev) }
+        ).apply { if (secret.pub.minRevocationRev > 0L) put("minRevocationRev", secret.pub.minRevocationRev) }
         val sigInput = ("alook-owner-msg-v1\n" + MAPPER.writeValueAsString(signObj)).toByteArray(Charsets.UTF_8)
+        val sig = runCatching { base64UrlEncode(Ed25519.sign(seed, sigInput)) }.getOrNull()
+            ?: return@synchronized DirectReplySignResult.KeystoreError
         val env = linkedMapOf<String, Any>(
-            "alg" to "ed25519", "pubKey" to rec.pub.devicePubKey, "cert" to certNode,
-            "sig" to base64UrlEncode(Ed25519.sign(seed, sigInput)),
+            "alg" to "ed25519", "pubKey" to secret.pub.devicePubKey, "cert" to certNode, "sig" to sig,
         ).apply { putAll(signObj) }
-        mapOf("envelope" to env, "clientMsgId" to clientMsgId)
+        DirectReplySignResult.Signed(mapOf("envelope" to env, "clientMsgId" to clientMsgId))
     }
+
+    fun buildSignedDirectReplyAuth(
+        ownerUserId: String, content: String, clientMsgId: String,
+        signTarget: DirectReplySignTarget, nowMs: Long = System.currentTimeMillis(),
+    ): Map<String, Any>? =
+        (buildSignedDirectReplyAuthDetailed(ownerUserId, content, clientMsgId, signTarget, nowMs)
+            as? DirectReplySignResult.Signed)?.auth
     companion object {
         private const val PREFS_NAME = "alook.mobilePush.ownerDeviceAuth"
         private const val URL_B64_FLAGS = Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP

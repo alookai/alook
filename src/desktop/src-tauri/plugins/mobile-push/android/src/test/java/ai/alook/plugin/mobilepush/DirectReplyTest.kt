@@ -1,7 +1,14 @@
 package ai.alook.plugin.mobilepush
 
+import java.io.File
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.nio.file.Files
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -458,5 +465,223 @@ class DirectReplyTest {
         )
         assertEquals(2, fromSwiped.size)
         assertEquals(listOf("Second msg", "Got it"), fromSwiped.map { it.text })
+    }
+
+    @Test
+    fun emitsStrictZeroPiiTelemetryForEveryDirectReplyOutcomeAndIgnoresRejected() {
+        val tokenStorage = InMemoryStorage()
+        var failTokenDecrypt = false
+        val tokenCipher = object : DirectReplyCipherBridge {
+            private val inner = TestAesGcmCipher()
+            override fun encrypt(plaintext: ByteArray) = inner.encrypt(plaintext)
+            override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray {
+                if (failTokenDecrypt) throw RuntimeException("Keymaster secret /tmp/secret token=adr_leak")
+                return inner.decrypt(iv, ciphertext)
+            }
+        }
+        val tokenStore = DirectReplyTokenStore(
+            storage = tokenStorage,
+            cipher = tokenCipher,
+            base64Encode = { Base64.getEncoder().encodeToString(it) },
+            base64Decode = { Base64.getDecoder().decode(it) },
+        )
+        val authStorage = InMemoryStorage()
+        var failAuthDecrypt = false
+        val authCipher = object : DirectReplyCipherBridge {
+            private val inner = TestAesGcmCipher()
+            override fun encrypt(plaintext: ByteArray) = inner.encrypt(plaintext)
+            override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray {
+                if (failAuthDecrypt) throw RuntimeException("KeyStore secret alice#1234")
+                return inner.decrypt(iv, ciphertext)
+            }
+        }
+        val authStore = OwnerDeviceAuthStore(
+            storage = authStorage,
+            cipher = authCipher,
+            base64Encode = { Base64.getEncoder().encodeToString(it) },
+            base64Decode = { Base64.getDecoder().decode(it) },
+            base64UrlEncode = { Base64.getUrlEncoder().withoutPadding().encodeToString(it) },
+            base64UrlDecode = { Base64.getUrlDecoder().decode(it) },
+        )
+        val events = mutableListOf<Pair<DirectReplyTelemetryCode, Long>>()
+        var nowMs = 1_000L
+        var nextAction: () -> DirectReplyHttpResult = { DirectReplyHttpResult(201, 10L) }
+        val processor = DirectReplyProcessor(
+            tokenStore = tokenStore,
+            expectedSecretProvider = { "secret-xyz" },
+            ownerDeviceAuthStore = authStore,
+            nowMsProvider = {
+                val t = nowMs
+                nowMs += 15L
+                t
+            },
+            postReply = { _, _, _, _ -> nextAction() },
+            onTelemetry = { code, durationMs -> events.add(code to durationMs) },
+        )
+        fun saveToken() {
+            assertTrue(
+                tokenStore.save(
+                    DirectReplyRecord(validToken, "viewer_1", installId, "https://alook.ai"),
+                ),
+            )
+        }
+        fun req(
+            secret: String? = "secret-xyz",
+            requiresSig: Boolean = false,
+            signTarget: DirectReplySignTarget? = null,
+            text: String = "Sensitive secret message for @alice#1234",
+        ) = DirectReplyRequestInput(notifId, "ch_1", "viewer_1", text, secret, signTarget, requiresSig)
+
+        // 1) Rejected (bad secret / blank) MUST emit zero telemetry (blocks untrusted intent flooding).
+        assertEquals(DirectReplyOutcome.Rejected, processor.process(req(secret = "wrong")))
+        assertEquals(DirectReplyOutcome.Rejected, processor.process(req(text = "   ")))
+        assertTrue(events.isEmpty())
+
+        // 2) Missing token -> TOKEN_MISSING.
+        assertEquals(DirectReplyOutcome.Unauthorized, processor.process(req()))
+        assertEquals(DirectReplyTelemetryCode.TOKEN_MISSING, events.removeAt(0).first)
+
+        // 3) Token store keystore error -> KEYSTORE_ERROR (token preserved across transient error).
+        saveToken()
+        failTokenDecrypt = true
+        assertEquals(DirectReplyOutcome.Unauthorized, processor.process(req()))
+        assertEquals(DirectReplyTelemetryCode.KEYSTORE_ERROR, events.removeAt(0).first)
+        failTokenDecrypt = false
+
+        // 4) Requires owner sig without cert -> OWNER_AUTH_REQUIRED.
+        val signTarget = DirectReplySignTarget("dm", null, "elwira#8700", null, "Elwira", "Elwira")
+        assertEquals(DirectReplyOutcome.AppRequired, processor.process(req(requiresSig = true, signTarget = signTarget)))
+        assertEquals(DirectReplyTelemetryCode.OWNER_AUTH_REQUIRED, events.removeAt(0).first)
+
+        // 5) Owner device keystore decrypt failure -> KEYSTORE_ERROR.
+        val created = authStore.loadOrCreate("viewer_1", "Pixel 9", "alice#1234", create = true)!!
+        val certJson = """{"v":1,"ownerUserId":"viewer_1","deviceKeyId":"${created.deviceKeyId}","devicePubKey":"${created.devicePubKey}","deviceLabel":"Pixel 9","allowedScopes":"all_delegatable","issuedAt":1700000000000,"enrolledAt":1700000000000,"maxLifetimeExp":4102444800000,"expiresAt":4102444800000,"issuerKeyId":"${"B".repeat(22)}","issuerSig":"${"C".repeat(86)}"}"""
+        assertTrue(authStore.saveCert("viewer_1", "A".repeat(43), certJson, 1L, "Pixel 9", "alice#1234"))
+        failAuthDecrypt = true
+        assertEquals(DirectReplyOutcome.AppRequired, processor.process(req(requiresSig = true, signTarget = signTarget)))
+        assertEquals(DirectReplyTelemetryCode.KEYSTORE_ERROR, events.removeAt(0).first)
+        failAuthDecrypt = false
+
+        // 6) HTTP 200/201 -> OK, 428 -> OWNER_AUTH_REQUIRED, 400 -> HTTP_4XX, 503 -> HTTP_5XX, 302 -> HTTP_OTHER.
+        nextAction = { DirectReplyHttpResult(201, 55L) }
+        assertEquals(DirectReplyOutcome.Sent(55L), processor.process(req(requiresSig = true, signTarget = signTarget)))
+        assertEquals(DirectReplyTelemetryCode.OK, events.removeAt(0).first)
+
+        nextAction = { DirectReplyHttpResult(428) }
+        assertEquals(DirectReplyOutcome.AppRequired, processor.process(req()))
+        assertEquals(DirectReplyTelemetryCode.OWNER_AUTH_REQUIRED, events.removeAt(0).first)
+
+        nextAction = { DirectReplyHttpResult(429) }
+        assertEquals(DirectReplyOutcome.TransientFailure, processor.process(req()))
+        assertEquals(DirectReplyTelemetryCode.HTTP_4XX, events.removeAt(0).first)
+
+        nextAction = { DirectReplyHttpResult(503) }
+        assertEquals(DirectReplyOutcome.TransientFailure, processor.process(req()))
+        assertEquals(DirectReplyTelemetryCode.HTTP_5XX, events.removeAt(0).first)
+
+        nextAction = { DirectReplyHttpResult(302) }
+        assertEquals(DirectReplyOutcome.TransientFailure, processor.process(req()))
+        assertEquals(DirectReplyTelemetryCode.HTTP_OTHER, events.removeAt(0).first)
+
+        // 7) SocketTimeoutException -> NETWORK_TIMEOUT; IOException -> NETWORK_ERROR.
+        nextAction = { throw SocketTimeoutException("https://alook.ai/secret?token=abc") }
+        assertEquals(DirectReplyOutcome.TransientFailure, processor.process(req()))
+        assertEquals(DirectReplyTelemetryCode.NETWORK_TIMEOUT, events.removeAt(0).first)
+
+        nextAction = { throw IOException("Connection reset by peer alice#1234") }
+        assertEquals(DirectReplyOutcome.TransientFailure, processor.process(req()))
+        assertEquals(DirectReplyTelemetryCode.NETWORK_ERROR, events.removeAt(0).first)
+
+        // 8) HTTP 401 -> HTTP_401, HTTP 403 -> HTTP_403.
+        nextAction = { DirectReplyHttpResult(401) }
+        assertEquals(DirectReplyOutcome.Unauthorized, processor.process(req()))
+        assertEquals(DirectReplyTelemetryCode.HTTP_401, events.removeAt(0).first)
+
+        saveToken()
+        nextAction = { DirectReplyHttpResult(403) }
+        assertEquals(DirectReplyOutcome.Unauthorized, processor.process(req()))
+        assertEquals(DirectReplyTelemetryCode.HTTP_403, events.removeAt(0).first)
+
+        // 9) Fail-open: throwing telemetry callback MUST NOT break reply delivery.
+        saveToken()
+        val failOpenProcessor = DirectReplyProcessor(
+            tokenStore = tokenStore,
+            expectedSecretProvider = { "secret-xyz" },
+            postReply = { _, _, _, _ -> DirectReplyHttpResult(200, 99L) },
+            onTelemetry = { _, _ -> throw IllegalStateException("disk full") },
+        )
+        assertEquals(DirectReplyOutcome.Sent(99L), failOpenProcessor.process(req()))
+    }
+
+    @Test
+    fun directReplyTelemetryQueueEnforcesZeroPiiBoundedCapAndThreadSafety() {
+        val dir = Files.createTempDirectory("alook-dr-telemetry").toFile()
+        try {
+            // Invalid or >32-char semver rejected cleanly (fail-open).
+            assertNull(DirectReplyTelemetryQueue.buildEventJson("bad-ver", DirectReplyTelemetryCode.OK, 10L))
+            assertNull(
+                DirectReplyTelemetryQueue.buildEventJson(
+                    "27.1.102-${"a".repeat(24)}",
+                    DirectReplyTelemetryCode.OK,
+                    10L,
+                ),
+            )
+            assertFalse(DirectReplyTelemetryQueue.appendToDir(dir, "bad-ver", DirectReplyTelemetryCode.OK, 10L))
+
+            // Every enum variant builds valid single-line 0-PII JSON matching /api/client-errors schema.
+            for (code in DirectReplyTelemetryCode.entries) {
+                val json = DirectReplyTelemetryQueue.buildEventJson("27.1.102", code, -5L)!!
+                assertFalse(json.contains('\n'))
+                assertTrue(json.contains("\"platform\":\"android\""))
+                assertTrue(json.contains("\"kind\":\"notification_pipeline\""))
+                assertTrue(json.contains("\"notifStage\":\"direct_reply\""))
+                assertTrue(json.contains("\"notifOutcome\":\"${code.notifOutcome}\""))
+                assertTrue(json.contains("\"code\":\"direct_reply_${code.slug}\""))
+                assertTrue(json.contains("\"durationMs\":0"))
+                assertFalse(json.contains("adr_"))
+                assertFalse(json.contains("http://"))
+                assertFalse(json.contains("https://"))
+            }
+
+            // Queue cap: appending 15 events retains only the newest MAX_DIRECT_REPLY_TELEMETRY_LINES (10).
+            val codes = DirectReplyTelemetryCode.entries
+            for (i in 0 until 15) {
+                assertTrue(DirectReplyTelemetryQueue.appendToDir(dir, "27.1", codes[i % codes.size], i.toLong()))
+            }
+            val queueFile = File(dir, PENDING_DIRECT_REPLY_TELEMETRY_FILENAME)
+            val lines = queueFile.readText(Charsets.UTF_8).lines().filter { it.isNotBlank() }
+            assertEquals(MAX_DIRECT_REPLY_TELEMETRY_LINES, lines.size)
+            assertTrue(lines.first().contains("\"durationMs\":5"))
+            assertTrue(lines.last().contains("\"durationMs\":14"))
+            assertTrue(queueFile.length() <= MAX_DIRECT_REPLY_TELEMETRY_BYTES.toLong())
+
+            // Concurrent writes from multiple threads never corrupt JSONL or exceed line/byte caps.
+            queueFile.delete()
+            val pool = Executors.newFixedThreadPool(4)
+            val latch = CountDownLatch(24)
+            try {
+                for (i in 0 until 24) {
+                    pool.execute {
+                        try {
+                            DirectReplyTelemetryQueue.appendToDir(
+                                dir, "27.1.102", codes[i % codes.size], (i + 1).toLong(),
+                            )
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+                }
+                assertTrue(latch.await(10, TimeUnit.SECONDS))
+            } finally {
+                pool.shutdownNow()
+            }
+            val concurrentLines = queueFile.readText(Charsets.UTF_8).lines().filter { it.isNotBlank() }
+            assertEquals(MAX_DIRECT_REPLY_TELEMETRY_LINES, concurrentLines.size)
+            for (line in concurrentLines) {
+                assertTrue(line.startsWith('{') && line.endsWith('}'))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

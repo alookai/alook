@@ -15,6 +15,8 @@ mod daemon_coordinator;
 #[cfg(desktop)]
 mod daemon_local_machines;
 #[cfg(desktop)]
+mod daemon_pid_liveness;
+#[cfg(desktop)]
 mod daemon_manifest;
 #[cfg(desktop)]
 mod daemon_pair_guard;

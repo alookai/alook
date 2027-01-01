@@ -811,6 +811,33 @@ describe("@alook/shared/client-errors", () => {
     expect(emptyNotif.blobs.slice(13)).toEqual(["", "", "", "", "", ""])
     expect(emptyNotif.doubles).toEqual([1, 0, 0])
 
+    const directReply = normalizeClientErrorEvent({
+      platform: "android",
+      kind: "notification_pipeline",
+      appVersion: "27.1.102",
+      surface: "/c",
+      boundary: "notification_pipeline",
+      name: "NotificationPipeline",
+      code: "direct_reply_keystore_error",
+      message: "Notification direct_reply: keystore_error",
+      state: {
+        notifStage: "direct_reply",
+        notifOutcome: "error",
+        durationMs: 18,
+      },
+    })
+    expect(directReply.state).toEqual({
+      notifStage: "direct_reply",
+      notifOutcome: "error",
+      durationMs: 18,
+    })
+    const directReplyPoint = toClientErrorWaeDataPoint(directReply)
+    expect(directReplyPoint.indexes[0]).toBe("android:27.1.102:notification_pipeline")
+    expect(directReplyPoint.blobs[9]).toBe("direct_reply_keystore_error")
+    expect(directReplyPoint.blobs[17]).toBe("direct_reply")
+    expect(directReplyPoint.blobs[18]).toBe("error")
+    expect(directReplyPoint.doubles).toEqual([1, 0, 18])
+
     const poisoned = normalizeClientErrorEvent({
       platform: "ios",
       kind: "notification_pipeline",

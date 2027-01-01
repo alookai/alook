@@ -2440,6 +2440,52 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     expect(mocks.reportClientError).not.toHaveBeenCalledWith(expect.anything(), MACHINE_BUSY_MATCHER)
   })
 
+  it("starts local daemon cleanly after recycled pid_access_denied clears while staying fail-closed when unresolved", async () => {
+    // 1) Transient pid_access_denied clears on recheck -> starts daemon cleanly with 0 machine_busy errors.
+    mocks.onlineAccount.current = false
+    let calls = 0
+    mockTauri(
+      {
+        daemon_local_machines: () =>
+          (calls += 1) === 1
+            ? [makeLocalRecord({ busy: true, busyReason: "pid_access_denied" })]
+            : [makeLocalRecord({ busy: false })],
+        daemon_start_local: makeStartResult({ message: "connected" }),
+      },
+      { strict: true },
+    )
+    await expectBoot(
+      { blocking: false, phase: "ready", outcome: "connected", detail: "cm_local00001" },
+      { onlineAccount: false, busyRecheckDelayMs: 5 },
+    )
+    expect(calls).toBe(2)
+    expect(mocks.tauriInvoke).toHaveBeenCalledWith(
+      "daemon_start_local",
+      expect.objectContaining({ machineId: "cm_local00001" }),
+    )
+    expect(mocks.reportClientError).not.toHaveBeenCalledWith(expect.anything(), MACHINE_BUSY_MATCHER)
+
+    // 2) Persistent pid_access_denied with no bridge (e.g. elevated node.exe) stays fail-closed without spawning.
+    resetBootCase({ resetApi: true, resetTauri: true, clearReports: true, bridgeUnavailable: true })
+    mocks.onlineAccount.current = false
+    mockTauri(
+      { daemon_local_machines: [makeLocalRecord({ busy: true, busyReason: "pid_access_denied" })] },
+      { strict: (cmd) => `must not spawn duplicate daemon on unresolved pid_access_denied: ${cmd}` },
+    )
+    await expectBoot(
+      { blocking: true, phase: "error", outcome: "error" },
+      { onlineAccount: false, busyRecheckDelayMs: 5 },
+    )
+    expect(mocks.reportClientError).toHaveBeenCalledWith(
+      "Desktop local daemon busy (machine_busy:pid_access_denied)",
+      expect.objectContaining({
+        kind: "native_boot_failed",
+        code: "machine_busy",
+        state: expect.objectContaining({ probeReason: "pid_access_denied", recoveryAttempt: 2 }),
+      }),
+    )
+  })
+
   it("silently auto-rechecks transient owned.busy and recovers via Bridge v1 or cleared startLocalDaemon", async () => {
     // 1) Busy on initial check -> Bridge becomes verified (external) on recheck #1 -> connected with 0 machine_busy errors.
     let bridgeChecks = 0

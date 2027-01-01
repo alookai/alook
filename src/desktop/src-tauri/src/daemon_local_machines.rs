@@ -7,8 +7,12 @@ use crate::daemon_commands::{
     daemon_failure_message, run_daemon, valid_machine_id, DaemonPairGuard, DAEMON_PAIR_IN_FLIGHT,
 };
 use crate::daemon_manifest::parse_loose_semver;
+pub(crate) use crate::daemon_pid_liveness::{
+    evict_recycled_ownership_files_with, is_process_alive, process_liveness, raw_process_liveness,
+    with_evict_file_lock,
+};
 
-const MAX_METADATA_FILE_BYTES: u64 = 16 * 1024;
+pub(crate) const MAX_METADATA_FILE_BYTES: u64 = 16 * 1024;
 const MAX_OWNER_USER_ID_LEN: usize = 128;
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -209,40 +213,14 @@ struct PidFileRecord {
     owner_token: Option<String>,
 }
 
-#[cfg(unix)]
-pub(crate) fn process_liveness(pid: u32) -> ProcessLiveness {
-    let Ok(raw_pid) = i32::try_from(pid) else { return ProcessLiveness::Dead };
-    if raw_pid <= 1 { return ProcessLiveness::Dead; }
-    extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
-    if unsafe { kill(raw_pid, 0) == 0 } { return ProcessLiveness::Alive; }
-    match std::io::Error::last_os_error().raw_os_error() {
-        Some(3) => ProcessLiveness::Dead,
-        Some(1) => ProcessLiveness::AccessDenied,
-        _ => ProcessLiveness::Unknown,
-    }
+pub(crate) fn parse_pid_from_json(raw: &str) -> Option<u32> {
+    serde_json::from_str::<PidFileRecord>(raw)
+        .ok()
+        .and_then(|rec| rec.pid.and_then(|v| u32::try_from(v).ok()))
+        .filter(|&pid| pid > 1 && i32::try_from(pid).is_ok())
 }
 
-#[cfg(windows)]
-pub(crate) fn process_liveness(pid: u32) -> ProcessLiveness {
-    use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER};
-    use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    if pid <= 1 { return ProcessLiveness::Dead; }
-    match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
-        Ok(h) => {
-            let mut code = 0u32;
-            let ok = unsafe { GetExitCodeProcess(h, &mut code) }.is_ok();
-            let _ = unsafe { CloseHandle(h) };
-            if !ok { ProcessLiveness::Unknown } else if code == 259 { ProcessLiveness::Alive } else { ProcessLiveness::Dead }
-        }
-        Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => ProcessLiveness::AccessDenied,
-        Err(e) if e.code() == ERROR_INVALID_PARAMETER.to_hresult() => ProcessLiveness::Dead,
-        Err(_) => ProcessLiveness::Unknown,
-    }
-}
-
-pub(crate) fn is_process_alive(pid: u32) -> bool { process_liveness(pid) != ProcessLiveness::Dead }
-
-fn read_bounded_regular_file(path: &Path) -> Option<String> {
+pub(crate) fn read_bounded_regular_file(path: &Path) -> Option<String> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.file_type().is_file() || meta.len() > MAX_METADATA_FILE_BYTES {
         return None;
@@ -252,7 +230,7 @@ fn read_bounded_regular_file(path: &Path) -> Option<String> {
     ((raw.len() as u64) <= MAX_METADATA_FILE_BYTES).then_some(raw)
 }
 
-const STALE_CORRUPT_PIDFILE_AGE: std::time::Duration = std::time::Duration::from_secs(15);
+pub(crate) const STALE_CORRUPT_PIDFILE_AGE: std::time::Duration = std::time::Duration::from_secs(15);
 
 fn pidfile_liveness_with<F: FnMut(u32) -> ProcessLiveness>(
     path: &Path,
@@ -299,7 +277,7 @@ fn pidfile_liveness_with<F: FnMut(u32) -> ProcessLiveness>(
 }
 
 /// Parity with `malformedPidHint` (`/"pid"\s*:\s*(\d+)/`) in `src/daemon/src/cli/daemon-state.ts`.
-fn malformed_pid_hint(raw: &str) -> Option<u32> {
+pub(crate) fn malformed_pid_hint(raw: &str) -> Option<u32> {
     let mut offset = 0usize;
     while let Some(rel) = raw[offset..].find("\"pid\"") {
         let after_key = offset + rel + "\"pid\"".len();
@@ -324,7 +302,7 @@ fn malformed_pid_hint(raw: &str) -> Option<u32> {
 /// files, young locks (`< corrupt_grace`), and live/unknown PID hints fail-closed, while
 /// treating aged corrupt/0-byte locks with no live PID hint as `Dead` so `alook daemon start`
 /// can clear them via `clearStaleOwnership`/`checkReplacementLock`.
-fn lockfile_liveness_with<F: FnMut(u32) -> ProcessLiveness>(
+pub(crate) fn lockfile_liveness_with<F: FnMut(u32) -> ProcessLiveness>(
     path: &Path,
     corrupt_grace: std::time::Duration,
     probe: &mut F,
@@ -337,14 +315,8 @@ fn lockfile_liveness_with<F: FnMut(u32) -> ProcessLiveness>(
     let Some(raw) = read_bounded_regular_file(path) else {
         return ProcessLiveness::Unknown;
     };
-    if let Ok(parsed) = serde_json::from_str::<PidFileRecord>(&raw) {
-        if let Some(pid) = parsed
-            .pid
-            .and_then(|v| u32::try_from(v).ok())
-            .filter(|&pid| pid > 1 && i32::try_from(pid).is_ok())
-        {
-            return probe(pid);
-        }
+    if let Some(pid) = parse_pid_from_json(&raw) {
+        return probe(pid);
     }
     if let Some(pid) = malformed_pid_hint(&raw) {
         match probe(pid) {
@@ -599,7 +571,7 @@ pub(crate) fn plan_local_daemon_start(
     ]))
 }
 
-struct CleanupLaunchLockGuard {
+pub(crate) struct CleanupLaunchLockGuard {
     lock_path: PathBuf,
     owner_token: String,
     remove_dir_on_drop: Option<PathBuf>,
@@ -619,7 +591,7 @@ impl Drop for CleanupLaunchLockGuard {
     }
 }
 
-const STALE_CLEANUP_LOCK_AGE: std::time::Duration = std::time::Duration::from_secs(2);
+pub(crate) const STALE_CLEANUP_LOCK_AGE: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -659,17 +631,8 @@ fn is_stale_launch_lock_file<F: FnMut(u32) -> ProcessLiveness>(
 fn try_evict_stale_launch_lock_with<F: FnMut(u32) -> ProcessLiveness>(
     machine_dir: &Path, lock_path: &Path, expected_content: &str, min_stale_age: std::time::Duration, probe: &mut F,
 ) -> Result<bool, String> {
-    let evict_lock_path = machine_dir.join("daemon.launch.evict.lock");
-    if std::fs::symlink_metadata(&evict_lock_path).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(format!("symlink_rejected: {}", evict_lock_path.display()));
-    }
-    let mut opts = std::fs::OpenOptions::new();
-    opts.create(true).read(true).write(true);
-    #[cfg(unix)]
-    { use std::os::unix::fs::OpenOptionsExt; opts.mode(0o600); }
-    let evict_file = opts.open(&evict_lock_path).map_err(|e| format!("failed opening {}: {e}", evict_lock_path.display()))?;
-    let outcome = match evict_file.try_lock() {
-        Ok(()) => match is_stale_launch_lock_file(lock_path, min_stale_age, probe)? {
+    with_evict_file_lock(&machine_dir.join("daemon.launch.evict.lock"), || {
+        match is_stale_launch_lock_file(lock_path, min_stale_age, probe)? {
             None => Ok(true),
             Some(false) => Ok(false),
             Some(true) if read_bounded_regular_file(lock_path).as_deref() != Some(expected_content) => Ok(false),
@@ -682,15 +645,11 @@ fn try_evict_stale_launch_lock_with<F: FnMut(u32) -> ProcessLiveness>(
                     Err(e) => Err(format!("failed evicting stale daemon.launch.lock: {e}")),
                 }
             }
-        },
-        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
-        Err(std::fs::TryLockError::Error(e)) => Err(format!("failed locking {}: {e}", evict_lock_path.display())),
-    };
-    drop(evict_file);
-    outcome
+        }
+    })
 }
 
-fn try_acquire_cleanup_launch_lock_with<F: FnMut(u32) -> ProcessLiveness>(
+pub(crate) fn try_acquire_cleanup_launch_lock_with<F: FnMut(u32) -> ProcessLiveness>(
     machine_dir: &Path, machine_id: &str, created_dir: bool, min_stale_age: std::time::Duration, probe: &mut F,
 ) -> Result<Option<CleanupLaunchLockGuard>, String> {
     if created_dir { std::fs::create_dir_all(machine_dir).map_err(|e| format!("failed preparing machine directory: {e}"))?; }
@@ -958,6 +917,11 @@ async fn daemon_start_local_inner(
     crate::local_bridge::ensure_active_account_unchanged(&owner, auth_gen)?;
     if let Err(err) = crate::managed_runtime::ensure_private_daemon_data_dirs(&data_dir) {
         return Ok(LocalDaemonStartOutcome::failed(err, "data_dir_prepare", false).into());
+    }
+    if let Err(err) = evict_recycled_ownership_files_with(
+        &data_dir, Some(&machine_id), raw_process_liveness, process_liveness,
+    ) {
+        return Ok(LocalDaemonStartOutcome::failed(err, "pid_evict", false).into());
     }
 
     if !crate::app_origin::is_dev_mode() {
