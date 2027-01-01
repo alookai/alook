@@ -718,4 +718,85 @@ describe("mobile-live-status coalescing, projection, and delivery", () => {
       failingDeps,
     )).rejects.toThrow("apns 503")
   })
+
+  it("ends or skips iOS Live Activity on ordinary-tasks-only snapshots while keeping Android active", async () => {
+    const iosStartOnly = iosLaDevice({
+      id: "dev-ios-start-only",
+      installationId: "inst-ios-start-only",
+      liveActivityPushTokenEncrypted: null,
+      liveActivityStartTokenEncrypted: "enc:la-start-only",
+    })
+    const iosActive = iosLaDevice({
+      id: "dev-ios-active",
+      installationId: "inst-ios-active",
+      liveActivityPushTokenEncrypted: "enc:la-push-active",
+      liveActivityStartTokenEncrypted: "enc:la-start-active",
+    })
+    const android = androidLuDevice()
+    const sendApnsLiveActivity = vi.fn<MobileLiveStatusDependencies["sendApnsLiveActivity"]>(
+      async () => ({ outcome: "sent" as const }),
+    )
+    const sendFcmLiveStatus = vi.fn<MobileLiveStatusDependencies["sendFcmLiveStatus"]>(
+      async () => ({ outcome: "sent" as const }),
+    )
+    const clearLiveActivityPushToken = vi.fn<MobileLiveStatusDependencies["clearLiveActivityPushToken"]>(
+      async () => true,
+    )
+    const deps = makeDeps({
+      listDevicesForUsers: vi.fn(async () => new Map([["u1", [iosStartOnly, iosActive, android]]])),
+      fetchOwnedBotRuntime: vi.fn(async () => ({})),
+      listOwnerBotTaskData: vi.fn(async () => ({
+        activeMarks: [activeMark({ blocked: 0, note: "Ordinary background task" })],
+        recentDoneEvents: [],
+      })),
+      sendApnsLiveActivity,
+      sendFcmLiveStatus,
+      clearLiveActivityPushToken,
+    })
+
+    const res = await processMobileLiveStatusTask(
+      {} as never,
+      env,
+      { version: 1, kind: "mobile-live-status", viewerUserId: "u1", revision: 9, issuedAtMs: 1_700_000_000_000 },
+      deps,
+    )
+
+    expect(res).toEqual({
+      outcome: "processed",
+      phase: "active",
+      attempted: 2,
+      sent: 2,
+      skipped: 1,
+      invalidated: 0,
+    })
+
+    // iOS with only a start token is skipped; active iOS receives immediate priority-10 APNs end + token clear.
+    expect(sendApnsLiveActivity).toHaveBeenCalledTimes(1)
+    expect(sendApnsLiveActivity).toHaveBeenCalledWith(expect.objectContaining({
+      providerToken: "plain:la-push-active",
+      event: "end",
+      priority: "10",
+      snapshot: expect.objectContaining({
+        phase: "active",
+        liveCount: 0,
+        needsYouCount: 0,
+        tasksCount: 1,
+      }),
+    }))
+    expect(clearLiveActivityPushToken).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ userId: "u1", installationId: "inst-ios-active" }),
+    )
+
+    // Android Live Updates stays active with the untouched shared snapshot.
+    expect(sendFcmLiveStatus).toHaveBeenCalledTimes(1)
+    expect(sendFcmLiveStatus).toHaveBeenCalledWith(expect.objectContaining({
+      snapshot: expect.objectContaining({
+        phase: "active",
+        liveCount: 0,
+        needsYouCount: 0,
+        tasksCount: 1,
+      }),
+    }))
+  })
 })

@@ -112,6 +112,7 @@ const validLiveActivityInfo = {
   CFBundleIdentifier: "ai.alook.ios.live-activity",
   CFBundleShortVersionString: "0.1.127",
   CFBundleVersion: "1",
+  UIAppFonts: ["Caveat-Bold.ttf"],
   NSExtension: {
     NSExtensionPointIdentifier: "com.apple.widgetkit-extension",
   },
@@ -159,6 +160,17 @@ type PrivacyManifestFixture =
   | { kind: "raw"; bytes: string }
   | { kind: "missing" }
 
+type LiveResourceFixture =
+  | { kind: "hex"; hex: string }
+  | { kind: "text"; text: string }
+  | { kind: "missing" }
+
+const validLiveActivityFont: LiveResourceFixture = { kind: "hex", hex: "0001000000000000" }
+const validLiveActivityLicense: LiveResourceFixture = {
+  kind: "text",
+  text: "SIL OPEN FONT LICENSE Version 1.1",
+}
+
 function runVerifier(
   entitlements: Record<string, unknown>,
   sourceInfo: Record<string, unknown>,
@@ -170,6 +182,8 @@ function runVerifier(
   nsePrivacy: PrivacyManifestFixture = { kind: "plist", data: validNsePrivacy },
   liveInfo: PrivacyManifestFixture = { kind: "plist", data: validLiveActivityInfo },
   livePrivacy: PrivacyManifestFixture = { kind: "plist", data: validLiveActivityPrivacy },
+  liveFont: LiveResourceFixture = validLiveActivityFont,
+  liveLicense: LiveResourceFixture = validLiveActivityLicense,
 ) {
   const root = mkdtempSync(resolve(tmpdir(), "alook-ios-unsigned-verify-"))
   const entitlementsPath = resolve(root, "alook-desktop_iOS.entitlements")
@@ -192,6 +206,8 @@ ext_specs = [
     ("AlookNotificationServiceExtension.appex", json.loads(sys.argv[10]), json.loads(sys.argv[11])),
     ("AlookLiveActivityExtension.appex", json.loads(sys.argv[12]), json.loads(sys.argv[13])),
 ]
+live_font = json.loads(sys.argv[14])
+live_license = json.loads(sys.argv[15])
 with zipfile.ZipFile(sys.argv[3], "w") as zf:
     zf.writestr("Payload/Alook.app/Info.plist", plistlib.dumps(json.loads(sys.argv[6]), fmt=plistlib.FMT_BINARY))
     if privacy["kind"] == "plist":
@@ -209,6 +225,16 @@ with zipfile.ZipFile(sys.argv[3], "w") as zf:
                 f"Payload/Alook.app/PlugIns/{appex}/PrivacyInfo.xcprivacy",
                 plistlib.dumps(e_priv["data"], fmt=plistlib.FMT_XML),
             )
+    if live_font["kind"] == "hex":
+        zf.writestr(
+            "Payload/Alook.app/PlugIns/AlookLiveActivityExtension.appex/Caveat-Bold.ttf",
+            bytes.fromhex(live_font["hex"]),
+        )
+    if live_license["kind"] == "text":
+        zf.writestr(
+            "Payload/Alook.app/PlugIns/AlookLiveActivityExtension.appex/caveat-OFL.txt",
+            live_license["text"].encode("utf-8"),
+        )
 `,
         entitlementsPath,
         sourceInfoPath,
@@ -223,6 +249,8 @@ with zipfile.ZipFile(sys.argv[3], "w") as zf:
         JSON.stringify(nsePrivacy),
         JSON.stringify(liveInfo),
         JSON.stringify(livePrivacy),
+        JSON.stringify(liveFont),
+        JSON.stringify(liveLicense),
       ],
       { encoding: "utf8", timeout: 10_000 },
     )
@@ -523,5 +551,70 @@ describe("verify-ios-unsigned-build.py", () => {
       },
     )
     expect(missingLiveUserDefaults.status).not.toBe(0)
+  })
+
+  it("fails when Live Activity UIAppFonts, Caveat-Bold.ttf, or OFL license are missing or corrupt", () => {
+    const missingUiAppFonts = runVerifier(
+      validEntitlements,
+      validSourceInfo,
+      validPackagedInfo,
+      { kind: "plist", data: validPrivacyManifest },
+      { kind: "plist", data: validShareExtInfo },
+      { kind: "plist", data: validShareExtPrivacy },
+      { kind: "plist", data: validNseInfo },
+      { kind: "plist", data: validNsePrivacy },
+      { kind: "plist", data: { ...validLiveActivityInfo, UIAppFonts: [] } },
+      { kind: "plist", data: validLiveActivityPrivacy },
+    )
+    expect(missingUiAppFonts.status).not.toBe(0)
+    expect(missingUiAppFonts.stderr).toContain("Actual Live Activity Extension Info.plist:")
+
+    const missingFont = runVerifier(
+      validEntitlements,
+      validSourceInfo,
+      validPackagedInfo,
+      { kind: "plist", data: validPrivacyManifest },
+      { kind: "plist", data: validShareExtInfo },
+      { kind: "plist", data: validShareExtPrivacy },
+      { kind: "plist", data: validNseInfo },
+      { kind: "plist", data: validNsePrivacy },
+      { kind: "plist", data: validLiveActivityInfo },
+      { kind: "plist", data: validLiveActivityPrivacy },
+      { kind: "missing" },
+    )
+    expect(missingFont.status).not.toBe(0)
+    expect(missingFont.stderr).toContain("AlookLiveActivityExtension.appex/Caveat-Bold.ttf")
+
+    const corruptFont = runVerifier(
+      validEntitlements,
+      validSourceInfo,
+      validPackagedInfo,
+      { kind: "plist", data: validPrivacyManifest },
+      { kind: "plist", data: validShareExtInfo },
+      { kind: "plist", data: validShareExtPrivacy },
+      { kind: "plist", data: validNseInfo },
+      { kind: "plist", data: validNsePrivacy },
+      { kind: "plist", data: validLiveActivityInfo },
+      { kind: "plist", data: validLiveActivityPrivacy },
+      { kind: "hex", hex: "deadbeef" },
+    )
+    expect(corruptFont.status).not.toBe(0)
+
+    const missingLicense = runVerifier(
+      validEntitlements,
+      validSourceInfo,
+      validPackagedInfo,
+      { kind: "plist", data: validPrivacyManifest },
+      { kind: "plist", data: validShareExtInfo },
+      { kind: "plist", data: validShareExtPrivacy },
+      { kind: "plist", data: validNseInfo },
+      { kind: "plist", data: validNsePrivacy },
+      { kind: "plist", data: validLiveActivityInfo },
+      { kind: "plist", data: validLiveActivityPrivacy },
+      validLiveActivityFont,
+      { kind: "missing" },
+    )
+    expect(missingLicense.status).not.toBe(0)
+    expect(missingLicense.stderr).toContain("AlookLiveActivityExtension.appex/caveat-OFL.txt")
   })
 })

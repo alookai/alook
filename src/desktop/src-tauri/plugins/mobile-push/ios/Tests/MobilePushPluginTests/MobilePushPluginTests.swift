@@ -855,6 +855,20 @@ final class MobilePushPluginTests: XCTestCase {
       items: []
     )
     XCTAssertFalse(alookLiveActivityShouldEnd(viewerUserId: "u1", state: blockedZeroWorking))
+
+    let negativeCounts = AlookLiveStatusContentState(
+      version: 1,
+      revision: 6,
+      updatedAtMs: nowMs,
+      liveCount: -1,
+      tasksCount: 1,
+      needsYouCount: -1,
+      tasksGlyphState: "idle",
+      phase: "active",
+      liveBots: [],
+      items: []
+    )
+    XCTAssertTrue(alookLiveActivityShouldEnd(viewerUserId: "u1", state: negativeCounts))
   }
 
   func testLiveStatusDeepLinkTrustedMediaAndRevisionGuard() {

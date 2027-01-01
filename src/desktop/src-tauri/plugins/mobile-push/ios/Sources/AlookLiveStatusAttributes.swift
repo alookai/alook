@@ -143,7 +143,9 @@ public func alookLiveActivityShouldEnd(
 ) -> Bool {
   viewerUserId.isEmpty
     || state.phase == "ended"
-    || (state.liveCount == 0 && state.needsYouCount == 0 && alookLiveActivityBlockedByYouItems(state).isEmpty)
+    || (state.liveCount <= 0
+      && state.needsYouCount <= 0
+      && alookLiveActivityBlockedByYouItems(state).isEmpty)
 }
 
 private func alookClampLiveStatusText(_ raw: String, maxChars: Int) -> String {

@@ -280,44 +280,32 @@ private extension Color {
 }
 
 private extension AlookLiveActivityComboBand {
-  func stops(isDark: Bool) -> [Color] {
-    let hexes: [UInt32] = switch (isDark, self) {
-    case (true, .calm): [0xD8E4FF, 0x93B4FF]
-    case (true, .charged): [0x5B7CFF, 0x7D98FF, 0xA5BEFF]
-    case (true, .ignition): [0xF59E0B, 0xFB923C, 0x6D78FF, 0x60A5FA]
-    case (true, .solar): [0xFB923C, 0xFBBF24, 0xA78BFA, 0x38BDF8]
-    case (true, .surge): [0xFDE047, 0xFB923C, 0xF472B6, 0xC084FC, 0x22D3EE]
-    case (true, .supercharge): [0xFEF08A, 0xFB923C, 0xE879F9, 0xA78BFA, 0x67E8F9]
-    case (true, .liftoff): [0xFFF7CC, 0xFB923C, 0xF472B6, 0xA78BFA, 0x67E8F9]
-    case (false, .calm): [0x2A241E, 0x3D67A8]
-    case (false, .charged): [0x34588F, 0x3D67A8, 0x5A83C6]
-    case (false, .ignition): [0xC2410C, 0xD97706, 0x4358B8, 0x2563EB]
-    case (false, .solar): [0xC2410C, 0xD97706, 0x7C3AED, 0x0284C7]
-    case (false, .surge): [0xB45309, 0xEA580C, 0xDB2777, 0x7C3AED, 0x0369A1]
-    case (false, .supercharge): [0xB45309, 0xDC4508, 0xBE185D, 0x6D28D9, 0x0284C7]
-    case (false, .liftoff): [0xC2570A, 0xDC2626, 0xA21CAF, 0x4F46E5, 0x0369A1]
+  private func palette(isDark: Bool) -> (stops: [UInt32], glowHex: UInt32, glowAlpha: Double) {
+    switch (isDark, self) {
+    case (true, .calm): ([0xD8E4FF, 0x93B4FF], 0x93B4FF, 0.18)
+    case (true, .charged): ([0x5B7CFF, 0x7D98FF, 0xA5BEFF], 0x5B7CFF, 0.28)
+    case (true, .ignition): ([0xF59E0B, 0xFB923C, 0x6D78FF, 0x60A5FA], 0xFB923C, 0.28)
+    case (true, .solar): ([0xFB923C, 0xFBBF24, 0xA78BFA, 0x38BDF8], 0xA78BFA, 0.30)
+    case (true, .surge): ([0xFDE047, 0xFB923C, 0xF472B6, 0xC084FC, 0x22D3EE], 0xF472B6, 0.32)
+    case (true, .supercharge): ([0xFEF08A, 0xFB923C, 0xE879F9, 0xA78BFA, 0x67E8F9], 0xE879F9, 0.34)
+    case (true, .liftoff): ([0xFFF7CC, 0xFB923C, 0xF472B6, 0xA78BFA, 0x67E8F9], 0x67E8F9, 0.36)
+    case (false, .calm): ([0x2A241E, 0x3D67A8], 0x3D67A8, 0.09)
+    case (false, .charged): ([0x34588F, 0x3D67A8, 0x5A83C6], 0x3D67A8, 0.14)
+    case (false, .ignition): ([0xC2410C, 0xD97706, 0x4358B8, 0x2563EB], 0xD97706, 0.14)
+    case (false, .solar): ([0xC2410C, 0xD97706, 0x7C3AED, 0x0284C7], 0x7C3AED, 0.13)
+    case (false, .surge): ([0xB45309, 0xEA580C, 0xDB2777, 0x7C3AED, 0x0369A1], 0xDB2777, 0.13)
+    case (false, .supercharge): ([0xB45309, 0xDC4508, 0xBE185D, 0x6D28D9, 0x0284C7], 0xBE185D, 0.14)
+    case (false, .liftoff): ([0xC2570A, 0xDC2626, 0xA21CAF, 0x4F46E5, 0x0369A1], 0x4F46E5, 0.15)
     }
-    return hexes.map { Color(hex: $0) }
+  }
+
+  func stops(isDark: Bool) -> [Color] {
+    palette(isDark: isDark).stops.map { Color(hex: $0) }
   }
 
   func glowColor(isDark: Bool) -> Color {
-    let spec: (UInt32, Double) = switch (isDark, self) {
-    case (true, .calm): (0x93B4FF, 0.18)
-    case (true, .charged): (0x5B7CFF, 0.28)
-    case (true, .ignition): (0xFB923C, 0.28)
-    case (true, .solar): (0xA78BFA, 0.30)
-    case (true, .surge): (0xF472B6, 0.32)
-    case (true, .supercharge): (0xE879F9, 0.34)
-    case (true, .liftoff): (0x67E8F9, 0.36)
-    case (false, .calm): (0x3D67A8, 0.09)
-    case (false, .charged): (0x3D67A8, 0.14)
-    case (false, .ignition): (0xD97706, 0.14)
-    case (false, .solar): (0x7C3AED, 0.13)
-    case (false, .surge): (0xDB2777, 0.13)
-    case (false, .supercharge): (0xBE185D, 0.14)
-    case (false, .liftoff): (0x4F46E5, 0.15)
-    }
-    return Color(hex: spec.0, alpha: spec.1)
+    let spec = palette(isDark: isDark)
+    return Color(hex: spec.glowHex, alpha: spec.glowAlpha)
   }
 }
 
@@ -387,6 +375,25 @@ private struct AlookComboLedView: View {
           endPoint: CGPoint(x: 0, y: 0)
         )
 
+      if haloAlpha > 0 {
+        var haloCtx = context
+        haloCtx.opacity = haloAlpha
+        var haloOx = padX
+        let hr = effectiveDot * 0.92
+        for glyph in glyphs {
+          let gCols = glyph.first?.count ?? 0
+          for (rowIdx, row) in glyph.enumerated() {
+            for (colIdx, ch) in row.enumerated() where ch == "1" {
+              let cx = haloOx + CGFloat(colIdx) * step + effectiveDot * 0.5
+              let cy = padTop + CGFloat(rowIdx) * step + effectiveDot * 0.5
+              let rect = CGRect(x: cx - hr, y: cy - hr, width: hr * 2, height: hr * 2)
+              haloCtx.fill(Path(ellipseIn: rect), with: litShading)
+            }
+          }
+          haloOx += CGFloat(gCols) * step + glyphGap
+        }
+      }
+
       var ox = padX
       for glyph in glyphs {
         let gCols = glyph.first?.count ?? 0
@@ -395,16 +402,9 @@ private struct AlookComboLedView: View {
             let cx = ox + CGFloat(colIdx) * step + effectiveDot * 0.5
             let cy = padTop + CGFloat(rowIdx) * step + effectiveDot * 0.5
             if ch == "1" {
-              if haloAlpha > 0 {
-                let hr = effectiveDot * 0.92
-                context.drawLayer { layer in
-                  layer.opacity = haloAlpha
-                  let rect = CGRect(x: cx - hr, y: cy - hr, width: hr * 2, height: hr * 2)
-                  layer.fill(Path(ellipseIn: rect), with: litShading)
-                }
-              }
               let r = effectiveDot * 0.5
-              context.fill(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)), with: litShading)
+              let rect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
+              context.fill(Path(ellipseIn: rect), with: litShading)
             } else {
               let r = effectiveDot * 0.44
               let rect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
@@ -513,16 +513,17 @@ private struct AlookComboMonolithView: View {
       : (liveCount >= 10 ? 3.35 : 3.85)
     let radius: CGFloat = compact ? 15 : 16
 
-    ZStack {
-      RoundedRectangle(cornerRadius: radius, style: .continuous).fill(theme.wellBg)
-      RadialGradient(colors: [glow, .clear], center: .center, startRadius: 0, endRadius: compact ? 40 : 48)
-      AlookComboLedView(count: liveCount, dotSize: dotSize, isDark: theme.isDark)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 10)
-    }
-    .frame(width: width)
-    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-    .privacySensitive()
+    AlookComboLedView(count: liveCount, dotSize: dotSize, isDark: theme.isDark)
+      .padding(.horizontal, 6)
+      .padding(.vertical, 10)
+      .frame(width: width)
+      .frame(maxHeight: .infinity)
+      .background {
+        RoundedRectangle(cornerRadius: radius, style: .continuous).fill(theme.wellBg)
+        RadialGradient(colors: [glow, .clear], center: .center, startRadius: 0, endRadius: compact ? 40 : 48)
+      }
+      .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+      .privacySensitive()
   }
 }
 
@@ -549,17 +550,16 @@ private struct AlookRunningTickerBarView: View {
 
       Spacer(minLength: 4)
 
-      ZStack {
-        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.wellBg)
-        RadialGradient(colors: [glow, .clear], center: .center, startRadius: 0, endRadius: 38)
-        AlookComboLedView(count: liveCount, dotSize: compact ? 2.85 : 3.15, isDark: theme.isDark)
-          .padding(.horizontal, compact ? 14 : 15)
-          .padding(.vertical, compact ? 6 : 7)
-      }
-      .frame(minWidth: compact ? 66 : 72)
-      .fixedSize()
-      .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-      .privacySensitive()
+      AlookComboLedView(count: liveCount, dotSize: compact ? 2.85 : 3.15, isDark: theme.isDark)
+        .padding(.horizontal, compact ? 14 : 15)
+        .padding(.vertical, compact ? 6 : 7)
+        .frame(minWidth: compact ? 66 : 72)
+        .background {
+          RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.wellBg)
+          RadialGradient(colors: [glow, .clear], center: .center, startRadius: 0, endRadius: 38)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .privacySensitive()
     }
   }
 }
@@ -640,10 +640,7 @@ private struct AlookLockScreenLiveView: View {
     let blockedItems = alookLiveActivityBlockedByYouItems(state)
     let hasBlocked = state.needsYouCount > 0 || !blockedItems.isEmpty
 
-    ZStack {
-      theme.cardBg
-      AlookDotGridBackground(isDark: theme.isDark)
-
+    Group {
       if !hasBlocked {
         AlookRunningTickerBarView(liveCount: state.liveCount, revision: state.revision, theme: theme)
           .padding(.horizontal, 14)
@@ -671,9 +668,16 @@ private struct AlookLockScreenLiveView: View {
           }
           .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
       }
+    }
+    .frame(maxWidth: .infinity)
+    .dynamicTypeSize(...DynamicTypeSize.large)
+    .background {
+      theme.cardBg
+      AlookDotGridBackground(isDark: theme.isDark)
     }
     .activityBackgroundTint(theme.cardBg)
     .activitySystemActionForegroundColor(theme.isDark ? .white : .primary)
@@ -692,6 +696,8 @@ struct AlookLiveActivityWidget: Widget {
       let isWorkingIdle = state.liveCount == 0
       let blockedItems = alookLiveActivityBlockedByYouItems(state)
       let hasBlocked = isAttention || !blockedItems.isEmpty
+      let needsCount = max(state.needsYouCount, blockedItems.count)
+      let needsTitle = needsCount > 1 ? "Needs you · \(needsCount)" : "Needs you"
       let darkTheme = AlookLiveTheme(isDark: true)
 
       return DynamicIsland {
@@ -702,7 +708,9 @@ struct AlookLiveActivityWidget: Widget {
               Text("Alook")
                 .font(.custom(alookLiveActivityBrandFontName, size: 18))
                 .foregroundStyle(darkTheme.muted)
+                .lineLimit(1)
             }
+            .dynamicTypeSize(...DynamicTypeSize.large)
             .padding(.leading, 4)
           }
         }
@@ -710,16 +718,17 @@ struct AlookLiveActivityWidget: Widget {
           if hasBlocked {
             HStack(spacing: 5) {
               AlookBlockedLedGlyphView(size: 13, isDark: true)
-              Text("Needs you")
+              Text(needsTitle)
                 .font(.custom(alookLiveActivityBrandFontName, size: 18))
                 .foregroundStyle(LivePalette.amber)
+                .lineLimit(1)
             }
+            .dynamicTypeSize(...DynamicTypeSize.large)
             .padding(.trailing, 4)
           }
         }
         DynamicIslandExpandedRegion(.bottom) {
           if hasBlocked {
-            let needsCount = max(state.needsYouCount, blockedItems.count)
             HStack(alignment: .center, spacing: 10) {
               AlookComboMonolithView(
                 liveCount: state.liveCount,
@@ -735,6 +744,8 @@ struct AlookLiveActivityWidget: Widget {
               )
               .privacySensitive()
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .dynamicTypeSize(...DynamicTypeSize.large)
             .padding(.top, 4)
           } else {
             AlookRunningTickerBarView(
@@ -743,6 +754,7 @@ struct AlookLiveActivityWidget: Widget {
               theme: darkTheme,
               compact: true
             )
+            .dynamicTypeSize(...DynamicTypeSize.large)
             .padding(.horizontal, 4)
             .padding(.top, 2)
           }

@@ -1747,6 +1747,16 @@ jobs:
           if ! command -v xcodegen >/dev/null 2>&1; then
             brew install xcodegen
           fi
+      - name: Run iOS Live Activity attribute behavioral checks
+        run: |
+          set -euo pipefail
+          out_bin="$(mktemp -t alook-live-attrs-check)"
+          trap 'rm -f "$out_bin"' EXIT
+          swiftc -O \
+            src/desktop/src-tauri/plugins/mobile-push/ios/Sources/AlookLiveStatusAttributes.swift \
+            src/desktop/src-tauri/plugins/mobile-push/ios/Tests/LiveActivityAttributesCheck/main.swift \
+            -o "$out_bin"
+          "$out_bin"
       - name: Generate iOS Xcode project
         working-directory: src/desktop
         run: pnpm tauri ios init --ci --skip-targets-install

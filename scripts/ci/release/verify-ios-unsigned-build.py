@@ -20,6 +20,9 @@ EXPECTED_NSE_BUNDLE_ID = "ai.alook.ios.notification-service"
 EXPECTED_NSE_POINT = "com.apple.usernotifications.service"
 EXPECTED_LIVE_ACTIVITY_BUNDLE_ID = "ai.alook.ios.live-activity"
 EXPECTED_LIVE_ACTIVITY_POINT = "com.apple.widgetkit-extension"
+EXPECTED_LIVE_ACTIVITY_FONTS = ["Caveat-Bold.ttf"]
+EXPECTED_LIVE_ACTIVITY_FONT_LICENSE = "caveat-OFL.txt"
+TRUETYPE_SFNT_SIGNATURE = b"\x00\x01\x00\x00"
 EXPECTED_USER_ACTIVITY_TYPES = ["INSendMessageIntent"]
 EXPECTED_APP_BOUND_DOMAINS = ["localhost", "alook.ai", "alook.page"]
 EXPECTED_ORIENTATIONS = ["UIInterfaceOrientationPortrait"]
@@ -80,7 +83,7 @@ def load_ipa_privacy_manifest(ipa_path: Path) -> dict:
     return data
 
 
-def load_ipa_extension_plist(ipa_path: Path, appex_name: str, filename: str) -> dict:
+def load_ipa_extension_bytes(ipa_path: Path, appex_name: str, filename: str) -> bytes:
     suffix = f".app/PlugIns/{appex_name}/{filename}"
     with zipfile.ZipFile(ipa_path, "r") as archive:
         candidates = [
@@ -94,9 +97,16 @@ def load_ipa_extension_plist(ipa_path: Path, appex_name: str, filename: str) -> 
             raise ValueError(
                 f"Expected exactly one Payload/*{suffix} in {ipa_path}, found {candidates}"
             )
-        data = plistlib.loads(archive.read(candidates[0]))
+        return archive.read(candidates[0])
+
+
+def load_ipa_extension_plist(ipa_path: Path, appex_name: str, filename: str) -> dict:
+    raw = load_ipa_extension_bytes(ipa_path, appex_name, filename)
+    data = plistlib.loads(raw)
     if not isinstance(data, dict):
-        raise ValueError(f"Expected plist dictionary in {ipa_path}:{candidates[0]}")
+        raise ValueError(
+            f"Expected plist dictionary in {ipa_path}:PlugIns/{appex_name}/{filename}"
+        )
     return data
 
 
@@ -237,6 +247,12 @@ def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> N
     live_privacy = load_ipa_extension_plist(
         ipa_path, "AlookLiveActivityExtension.appex", "PrivacyInfo.xcprivacy"
     )
+    live_font_bytes = load_ipa_extension_bytes(
+        ipa_path, "AlookLiveActivityExtension.appex", EXPECTED_LIVE_ACTIVITY_FONTS[0]
+    )
+    live_font_license = load_ipa_extension_bytes(
+        ipa_path, "AlookLiveActivityExtension.appex", EXPECTED_LIVE_ACTIVITY_FONT_LICENSE
+    )
 
     try:
         assert (
@@ -283,6 +299,12 @@ def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> N
             EXPECTED_LIVE_ACTIVITY_POINT,
             require_user_defaults_reason="1C8F.1",
         )
+        assert live_info.get("UIAppFonts") == EXPECTED_LIVE_ACTIVITY_FONTS
+        assert (
+            len(live_font_bytes) >= 4
+            and live_font_bytes[:4] == TRUETYPE_SFNT_SIGNATURE
+        )
+        assert b"SIL OPEN FONT LICENSE" in live_font_license
     except (AssertionError, KeyError):
         print(
             "Actual entitlements:",
@@ -326,6 +348,11 @@ def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> N
         print(
             "Actual Share Extension PrivacyInfo.xcprivacy:",
             json.dumps(share_ext_privacy, default=str, sort_keys=True),
+            file=sys.stderr,
+        )
+        print(
+            "Actual Live Activity Extension Info.plist:",
+            json.dumps(live_info, default=str, sort_keys=True),
             file=sys.stderr,
         )
         raise

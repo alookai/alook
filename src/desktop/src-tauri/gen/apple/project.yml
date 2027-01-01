@@ -245,6 +245,8 @@ targets:
         buildPhase: resources
       - path: AlookLiveActivityExtension/Caveat-Bold.ttf
         buildPhase: resources
+      - path: AlookLiveActivityExtension/caveat-OFL.txt
+        buildPhase: resources
       - path: ../../plugins/mobile-push/ios/Sources/AlookLiveStatusAttributes.swift
       - path: ../../plugins/mobile-push/ios/Sources/AlookHomeWidgetStore.swift
       - path: ../../plugins/mobile-push/ios/Sources/AlookLiveAvatarCache.swift
