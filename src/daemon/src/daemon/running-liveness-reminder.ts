@@ -122,12 +122,7 @@ export class RunningLivenessReminder {
     const idleGen = state.generation;
     queueMicrotask(() => {
       if (this.stopped || this.agents.get(agentId) !== state || state.generation !== idleGen) return;
-      const pendingSurface = state.pendingSurface;
-      if (!pendingSurface) return;
-      const activity = this.options.getActivity(agentId);
-      if (activity.parentRunning) return;
-      state.pendingSurface = null;
-      void this.fire(agentId, { pendingSurface, stillRunning: stillRunning || activity.hasWorkingClones });
+      void this.fire(agentId, stillRunning);
     });
   }
 
@@ -175,18 +170,17 @@ export class RunningLivenessReminder {
 
   private emitTelemetry(event: RunningLivenessTelemetryEvent): void { try { this.options.onTelemetry?.(event); } catch {} }
 
-  private async fire(
-    agentId: string,
-    flush?: { pendingSurface: RunningLivenessTelemetryEvent["surface"]; stillRunning: boolean },
-  ): Promise<void> {
+  private async fire(agentId: string, flushStillRunning?: boolean): Promise<void> {
     const state = this.agents.get(agentId);
     if (!state || state.inFlight) return;
+    const isFlush = flushStillRunning !== undefined;
     const activity = this.options.getActivity(agentId);
-    if (flush && activity.parentRunning) {
-      state.pendingSurface = flush.pendingSurface;
-      return;
-    }
-    if (!flush) {
+    let surface: RunningLivenessTelemetryEvent["surface"];
+    if (isFlush) {
+      if (!state.pendingSurface || activity.parentRunning) return;
+      surface = state.pendingSurface;
+      state.pendingSurface = null;
+    } else {
       if (!activity.parentRunning && !activity.hasWorkingClones) {
         this.clearAgent(agentId);
         return;
@@ -195,20 +189,18 @@ export class RunningLivenessReminder {
         state.pendingSurface = classifySurface(activity);
         return;
       }
+      surface = classifySurface(activity);
     }
+    const stillRunning = activity.parentRunning || activity.hasWorkingClones || Boolean(flushStillRunning);
     if (this.options.canDeliver && !this.options.canDeliver(agentId)) {
-      if (activity.parentRunning || activity.hasWorkingClones || flush?.stillRunning) {
-        this.armTimer(agentId, state, this.intervalMs);
-      } else {
-        this.clearAgent(agentId);
-      }
+      if (stillRunning) this.armTimer(agentId, state, this.intervalMs);
+      else this.clearAgent(agentId);
       return;
     }
     const nowMs = this.now();
     const elapsedMs = Math.max(this.intervalMs, nowMs - state.silentSinceMs);
     const nextCount = state.reminderCount + 1;
-    const surface = flush ? flush.pendingSurface : classifySurface(activity);
-    const target: RunningLivenessTelemetryEvent["target"] = flush ? "next_turn" : "wake";
+    const target: RunningLivenessTelemetryEvent["target"] = isFlush ? "next_turn" : "wake";
     state.inFlight = true;
     const fireGen = state.generation;
     let delivered = false;
@@ -244,7 +236,7 @@ export class RunningLivenessReminder {
       this.armTimer(agentId, state, this.intervalMs);
       return;
     }
-    if (flush && !activity.parentRunning && !activity.hasWorkingClones && !flush.stillRunning) {
+    if (isFlush && !stillRunning) {
       this.clearAgent(agentId);
       return;
     }

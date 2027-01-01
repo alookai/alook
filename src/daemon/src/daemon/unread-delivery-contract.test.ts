@@ -2286,4 +2286,78 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     await delay(50);
     expect(h.sessions[0]!.deliveredPrompts).toHaveLength(1);
   });
+
+  it("62. R2 P1-2 regression (supportsBatch): trailing deferred unread stays parked during Turn 2 (E1) and urgent DM preempts mid-Turn-2", async () => {
+    const h = await openHarness();
+    pushAndWake(h, "/Alook#5620/ch-root", "ch_root", 1, "turn-1-root", "l_r1");
+    await waitPrompts(h, 1);
+
+    // Send non-unread event E1 mid-Turn-1, then return it as retryable so E1 parks in inbox with next_turn.
+    emitWs(h, {
+      type: "agent:event",
+      agentId: h.botId,
+      launchId: "l_ev_1",
+      config: DEFAULT_CFG,
+      prompt: "scheduled-turn-2-event",
+    });
+    await waitPrompts(h, 2);
+    await h.sessions[0]!.returnLastCommand({ retryable: true, evidence: "explicitly_rejected" });
+
+    // Park deferred non-direct unread W1 behind E1.
+    addMsg(h, "/Alook#5620/ch-bystander", "ch_bystander", 1, "bystander-behind-e1");
+    h.wake("/Alook#5620/ch-bystander", 1, "l_def_w1", h.botId, { direct: false });
+    await delay(40);
+    expect(h.server.pullRequests).toHaveLength(1);
+
+    // Turn 1 ends -> E1 starts Turn 2 while W1 stays parked (0 inbox/pull for W1 yet!).
+    await h.sessions[0]!.completeTurn();
+    await waitPrompts(h, 3);
+    expect(h.sessions[0]!.deliveredPrompts[2]!.text).toContain("scheduled-turn-2-event");
+    expect(h.server.pullRequests).toHaveLength(1);
+
+    // Urgent DM arrives mid-Turn-2 -> preempts parked W1 immediately as a Turn 2 steer!
+    addMsg(h, "/.dm/gus#1813", "ch_dm", 1, "urgent-dm-mid-turn-2");
+    h.wake("/.dm/gus#1813", 1, "l_dm_t2", h.botId, { direct: true });
+    await waitPrompts(h, 4);
+    expect(h.sessions[0]!.deliveredPrompts[3]!.delivery).toBe("steer");
+    expect(h.sessions[0]!.deliveredPrompts[3]!.text).toContain("urgent-dm-mid-turn-2");
+    expect(h.sessions[0]!.deliveredPrompts[3]!.text).toContain("bystander-behind-e1");
+  });
+
+  it("63. R2 P1-2 regression (!supportsBatch): trailing deferred unread behind E1 never steers Turn 2 and drains on Turn 3 prompt", async () => {
+    const h = await openHarness({ sessionSupportsBatchPreparation: false });
+    pushAndWake(h, "/Alook#5620/ch-root", "ch_root", 1, "nb-turn-1", "l_nb1");
+    await waitPrompts(h, 1);
+
+    emitWs(h, {
+      type: "agent:event",
+      agentId: h.botId,
+      launchId: "l_nb_ev",
+      config: DEFAULT_CFG,
+      prompt: "nb-turn-2-event",
+    });
+    await waitPrompts(h, 2);
+    await h.sessions[0]!.returnLastCommand({ retryable: true, evidence: "explicitly_rejected" });
+
+    addMsg(h, "/Alook#5620/ch-bystander", "ch_bystander", 1, "nb-bystander-w1");
+    h.wake("/Alook#5620/ch-bystander", 1, "l_nb_def", h.botId, { direct: false });
+    await delay(40);
+    expect(h.server.pullRequests).toHaveLength(1);
+
+    // Turn 1 ends -> E1 starts Turn 2; W1 stays parked (0 mid-Turn-2 steer / 0 pull!).
+    await h.sessions[0]!.completeTurn();
+    await waitPrompts(h, 3);
+    await delay(50);
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(3);
+    expect(h.sessions[0]!.deliveredPrompts[2]!.text).toContain("nb-turn-2-event");
+    expect(h.server.pullRequests).toHaveLength(1);
+
+    // Turn 2 ends -> W1 drains cleanly as Turn 3 prompt with atomic ackPulled:true!
+    await h.sessions[0]!.completeTurn();
+    await waitPrompts(h, 4);
+    expect(h.sessions[0]!.deliveredPrompts[3]!.delivery).toBe("prompt");
+    expect(h.sessions[0]!.deliveredPrompts[3]!.text).toContain("nb-bystander-w1");
+    expect(h.server.pullRequests).toHaveLength(2);
+    expect(h.server.pullRequests[1]?.ackPulled).toBe(true);
+  });
 });

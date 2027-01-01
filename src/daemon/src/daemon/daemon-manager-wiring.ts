@@ -208,9 +208,9 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         if (isMainIdle) reminder?.observeMainIdle?.(ownerAgentId, running);
         else reminder?.observeActivity(ownerAgentId, running);
       };
+      if (mainStateChanged && !isMainIdle) channel.recordAgentActivity(ownerAgentId, mainState);
       if (!stateChanged) {
         if (mainStateChanged) {
-          if (!isMainIdle) channel.recordAgentActivity(ownerAgentId, mainState);
           telemetry.reportAgentActivity({ agentId: ownerAgentId, state: effectiveState, mainState });
         } else if (kind === "clone") {
           telemetry.reportClonesSnapshot?.(ownerAgentId);
@@ -220,7 +220,6 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       }
       deps.getFollowWatchdog()?.observeAgentActivity(ownerAgentId, effectiveState !== "idle");
       telemetry.reportAgentActivity({ agentId: ownerAgentId, state: effectiveState, mainState });
-      if (mainStateChanged && !isMainIdle) channel.recordAgentActivity(ownerAgentId, mainState);
       if (effectiveState === "idle") {
         telemetry.refreshMachineQuota(backendId ?? undefined);
         telemetry.stopActivityReassert(ownerAgentId);
@@ -237,8 +236,12 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       if (deps.isStopping()) return;
       inboxAckBeacons.clearActiveTurn(agentId);
       channel.recordAgentActivity(agentId, "idle");
-      if (!deps.getManager()?.hasWorkingClones(agentId)) {
+      const hasWorkingClones = Boolean(deps.getManager()?.hasWorkingClones(agentId));
+      if (!hasWorkingClones) {
         telemetry.stopActivityReassert(agentId);
+      }
+      if (deps.botSync.hasBot(agentId)) {
+        deps.getLivenessReminder?.()?.observeMainIdle?.(agentId, hasWorkingClones);
       }
     },
     onTurnStarted: ({ agentId }) => {

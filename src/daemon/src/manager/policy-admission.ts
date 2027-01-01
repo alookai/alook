@@ -8,6 +8,7 @@ import {
   cloneAgent,
   commit,
   drainInbox,
+  drainTurnBoundaryInbox,
   hasRealWork,
   leaseIsWorking,
   matchesSession,
@@ -116,7 +117,7 @@ export function onAdmissionSettled(
     && agent.pendingAdmissions.length === 0
   ) {
     if (agent.inbox.length > 0) {
-      const messages = drainInbox(agent);
+      const messages = drainTurnBoundaryInbox(agent);
       syncRecoveryAttempted(agent, messages);
       agent.pendingRealWork = agent.pendingRealWork || hasRealWork(messages);
       return commit(state, agent, messages.map((queued) => ({

@@ -7,7 +7,7 @@ import type {
 import {
   cloneAgent,
   commit,
-  drainInbox,
+  drainTurnBoundaryInbox,
   hasRealWork,
   identityOf,
   leaseIsWorking,
@@ -260,8 +260,13 @@ export function onTurnCompleted(
   if (endReason !== undefined) {
     agent.inbox = agent.inbox.filter((m) => !m.ephemeral);
   }
-  if (agent.status === "running" && agent.inbox.length > 0 && !agent.resetting) {
-    const messages = drainInbox(agent);
+  if (
+    agent.status === "running"
+    && agent.inbox.length > 0
+    && !agent.resetting
+    && agent.pendingAdmissions.length === 0
+  ) {
+    const messages = drainTurnBoundaryInbox(agent);
     syncRecoveryAttempted(agent, messages);
     agent.pendingRealWork = hasRealWork(messages);
     return withDailyRelease(commit(state, agent, [
@@ -270,7 +275,12 @@ export function onTurnCompleted(
     ]));
   }
 
-  agent.idleSince = agent.status === "running" && !agent.resetting && !sessionBlocksIdleCleanup(agent) ? nowMs : null;
+  agent.idleSince = agent.status === "running"
+    && !agent.turnActive
+    && !agent.resetting
+    && !sessionBlocksIdleCleanup(agent)
+    ? nowMs
+    : null;
   return withDailyRelease(commit(state, agent, clearEffects));
 }
 

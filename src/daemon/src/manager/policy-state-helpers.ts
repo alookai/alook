@@ -87,7 +87,7 @@ export function enterStable(agent: AgentState, status: "running" | "idle"): void
   agent.stoppingSince = null;
 }
 
-export function isReturnedFifoBarrier(message: AgentMsg): boolean {
+function isReturnedFifoBarrier(message: AgentMsg): boolean {
   return message.preparedInput?.delivery === "next_turn" && message.delivery !== "next_turn";
 }
 
@@ -121,7 +121,8 @@ export function drainInbox(agent: AgentState): AgentMsg[] {
   return unique;
 }
 
-export function drainImmediateWhenBusy(agent: AgentState): AgentMsg[] {
+export function drainWhenBusy(agent: AgentState): AgentMsg[] {
+  if (agent.inbox.some(isReturnedFifoBarrier)) return [];
   const drained = drainInbox(agent);
   const immediate: AgentMsg[] = [];
   const deferred: AgentMsg[] = [];
@@ -131,6 +132,19 @@ export function drainImmediateWhenBusy(agent: AgentState): AgentMsg[] {
   }
   agent.inbox = deferred;
   return immediate;
+}
+
+export function drainTurnBoundaryInbox(agent: AgentState): AgentMsg[] {
+  const drained = drainInbox(agent);
+  if (drained.length <= 1) return drained;
+  const ready: AgentMsg[] = [];
+  const deferredUnread: AgentMsg[] = [];
+  for (const m of drained) {
+    if (ready.length > 0 && m.includeWakeFooter && isNextTurnDelivery(m)) deferredUnread.push(m);
+    else ready.push(m);
+  }
+  agent.inbox = deferredUnread;
+  return ready;
 }
 
 export function cloneAgent(a: AgentState): AgentState {

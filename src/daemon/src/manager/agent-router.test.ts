@@ -2100,11 +2100,11 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
         register: vi.fn(),
         deliver: vi.fn((agentId: string, msg: Record<string, unknown>) => {
           delivered.push({ agentId, msg });
-          return { delivered: true, effects: [] };
+          return false;
         }),
         liveSessionReports: () => [],
         liveAgentActivities: () => [],
-        snapshot: () => ({ agents: {} }),
+        snapshot: () => ({ agents: { "bot-1": { status: "running" } } }),
       } as never,
       channel: {
         onCommand: (cb: (cmd: HostCommand) => void | Promise<void>) => { listener = cb; },
@@ -2139,6 +2139,7 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
       config: DEFAULT_CFG,
       unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 2, direct: true },
     });
+    expect(infoLogs.filter((m) => m.includes("produced no effect"))).toHaveLength(1);
     await listener!({
       type: "agent:wake",
       agentId: "bot-1",

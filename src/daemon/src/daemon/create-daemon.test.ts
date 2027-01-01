@@ -6054,6 +6054,71 @@ describe("running liveness reminder integration", () => {
       expect(h.livenessDeliveries()[0]!.text).toContain("35 minutes");
     });
   });
+
+  it("R2 P1-1: flushes latched liveness (and keeps clone timer alive when clone runs) when parked Turn 2 unread pull returns empty", async () => {
+    // Part A: no clones -> Turn 1 ends, parked unread pulls empty (skipped admission) -> onAgentIdleSettled flushes liveness!
+    await withReminderDaemon({
+      botId: "bot_empty_skip",
+      name: "EmptySkipBot",
+      discriminator: "3008",
+      emitTurnStartedOnSend: true,
+      routes: [["/inbox/pull", () => ({ messages: [], hasMore: false })]],
+    }, async (h) => {
+      h.event("start turn 1", "launch_skip_1");
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(1));
+      await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
+
+      emitJson(h.sockets[0]!, {
+        type: "agent:wake",
+        agentId: "bot_empty_skip",
+        launchId: "launch_skip_def",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 5, direct: false },
+      });
+      await drainEventTasks();
+      h.fireAt(30 * 60_000);
+      await drainEventTasks();
+
+      h.clock.setNow(32 * 60_000);
+      await h.endTurn();
+      await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(1));
+      expect(h.livenessDeliveries()[0]!.text).toContain("32 minutes");
+    });
+
+    // Part B: clone still working -> parked unread pulls empty with no latched liveness -> timer stays armed for clone!
+    await withReminderDaemon({
+      botId: "bot_empty_clone",
+      name: "EmptyCloneBot",
+      discriminator: "3009",
+      emitTurnStartedOnSend: true,
+      routes: [["/inbox/pull", () => ({ messages: [], hasMore: false })]],
+    }, async (h) => {
+      h.event("delegate", "launch_ec_1");
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(1));
+      const { createRes, msgRes } = await h.spawnClone("worker", "run background");
+      expect(createRes.status).toBe(200);
+      expect(msgRes.status).toBe(200);
+      await vi.waitFor(() => expect(h.cloneSessions).toHaveLength(1));
+
+      emitJson(h.sockets[0]!, {
+        type: "agent:wake",
+        agentId: "bot_empty_clone",
+        launchId: "launch_ec_def",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 6, direct: false },
+      });
+      await drainEventTasks();
+      await h.endTurn();
+      await drainEventTasks();
+      await sleep(30);
+
+      // Clone is still working -> liveness timer MUST remain active and wake main bot at 30m!
+      expect(h.clock.activeTimers()).toHaveLength(1);
+      h.fireAt(30 * 60_000);
+      await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(1));
+      expect(h.livenessDeliveries()[0]!.text).toContain("30 minutes");
+    });
+  });
 });
 
 describe("memory size reminder integration", () => {
