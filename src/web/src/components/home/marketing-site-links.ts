@@ -73,7 +73,7 @@ export function getMarketingFooterColumns(zone: "main" | "blog" = "main") {
   }))
 }
 
-export const MARKETING_FOOTER_LINKS: readonly MarketingSiteLink[] = MARKETING_FOOTER_COLUMNS.flatMap(
+export const MARKETING_FOOTER_LINKS: readonly MarketingSiteLink[] = getMarketingFooterColumns("main").flatMap(
   (column): readonly MarketingSiteLink[] => column.links,
 )
 

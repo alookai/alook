@@ -58,6 +58,10 @@
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
   Link: <https://alook.ai/slack-alternative.md>; rel="alternate"; type="text/markdown"
 
+/solutions
+  Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+  Link: <https://alook.ai/solutions.md>; rel="alternate"; type="text/markdown"
+
 /agents
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
 
@@ -235,6 +239,9 @@
 
 /slack-alternative.md
   Link: <https://alook.ai/slack-alternative>; rel="canonical"
+
+/solutions.md
+  Link: <https://alook.ai/solutions>; rel="canonical"
 
 /compare/:slug.md
   Link: <https://alook.ai/compare/:slug>; rel="canonical"

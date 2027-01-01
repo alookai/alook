@@ -520,29 +520,20 @@ function buildPillarMirrorMd({
 
 export function buildSolutionsMd(siteUrl: string = MARKDOWN_SITE_URL): string {
   const mdLabel = m.seo_md_link_markdown();
-  const cards = getAllSolutionCards();
-
   return [
-    `# ${m.seo_solutions_meta_title()}`,
-    "",
-    `> ${m.seo_solutions_lead()}`,
-    "",
+    `# ${m.seo_solutions_meta_title()}`, "",
+    `> ${m.seo_solutions_lead()}`, "",
     m.seo_md_canonical_line({ url: `${siteUrl}/solutions` }),
-    m.seo_md_full_llm_index_line({ url: `${siteUrl}/llms.txt` }),
-    "",
-    `## ${m.nav_footer_col_solutions()}`,
-    "",
-    ...cards.map((item) => {
+    m.seo_md_full_llm_index_line({ url: `${siteUrl}/llms.txt` }), "",
+    `## ${m.nav_footer_col_solutions()}`, "",
+    ...getAllSolutionCards().map((item) => {
       const href = `${siteUrl}${item.href}`;
       return `- [${item.title}](${href}) ([${mdLabel}](${href}.md)) — ${item.tag}: ${item.summary}`;
-    }),
-    "",
-    `## ${m.seo_md_related_pages_heading()}`,
-    "",
+    }), "",
+    `## ${m.seo_md_related_pages_heading()}`, "",
     `- [${m.nav_compare()}](${siteUrl}/compare)`,
     `- [${m.nav_agents()}](${siteUrl}/agents) ([${mdLabel}](${siteUrl}/agents.md))`,
-    `- [${m.nav_use_cases()}](${siteUrl}/usecases)`,
-    "",
+    `- [${m.nav_use_cases()}](${siteUrl}/usecases)`, "",
   ].join("\n");
 }
 

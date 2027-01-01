@@ -45,7 +45,7 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
   "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
   "Permissions-Policy": "camera=(), geolocation=(), payment=(), usb=()",
 }
-const PUBLIC_LOCALIZED_EXACT_ROUTES = new Set([
+export const PUBLIC_LOCALIZED_EXACT_ROUTES = new Set([
   "/",
   "/sign-in",
   "/sign-in/mobile",

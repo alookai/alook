@@ -12518,6 +12518,7 @@
       "application": "Web",
       "candidates": [
         "Icon",
+        "NavLink",
         "SolutionsHubView"
       ],
       "kind": "composition",

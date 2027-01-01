@@ -9,7 +9,11 @@ import { BRAND_COPYRIGHT_YEAR, BRAND_SLOGAN } from "@/lib/brand-copy"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Badge } from "@/components/ui/badge"
 import { publicTid } from "@/lib/public-testids"
-import { getMarketingFooterColumns, MARKETING_SITE_LINK_CLASS_NAME, MARKETING_SITE_LINK_STYLE } from "./marketing-site-links"
+import {
+  getMarketingFooterColumns,
+  MARKETING_SITE_LINK_CLASS_NAME,
+  MARKETING_SITE_LINK_STYLE,
+} from "./marketing-site-links"
 import styles from "./landing-page.module.css"
 
 const FOOTER_ACCENT = m.home_footer_slogan_accent()
@@ -73,8 +77,8 @@ export function LandingFooter({ zone = "main" }: { zone?: PublicZone }) {
                     <p id={headingId} className={styles.footerColumnTitle}>{column.title}</p>
                     <ul className={styles.footerColumnList}>
                       {column.links.map((link) => {
-                        const isDirectoryLink = "isDirectoryLink" in link && Boolean(link.isDirectoryLink)
-                        const linkClassName = isDirectoryLink
+                        const isDir = "isDirectoryLink" in link && Boolean(link.isDirectoryLink)
+                        const cls = isDir
                           ? `${MARKETING_SITE_LINK_CLASS_NAME} ${styles.footerDirectoryLink}`
                           : MARKETING_SITE_LINK_CLASS_NAME
                         return (
@@ -84,7 +88,7 @@ export function LandingFooter({ zone = "main" }: { zone?: PublicZone }) {
                                 href={link.href}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className={linkClassName}
+                                className={cls}
                                 style={MARKETING_SITE_LINK_STYLE}
                               >
                                 {link.label}
@@ -94,17 +98,15 @@ export function LandingFooter({ zone = "main" }: { zone?: PublicZone }) {
                                 href={link.href}
                                 zone={zone}
                                 prefetch={false}
-                                className={linkClassName}
-                                style={isDirectoryLink ? undefined : MARKETING_SITE_LINK_STYLE}
+                                className={cls}
+                                style={isDir ? undefined : MARKETING_SITE_LINK_STYLE}
                               >
-                                {isDirectoryLink ? (
+                                {isDir ? (
                                   <>
                                     <span>{link.label}</span>
                                     <ArrowRight size={14} aria-hidden="true" />
                                   </>
-                                ) : (
-                                  link.label
-                                )}
+                                ) : link.label}
                               </ZoneLink>
                             )}
                           </li>

@@ -38,8 +38,8 @@ const KNOWN_PREFIXES = [".claude/", ".openai/", "docs/"]
 const FRONTEND_ONLY_WEB_DIRECTORIES = [
   "src/storybook",
   "src/web/public",
-  ...["(home)", "_og", "ai-team-chat", "chatgpt-group-chat", "claude-group-chat",
-    "contact", "discord-alternative", "download", "multiplayer-ai", "slack-alternative",
+  ...["(home)", "_og", "ai-team-chat", "chatgpt-group-chat", "claude-group-chat", "contact",
+    "discord-alternative", "download", "multiplayer-ai", "slack-alternative", "solutions", "solutions.md",
   ].map(dir => `src/web/src/app/${dir}`),
   "src/web/src/components",
   "src/web/src/contexts",

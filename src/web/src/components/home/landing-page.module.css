@@ -918,40 +918,30 @@ main.page > .footer {
   color: var(--landing-text-muted) !important;
   font-weight: 400 !important;
 }
-
 @media (hover: hover) and (pointer: fine) {
   .footerNavigation a:not(.footerDirectoryLink):hover {
     color: var(--landing-text) !important;
   }
+  .footerNavigation a.footerDirectoryLink:hover svg {
+    transform: translateX(2px);
+  }
 }
-
 .footerNavigation a.footerDirectoryLink {
   margin-top: 4px;
   gap: 5px;
   color: var(--landing-accent-dim);
   font-weight: 500;
 }
-
 :global(.dark) .footerNavigation a.footerDirectoryLink,
 [data-tn-mode="dark"] .footerNavigation a.footerDirectoryLink {
   color: var(--landing-accent);
 }
-
 .footerDirectoryLink svg {
   flex-shrink: 0;
   transition: transform 150ms ease-out;
 }
-
-@media (hover: hover) and (pointer: fine) {
-  .footerNavigation a.footerDirectoryLink:hover svg {
-    transform: translateX(2px);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .footerDirectoryLink svg {
-    transition: none;
-  }
+  .footerDirectoryLink svg { transition: none; }
 }
 
 .footerSocialGroup {

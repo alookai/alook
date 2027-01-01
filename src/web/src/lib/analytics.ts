@@ -12,11 +12,25 @@ import {
 
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { handoffLandingSignInCta } from "@/lib/landing-sign-in-cta"
-import { LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ANALYTICS_ORIGIN, analyticsPlanIds, pricingCtaParams, checkoutParams, type BlogNewsletterPlacement, type DesktopDownloadDelivery, type DesktopDownloadPlatform, type DesktopDownloadSurface, type ONBOARDING_ANALYTICS_STAGES, type OnboardingAnalyticsContext, type PricingCtaFields, type CheckoutFields, type WebDesktopPromptAction, type WebDesktopPromptVariant } from "@/lib/product-analytics-contract"
+import {
+  LANDING_CTA_NAMES, SOLUTION_SLUGS, BLOG_NEWSLETTER_PLACEMENTS, ANALYTICS_ORIGIN, analyticsPlanIds,
+  pricingCtaParams, checkoutParams,
+  type BlogNewsletterPlacement, type DesktopDownloadDelivery, type DesktopDownloadPlatform,
+  type DesktopDownloadSurface, type ONBOARDING_ANALYTICS_STAGES, type OnboardingAnalyticsContext,
+  type PricingCtaFields, type CheckoutFields, type WebDesktopPromptAction, type WebDesktopPromptVariant,
+} from "@/lib/product-analytics-contract"
 export type { AnalyticsAuthState, AnalyticsPlanId, AnalyticsCurrentPlan, BillingEntryPoint, PricingCtaAction } from "@/lib/product-analytics-contract"
 import type { AnalyticsPlanId, AnalyticsAuthState, AnalyticsCurrentPlan } from "@/lib/product-analytics-contract"
 
 const analyticsPlanIdSet = new Set<string>(analyticsPlanIds)
+const solutionSlugSet = new Set<string>(SOLUTION_SLUGS)
+
+function trackPublicWaeInteraction(event: { name: string; surface: string; target: string }) {
+  if (isEmbeddedAnalyticsContext() || readAnalyticsConsent() === "denied") return
+  void import("@/lib/analytics-foundation")
+    .then(({ trackAnalyticsEvent }) => trackAnalyticsEvent({ kind: "interaction", ...event }))
+    .catch(() => {})
+}
 
 function sendConsentAwareGTMEvent(payload: Record<string, unknown>, assertCurrent?: () => void) {
   try {
@@ -43,11 +57,7 @@ export function trackPricingView(params: {
 }) {
   const { auth_state, current_plan } = params
   if (!["guest", "signed_in"].includes(auth_state) || !["none", ...analyticsPlanIds, "founder", "unknown"].includes(current_plan)) return
-  if (!isEmbeddedAnalyticsContext() && readAnalyticsConsent() !== "denied") {
-    void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => {
-      trackAnalyticsEvent({ kind: "interaction", name: "page.view", surface: "pricing", target: auth_state })
-    }).catch(() => {})
-  }
+  trackPublicWaeInteraction({ name: "page.view", surface: "pricing", target: auth_state })
   sendConsentAwareGTMEvent({ event: "pricing_view", auth_state, current_plan })
 }
 
@@ -58,11 +68,7 @@ export function trackPricingCtaClick(params: PricingCtaFields, assertCurrent?: (
     return captureProductAnalytics({ event: "pricing_cta_click", ...params }, assertCurrent)
   }
   try { assertCurrent?.() } catch { return }
-  if (!isEmbeddedAnalyticsContext() && readAnalyticsConsent() !== "denied") {
-    void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => {
-      trackAnalyticsEvent({ kind: "interaction", name: "cta.click", surface: safe.entry_point, target: safe.cta_id })
-    }).catch(() => {})
-  }
+  trackPublicWaeInteraction({ name: "cta.click", surface: safe.entry_point, target: safe.cta_id })
   sendConsentAwareGTMEvent({ event: "pricing_cta_click", ...safe }, assertCurrent)
 }
 
@@ -97,22 +103,9 @@ export function trackGithubOutboundClicked(surface: GithubOutboundSurface) {
   })
 }
 
-const SOLUTION_CARD_SLUGS = new Set([
-  "multiplayer-ai",
-  "ai-team-chat",
-  "chatgpt-group-chat",
-  "claude-group-chat",
-  "discord-alternative",
-  "slack-alternative",
-])
-
 export function trackSolutionCardClicked(slug: string) {
-  if (!SOLUTION_CARD_SLUGS.has(slug)) return
-  if (!isEmbeddedAnalyticsContext() && readAnalyticsConsent() !== "denied") {
-    void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => {
-      trackAnalyticsEvent({ kind: "interaction", name: "cta.click", surface: "solutions", target: slug })
-    }).catch(() => {})
-  }
+  if (!solutionSlugSet.has(slug)) return
+  trackPublicWaeInteraction({ name: "cta.click", surface: "solutions", target: slug })
   sendConsentAwareGTMEvent({
     event: "solutions_card_clicked",
     surface: "solutions",
@@ -122,11 +115,7 @@ export function trackSolutionCardClicked(slug: string) {
 
 export function trackContactHandleCopied(target: "alook_handle" = "alook_handle") {
   if (target !== "alook_handle") return
-  if (!isEmbeddedAnalyticsContext() && readAnalyticsConsent() !== "denied") {
-    void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => {
-      trackAnalyticsEvent({ kind: "interaction", name: "contact.copy", surface: "contact", target })
-    }).catch(() => {})
-  }
+  trackPublicWaeInteraction({ name: "contact.copy", surface: "contact", target })
   sendConsentAwareGTMEvent({
     event: "contact_handle_copied",
     surface: "contact",

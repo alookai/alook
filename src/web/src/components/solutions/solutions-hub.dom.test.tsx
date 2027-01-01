@@ -62,10 +62,11 @@ describe("SolutionsHubView", () => {
     }
   })
 
-  it("tracks trusted solution card clicks and closing CTA clicks while ignoring untrusted events", () => {
+  it("tracks trusted solution card clicks and closing CTA clicks while ignoring untrusted or untracked clicks", () => {
     const { container } = render(<SolutionsHubView />)
     const cardLink = container.querySelector('main a[data-solution-slug="slack-alternative"]') as HTMLAnchorElement
     const ctaLink = container.querySelector('main a[data-solutions-cta="closing_get_started"]') as HTMLAnchorElement
+    const compareLink = container.querySelector('main a[href="/compare"]') as HTMLAnchorElement
 
     const untrusted = new MouseEvent("click", { bubbles: true, cancelable: true })
     untrusted.preventDefault()
@@ -73,14 +74,29 @@ describe("SolutionsHubView", () => {
     expect(analyticsMocks.trackSolutionCardClicked).not.toHaveBeenCalled()
     expect(dispatchSolutionsClick(false, cardLink)).toBe(false)
     expect(dispatchSolutionsClick(true, null)).toBe(false)
+    expect(dispatchSolutionsClick(true, compareLink)).toBe(false)
 
     expect(dispatchSolutionsClick(true, cardLink)).toBe(true)
     expect(analyticsMocks.trackSolutionCardClicked).toHaveBeenCalledWith("slack-alternative")
 
-    expect(dispatchSolutionsClick(true, ctaLink)).toBe(true)
-    expect(analyticsMocks.trackLandingCtaClicked).toHaveBeenCalledWith(
+    expect(dispatchSolutionsClick(true, ctaLink, { button: 0 })).toBe(true)
+    expect(analyticsMocks.trackLandingCtaClicked).toHaveBeenLastCalledWith(
       { cta_name: "closing_get_started" },
       "/sign-in",
     )
+
+    for (const modifiers of [
+      { metaKey: true, button: 0 },
+      { ctrlKey: true, button: 0 },
+      { shiftKey: true, button: 0 },
+      { button: 1 },
+      { defaultPrevented: true, button: 0 },
+    ]) {
+      expect(dispatchSolutionsClick(true, ctaLink, modifiers)).toBe(true)
+      expect(analyticsMocks.trackLandingCtaClicked).toHaveBeenLastCalledWith(
+        { cta_name: "closing_get_started" },
+        undefined,
+      )
+    }
   })
 })

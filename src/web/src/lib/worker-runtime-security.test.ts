@@ -670,6 +670,22 @@ describe("thin edge Worker runtime", () => {
     }
   })
 
+  it("serves localized /solutions HTML with Vary and alternate markdown Link headers", async () => {
+    const assets = makeAssets({
+      "/solutions": '<html lang="en"><body>en-solutions</body></html>',
+      "/_locales/zh-CN/solutions": '<html lang="zh-CN"><body>zh-solutions</body></html>',
+    })
+    const res = await runFetch("https://alook.ai/solutions", { ASSETS: assets }, {
+      headers: { Cookie: "alook_locale=zh-CN" },
+    })
+    expect(res.status).toBe(200)
+    expect(res.headers.get("Vary")).toBe("Accept-Language, Cookie")
+    expect(res.headers.get("Link")).toBe(
+      '<https://alook.ai/solutions.md>; rel="alternate"; type="text/markdown"',
+    )
+    expect(await res.text()).toContain("zh-solutions")
+  })
+
   it("resolves MEDIA_SIGNING_SECRET_STORE only on /media/v1/* and returns sanitized 503 no-store on store failure", async () => {
     const assets = makeAssets({ "/c": "<html>shell</html>" })
     const storeGet = vi.fn(async () => {

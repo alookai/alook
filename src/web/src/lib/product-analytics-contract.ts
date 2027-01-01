@@ -5,6 +5,16 @@ export const LANDING_CTA_NAMES = [
   ...["product", "identity", "continuity", "reach", "ownership", "value_context", "value_flows", "value_attention", "use_cases", "recently_shipped"].flatMap(section => [`${section}_open_app`, `${section}_get_started`]),
 ] as const
 
+export const SOLUTION_SLUGS = [
+  "multiplayer-ai",
+  "ai-team-chat",
+  "chatgpt-group-chat",
+  "claude-group-chat",
+  "discord-alternative",
+  "slack-alternative",
+] as const
+export type SolutionSlug = (typeof SOLUTION_SLUGS)[number]
+
 export const BLOG_NEWSLETTER_PLACEMENTS = ["end"] as const
 export type BlogNewsletterPlacement = typeof BLOG_NEWSLETTER_PLACEMENTS[number]
 

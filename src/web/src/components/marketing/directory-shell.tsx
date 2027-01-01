@@ -109,29 +109,40 @@ export function DirectoryClosingCta({
   description,
   actions,
   art,
+  compact = false,
 }: {
   ariaLabel: string
   badge: string
   heading: ReactNode
   description: string
   actions: ReactNode
-  art: ReactNode
+  art?: ReactNode
+  compact?: boolean
 }) {
   return (
-    <section className={`${styles.container} ${styles.closingWrap}`} aria-label={ariaLabel}>
-      <Card surface="sticker" className={styles.closingCard}>
+    <section
+      className={compact ? "mt-8" : `${styles.container} ${styles.closingWrap}`}
+      aria-label={ariaLabel}
+    >
+      <Card surface="sticker" className={compact ? "p-5 sm:px-7" : styles.closingCard}>
         <div className={styles.closingInner}>
           <div className={styles.closingCopy}>
-            <Badge variant="secondary" className="h-auto px-2.5 py-0.5 text-xs" style={{ rotate: "-1.5deg" }}>
+            <Badge
+              variant="secondary"
+              className="h-auto px-2.5 py-0.5 text-xs"
+              style={compact ? undefined : { rotate: "-1.5deg" }}
+            >
               {badge}
             </Badge>
             <h2>{heading}</h2>
             <p>{description}</p>
-            <div className={styles.heroActions}>{actions}</div>
+            {!compact && <div className={styles.heroActions}>{actions}</div>}
           </div>
-          <div className={styles.closingArt} aria-hidden="true">
-            {art}
-          </div>
+          {compact ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-3">{actions}</div>
+          ) : art ? (
+            <div className={styles.closingArt} aria-hidden="true">{art}</div>
+          ) : null}
         </div>
       </Card>
     </section>

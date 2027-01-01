@@ -898,6 +898,7 @@ test(
 
   const publicRoutes = [
     "/contact",
+    "/solutions",
     "/compare",
     "/agents",
     "/agents/claude-code",
