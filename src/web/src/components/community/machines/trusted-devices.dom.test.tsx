@@ -961,6 +961,9 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
       <QueryClientProvider client={qc}><ProbeRoot /></QueryClientProvider>,
     )
     await waitFor(() => expect(probeView.getByTestId("verified-root").textContent).toBe(primaryKey.keyId))
+    // Disabling protection immediately returns null instead of stale cached root
+    act(() => { setAccountProtectionEnabled("u-1", false) })
+    await waitFor(() => expect(probeView.getByTestId("verified-root").textContent).toBe("none"))
     probeView.unmount()
 
     // 4. Empty server inventory -> returns null cleanly

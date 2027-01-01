@@ -225,18 +225,19 @@ function MachineCardBody({
   const [selectedAccountRuntimeId, setSelectedAccountRuntimeId] = useState<string | undefined>(undefined)
   const isOnline = isPresenceOnline(machine.status)
   const ownerSecurity = machine.ownerSecurity
-  const protectionEnabled = useSyncExternalStore(
+  const protectionState = useSyncExternalStore(
     subscribeAccountProtection,
-    () => getAccountProtectionEnabled() === true,
-    () => false,
+    () => getAccountProtectionEnabled(),
+    () => undefined,
   )
+  const protectionEnabled = protectionState === true
   const hasPinnedRoot = Boolean(ownerSecurity?.pinnedRootKeyId)
   const rootMismatch = Boolean(
     hasPinnedRoot
     && verifiedOwnerRoot
     && ownerSecurity?.pinnedRootKeyId !== verifiedOwnerRoot.rootKeyId,
   )
-  const rootPendingOrUnverified = Boolean(hasPinnedRoot && protectionEnabled && !verifiedOwnerRoot)
+  const rootPendingOrUnverified = Boolean(hasPinnedRoot && protectionState !== false && !verifiedOwnerRoot)
   const rebindCommand = rootMismatch && verifiedOwnerRoot
     ? buildOwnerRebindCommand(machine.id, verifiedOwnerRoot.rootPubKey)
     : null

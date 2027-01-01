@@ -402,8 +402,30 @@ describe("restored machine observations", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
     analyticsMocks.trackAnalyticsEvent.mockClear()
     try {
-      // P2-1: while protection is active and verifiedOwnerRoot is still loading/unverified (null),
+      // P2-1: while protection is unknown (cold start) or active and verifiedOwnerRoot is still loading (null),
       // do NOT flash the green Protected shield.
+      resetOwnerStubForTest()
+      const coldView = render(
+        <MachineCard
+          machine={{
+            ...stable,
+            id: "cm_linux_1",
+            status: "online",
+            ownerSecurity: {
+              ownerSig: true,
+              ownerSigEnforced: true,
+              ownerMsgSig: true,
+              pinnedRootKeyId: oldRootKeyId,
+            },
+          }}
+          verifiedOwnerRoot={null}
+          onDelete={() => {}}
+          onReconnect={() => {}}
+        />,
+      )
+      expect(coldView.queryByRole("button", { name: m.community_machines_protection_badge_ok_aria() })).toBeNull()
+      coldView.unmount()
+
       rememberActiveOwnerUserId("u-card-shield")
       setAccountProtectionEnabled("u-card-shield", true)
       const loadingView = render(

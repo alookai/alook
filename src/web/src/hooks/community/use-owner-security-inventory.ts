@@ -178,7 +178,7 @@ export function useVerifiedOwnerRoot(viewerId: string | null | undefined, enable
     staleTime: 60_000,
     retry: false,
   })
-  return q.data ?? null
+  return enabled && protectionEnabled ? (q.data ?? null) : null
 }
 
 export async function checkLocalCertRevocation(
