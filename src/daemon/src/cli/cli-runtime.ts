@@ -91,6 +91,23 @@ function decodeLiteralUtf8(
   return (hasBom ? raw.subarray(3) : raw).toString("utf8");
 }
 
+function trimIncompleteUtf8Tail(buf: Buffer): Buffer {
+  if (buf.length === 0) return buf;
+  let i = buf.length - 1;
+  const minStart = Math.max(0, buf.length - 4);
+  while (i > minStart && (buf[i]! & 0xc0) === 0x80) i -= 1;
+  const lead = buf[i]!;
+  if ((lead & 0x80) === 0) return buf;
+  if ((lead & 0xc0) === 0x80) return buf.subarray(0, i);
+  const expected = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+  return buf.length - i < expected ? buf.subarray(0, i) : buf;
+}
+
+function decodeUtf8PrefixSafe(raw: Buffer): string {
+  const hasBom = raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf;
+  return trimIncompleteUtf8Tail(hasBom ? raw.subarray(3) : raw).toString("utf8");
+}
+
 /**
  * Read a free-form UTF-8 value without putting it in argv. `--stdin` is always
  * explicit so an omitted body can never hang waiting for an interactive
@@ -107,6 +124,7 @@ export async function readLiteralInput(args: {
   maxBytes?: number;
   strictUtf8?: boolean;
   utf8ErrorLabel?: string;
+  onStdinTruncated?: (capturedPrefix: string) => void;
 }): Promise<string | undefined> {
   const { command, stdinSelected, stdin, filePath } = args;
   const fileOption = args.fileOption ?? "--file";
@@ -125,8 +143,14 @@ export async function readLiteralInput(args: {
       let byteCount = 0;
       for await (const chunk of stdin) {
         const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk);
+        const prevCount = byteCount;
         byteCount += bytes.byteLength;
         if (args.maxBytes !== undefined && byteCount > args.maxBytes) {
+          if (args.onStdinTruncated) {
+            const remaining = args.maxBytes - prevCount;
+            if (remaining > 0) chunks.push(bytes.subarray(0, remaining));
+            args.onStdinTruncated(decodeUtf8PrefixSafe(Buffer.concat(chunks)));
+          }
           throw new CliError(`${command}: input exceeds ${args.maxBytes} UTF-8 bytes`);
         }
         chunks.push(bytes);
