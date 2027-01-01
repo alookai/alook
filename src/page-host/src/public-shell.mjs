@@ -207,14 +207,23 @@ export function renderPublicSharePageResponse(input, extraHeaders = {}) {
       return;
     }` : `
     if(m.method==='live.ticket')return replyFrame(m.id,false,{code:'NOT_LIVE',message:'Live disabled'});`;
+  const vidJs = isLive
+    ? "var vid='';var vk='alook_vid:'+cfg.token;var vRe=/^[A-Za-z0-9_-]{12,64}$/;var mkVid=function(){"
+      + "var u=typeof crypto!=='undefined'&&crypto&&crypto.randomUUID?crypto.randomUUID().replace(/-/g,''):'';"
+      + "return vRe.test(u)?u:Math.random().toString(36).slice(2,10)"
+      + "+Math.random().toString(36).slice(2,10)+Date.now().toString(36);};"
+      + "try{var s=localStorage.getItem(vk)||'';"
+      + "vid=vRe.test(s)?s:mkVid();if(vid!==s)localStorage.setItem(vk,vid);}"
+      + "catch(_){vid=vRe.test(vid)?vid:mkVid();}"
+    : "";
   const initLiveFields = isLive
-    ? "isLive:Boolean(cfg.isLive),liveTicket:cfg.liveTicket" : "isLive:false,liveTicket:null";
+    ? "isLive:Boolean(cfg.isLive),liveTicket:cfg.liveTicket,vid:vid" : "isLive:false,liveTicket:null";
   const liveRetryJs = isLive ? `
           cfg.isLive=Boolean(data&&data.isLive);
           cfg.liveTicket=data&&typeof data.liveTicket==='string'?data.liveTicket:null;` : "";
   const scriptBody = `
 (function(){
-  var cfg=${configJson};
+  var cfg=${configJson};${vidJs}
   var frame=document.getElementById('alook-public-frame');
   var overlay=document.getElementById('alook-public-loading');
   var errBox=document.getElementById('alook-public-error');

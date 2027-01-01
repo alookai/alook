@@ -589,6 +589,54 @@ describe("ForwardedMessageCard", () => {
     }
   })
 
+  it("uses Gamepad2 icon and Game fallback label for forwarded game artifacts and opens with sourceMessageId", () => {
+    const onOpenPage = vi.fn()
+    const gamePage = { kind: "alook_page" as const, id: "pg-game-1", type: "game" as const, title: "Starlight Rally" }
+    const card: ForwardedMessageEmbed = {
+      kind: "forwarded_message",
+      sourceKind: "channel",
+      sourceLabel: "#arcade",
+      items: [
+        {
+          authorId: "u-alli",
+          authorName: "Alli",
+          content: "",
+          createdAt: "2026-12-09T12:05:00.000Z",
+          pages: [gamePage],
+        },
+      ],
+    }
+
+    const owner = createApplicationOwner("test-forward-game")
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <CardWithSheetHost
+          messageId="msg-fwd-game-1"
+          card={card}
+          onOpenPage={onOpenPage}
+        />
+      </ApplicationOwnerProvider>,
+    )
+    try {
+      const row = view.container.querySelector('[data-slot="forwarded-preview-row"]')!
+      expect(row.querySelector("svg.lucide-gamepad-2")).not.toBeNull()
+      expect(within(row as HTMLElement).getByText("Game")).toBeTruthy()
+
+      fireEvent.click(view.getByTestId(tid.forwardMessageCardTrigger))
+      const sheet = view.getByTestId(tid.forwardMessagesSheet)
+      const gameCard = within(sheet).getByTestId(tid.openArtifactCard("pg-game-1"))
+      expect(gameCard.getAttribute("data-page-type")).toBe("game")
+      fireEvent.click(gameCard)
+      expect(onOpenPage).toHaveBeenCalledWith({
+        ...gamePage,
+        sourceMessageId: "msg-fwd-game-1",
+      })
+    } finally {
+      view.unmount()
+      retireApplicationOwner(owner)
+    }
+  })
+
   it(
     "R8 B-P0-1: Inbox ForwardedMessagesSheet propagates scopeServerId ('serverA' / null) on author & @mention click",
     () => {

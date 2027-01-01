@@ -25,6 +25,8 @@ import { isAllowedStaticPagePath, PAGE_ZIP_LIMITS, StaticZipError, unpackStaticP
 
 const PUBLIC_SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const VERSION_RE = /^[a-f0-9]{8,32}$/;
+const isStaticType = (t) => t === "page" || t === "game";
+const resolveStaticType = (a, b) => (isStaticType(a) ? a : isStaticType(b) ? b : "page");
 const PRIVATE_TOKEN_TTL_MS = 15 * 60_000;
 const PUBLIC_TOKEN_TTL_MS = 5 * 60_000;
 const PUBLIC_EDGE_CACHE_TTL_S = 15;
@@ -276,7 +278,7 @@ function buildDirectOpenResult(env, manifest, options = {}) {
     directUrl,
     contentOrigin,
     artifactId: manifest.artifactId,
-    type: "page",
+    type: isStaticType(manifest.type) ? manifest.type : "page",
     staticDirect: true,
     contentVersion: manifest.ver,
     ...attachLiveDirectOpenFields(env, manifest, options),
@@ -329,6 +331,7 @@ async function handleImport(request, env, artifactId, metrics = null) {
   }
 
   let manifestTitle = null;
+  let manifestType = null;
   const rawArtifactJson = files.get(".artifact.json");
   if (rawArtifactJson) {
     let parsed;
@@ -340,12 +343,14 @@ async function handleImport(request, env, artifactId, metrics = null) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new StaticZipError("Invalid .artifact.json", 400);
     }
-    if (typeof parsed.type === "string" && parsed.type !== "page") {
-      throw new StaticZipError("Only static HTML pages (type: \"page\") are supported", 400);
+    if (typeof parsed.type === "string" && !isStaticType(parsed.type)) {
+      throw new StaticZipError("Only static HTML pages (type: \"page\" or \"game\") are supported", 400);
     }
+    manifestType = isStaticType(parsed.type) ? parsed.type : null;
     manifestTitle = normalizeTitle(parsed.title);
   }
 
+  const pageType = resolveStaticType(request.headers.get("x-alook-type"), manifestType);
   const headerTitle = decodeHeaderTitle(request.headers.get("x-alook-title"));
   const title = headerTitle ?? manifestTitle ?? extractTitleFromHtml(indexHtml) ?? "Alook Page";
   const ver = randomBytes(6).toString("hex");
@@ -376,7 +381,7 @@ async function handleImport(request, env, artifactId, metrics = null) {
   if (stageOnly) {
     return json({
       artifactId,
-      type: "page",
+      type: pageType,
       title,
       ver,
       live,
@@ -387,7 +392,7 @@ async function handleImport(request, env, artifactId, metrics = null) {
 
   const pub = await readR2Json(bucket, `pages/${artifactId}/public.json`);
   const manifest = {
-    artifactId, ver, type: "page", title, live, fileCount: entries.length,
+    artifactId, ver, type: pageType, title, live, fileCount: entries.length,
     createdAt: prevManifest?.createdAt ?? new Date().toISOString(),
   };
   const committed = await commitManifestAndFence(env, artifactId, manifest, prevManifest, pub, title, live);
@@ -395,7 +400,7 @@ async function handleImport(request, env, artifactId, metrics = null) {
   if (prevManifest) {
     await purgeArtifactCache(artifactId, committed.pubValid ? publicShellCacheUrls(env, pub.tokenHash) : []);
   }
-  return json({ artifactId, type: "page", title, ver, live });
+  return json({ artifactId, type: pageType, title, ver, live });
 }
 
 async function handleCommitManifest(request, env, artifactId, ctx) {
@@ -434,8 +439,9 @@ async function handleCommitManifest(request, env, artifactId, ctx) {
   const stagedMeta = stagedIndex.customMetadata?.live;
   const live = typeof body.live === "boolean"
     ? body.live : (stagedMeta ? stagedMeta === "1" : Boolean(prevManifest?.live));
+  const pageType = resolveStaticType(body?.type, prevManifest?.type);
   const manifest = {
-    artifactId, ver, ...(previousVer ? { previousVer } : {}), type: "page", title, live, fileCount,
+    artifactId, ver, ...(previousVer ? { previousVer } : {}), type: pageType, title, live, fileCount,
     createdAt: prevManifest?.createdAt ?? now, updatedAt: now,
   };
   const committed = await commitManifestAndFence(env, artifactId, manifest, prevManifest, pub, title, live);
@@ -446,7 +452,7 @@ async function handleCommitManifest(request, env, artifactId, ctx) {
     if (ctx?.waitUntil) ctx.waitUntil(cleanup);
     else await cleanup;
   }
-  return json({ artifactId, type: "page", title, ver, live, updatedAt: now });
+  return json({ artifactId, type: pageType, title, ver, live, updatedAt: now });
 }
 
 async function handleDeleteVersion(env, artifactId, ver) {
@@ -551,10 +557,11 @@ async function handlePublicShareHost(request, url, env, ctx) {
     const data = await readBodyJson(resolved);
     if (!data?.artifactId || !ARTIFACT_ID_RE.test(data.artifactId) || data.publicTokenHash !== tokenHash) return null;
     const resolvedManifest = await readR2Json(bucket, `pages/${data.artifactId}/manifest.json`);
+    const resolvedType = resolveStaticType(data.type, resolvedManifest?.type);
     pub = {
       artifactId: data.artifactId,
       title: normalizeTitle(data.title) ?? "Alook Page",
-      type: "page",
+      type: resolvedType,
       live: Boolean(resolvedManifest?.live),
       tokenHash,
     };
@@ -855,7 +862,7 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
       if (isPublic && !TOKEN_HASH_RE.test(tokenHash ?? "")) {
         return json({ error: "Invalid public subject" }, 400);
       }
-      return json(buildDirectOpenResult(env, manifest, { isPublic, tokenHash }));
+      return json(buildDirectOpenResult(env, manifest, { isPublic, tokenHash, subject }));
     }
 
     const publicShareMatch = /^\/alook\/public-share\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
@@ -879,7 +886,8 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
         }
       }
       const title = normalizeTitle(body.title) ?? manifest?.title ?? "Alook Page";
-      const record = { artifactId, tokenHash, title, type: "page", live };
+      const pageType = isStaticType(manifest?.type) ? manifest.type : "page";
+      const record = { artifactId, tokenHash, title, type: pageType, live };
       await writePublicRecord(env.PAGES_BUCKET, record);
       if (rotating && (prev.live === true || live) && !(await postPageLive(env, artifactId, "/revoke-public"))) {
         await env.PAGES_BUCKET.delete(`pages/_public/${tokenHash}.json`).catch(() => {});

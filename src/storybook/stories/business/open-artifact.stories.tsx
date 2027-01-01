@@ -142,6 +142,27 @@ const noCoverPage: AlookPageEmbed = {
   title: "Meeting Notes (No Cover Yet)",
 }
 
+const gameWithCoverPage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-game-cover",
+  type: "game",
+  title: "Starlight Rally",
+}
+
+const gameNoCoverPage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-game-nocover",
+  type: "game",
+  title: "Pixel Pong League",
+}
+
+const standardComparePage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-page-compare",
+  type: "page",
+  title: "Tournament Rules & Bracket",
+}
+
 const revokedPage: AlookPageEmbed = {
   kind: "alook_page",
   id: "storybook-page-revoked",
@@ -353,6 +374,99 @@ type Story = StoryObj<typeof meta>
 
 export const Cards: Story = {
   render: () => <InteractivePageExample />,
+}
+
+function GameCardsExample() {
+  const [activePage, setActivePage] = useState<AlookPageEmbed | null>(null)
+  return (
+    <div className="flex flex-col gap-4">
+      <Message
+        m={{
+          id: "storybook-game-msg",
+          type: "chat",
+          authorName: "Alli",
+          content: "Drop in for a quick match — click any card to jump straight into the room.",
+          grouped: false,
+          pages: [gameWithCoverPage, gameNoCoverPage, standardComparePage],
+        }}
+        onCopy={fn()}
+        onOpenPage={(page) => setActivePage(page)}
+      />
+      <OpenArtifactSheet
+        page={activePage}
+        open={activePage !== null}
+        onOpenChange={(open) => { if (!open) setActivePage(null) }}
+      />
+    </div>
+  )
+}
+
+export const GameCards: Story = {
+  render: () => <GameCardsExample />,
+  play: async ({ canvasElement }) => {
+    const coverCard = await waitFor(() => {
+      const el = canvasElement.querySelector<HTMLButtonElement>(
+        `[data-testid="${tid.openArtifactCard(gameWithCoverPage.id)}"]`,
+      )
+      if (!el) throw new Error("Game cover card not rendered")
+      return el
+    })
+    const fallbackCard = canvasElement.querySelector<HTMLButtonElement>(
+      `[data-testid="${tid.openArtifactCard(gameNoCoverPage.id)}"]`,
+    )!
+    const pageCard = canvasElement.querySelector<HTMLButtonElement>(
+      `[data-testid="${tid.openArtifactCard(standardComparePage.id)}"]`,
+    )!
+
+    await expect(coverCard.getAttribute("data-page-type")).toBe("game")
+    await expect(coverCard.getAttribute("data-has-cover")).toBe("true")
+    await expect(coverCard.querySelector("svg.lucide-gamepad-2")).not.toBeNull()
+    await expect(coverCard.textContent).toContain("Game")
+    await expect(coverCard.textContent).toContain("Play")
+
+    await waitFor(async () => {
+      await expect(fallbackCard.getAttribute("data-has-cover")).toBe("false")
+      await expect(fallbackCard.querySelector('svg[data-fallback-kind="game"]')).not.toBeNull()
+    }, { timeout: 5000 })
+    await expect(fallbackCard.textContent).toContain("Play")
+
+    await expect(pageCard.getAttribute("data-page-type")).toBe("page")
+    await expect(pageCard.textContent).toContain("Open")
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth + 1)
+
+    await userEvent.click(coverCard)
+    await waitFor(async () => {
+      const sheet = document.querySelector<HTMLElement>(`[data-testid="${tid.openArtifactSheet}"]`)
+      const share = document.querySelector<HTMLElement>(`[data-testid="${tid.openArtifactShareTrigger}"]`)
+      await expect(sheet).not.toBeNull()
+      await expect(share).not.toBeNull()
+      await expect(sheet!.querySelector("header")).toBeNull()
+      await expect(sheet!.querySelector('[data-slot="sheet-description"]')?.textContent).toBe("Game")
+    }, { timeout: 8000 })
+
+    await userEvent.keyboard("{Escape}")
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.openArtifactSheet}"]`)).toBeNull()
+    }, { timeout: 5000 })
+  },
+}
+
+export const GameSheet: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={gameWithCoverPage} />,
+  play: async () => {
+    await assertUnifiedToolbarGeometry({
+      expectedTheme: "light",
+      minButtons: 3,
+      waitForTestId: tid.openArtifactShareTrigger,
+      openShare: true,
+    })
+    const sheet = document.querySelector<HTMLElement>(`[data-testid="${tid.openArtifactSheet}"]`)!
+    await expect(sheet.querySelector("header")).toBeNull()
+    await expect(sheet.querySelector('[data-slot="sheet-description"]')?.textContent).toBe("Game")
+    const cornerBar = sheet.querySelector<HTMLElement>(`[data-testid="${tid.sheetCornerActions}"]`)
+    await expect(cornerBar).not.toBeNull()
+  },
 }
 
 export const SideContainer: Story = {

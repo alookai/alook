@@ -4,12 +4,24 @@ import {
   community_messages_artifact_type_dashboard,
 } from "#paraglide/messages/community_messages_artifact_type_dashboard"
 import { community_messages_action_open } from "#paraglide/messages/community_messages_action_open"
+import { community_messages_action_play } from "#paraglide/messages/community_messages_action_play"
 import { community_messages_artifact_close_label } from "#paraglide/messages/community_messages_artifact_close_label"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { usePreloadWhen } from "@/hooks/use-preload-when"
-import { ArrowUpRight, BarChart3, File, FileText, MinusIcon, Presentation, TrendingDown, TrendingUp } from "@/components/icons/lucide"
+import {
+  ArrowUpRight,
+  BarChart3,
+  File,
+  FileText,
+  Gamepad2,
+  MinusIcon,
+  Play,
+  Presentation,
+  TrendingDown,
+  TrendingUp,
+} from "@/components/icons/lucide"
 import { parseDashboardCardExcerpt } from "@alook/shared/dashboard"
 import {
   useDebouncedIntentCallback,
@@ -111,6 +123,51 @@ function SlidesFallbackSvg() {
   )
 }
 
+function GameFallbackSvg() {
+  return (
+    <svg
+      viewBox="0 0 320 200"
+      fill="none"
+      aria-hidden="true"
+      data-fallback-kind="game"
+      className={styles.fallbackSvg}
+    >
+      <rect x="18" y="16" width="284" height="168" rx="12" fill="var(--oa-svg-surface)" stroke="var(--oa-svg-line)" />
+      <circle cx="34" cy="32" r="3" fill="var(--oa-blue)" />
+      <circle cx="45" cy="32" r="3" fill="var(--oa-blue)" fillOpacity="0.62" />
+      <circle cx="56" cy="32" r="3" fill="var(--oa-svg-muted)" />
+      <rect x="135" y="29" width="18" height="5" rx="2.5" fill="var(--oa-svg-ink)" />
+      <circle cx="160" cy="31.5" r="1.5" fill="var(--oa-svg-muted)" />
+      <rect x="167" y="29" width="18" height="5" rx="2.5" fill="var(--oa-svg-muted)" />
+      <rect x="266" y="29" width="20" height="5" rx="2.5" fill="var(--oa-sage)" fillOpacity="0.82" />
+      <line
+        x1="160"
+        y1="48"
+        x2="160"
+        y2="168"
+        stroke="var(--oa-svg-line)"
+        strokeDasharray="4 5"
+        strokeLinecap="round"
+      />
+      <rect x="38" y="74" width="7" height="44" rx="3.5" fill="var(--oa-blue)" />
+      <rect x="275" y="100" width="7" height="44" rx="3.5" fill="var(--oa-sage)" />
+      <path
+        d="M54 96 L152 62 L264 118"
+        stroke="var(--oa-blue)"
+        strokeOpacity="0.34"
+        strokeWidth="2"
+        strokeDasharray="3 5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="152" cy="62" r="3.5" fill="var(--oa-orange)" fillOpacity="0.32" />
+      <circle cx="188" cy="80" r="5.5" fill="var(--oa-orange)" />
+      <rect x="108" y="146" width="22" height="7" rx="3.5" fill="var(--oa-blue)" fillOpacity="0.2" />
+      <rect x="190" y="54" width="22" height="7" rx="3.5" fill="var(--oa-sage)" fillOpacity="0.22" />
+    </svg>
+  )
+}
+
 function DocExcerptPreview({ title, excerpt }: { title: string; excerpt: string }) {
   return (
     <span className={styles.docPreview} data-testid={tid.docCardExcerpt}>
@@ -194,6 +251,7 @@ export function OpenArtifactCard({
   const isDoc = typeInfo.kind === "docs"
   const isSlides = typeInfo.kind === "slides"
   const isDashboard = typeInfo.kind === "dashboard"
+  const isGame = typeInfo.kind === "game"
   const dashboardKpis = isDashboard ? parseDashboardCardExcerpt(page.excerpt) : []
   const isNativeMarkdown = isDoc || isSlides
   const coverUrl = isDoc || isDashboard ? null : buildPageCoverUrl(page.id, sourceMessageId)
@@ -255,7 +313,7 @@ export function OpenArtifactCard({
           openPane({
             key: `page:${page.id}`,
             title: page.title || community_messages_artifact_close_label(),
-            icon: isSlides ? "slides" : isDoc ? "doc" : isDashboard ? "diagram" : "page",
+            icon: isSlides ? "slides" : isDoc ? "doc" : isDashboard ? "diagram" : isGame ? "game" : "page",
             body: close => <LazyOpenArtifactSheet page={target} open loadControl={{ active: true, dismiss: close }}
               onOpenChange={next => { if (!next) close() }} />,
           })
@@ -283,6 +341,8 @@ export function OpenArtifactCard({
               ) : (
                 <DocFallbackSvg />
               )
+            ) : isGame ? (
+              <GameFallbackSvg />
             ) : (
               <PageFallbackSvg />
             )}
@@ -309,7 +369,9 @@ export function OpenArtifactCard({
                   ? <Presentation className="size-3.5 shrink-0" aria-hidden="true" />
                   : isDashboard
                     ? <BarChart3 className="size-3.5 shrink-0" aria-hidden="true" />
-                    : <File className="size-3.5 shrink-0" aria-hidden="true" />}
+                    : isGame
+                      ? <Gamepad2 className="size-3.5 shrink-0" aria-hidden="true" />
+                      : <File className="size-3.5 shrink-0" aria-hidden="true" />}
             </span>
             <span className={styles.textGroup}>
               <span className={styles.title}>{page.title}</span>
@@ -318,10 +380,17 @@ export function OpenArtifactCard({
             </span>
           </span>
           {" "}
-          <span className={styles.openCue}>
-            <span>{community_messages_action_open()}</span>
-            <ArrowUpRight className="size-3.5 shrink-0" aria-hidden="true" />
-          </span>
+          {isGame ? (
+            <span className={styles.playCue}>
+              <Play className="size-3 shrink-0 fill-current" isAnimated={false} aria-hidden="true" />
+              <span>{community_messages_action_play()}</span>
+            </span>
+          ) : (
+            <span className={styles.openCue}>
+              <span>{community_messages_action_open()}</span>
+              <ArrowUpRight className="size-3.5 shrink-0" aria-hidden="true" />
+            </span>
+          )}
         </span>
       </span>
     </button>

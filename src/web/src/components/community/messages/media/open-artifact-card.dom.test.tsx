@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { DesktopPaneContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
 import { OpenArtifactCard } from "./open-artifact-card"
 import { tid } from "@/lib/community/testids"
 
@@ -326,5 +327,84 @@ describe("OpenArtifactCard", () => {
     expect(preloadSpies.openArtifactSheet).toHaveBeenCalledTimes(1)
     expect(preloadSpies.docSheetSurface).toHaveBeenCalledTimes(1)
     channelView.unmount()
+  })
+
+  it("renders Game cards with Gamepad2 icon, Play pill, cover fallback SVG, localized copy, and game pane icon", () => {
+    const onOpen = vi.fn()
+    const onPrefetch = vi.fn()
+    const openPane = vi.fn<(item: DesktopPaneContent) => void>()
+    const gamePage = {
+      kind: "alook_page" as const,
+      id: "pg_game_1",
+      type: "game",
+      title: "Starlight Rally",
+    }
+
+    const view = render(
+      <OpenArtifactCard
+        page={gamePage}
+        sourceMessageId="msg_g1"
+        onOpen={onOpen}
+        onPrefetch={onPrefetch}
+      />,
+    )
+
+    const cardBtn = screen.getByTestId(tid.openArtifactCard("pg_game_1"))
+    expect(cardBtn.getAttribute("data-page-type")).toBe("game")
+    expect(cardBtn.getAttribute("data-has-cover")).toBe("true")
+    expect(cardBtn.querySelector("svg.lucide-gamepad-2")).not.toBeNull()
+    expect(cardBtn.textContent).toContain("Starlight Rally")
+    expect(cardBtn.textContent).toContain("Game")
+    expect(cardBtn.textContent).toContain("Play")
+    expect(cardBtn.textContent).not.toContain("Open")
+
+    const coverImg = cardBtn.querySelector("img") as HTMLImageElement | null
+    expect(coverImg?.getAttribute("src")).toBe("/api/community/pages/pg_game_1/cover?sourceMessageId=msg_g1")
+    fireEvent.load(coverImg!)
+    expect(coverImg!.className).toMatch(/coverImageLoaded/)
+
+    fireEvent.error(coverImg!)
+    expect(cardBtn.getAttribute("data-has-cover")).toBe("false")
+    expect(cardBtn.querySelector("img")).toBeNull()
+    expect(cardBtn.querySelector('svg[data-fallback-kind="game"]')).not.toBeNull()
+
+    fireEvent.pointerDown(cardBtn)
+    expect(onPrefetch).toHaveBeenCalledTimes(1)
+    expect(preloadSpies.openArtifactSheet).toHaveBeenCalled()
+    expect(preloadSpies.docSheetSurface).not.toHaveBeenCalled()
+
+    fireEvent.click(cardBtn)
+    expect(onOpen).toHaveBeenCalledWith({ ...gamePage, sourceMessageId: "msg_g1" })
+    view.unmount()
+
+    // Desktop side pane opens game artifacts with icon: "game"
+    const paneView = render(
+      <DesktopPaneContext value={openPane}>
+        <OpenArtifactCard page={gamePage} sourceMessageId="msg_g1" onOpen={onOpen} />
+      </DesktopPaneContext>,
+    )
+    fireEvent.click(screen.getByTestId(tid.openArtifactCard("pg_game_1")))
+    expect(openPane).toHaveBeenCalledTimes(1)
+    expect(openPane.mock.calls[0]?.[0]).toMatchObject({
+      key: "page:pg_game_1",
+      title: "Starlight Rally",
+      icon: "game",
+    })
+    paneView.unmount()
+
+    // Localized zh-CN Game subtitle and Play pill via globalThis.__ALOOK_LOCALE__
+    const globalLocale = globalThis as { __ALOOK_LOCALE__?: string }
+    const prevLocale = globalLocale.__ALOOK_LOCALE__
+    globalLocale.__ALOOK_LOCALE__ = "zh-CN"
+    try {
+      const zhView = render(<OpenArtifactCard page={gamePage} onOpen={onOpen} />)
+      const zhBtn = screen.getByTestId(tid.openArtifactCard("pg_game_1"))
+      expect(zhBtn.textContent).toContain("游戏") // cjk-fixture
+      expect(zhBtn.textContent).toContain("开始玩") // cjk-fixture
+      zhView.unmount()
+    } finally {
+      if (prevLocale === undefined) delete globalLocale.__ALOOK_LOCALE__
+      else globalLocale.__ALOOK_LOCALE__ = prevLocale
+    }
   })
 })

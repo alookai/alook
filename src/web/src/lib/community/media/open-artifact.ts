@@ -2,6 +2,7 @@ import { community_messages_artifact_close_label } from "#paraglide/messages/com
 import {
   community_messages_artifact_type_dashboard,
 } from "#paraglide/messages/community_messages_artifact_type_dashboard"
+import { community_messages_artifact_type_game } from "#paraglide/messages/community_messages_artifact_type_game"
 import { community_onboarding_agent_doc_label } from "#paraglide/messages/community_onboarding_agent_doc_label"
 import { community_onboarding_gallery_slides } from "#paraglide/messages/community_onboarding_gallery_slides"
 import { community_pages_artifact_access_desc } from "#paraglide/messages/community_pages_artifact_access_desc"
@@ -345,7 +346,7 @@ export async function uploadPageAsset(
 }
 
 export function describePageType(type?: string): {
-  kind: "page" | AlookDocPageKind
+  kind: "page" | "game" | AlookDocPageKind
   label: string
 } {
   if (type === "docs") {
@@ -356,6 +357,9 @@ export function describePageType(type?: string): {
   }
   if (type === "dashboard") {
     return { kind: "dashboard", label: community_messages_artifact_type_dashboard() }
+  }
+  if (type === "game") {
+    return { kind: "game", label: community_messages_artifact_type_game() }
   }
   return { kind: "page", label: community_messages_artifact_close_label() }
 }

@@ -3,7 +3,9 @@ import {
   ALOOK_DOC_MAX_BYTES,
   AlookPageEmbedSchema,
   deriveDocTitle,
+  isStaticHtmlPageType,
   type AlookDocPageKind,
+  type AlookStaticHtmlPageKind,
 } from "../index"
 import { queries, type Database } from "../db/exports"
 import {
@@ -205,6 +207,7 @@ async function postStaticPageImport(
     ownerUserId: string
     object: NonNullable<Awaited<ReturnType<PagePublishMediaBucket["get"]>>>
     title?: string
+    type?: AlookStaticHtmlPageKind
     stage?: boolean
   },
 ) {
@@ -219,6 +222,7 @@ async function postStaticPageImport(
         "x-alook-subject": input.ownerUserId,
         "content-type": "application/zip",
         ...(input.title ? { "x-alook-title": encodeURIComponent(input.title) } : {}),
+        ...(input.type ? { "x-alook-type": input.type } : {}),
         ...(input.stage ? { "x-alook-stage": "1" } : {}),
       },
       body,
@@ -295,7 +299,7 @@ export async function registerPageArchive(
   botId: string,
   attachmentId: string,
   title?: string,
-  options?: { requiredUploadScope?: PagePublishUploadScope },
+  options?: { requiredUploadScope?: PagePublishUploadScope; type?: AlookStaticHtmlPageKind },
 ) {
   const { identity, id } = pageIdFromAttachment(ownerUserId, attachmentId)
   const existing = await queries.communityPage.getReadableResource(db, id, botId)
@@ -332,6 +336,7 @@ export async function registerPageArchive(
     ownerUserId,
     object: archive.object,
     title,
+    type: options?.type,
   })
   if (!imported.ok) return imported.failure
   const embed = AlookPageEmbedSchema.safeParse({
@@ -340,7 +345,9 @@ export async function registerPageArchive(
     type: imported.metadata.type,
     title: imported.metadata.title,
   })
-  if (!embed.success || embed.data.type !== "page") return fail(503, "Invalid Page host response")
+  if (!embed.success || !isStaticHtmlPageType(embed.data.type)) {
+    return fail(503, "Invalid Page host response")
+  }
   let page
   try {
     page = await queries.communityPage.createPage(db, {
@@ -385,7 +392,7 @@ export async function updatePageArchive(
   if (pageRes.status === "rejected") throw pageRes.reason
   const page = pageRes.value
   if (!page) return fail(404, "Page not found")
-  if (page.type !== "page") {
+  if (!isStaticHtmlPageType(page.type)) {
     return fail(400, "In-place archive updates are only supported for static HTML Pages")
   }
   if (mutAuthRes.status === "rejected") throw mutAuthRes.reason
@@ -394,7 +401,7 @@ export async function updatePageArchive(
   if (page.archiveAttachmentId === attachmentId && (!normalizedTitle || normalizedTitle === page.title)) {
     return {
       ok: true as const,
-      page: { kind: "alook_page" as const, id: page.id, type: "page" as const, title: page.title },
+      page: { kind: "alook_page" as const, id: page.id, type: page.type, title: page.title },
     }
   }
   const hostConfig = resolveStaticPageHostConfig(env)
@@ -407,6 +414,7 @@ export async function updatePageArchive(
     ownerUserId,
     object: archive.object,
     title: normalizedTitle ?? page.title,
+    type: page.type,
     stage: true,
   })
   if (!staged.ok) return staged.failure
@@ -432,7 +440,7 @@ export async function updatePageArchive(
     type: staged.metadata.type,
     title: staged.metadata.title,
   })
-  if (!embed.success || embed.data.type !== "page" || !ver || !fileCount) {
+  if (!embed.success || embed.data.type !== page.type || !ver || !fileCount) {
     await cleanupStaged()
     return fail(503, "Invalid Page host response")
   }
@@ -462,7 +470,7 @@ export async function updatePageArchive(
   const commit = await callPageHostControl(env, hostConfig, `/alook/resources/${page.artifactId}/manifest`, {
     method: "PUT",
     ownerUserId,
-    body: { ver, title: embed.data.title, fileCount, expectedPreviousVer: previousVer },
+    body: { ver, title: embed.data.title, fileCount, expectedPreviousVer: previousVer, type: page.type },
     timeoutMs: 15_000,
   })
   if (!commit.ok) {

@@ -431,4 +431,68 @@ describe("PageSharePopover & PageShareToChatDialog", () => {
     expect(screen.getByTestId("page-share-target-ch_beta")).toBeTruthy()
     expect(dialog!.querySelector("[data-bot-badge], [data-presence], [data-status]")).toBeNull()
   })
+
+  it("handles type: game across PageSharePopover, PageShareToChatDialog, zh-CN locale, and WAE telemetry", async () => {
+    const sendBeacon = stubSendBeacon()
+    const apiSpy = vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce({ canManage: true, publicAccess: false, shareUrl: null })
+      .mockResolvedValueOnce({
+        message: { id: "msg_game_share", seq: 11, content: "" },
+        profiles: [],
+        deduped: false,
+      })
+
+    const gamePage = { id: "pg_game_share", type: "game", title: "Starlight Rally" }
+    const popoverView = renderCommunity(
+      <PageSharePopover pageId={gamePage.id} page={gamePage} canManageShare />,
+    )
+    fireEvent.click(screen.getByTestId(tid.openArtifactShareTrigger))
+    expect(await screen.findByText("Anyone with the link can open")).toBeTruthy()
+    popoverView.unmount()
+
+    const onOpenChange = vi.fn()
+    const dialogView = renderCommunity(
+      <PageShareToChatDialog open onOpenChange={onOpenChange} page={gamePage} />,
+    )
+    const previewCard = document.querySelector("[data-page-share-preview]")!
+    expect(previewCard.querySelector("svg.lucide-gamepad-2")).not.toBeNull()
+    expect(previewCard.textContent).toContain("Starlight Rally")
+    expect(previewCard.textContent).toContain("Game")
+
+    fireEvent.click(screen.getByTestId("page-share-quick-pick-dm_claire"))
+    fireEvent.click(document.querySelector<HTMLButtonElement>("[data-page-share-send]")!)
+    await waitFor(() => expect(apiSpy).toHaveBeenCalledTimes(2))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    flushAnalyticsEvents()
+    const events = await readBeaconEvents(sendBeacon)
+    const shareEvent = events.find((e) => e.name === "page.share_in_chat")
+    expect(parseAnalyticsEvent(shareEvent)).toMatchObject({
+      kind: "operation",
+      name: "page.share_in_chat",
+      surface: "game",
+      target: "dm",
+      outcome: "ok",
+    })
+    dialogView.unmount()
+
+    const globalLocale = globalThis as { __ALOOK_LOCALE__?: string }
+    const prevLocale = globalLocale.__ALOOK_LOCALE__
+    globalLocale.__ALOOK_LOCALE__ = "zh-CN"
+    try {
+      const zhDialog = renderCommunity(
+        <PageShareToChatDialog
+          open
+          onOpenChange={vi.fn()}
+          page={gamePage}
+          preview={{ quickPickTargets: [dmClaire], dmTargets: [dmClaire], servers: [], channelsByServer: {} }}
+        />,
+      )
+      expect(document.querySelector("[data-page-share-preview]")?.textContent).toContain("游戏") // cjk-fixture
+      zhDialog.unmount()
+    } finally {
+      if (prevLocale === undefined) delete globalLocale.__ALOOK_LOCALE__
+      else globalLocale.__ALOOK_LOCALE__ = prevLocale
+    }
+  })
 })

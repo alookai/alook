@@ -334,10 +334,45 @@
   color: var(--foreground);
 }
 
+.playCue {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--primary) 13%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 26%, transparent);
+  color: var(--link, var(--primary));
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.375;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+:global(.dark) .playCue,
+:global([data-color-mode="dark"]) .playCue {
+  background: color-mix(in oklab, var(--primary) 20%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 38%, transparent);
+  color: var(--link, var(--primary));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .card:hover:not(:disabled) .playCue {
+    background: var(--primary);
+    box-shadow: inset 0 0 0 1px transparent;
+    color: var(--primary-foreground);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .surface,
   .coverImage,
-  .openCue {
+  .openCue,
+  .playCue {
     transition: none;
   }
 

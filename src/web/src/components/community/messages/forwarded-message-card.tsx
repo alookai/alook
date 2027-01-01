@@ -5,7 +5,7 @@ import { community_messages_forwarded_many_title } from "#paraglide/messages/com
 import { community_messages_forwarded_more_count } from "#paraglide/messages/community_messages_forwarded_more_count"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import type { ReactNode } from "react"
-import { BarChart3, ChevronRight, File, FileText, ImageIcon, Presentation } from "@/components/icons/lucide"
+import { BarChart3, ChevronRight, File, FileText, Gamepad2, ImageIcon, Presentation } from "@/components/icons/lucide"
 import {
   messagePreviewCoreText,
   type ForwardedMessageEmbed,
@@ -72,7 +72,9 @@ function ForwardedCompactItemRow({ item }: { item: ForwardedMessageItem }) {
         ? Presentation
         : primaryPageKind === "dashboard"
           ? BarChart3
-          : File
+          : primaryPageKind === "game"
+            ? Gamepad2
+            : File
   const fallbackText = !singleLineText
     ? [formatAttachmentFallbackText(item), formatPageFallbackText(item)].filter(Boolean).join(" · ")
     : ""

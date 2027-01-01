@@ -1137,4 +1137,81 @@ describe("pages & public-pages routes", () => {
       expect.anything(), "page_sync_fail", "owner_1", "old_tok_123",
     )
   })
+
+  it("supports type: 'game' on POST /, PUT /:id, cover GET/PUT, and direct-open viewer-token", async () => {
+    const zipBytes = new TextEncoder().encode("PK")
+    await env.COMMUNITY_MEDIA.put("att/game.zip", zipBytes)
+    mockResolveBotActor.mockResolvedValue(makeBotActor())
+    q.communityPage.getReadableResource.mockResolvedValueOnce(null)
+    q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
+      id: "att_game_1", r2Key: "att/game.zip", filename: "game.zip",
+      contentType: "application/zip", size: zipBytes.byteLength, uploadScope: "bot",
+    })
+    q.productPlan.getPageCapacitySummary.mockResolvedValueOnce({ ownedCount: 0, limit: 10 })
+    q.communityPage.createPage.mockImplementationOnce(async (_db: unknown, data: Record<string, unknown>) => data)
+    const gameEnv = {
+      ...env,
+      ALOOK_PAGE_ORIGIN: "https://page.alook.ai",
+      ALOOK_PAGE_SERVICE_KEY: "test-page-host-service-key-32bytes-minimum-ok",
+      ALOOK_PAGE_HOST: {
+        fetch: async (req: Request) => {
+          const url = new URL(req.url)
+          const aid = url.pathname.split("/").at(-1)!
+          if (url.pathname.startsWith("/alook/import/")) {
+            return Response.json({
+              artifactId: aid, type: req.headers.get("x-alook-type") ?? "page",
+              title: "Arcade", ver: "abcd1234", fileCount: 1,
+            })
+          }
+          if (url.pathname.startsWith("/alook/direct-open/")) {
+            return Response.json({
+              directUrl: `https://${aid.replace("_", "-")}.alook.page/_p/abcd1234/sig/index.html`,
+              contentOrigin: `https://${aid.replace("_", "-")}.alook.page`,
+              type: "game", staticDirect: true, isLive: true, liveTicket: "live.game.tkt",
+            })
+          }
+          return new Response("not found", { status: 404 })
+        },
+      },
+    }
+
+    const createRes = await pagesRoutes.request("https://alook.ai/", {
+      method: "POST",
+      headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "application/json" },
+      body: JSON.stringify({ archiveAttachmentId: "att_game_1", type: "game", title: "Arcade" }),
+    }, gameEnv)
+    expect(createRes.status).toBe(201)
+    const created = (await createRes.json()) as { id: string; type: string; title: string }
+    expect(created).toMatchObject({ type: "game", title: "Arcade" })
+
+    const gameRow = makePageRecord({ id: created.id, artifactId: "art_game123456", type: "game", title: "Arcade" })
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow).mockResolvedValueOnce(gameRow)
+    const putCov = await pagesRoutes.request(`https://alook.ai/${created.id}/cover`, {
+      method: "PUT",
+      headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "image/png" },
+      body: PNG_1X1,
+    }, gameEnv)
+    expect(putCov.status).toBe(200)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(gameRow)
+    const getCov = await pagesRoutes.request(`https://alook.ai/${created.id}/cover`, {
+      headers: { Authorization: "Bearer crk_bot_tok" },
+    }, gameEnv)
+    expect(getCov.status).toBe(200)
+
+    q.communityPage.getReadablePage.mockResolvedValueOnce(null)
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+    q.user.getUsersByIdsInternal.mockResolvedValueOnce([
+      { id: "bot_1", name: "GameBot", isBot: true, deletedAt: null, ownerUserId: "owner_1" },
+    ])
+    const viewerRes = await pagesRoutes.request(`https://alook.ai/${created.id}/viewer-token`, {
+      method: "POST",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: "{}",
+    }, gameEnv)
+    expect(viewerRes.status).toBe(200)
+    expect(await viewerRes.json()).toMatchObject({
+      canWrite: true, canSend: true, botName: "GameBot", isLive: true, liveTicket: "live.game.tkt",
+    })
+  })
 })

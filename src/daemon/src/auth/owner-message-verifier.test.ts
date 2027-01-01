@@ -1120,4 +1120,97 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
       { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
     ]);
   });
+
+  it("preserves game & ALOOK_PAGE_TYPES in verifyInboxMessage (pinned/unpinned, signed/unsigned) and history", () => {
+    const gamePage = { kind: "alook_page" as const, id: "pg_game_1", type: "game", title: "Space Duel" };
+    const otherPages = [
+      { kind: "alook_page" as const, id: "pg_p", type: "page", title: "Board" },
+      { kind: "alook_page" as const, id: "pg_d", type: "docs", title: "Spec" },
+    ];
+    const unsignedMsg: Message = {
+      seq: "#11",
+      channel: "/srv#1234/arcade",
+      sender: "@friend#1234",
+      time: new Date(NOW).toISOString(),
+      relation: "owner_friend",
+      content: { text: "play!", pages: [gamePage, ...otherPages] },
+    };
+
+    // 1. Unpinned trust -> verifyInboxMessage + sanitizeHistoryJsonBody preserve type: "game"
+    const unpinnedStore = new OwnerTrustStore({ daemonDir: tmp.mkDir(), machineId: MACHINE_ID });
+    const unpinnedTrust = new OwnerMessageTrust(unpinnedStore);
+    const unpinnedOut = unpinnedTrust.verifyInboxMessage(unsignedMsg, {
+      botSelfUserId: BOT_ID, botSelfHandle: BOT_HANDLE, nowMs: NOW,
+    });
+    expect(unpinnedOut?.content.pages?.map((p) => p.type)).toEqual(["game", "page", "docs"]);
+    const histUnpinned: { messages: Message[] } = { messages: [structuredClone(unsignedMsg)] };
+    expect(sanitizeHistoryJsonBody(histUnpinned, false).ok).toBe(true);
+    expect(histUnpinned.messages[0]?.content.pages?.map((p) => p.type)).toEqual(["game", "page", "docs"]);
+
+    // 2. Pinned trust -> unsigned external, owner-signed, household-bot-signed, and history preserve type: "game"
+    const { root, store } = makePinnedGateway();
+    const pinnedTrust = new OwnerMessageTrust(store);
+    const pinnedUnsigned = pinnedTrust.verifyInboxMessage(unsignedMsg, {
+      botSelfUserId: BOT_ID, botSelfHandle: BOT_HANDLE, nowMs: NOW,
+    });
+    expect(pinnedUnsigned?.content.pages?.map((p) => p.type)).toEqual(["game", "page", "docs"]);
+    const histPinned: { messages: Message[] } = { messages: [structuredClone(unsignedMsg)] };
+    expect(sanitizeHistoryJsonBody(histPinned, true).ok).toBe(true);
+    expect(histPinned.messages[0]?.content.pages?.map((p) => p.type)).toEqual(["game", "page", "docs"]);
+
+    const ownerGameMsg = signOwnerMessage({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      channel: "/srv#1234/arcade",
+      sender: "@gus#1813",
+      text: "Try this game",
+      clientMsgId: "owner_game_1",
+      iat: NOW,
+      seq: "#115",
+      pageId: "pg_game_1",
+      pages: [gamePage],
+    });
+    const pinnedOwnerGame = pinnedTrust.verifyInboxMessage(ownerGameMsg, {
+      botSelfUserId: BOT_ID, botSelfHandle: BOT_HANDLE, nowMs: NOW,
+    });
+    expect(pinnedOwnerGame?.relation).toBe("owner");
+    expect(pinnedOwnerGame?.content.pages).toEqual([{
+      kind: "alook_page", id: "pg_game_1", type: "game", title: `${OWNER_SERVER_TAG} Space Duel`,
+    }]);
+
+    const ma = store.ensureMachineAuthKey()!;
+    const botCert = makeDeviceCert({
+      root, device: ma, ownerUserId: OWNER_ID, allowedScopes: ["bot:message"],
+      issuedAt: NOW - 1000, expiresAt: NOW + 86_400_000,
+    });
+    expect(store.installMachineBotCert(botCert, NOW).ok).toBe(true);
+    const signedBuf = signOutboundBotMessageBuffer({
+      body: Buffer.from(JSON.stringify({
+        channel: "/.dm/Maia#6751",
+        content: { text: "play game" },
+        page: { id: "pg_game_1" },
+        nonce: "bot_game_nonce_1",
+      })),
+      botSelfHandle: "@Sib#2222",
+      ownerTrustStore: store,
+      nowMs: NOW,
+    });
+    const parsedOut = JSON.parse(signedBuf.toString("utf8")) as { ownerMessageAuth?: unknown };
+    const signedBotMsg: Message = {
+      seq: "#12",
+      channel: "/.dm/Sib#2222",
+      sender: "@Sib#2222",
+      time: new Date(NOW).toISOString(),
+      relation: "household_bot",
+      content: { text: "play game", pages: [gamePage] },
+      _ownerAuth: { kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1, ...(parsedOut.ownerMessageAuth as object) } as never,
+    };
+    const pinnedSigned = pinnedTrust.verifyInboxMessage(signedBotMsg, {
+      botSelfUserId: BOT_ID, botSelfHandle: BOT_HANDLE, nowMs: NOW,
+    });
+    expect(pinnedSigned?.relation).toBe("household_bot");
+    expect(pinnedSigned?.content.pages).toEqual([{
+      kind: "alook_page", id: "pg_game_1", type: "game", title: `${OWNER_SERVER_TAG} Space Duel`,
+    }]);
+  });
 });

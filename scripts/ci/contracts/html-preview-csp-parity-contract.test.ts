@@ -4,7 +4,10 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import vm from "node:vm"
 import { describe, expect, it } from "vitest"
-import { startLocalSlidesCoverServer, startStaticPageServer } from "../../../src/daemon/src/cli/page-local-preview.ts"
+import {
+  startLocalLivePreview,
+  startLocalSlidesCoverServer,
+} from "../../../src/daemon/src/cli/page-local-preview.ts"
 import { handleStaticPageHostRequest } from "../../../src/page-host/src/static-host.mjs"
 import {
   computeHtmlPreviewSandboxVersion,
@@ -268,17 +271,21 @@ describe("untrusted HTML preview CSP parity contract", () => {
     const dir = await mkdtemp(join(tmpdir(), "alook-csp-parity-"))
     try {
       await writeFile(join(dir, "index.html"), "<!doctype html><h1>Local</h1>")
-      const checkServer = async (surface: string, started: Promise<{ server: { close: (cb: () => void) => void }; port: number }>) => {
-        const { server, port } = await started
+      const checkServer = async (
+        surface: string,
+        started: Promise<{ server: { close: (cb: () => void) => void }; port: number; close?: () => Promise<void> }>,
+      ) => {
+        const { server, port, close } = await started
         try {
           const res = await fetch(`http://127.0.0.1:${port}/`)
           expect(res.status).toBe(200)
           assertUntrustedHtmlPreviewCsp(surface, res.headers.get("content-security-policy"))
         } finally {
-          await new Promise<void>((r) => server.close(() => r()))
+          if (close) await close()
+          else await new Promise<void>((r) => server.close(() => r()))
         }
       }
-      await checkServer("page-local-preview.ts PREVIEW_STATIC_CSP", startStaticPageServer(dir))
+      await checkServer("page-local-preview.ts startLocalLivePreview", startLocalLivePreview(dir, 1))
       await checkServer("page-local-preview.ts SLIDES_COVER_CSP", startLocalSlidesCoverServer("<!doctype html><h1>Slide</h1>"))
     } finally {
       await rm(dir, { recursive: true, force: true })

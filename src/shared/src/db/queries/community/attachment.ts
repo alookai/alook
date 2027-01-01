@@ -171,7 +171,7 @@ export function attachmentReadableSql(
           )
           .where(and(
             eq(communityPage.archiveAttachmentId, communityAttachment.id),
-            eq(communityPage.type, "page"),
+            or(eq(communityPage.type, "page"), eq(communityPage.type, "game")),
             botPageReadableScopeSql(db, userId, { aliasPrefix: "att_pg" }),
           )),
       )

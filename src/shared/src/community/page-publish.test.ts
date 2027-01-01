@@ -403,7 +403,10 @@ describe("updatePageArchive", () => {
         path: `/alook/resources/${existingPage.artifactId}/manifest`,
         stage: null,
         titleHeader: null,
-        body: { ver: "bbbb222233334444", title: "Original Title", fileCount: 1, expectedPreviousVer: "aaaa111122223333" },
+        body: {
+          ver: "bbbb222233334444", title: "Original Title", fileCount: 1,
+          expectedPreviousVer: "aaaa111122223333", type: "page",
+        },
       },
     ]);
   });
@@ -890,5 +893,127 @@ describe("registerPageArchive", () => {
     });
     resolveRegCap({ ownedCount: 8, limit: 8 });
     expect(await regPromise).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("supports first-class type: 'game' on registerPageArchive and preserves it on updatePageArchive", async () => {
+    const { PageTypeSchema, isStaticHtmlPageType, getAlookPageEmbeds } = await import("../index");
+    expect(PageTypeSchema.parse("game")).toBe("game");
+    expect(isStaticHtmlPageType("game")).toBe(true);
+    expect(isStaticHtmlPageType("docs")).toBe(false);
+    expect(getAlookPageEmbeds([{ kind: "alook_page", id: "pg_g1", type: "game", title: "Pong" }]))
+      .toEqual([{ kind: "alook_page", id: "pg_g1", type: "game", title: "Pong" }]);
+
+    const fakeDb = {} as Parameters<typeof registerPageArchive>[0];
+    const importedHeaders: Record<string, string>[] = [];
+    const committedBodies: unknown[] = [];
+    const r2Bytes = new TextEncoder().encode("PK");
+    const { bucket } = makeMemoryBucket({ "att/g1.zip": r2Bytes, "att/g2.zip": r2Bytes });
+    const env = {
+      ALOOK_PAGE_ORIGIN: "https://page.alook.ai",
+      ALOOK_PAGE_SERVICE_KEY: serviceKey,
+      COMMUNITY_MEDIA: bucket,
+      ALOOK_PAGE_HOST: {
+        fetch: async (req: Request) => {
+          const url = new URL(req.url);
+          if (url.pathname.startsWith("/alook/import/")) {
+            importedHeaders.push(Object.fromEntries(req.headers.entries()));
+            const aid = url.pathname.split("/").at(-1)!;
+            return Response.json({
+              artifactId: aid, type: req.headers.get("x-alook-type") ?? "page",
+              title: "Pong", ver: "abcd1234", fileCount: 1,
+            });
+          }
+          if (url.pathname.endsWith("/manifest") && req.method === "PUT") {
+            committedBodies.push(await req.json());
+            return Response.json({ ok: true });
+          }
+          return new Response("not found", { status: 404 });
+        },
+      },
+    };
+
+    vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValueOnce(null as never);
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValueOnce({
+      id: "att_game_1", r2Key: "att/g1.zip", filename: "game.zip",
+      contentType: "application/zip", size: 2, uploadScope: "bot",
+    } as never);
+    vi.spyOn(queries.productPlan, "getPageCapacitySummary")
+      .mockResolvedValueOnce({ ownedCount: 0, limit: 10, isFounder: false, plan: "free" } as never);
+    const createSpy = vi.spyOn(queries.communityPage, "createPage")
+      .mockImplementationOnce(async (_db, data) => data as never);
+
+    const reg = await registerPageArchive(fakeDb, env, "owner_1", "bot_1", "att_game_1", "Pong", { type: "game" });
+    expect(reg).toEqual({
+      ok: true,
+      page: { kind: "alook_page", id: expect.stringMatching(/^page_/), type: "game", title: "Pong" },
+    });
+    expect(importedHeaders[0]?.["x-alook-type"]).toBe("game");
+    expect(createSpy).toHaveBeenCalledWith(fakeDb, expect.objectContaining({ type: "game", title: "Pong" }));
+
+    const gameRow = {
+      id: "page_game_1", artifactId: "art_game_1", archiveAttachmentId: "att_game_1",
+      ownerUserId: "owner_1", botId: "bot_1", type: "game", title: "Pong", createdAt: "2027-01-01T00:00:00.000Z",
+    };
+    vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce(gameRow as never);
+    vi.spyOn(queries.communityPage, "isPageBoundToReadOnlyServerForBot").mockResolvedValueOnce(false);
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValueOnce({
+      id: "att_game_2", r2Key: "att/g2.zip", filename: "game2.zip",
+      contentType: "application/zip", size: 2, uploadScope: "bot",
+    } as never);
+    vi.spyOn(queries.communityPage, "updateOwnedStaticPage").mockResolvedValueOnce({
+      ...gameRow, archiveAttachmentId: "att_game_2", title: "Pong v2",
+    } as never);
+
+    const upd = await updatePageArchive(fakeDb, env, "owner_1", "bot_1", "page_game_1", "att_game_2", "Pong v2");
+    expect(upd).toEqual({ ok: true, page: { kind: "alook_page", id: "page_game_1", type: "game", title: "Pong" } });
+    expect(importedHeaders[1]?.["x-alook-type"]).toBe("game");
+    expect(committedBodies[0]).toMatchObject({ type: "game", title: "Pong" });
+
+    // Explicit type: "page" forwards x-alook-type: page on register and update (overrides .artifact.json: "game")
+    vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValueOnce(null as never);
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValueOnce({
+      id: "att_game_1", r2Key: "att/g1.zip", filename: "game.zip",
+      contentType: "application/zip", size: 2, uploadScope: "bot",
+    } as never);
+    vi.spyOn(queries.productPlan, "getPageCapacitySummary")
+      .mockResolvedValueOnce({ ownedCount: 0, limit: 10, isFounder: false, plan: "free" } as never);
+    vi.spyOn(queries.communityPage, "createPage").mockImplementationOnce(async (_db, data) => data as never);
+    const regPage = await registerPageArchive(fakeDb, env, "owner_1", "bot_1", "att_game_1", "Doc", { type: "page" });
+    expect(regPage).toMatchObject({ ok: true, page: { type: "page" } });
+    expect(importedHeaders[2]?.["x-alook-type"]).toBe("page");
+
+    const pageRow = { ...gameRow, id: "page_plain_1", artifactId: "art_plain_1", type: "page" };
+    vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce(pageRow as never);
+    vi.spyOn(queries.communityPage, "isPageBoundToReadOnlyServerForBot").mockResolvedValueOnce(false);
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValueOnce({
+      id: "att_game_2", r2Key: "att/g2.zip", filename: "game2.zip",
+      contentType: "application/zip", size: 2, uploadScope: "bot",
+    } as never);
+    vi.spyOn(queries.communityPage, "updateOwnedStaticPage").mockResolvedValueOnce({
+      ...pageRow, archiveAttachmentId: "att_game_2",
+    } as never);
+    const updPage = await updatePageArchive(fakeDb, env, "owner_1", "bot_1", "page_plain_1", "att_game_2");
+    expect(updPage).toMatchObject({ ok: true, page: { type: "page" } });
+    expect(importedHeaders[3]?.["x-alook-type"]).toBe("page");
+    expect(committedBodies[1]).toMatchObject({ type: "page" });
+
+    // Non-static type returned by page-host on import is rejected with 503
+    vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValueOnce(null as never);
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValueOnce({
+      id: "att_game_1", r2Key: "att/g1.zip", filename: "game.zip",
+      contentType: "application/zip", size: 2, uploadScope: "bot",
+    } as never);
+    vi.spyOn(queries.productPlan, "getPageCapacitySummary")
+      .mockResolvedValueOnce({ ownedCount: 0, limit: 10, isFounder: false, plan: "free" } as never);
+    const badHostEnv = {
+      ...env,
+      ALOOK_PAGE_HOST: {
+        fetch: async (req: Request) => Response.json({
+          artifactId: new URL(req.url).pathname.split("/").at(-1), type: "docs", title: "Bad", ver: "abcd1234",
+        }),
+      },
+    };
+    expect(await registerPageArchive(fakeDb, badHostEnv, "owner_1", "bot_1", "att_game_1"))
+      .toMatchObject({ ok: false, status: 503, error: "Invalid Page host response" });
   });
 });

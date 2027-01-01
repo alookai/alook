@@ -7,9 +7,7 @@ import { MachineUpdateRuntimeCommandSchema, type MachineUpdateRuntimeCommand, ty
 export * from "../contracts/runtime-update-contract";
 import { PiiCommandSchema, type PiiCommand, type PiiResultFrame } from "../contracts/pii-contract";
 import {
-  LocalTriggerCommandSchema,
-  type LocalTriggerCommand,
-  type LocalTriggerResultFrame,
+  LocalTriggerCommandSchema, type LocalTriggerCommand, type LocalTriggerResultFrame,
 } from "../contracts/local-trigger-contract";
 import { MachineAccountsManageCommandSchema, type MachineAccountsManageCommand, type MachineAccountsResultFrame } from "../contracts/machine-accounts-contract";
 export * from "../contracts/machine-accounts-contract";
@@ -30,7 +28,9 @@ export type { ExternalReplySendResponse, MailAccountsResponse, MailDraftCreateRe
 import { BotInitialMemorySchema } from "./bot-initial-memory";
 import type { DecisionCardInput } from "./decision-card";
 import type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./platform";
-import type { AlookDocPageKind, AlookDocPageResult, AlookDocUpdate, AlookPageEmbed, PageKvServerApi } from "./page";
+import type {
+  AlookDocPageResult, AlookDocUpdate, AlookPageEmbed, AlookPageType, PageKvServerApi,
+} from "./page";
 import type { ScheduleCreateRequest, ScheduleEvent, ScheduleListResponse, ScheduleUpdateRequest } from "./schedule";
 /**
  * Server API contract — shared agent ⇄ server boundary re-exported by
@@ -630,7 +630,7 @@ export interface ServerApi extends MailServerApi, PageKvServerApi {
   pageList(req: { limit?: number; cursor?: string }): Promise<{ total: number; pages: { id: string; type: string; title: string; createdAt: string; messageCount: number }[]; nextCursor?: string }>;
   pageDelete(req: { id: string }): Promise<{ deleted: true }>;
   pageCover(req: { id: string; data: Uint8Array; contentType: string }): Promise<{ id: string; etag: string }>;
-  pageCreate(req: { archiveAttachmentId: string; type?: "page" | AlookDocPageKind; title?: string }): Promise<AlookPageEmbed>;
+  pageCreate(req: { archiveAttachmentId: string; type?: AlookPageType; title?: string }): Promise<AlookPageEmbed>;
   pageUpdate?(req: { id: string; archiveAttachmentId: string; title?: string }): Promise<AlookPageEmbed>;
   pageDocRead?(req: { id: string }): Promise<AlookDocPageResult>;
   pageDocWrite?(req: { id: string } & AlookDocUpdate): Promise<AlookDocPageResult>;

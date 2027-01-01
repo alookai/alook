@@ -6089,6 +6089,7 @@
         "DashboardCardPreview",
         "DocExcerptPreview",
         "DocFallbackSvg",
+        "GameFallbackSvg",
         "Icon",
         "MessageOpenArtifactCard",
         "OpenArtifactCard",
@@ -15885,6 +15886,18 @@
       "id": "web-business-open-artifact--cards",
       "title": "Web/Business/Open Artifact",
       "name": "Cards",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--game-cards",
+      "title": "Web/Business/Open Artifact",
+      "name": "Game Cards",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--game-sheet",
+      "title": "Web/Business/Open Artifact",
+      "name": "Game Sheet",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {

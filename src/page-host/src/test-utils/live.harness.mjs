@@ -87,7 +87,10 @@ export class MockSocket {
   closeCalls = [];
   listeners = new Map();
   onCloseHook = null;
+  _attachment = null;
   accept() {}
+  serializeAttachment(val) { this._attachment = JSON.parse(JSON.stringify(val)); }
+  deserializeAttachment() { return this._attachment === null ? null : JSON.parse(JSON.stringify(this._attachment)); }
   addEventListener(t, fn) { this.listeners.set(t, [...(this.listeners.get(t) ?? []), fn]); }
   emit(t, ev) { for (const fn of this.listeners.get(t) ?? []) fn(ev); }
   send(data) {
@@ -169,7 +172,12 @@ export function createLiveContext() {
       },
       getWebSockets: (tag) => [...sockets.entries()]
         .filter(([ws, tags]) => ws.readyState === 1 && (tag === undefined || tags.has(tag))).map(([ws]) => ws),
-      storage: { sql, async deleteAll() { for (const t of ["kv", "quota"]) db.exec(`DROP TABLE IF EXISTS ${t}`); } },
+      storage: {
+        sql,
+        async deleteAll() {
+          for (const t of ["kv", "quota", "rooms", "scores"]) db.exec(`DROP TABLE IF EXISTS ${t}`);
+        },
+      },
     },
   };
 }

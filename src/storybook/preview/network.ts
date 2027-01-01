@@ -13,8 +13,53 @@ export const previewNetworkHandlers = [
   http.get("*/api/community/messages/storybook-unavailable", () => communityError("temporarily_unavailable", "This message preview is temporarily unavailable.", 503)),
   http.get("*/api/community/pages/:id/cover", async ({ params, request }) => {
     const id = String(params.id ?? "")
-    if (id === "storybook-page-revoked" || id === "storybook-page-nocover" || id === "storybook-page-slides-nocover") {
+    if (
+      id === "storybook-page-revoked"
+      || id === "storybook-page-nocover"
+      || id === "storybook-page-slides-nocover"
+      || id === "storybook-game-nocover"
+    ) {
       return new HttpResponse(null, { status: 404 })
+    }
+    if (id === "storybook-game-cover") {
+      const svg = [
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" fill="none">',
+        '<defs><linearGradient id="bg" x1="0" y1="0" x2="640" y2="400" gradientUnits="userSpaceOnUse">',
+        '<stop offset="0%" stop-color="#13192e"/><stop offset="100%" stop-color="#0a0e1b"/></linearGradient>',
+        '<radialGradient id="glow" cx="0.58" cy="0.44" r="0.5">',
+        '<stop offset="0%" stop-color="#5b7cff" stop-opacity="0.34"/>',
+        '<stop offset="100%" stop-color="#5b7cff" stop-opacity="0"/></radialGradient></defs>',
+        '<rect width="640" height="400" fill="url(#bg)"/><rect width="640" height="400" fill="url(#glow)"/>',
+        '<g stroke="#ffffff" stroke-opacity="0.06" stroke-width="1">',
+        '<line x1="320" y1="36" x2="320" y2="364" stroke-dasharray="8 10" stroke-width="2" stroke-opacity="0.18"/>',
+        '<circle cx="320" cy="200" r="64" stroke-opacity="0.14"/></g>',
+        '<rect x="44" y="40" width="96" height="24" rx="12" fill="#ffffff" fill-opacity="0.1"/>',
+        '<circle cx="60" cy="52" r="4" fill="#6fe0a6"/>',
+        '<text x="72" y="56" fill="#eef2ff" font-family="ui-monospace,monospace" ',
+        'font-size="11" font-weight="700">2P LIVE</text>',
+        '<text x="320" y="60" text-anchor="middle" fill="#eef2ff" font-family="ui-monospace,monospace" ',
+        'font-size="22" font-weight="700">04 : 03</text>',
+        '<rect x="54" y="138" width="14" height="92" rx="7" fill="#6f8fff"/>',
+        '<rect x="572" y="182" width="14" height="92" rx="7" fill="#6fe0a6"/>',
+        '<rect x="192" y="96" width="54" height="16" rx="8" fill="#5b7cff" fill-opacity="0.45"/>',
+        '<rect x="258" y="96" width="54" height="16" rx="8" fill="#6fe0a6" fill-opacity="0.45"/>',
+        '<rect x="328" y="96" width="54" height="16" rx="8" fill="#ff9a6b" fill-opacity="0.5"/>',
+        '<rect x="394" y="96" width="54" height="16" rx="8" fill="#5b7cff" fill-opacity="0.45"/>',
+        '<path d="M84 184 L298 128 L556 226" stroke="#ff9a6b" stroke-opacity="0.4" ',
+        'stroke-width="3" stroke-dasharray="6 8" stroke-linecap="round"/>',
+        '<circle cx="372" cy="156" r="18" fill="#ff9a6b" fill-opacity="0.22"/>',
+        '<circle cx="372" cy="156" r="10" fill="#ff9a6b"/>',
+        '<text x="320" y="346" text-anchor="middle" fill="#9fb0d9" font-family="system-ui,sans-serif" ',
+        'font-size="15" font-weight="700" letter-spacing="3">STARLIGHT RALLY</text>',
+        '</svg>',
+      ].join("")
+      return new HttpResponse(svg, {
+        status: 200,
+        headers: {
+          "content-type": "image/svg+xml",
+          "cache-control": "private, no-cache",
+        },
+      })
     }
     const origin = new URL(request.url).origin
     const asset = id.includes("slides") ? "/preview/page-cover-slides.png" : "/preview/page-cover-doc.png"

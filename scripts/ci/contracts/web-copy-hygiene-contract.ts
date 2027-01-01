@@ -61,6 +61,8 @@ const ENGLISH_HOMOGRAPH_ALLOWLIST: ReadonlySet<string> = new Set([
   "community_settings_notif_off",
   "common_action_save", // standalone save button vs inline save prefix
   "tools_codex_save_prefix",
+  "home_faq_replay_play", // video replay "Play" vs community_messages_action_play (play a game)
+  "community_messages_action_play",
 ])
 const EXPECTED_SCHEMA_URL = "https://inlang.com/schema/inlang-message-format"
 const MESSAGE_KEY_RE =

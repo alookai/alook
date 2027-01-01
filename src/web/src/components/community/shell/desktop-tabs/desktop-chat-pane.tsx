@@ -23,7 +23,10 @@ import { community_shell_tabs_side_panel_aria } from "#paraglide/messages/commun
 import { isImeConfirming } from "@/lib/ime"
 import { PanelRight, PanelRightClose } from "lucide-react"
 import { toast } from "sonner"
-import { ClipboardCheck, Code2Icon, File, FileSpreadsheet, FileText, Globe, MessageSquare, MessagesSquare, Network, Presentation, X } from "@/components/icons/lucide"
+import {
+  ClipboardCheck, Code2Icon, File, FileSpreadsheet, FileText, Gamepad2,
+  Globe, MessageSquare, MessagesSquare, Network, Presentation, X,
+} from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import {
@@ -73,8 +76,9 @@ type PaneTabEntry = DesktopPaneContent & { instance?: symbol }
 type Panel = { items: PaneEntry[]; active: Key }
 
 const PANE_ICONS: Record<DesktopPaneIcon, ComponentType<{ className?: string }>> = {
-  doc: FileText, slides: Presentation, page: Globe, html: Globe, code: Code2Icon, table: FileSpreadsheet,
-  file: File, forwarded: MessagesSquare, message: MessageSquare, diagram: Network, tasks: ClipboardCheck,
+  doc: FileText, slides: Presentation, page: Globe, game: Gamepad2, html: Globe, code: Code2Icon,
+  table: FileSpreadsheet, file: File, forwarded: MessagesSquare, message: MessageSquare,
+  diagram: Network, tasks: ClipboardCheck,
 }
 
 function PaneItemHost({ item, active, slotId, paneRef, onClose, onCloseKey, onGuard }: {

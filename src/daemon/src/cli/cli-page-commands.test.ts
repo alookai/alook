@@ -186,7 +186,10 @@ describe("CLI page kv commands", () => {
       ],
       [["page", "upload", "-h"], ["--dashboard", "Dashboard JSON", "no 8/9", "percent uses points", "compareBy", "seriesBy pivots y[0]", "Example:", "--stdin"]],
       [["page", "read", "-h"], ["returns content, title, etag"]],
-      [["page", "write", "-h"], ["--dir", "--if-match", "returns content, title, etag", "preserves Dashboard/HTML title or derives Doc/Slides title from H1"]],
+      [
+        ["page", "write", "-h"],
+        ["--dir", "--if-match", "returns content, title, etag", "preserves Dashboard/HTML/Game title"],
+      ],
       [["page", "kv", "-h"], ["window.alook.kv", "never wake bots", "get", "set", "inc", "del"]],
       [["page", "kv", "get", "-h"], ["--id", "--key", '"entries"']],
       [
@@ -329,6 +332,69 @@ describe("CLI page upload --dashboard", () => {
         .toContain("--cover is only supported with --dir");
     } finally {
       await fsp.rm(htmlDir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports page upload --dir --type game, preserves game on page write, and validates --players", async () => {
+    const attachmentUpload = vi.fn(async () => ({ id: "att_game_zip" }));
+    const pageCreate = vi.fn(async () => ({
+      kind: "alook_page" as const, id: "page_game_1", type: "game", title: "Duel",
+    }));
+    const pageUpdate = vi.fn(async () => ({
+      kind: "alook_page" as const, id: "page_game_1", type: "game", title: "Duel v2",
+    }));
+    const pageCover = vi.fn(async () => ({ id: "page_game_1", etag: '"cov"' }));
+    setApiForTesting({ attachmentUpload, pageCreate, pageUpdate, pageCover } as unknown as ServerApi);
+    const { setLocalPageCoverCapturerForTesting } = await import("./cli-page-commands");
+    setLocalPageCoverCapturerForTesting(async () => ({
+      data: new Uint8Array([137, 80, 78, 71]), contentType: "image/png", type: "game", width: 1280, height: 800,
+    }));
+
+    const gameDir = await fsp.mkdtemp(join(tmpdir(), "alook-game-cli-"));
+    try {
+      await fsp.writeFile(join(gameDir, "index.html"), "<title>Duel</title><canvas></canvas>", "utf8");
+      const up = await runCliJson(["page", "upload", "--dir", gameDir, "--type", "game", "--title", "Duel"]);
+      expect(pageCreate).toHaveBeenCalledWith({ archiveAttachmentId: "att_game_zip", type: "game", title: "Duel" });
+      expect(up).toEqual({ success: { kind: "alook_page", id: "page_game_1", type: "game", title: "Duel" } });
+
+      const wr = await runCliJson(["page", "write", "--id", "page_game_1", "--dir", gameDir, "--title", "Duel v2"]);
+      expect(pageUpdate).toHaveBeenCalledWith({
+        id: "page_game_1", archiveAttachmentId: "att_game_zip", title: "Duel v2",
+      });
+      expect(wr).toEqual({ success: { kind: "alook_page", id: "page_game_1", type: "game", title: "Duel v2" } });
+
+      // Explicit --type page overrides .artifact.json {"type":"game"} and forwards type: "page"
+      await fsp.writeFile(join(gameDir, ".artifact.json"), JSON.stringify({ type: "game", title: "Duel" }), "utf8");
+      await runCliJson(["page", "upload", "--dir", gameDir, "--type", "page", "--title", "ForcePage"]);
+      expect(pageCreate).toHaveBeenLastCalledWith({
+        archiveAttachmentId: "att_game_zip", type: "page", title: "ForcePage",
+      });
+
+      expect(String((await runCliJson(["page", "upload", "--dir", gameDir, "--type", "docs"])).error))
+        .toContain("--type must be 'page' or 'game'");
+      expect(String((await runCliJson(["page", "upload", "--file", "a.md", "--type", "game"])).error))
+        .toContain("--type is only supported with --dir");
+      const badPlayers = await runCliJson([
+        "page", "preview", "--dir", gameDir, "--out", join(gameDir, "out.png"), "--players", "3",
+      ]);
+      expect(String(badPlayers.error)).toContain("--players must be 1 or 2");
+
+      // Missing pageUpdate on API client fails cleanly
+      setApiForTesting({ attachmentUpload, pageCreate } as unknown as ServerApi);
+      expect(String((await runCliJson(["page", "write", "--id", "page_game_1", "--dir", gameDir])).error))
+        .toContain("not supported by current API client");
+
+      // End-to-end page preview --players 2 CLI command when local browser is available
+      const { findLocalBrowser } = await import("./page-local-preview");
+      if (findLocalBrowser()) {
+        await fsp.writeFile(join(gameDir, "index.html"), "<!doctype html><body><h1>Duel</h1></body>", "utf8");
+        const outPng = join(gameDir, "preview-2p.png");
+        const prev = await runCliJson(["page", "preview", "--dir", gameDir, "--out", outPng, "--players", "2"]);
+        expect(prev).toMatchObject({ success: { path: outPng, width: 1280, height: 800 } });
+      }
+    } finally {
+      setLocalPageCoverCapturerForTesting(null);
+      await fsp.rm(gameDir, { recursive: true, force: true });
     }
   });
 });

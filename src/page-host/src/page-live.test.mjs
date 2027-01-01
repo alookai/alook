@@ -34,10 +34,16 @@ function deferredPost(url, payload, headers = {}) {
 describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
   it("detects alook.kv in O(N), validates tickets, and keeps static live:false pages zero-DO", async () => {
     const enc = (s) => Buffer.from(s, "utf8");
-    for (const s of ["window.alook.kv.get('a')", "alook . kv . inc('n')", "alook?.kv.set('k',1)"]) {
+    for (const s of [
+      "window.alook.kv.get('a')", "alook . kv . inc('n')", "alook?.kv.set('k',1)",
+      "alook.room.join()", "alook?.room.send('x',1)", "alook.scores.submit(9)", "alook?.scores.top()",
+    ]) {
       expect(detectLiveSdkUsage(new Map([["index.html", enc(s)]]))).toBe(true);
     }
-    for (const s of ["alook.state.get()", "myalook.kv.get()", "alook.kvstore", "alook.room.join()"]) {
+    for (const s of [
+      "alook.send('hi')", "myalook.kv.get()", "myalook.room.join()",
+      "alook.kvstore", "alook.rooms", "alook.scoreboard",
+    ]) {
       expect(detectLiveSdkUsage(new Map([["app.js", enc(s)]]))).toBe(false);
     }
     expect(detectLiveSdkUsage(new Map([["styles.css", enc("alook.kv.get()")]]))).toBe(false);
@@ -417,6 +423,180 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     expect("WebSocketRequestResponsePair" in globalThis).toBe(false);
   });
 
+  it("supports PageLiveObject room hibernation, failover, adaptive 33ms batching, isolation & limits", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2027-01-01T00:00:00.000Z"));
+    const h = createLiveContext(), bucket = createMemoryR2(), tok = "a1b2c3d4e5f60718293a4b5c";
+    await bucket.put("pages/art_roomgame1234/manifest.json", JSON.stringify({ live: true, type: "game" }));
+    await bucket.put("pages/art_roomgame1234/public.json", JSON.stringify({ live: true, tokenHash: tok }));
+    let live = new PageLiveObject(h.ctx, { PAGES_BUCKET: bucket });
+    const mH = { "x-alook-artifact-id": "art_roomgame1234", "x-alook-scope": "member" };
+    const pH = { "x-alook-artifact-id": "art_roomgame1234", "x-alook-scope": "pub", "x-alook-token-hash": tok };
+    const join = (q = "", hdrs = mH) => live.fetch(new Request(`https://internal/room/ws${q}`, { headers: hdrs }));
+
+    // Join 2 players -> immediate (<=4) push, deterministic oldest joinedAt host
+    const r1 = await join("?room=arena&name=Alice", pH);
+    vi.advanceTimersByTime(10);
+    const r2 = await join("?room=arena&name=Bob", mH);
+    expect([r1.status, r2.status]).toEqual([101, 101]);
+    const [s1, s2] = [...h.sockets.keys()];
+    const w1 = JSON.parse(s1.sent[0]), w2 = JSON.parse(s2.sent[0]);
+    expect(w1).toMatchObject({ t: "welcome", roomId: "arena", hostId: w1.playerId });
+    expect(w2).toMatchObject({ t: "welcome", roomId: "arena", hostId: w1.playerId });
+    expect(JSON.parse(s1.sent[1])).toMatchObject({ t: "players", roomId: "arena", hostId: w1.playerId });
+
+    // Immediate 0ms relay for <=4 players + SQLite rooms state persistence
+    live.webSocketMessage(s1, JSON.stringify({ t: "send", type: "move", payload: { x: 7 } }));
+    expect(JSON.parse(s2.sent.at(-1))).toEqual({
+      t: "msg", roomId: "arena", from: w1.playerId, type: "move", payload: { x: 7 },
+    });
+    live.webSocketMessage(s1, JSON.stringify({ t: "setState", patch: { phase: "play", round: 1 } }));
+    expect(JSON.parse(s2.sent.at(-1))).toMatchObject({ t: "state", state: { phase: "play", round: 1 } });
+
+    // Hibernation survival: brand-new DO instance with zero in-memory state reconstructs roster + state
+    live = new PageLiveObject(h.ctx, { PAGES_BUCKET: bucket });
+    vi.advanceTimersByTime(10);
+    const r3 = await join("?room=arena&name=Cara", mH);
+    expect(r3.status).toBe(101);
+    const s3 = [...h.sockets.keys()].at(-1);
+    const w3 = JSON.parse(s3.sent[0]);
+    expect(w3).toMatchObject({
+      t: "welcome", roomId: "arena", hostId: w1.playerId, state: { phase: "play", round: 1 },
+    });
+    expect(w3.players.map((p) => p.name)).toEqual(["Alice", "Bob", "Cara"]);
+
+    // Revoke public -> closes public host (4003) and fails over hostId to Bob for remaining members
+    const rev = await live.fetch(new Request("https://internal/revoke-public", { method: "POST" }));
+    expect(await rev.json()).toEqual({ revoked: 1 });
+    expect(s1.closed.code).toBe(4003);
+    expect(JSON.parse(s2.sent.at(-1))).toMatchObject({ t: "players", hostId: w2.playerId });
+
+    // Host close/error failover -> Cara becomes host; duplicate webSocketClose emits 0 extra players frames
+    live.webSocketClose(s2, 1000, "bye");
+    expect(JSON.parse(s3.sent.at(-1))).toMatchObject({ t: "players", hostId: w3.playerId });
+    const afterHostLeave = s3.sent.length;
+    live.webSocketClose(s2, 1000, "bye-dup");
+    expect(s3.sent.length).toBe(afterHostLeave);
+
+    // Strict KV WS channel isolation while room WS works
+    const kvRes = await live.fetch(new Request("https://internal/kv/ws", { headers: mH }));
+    expect(kvRes.status).toBe(101);
+    const kvSock = [...h.sockets.keys()].find((s) => h.sockets.get(s)?.has("kv"));
+    live.webSocketMessage(kvSock, JSON.stringify({ t: "send", type: "x", payload: 1 }));
+    expect(kvSock.closed.code).toBe(1008);
+
+    // Adaptive 33ms one-shot batching for 5..16 players (coalesces setState bursts, 0 permanent timers)
+    for (let i = 0; i < 4; i += 1) {
+      vi.advanceTimersByTime(5);
+      expect((await join(`?room=arena&name=P${i}`, mH)).status).toBe(101);
+    }
+    const arenaSocks = [...h.sockets.keys()].filter((s) => h.sockets.get(s)?.has("room:arena"));
+    expect(arenaSocks).toHaveLength(5);
+    const beforeLen = arenaSocks[1].sent.length;
+    live.webSocketMessage(arenaSocks[0], JSON.stringify({ t: "setState", patch: { tick: 1 } }));
+    live.webSocketMessage(arenaSocks[0], JSON.stringify({ t: "setState", patch: { tick: 2 } }));
+    live.webSocketMessage(arenaSocks[0], JSON.stringify({ t: "send", type: "ping2", payload: 99 }));
+    expect(arenaSocks[1].sent.length).toBe(beforeLen);
+    vi.advanceTimersByTime(33);
+    const batch = arenaSocks[1].sent.slice(beforeLen).map((x) => JSON.parse(x));
+    expect(batch).toEqual([
+      expect.objectContaining({ t: "state", state: expect.objectContaining({ tick: 2 }) }),
+      expect.objectContaining({ t: "msg", type: "ping2", payload: 99 }),
+    ]);
+    expect(live.roomTimers.size).toBe(0);
+
+    // 5 -> 4 player drop while 33ms batch is pending: flush/cancel prevents stale state overwrite & keeps FIFO order
+    const mark = arenaSocks[1].sent.length;
+    live.webSocketMessage(arenaSocks[0], JSON.stringify({ t: "send", type: "first", payload: 1 }));
+    live.webSocketMessage(arenaSocks[0], JSON.stringify({ t: "setState", patch: { tick: 3 } }));
+    live.webSocketClose(arenaSocks[4], 1000, "drop");
+    live.webSocketMessage(arenaSocks[0], JSON.stringify({ t: "setState", patch: { tick: 4 } }));
+    vi.advanceTimersByTime(50);
+    const afterDrop = arenaSocks[1].sent.slice(mark).map((x) => JSON.parse(x));
+    expect(afterDrop.filter((m) => m.t === "state").map((m) => m.state.tick)).toEqual([4]);
+    expect(afterDrop.some((m) => m.t === "msg" && m.type === "first")).toBe(true);
+
+    // Leaving room empty clears pending 33ms timer (never fires into a later re-join)
+    for (let i = 0; i < 5; i += 1) expect((await join(`?room=emptyr&name=E${i}`, mH)).status).toBe(101);
+    const erSocks = [...h.sockets.keys()].filter((s) => h.sockets.get(s)?.has("room:emptyr"));
+    live.webSocketMessage(erSocks[0], JSON.stringify({ t: "setState", patch: { ghost: 1 } }));
+    expect(live.roomTimers.has("emptyr")).toBe(true);
+    for (const s of erSocks) live.webSocketClose(s, 1000, "bye");
+    expect(live.roomTimers.has("emptyr")).toBe(false);
+
+    // Revoke-public emptying a room also clears its pending 33ms timer
+    const pubTimer = setTimeout(() => {}, 1000);
+    expect((await join("?room=pubempty&name=Pub", pH)).status).toBe(101);
+    live.roomTimers.set("pubempty", { timer: pubTimer, state: "{}", msgs: [] });
+    expect((await live.fetch(new Request("https://internal/revoke-public", { method: "POST" }))).status).toBe(200);
+    expect(live.roomTimers.has("pubempty")).toBe(false);
+
+    // Per-connection rate limit (30 msg/s)
+    const rateSock = arenaSocks[1];
+    vi.advanceTimersByTime(1000);
+    for (let i = 0; i < 31; i += 1) {
+      live.webSocketMessage(rateSock, JSON.stringify({ t: "send", type: "spam", payload: i }));
+    }
+    expect(JSON.parse(rateSock.sent.at(-1))).toEqual({ t: "error", code: "RATE_LIMITED" });
+
+    // Oversized send (>4 KiB -> 1009), oversized state (>32 KiB -> 1009), malformed/unknown (-> 1008)
+    const [bad1, bad2, bad3] = arenaSocks.slice(1, 4);
+    expect((await join("?room=arena&name=Bad4", mH)).status).toBe(101);
+    const bad4 = [...h.sockets.keys()].find(
+      (s) => h.sockets.get(s)?.has("room:arena") && s.deserializeAttachment?.()?.name === "Bad4",
+    );
+    vi.advanceTimersByTime(1000);
+    live.webSocketMessage(bad1, JSON.stringify({ t: "send", type: "big", payload: "a".repeat(4200) }));
+    live.webSocketMessage(bad2, JSON.stringify({ t: "setState", patch: { huge: "b".repeat(33_000) } }));
+    live.webSocketMessage(bad3, "not-json");
+    live.webSocketMessage(bad4, JSON.stringify({ t: "unknown" }));
+    expect([bad1.closed.code, bad2.closed.code, bad3.closed.code, bad4.closed.code]).toEqual([1009, 1009, 1008, 1008]);
+
+    // Anchored maxPlayers cap + non-shrinkable by later joiners + 8-room limit + capacity does not charge quota
+    expect((await join("?room=../bad", mH)).status).toBe(400);
+    expect((await join("?room=duel&maxPlayers=2", mH)).status).toBe(101);
+    expect((await join("?room=duel&maxPlayers=16", mH)).status).toBe(101);
+    const wsQuotaBefore = h.db.prepare("SELECT n FROM quota WHERE k = 'member:ws'").get()?.n ?? 0;
+    const duelFull = await join("?room=duel", mH);
+    expect([duelFull.status, duelFull.headers.get("x-alook-live-code")]).toEqual([101, "room_full"]);
+    expect(duelFull.webSocket.closed).toEqual({ code: 4005, reason: "Room is full" });
+    expect(JSON.parse(duelFull.webSocket.peer.sent[0])).toEqual({
+      t: "error", code: "ROOM_FULL", message: "Room is full",
+    });
+    expect(h.db.prepare("SELECT n FROM quota WHERE k = 'member:ws'").get()?.n ?? 0).toBe(wsQuotaBefore);
+    // Later joiner passing maxPlayers=2 cannot shrink an existing 8-player room cap (room-lockout griefing DoS)
+    expect((await join("?room=party&maxPlayers=8", mH)).status).toBe(101);
+    expect((await join("?room=party&maxPlayers=2", mH)).status).toBe(101);
+    expect((await join("?room=party", mH)).status).toBe(101);
+    for (let i = 0; i < 5; i += 1) expect((await join(`?room=r${i}`, mH)).status).toBe(101);
+    const roomLim = await join("?room=r_overflow", mH);
+    expect([roomLim.status, roomLim.headers.get("x-alook-live-code")]).toEqual([101, "room_limit"]);
+    expect(roomLim.webSocket.closed).toEqual({ code: 4006, reason: "Active room limit (8)" });
+    expect(JSON.parse(roomLim.webSocket.peer.sent[0])).toEqual({
+      t: "error", code: "ROOM_LIMIT", message: "Active room limit (8)",
+    });
+
+    // P1-1: setState enforces daily write quota without dropping socket or blocking cheap in-memory room.send
+    const day = new Date().toISOString().slice(0, 10);
+    h.db.prepare("INSERT OR REPLACE INTO quota (day, k, n) VALUES (?, 'member:writes', 2000)").run(day);
+    const duelSocks = [...h.sockets.keys()].filter((s) => h.sockets.get(s)?.has("room:duel"));
+    const stateRowsBefore = h.db.prepare("SELECT state FROM rooms WHERE room_id = 'duel'").get();
+    live.webSocketMessage(duelSocks[0], JSON.stringify({ t: "setState", patch: { blocked: true } }));
+    expect(JSON.parse(duelSocks[0].sent.at(-1))).toEqual({
+      t: "error", code: "QUOTA_EXCEEDED", message: "Daily write quota exceeded",
+      opensAt: expect.any(String), retryAfterSec: expect.any(Number),
+    });
+    expect(duelSocks[0].closed).toBeNull();
+    expect(h.db.prepare("SELECT state FROM rooms WHERE room_id = 'duel'").get()).toEqual(stateRowsBefore);
+    live.webSocketMessage(duelSocks[0], JSON.stringify({ t: "send", type: "still_alive", payload: 1 }));
+    expect(JSON.parse(duelSocks[1].sent.at(-1))).toMatchObject({ t: "msg", type: "still_alive", payload: 1 });
+
+    // Purge closes all sockets (4004) and wipes rooms + scores tables
+    expect((await live.fetch(new Request("https://internal/purge", { method: "POST" }))).status).toBe(200);
+    expect(arenaSocks[0].closed.code).toBe(4004);
+    expect(h.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).toHaveLength(0);
+  });
+
   it("emits 0-PII page_host.live_kv telemetry on pre-DO rejects and DO sub-codes and strips headers", async () => {
     const bucket = createMemoryR2(), wae = [], token = "T".repeat(43);
     const tokHash = createHash("sha256").update(token).digest("hex").slice(0, 24);
@@ -541,5 +721,303 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
 
     expect((await req("/_alook/live/kv", { headers: mHdr })).status).toBe(403);
     expect(lastLiveEvent()).toEqual(expEv("member", "not_live"));
+  });
+
+  it("supports scores MAX upsert, 500 cap, member HMAC + public vid, game type & SDK room/scores", async () => {
+    const bucket = createMemoryR2(), wae = [], token = "G".repeat(43);
+    const tokHash = createHash("sha256").update(token).digest("hex").slice(0, 24);
+    const env = createLiveEnv(bucket, {
+      ANALYTICS: { writeDataPoint: (pt) => wae.push(pt) },
+      ALOOK_WEB: {
+        fetch: async () => Response.json({
+          artifactId: "art_gameapp1234", title: "Space Duel", type: "game", publicTokenHash: tokHash,
+        }),
+      },
+    });
+    const aid = "art_gameapp1234", origin = "https://art-gameapp1234.alook.page";
+    const gameZip = makeZip([
+      { name: ".artifact.json", data: JSON.stringify({ type: "game", title: "Space Duel" }) },
+      { name: "index.html", data: "<script>alook.room.join();alook.scores.submit(10);</script>" },
+    ]);
+    const run = (r) => handleStaticPageHostRequest(r, env);
+    const api = (p, init) => run(new Request(`https://page.alook.ai${p}`, init));
+    const apiPost = (p, body) => run(postJson(`https://page.alook.ai${p}`, body, AUTH));
+    const req = (p, init) => run(new Request(`${origin}${p}`, init));
+
+    const imp = await (await api(`/alook/import/${aid}`, {
+      method: "POST", headers: { ...AUTH, "x-alook-type": "game" }, body: gameZip,
+    })).json();
+    expect(imp).toMatchObject({ artifactId: aid, type: "game", title: "Space Duel", live: true });
+
+    const mem1 = await (await apiPost(`/alook/direct-open/${aid}`, { subject: "u_alice_secret" })).json();
+    expect(mem1).toMatchObject({ type: "game", isLive: true });
+    const pub = await (await run(
+      new Request(`https://alook.page/api/public/pages/${token}/viewer-token`, { method: "POST" }),
+    )).json();
+    const mHdr = { authorization: `Bearer ${mem1.liveTicket}`, origin, "content-type": "application/json" };
+    const pHdr = {
+      authorization: `Bearer ${pub.liveTicket}`, origin,
+      "content-type": "application/json", "x-alook-vid": "vid_public_reload_123",
+    };
+
+    // Atomic MAX(score) upsert for member (zero raw userId stored) and reload-persistent public vid
+    const s1 = await (await req("/_alook/live/scores", {
+      method: "POST", headers: mHdr, body: JSON.stringify({ score: 100, name: "Alice", meta: { lvl: 3 } }),
+    })).json();
+    expect(s1).toMatchObject({ board: "default", name: "Alice", score: 100, meta: { lvl: 3 }, improved: true });
+    // Tying high score keeps original updatedAt (tie-break order preserved)
+    const sTie = await (await req("/_alook/live/scores", {
+      method: "POST", headers: mHdr, body: JSON.stringify({ score: 100, name: "Alice", meta: { lvl: 3 } }),
+    })).json();
+    expect(sTie).toMatchObject({ name: "Alice", score: 100, improved: false, updatedAt: s1.updatedAt });
+    expect(await (await req("/_alook/live/scores", {
+      method: "POST", headers: mHdr, body: JSON.stringify({ score: 50, name: "Low", meta: { lvl: 1 } }),
+    })).json()).toMatchObject({ name: "Alice", score: 100, meta: { lvl: 3 }, improved: false });
+    expect(await (await req("/_alook/live/scores", {
+      method: "POST", headers: pHdr, body: JSON.stringify({ score: 80, name: "Guest" }),
+    })).json()).toMatchObject({ name: "Guest", score: 80, improved: true });
+    expect(await (await req("/_alook/live/scores", {
+      method: "POST", headers: pHdr, body: JSON.stringify({ score: 150, name: "GuestPro" }),
+    })).json()).toMatchObject({ name: "GuestPro", score: 150, improved: true });
+
+    const top = await (await req("/_alook/live/scores?limit=5", { headers: { ...mHdr } })).json();
+    expect(top.entries.map((e) => [e.name, e.score])).toEqual([["GuestPro", 150], ["Alice", 100]]);
+    // Verify Hide My Bots / zero PII: raw subject never stored in SQLite
+    const db = env.PAGE_LIVE.instances.get(aid).harness.db;
+    const keys = db.prepare("SELECT player_key FROM scores").all().map((r) => r.player_key);
+    expect(keys.every((k) => !k.includes("u_alice_secret") && !k.includes("vid_public_reload_123"))).toBe(true);
+
+    // Public score POST with missing or invalid x-alook-vid falls back to random key (live-routes.mjs:150)
+    const pNoVid = { authorization: `Bearer ${pub.liveTicket}`, origin, "content-type": "application/json" };
+    expect((await req("/_alook/live/scores", {
+      method: "POST", headers: pNoVid, body: JSON.stringify({ board: "fb", score: 11, name: "Anon1" }),
+    })).status).toBe(200);
+    expect((await req("/_alook/live/scores", {
+      method: "POST", headers: { ...pNoVid, "x-alook-vid": "bad!" },
+      body: JSON.stringify({ board: "fb", score: 12, name: "Anon2" }),
+    })).status).toBe(200);
+    expect((await (await req("/_alook/live/scores?board=fb", { headers: mHdr })).json()).entries).toHaveLength(2);
+    db.exec("DELETE FROM scores WHERE board = 'fb'");
+
+    // Bounds validation & P1-2 per-board cap (<=100 rows/board, <=5 boards, min-score eviction)
+    const postScore = (headers, payload) => req("/_alook/live/scores", {
+      method: "POST", headers, body: JSON.stringify(payload),
+    });
+    expect([
+      (await postScore(mHdr, { score: "NaN" })).status,
+      (await postScore(mHdr, { score: 1, name: "x".repeat(33) })).status,
+      (await postScore(mHdr, { score: 1, meta: "x".repeat(260) })).status,
+      (await req("/_alook/live/scores?board=__proto__", { headers: mHdr })).status,
+    ]).toEqual([400, 400, 413, 400]);
+    const ins = db.prepare(
+      "INSERT INTO scores (board, player_key, name, score, updated_at) VALUES (?, ?, ?, ?, ?)",
+    );
+    // Fill "default" to exactly 100 rows (scores 10..107, existing GuestPro=150 & Alice=100)
+    for (let i = 0; i < 98; i += 1) ins.run("default", `pk_${i}`, `P${i}`, 10 + i, 1000 + i);
+    // Lower/equal spam score does NOT evict real entries and returns improved: false
+    const spamLow = await (await postScore(
+      { ...pHdr, "x-alook-vid": "spam_vid_low_0001" }, { score: 10, name: "Spam", meta: { s: 1 } },
+    )).json();
+    expect(spamLow).toMatchObject({ board: "default", name: "Spam", score: 10, meta: { s: 1 }, improved: false });
+    expect(db.prepare("SELECT COUNT(*) AS c FROM scores WHERE board = 'default'").get().c).toBe(100);
+    expect(db.prepare("SELECT 1 FROM scores WHERE player_key = 'pk_0'").get()).toBeTruthy();
+    // Strictly higher score evicts the lowest entry (pk_0 with score 10) atomically, keeping 100 rows
+    const highWin = await (await postScore(
+      { ...pHdr, "x-alook-vid": "champ_vid_hi_0002" }, { score: 250, name: "Champ" },
+    )).json();
+    expect(highWin).toMatchObject({ board: "default", name: "Champ", score: 250, improved: true });
+    expect(db.prepare("SELECT COUNT(*) AS c FROM scores WHERE board = 'default'").get().c).toBe(100);
+    expect(db.prepare("SELECT 1 FROM scores WHERE player_key = 'pk_0'").get()).toBeUndefined();
+    // Existing player on full 100-row "default" board still updates personal best
+    expect((await postScore(mHdr, { score: 200, name: "Alice" })).status).toBe(200);
+    // 4 custom boards + reserved "default" slot: 4 custom succeed (200), 5th fails (409), "default" at 0 rows succeeds
+    db.exec("DELETE FROM scores");
+    for (const b of ["c1", "c2", "c3", "c4"]) {
+      expect((await postScore(mHdr, { board: b, score: 1 })).status).toBe(200);
+    }
+    const fifthCustom = await postScore(mHdr, { board: "c5_overflow", score: 999 });
+    expect(fifthCustom.status).toBe(409);
+    expect(await fifthCustom.json()).toMatchObject({ code: "SCORE_LIMIT" });
+    expect((await postScore(mHdr, { score: 50, name: "FirstDefault" })).status).toBe(200);
+
+    // Staged import + manifest commit preserves type: "game"
+    const stagedGame = await (await api(`/alook/import/${aid}`, {
+      method: "POST", headers: { ...AUTH, "x-alook-type": "game", "x-alook-stage": "1" }, body: gameZip,
+    })).json();
+    expect(stagedGame).toMatchObject({ type: "game", live: true });
+    const committedGame = await (await api(`/alook/resources/${aid}/manifest`, {
+      method: "PUT",
+      headers: { ...AUTH, "content-type": "application/json" },
+      body: JSON.stringify({
+        ver: stagedGame.ver, title: "Space Duel v2", fileCount: stagedGame.fileCount, type: "game",
+      }),
+    })).json();
+    expect(committedGame).toMatchObject({ type: "game", title: "Space Duel v2", live: true });
+
+    // Room WS route & WAE telemetry (page_host.live_room + page_host.live_scores; ROOM_FULL != quota_hit)
+    const rWs = await req(`/_alook/live/room/ws?ticket=${mem1.liveTicket}&room=g1&name=Alice&maxPlayers=1`, {
+      headers: { origin, upgrade: "websocket" },
+    });
+    expect(rWs.status).toBe(101);
+    const rFull = await req(`/_alook/live/room/ws?ticket=${mem1.liveTicket}&room=g1&name=Bob`, {
+      headers: { origin, upgrade: "websocket" },
+    });
+    expect([rFull.status, rFull.headers.get("x-alook-live-code"), rFull.webSocket.closed.code])
+      .toEqual([101, null, 4005]);
+    expect(wae.map((p) => p.blobs[1])).toEqual(
+      expect.arrayContaining(["page_host.live_room", "page_host.live_scores"]),
+    );
+    expect(wae.some((p) => p.blobs[1] === "page_host.quota_hit")).toBe(false);
+
+    // P1-3: Public shell scopes vid per token ('alook_vid:' + token), reuses on reload, < 16 KiB
+    const runShellVid = async (tok, store, uuid) => {
+      const html = await renderPublicSharePageResponse({
+        token: tok, title: "Space Duel", contentOrigin: origin,
+        directUrl: `${origin}/_pub/v1/sig/index.html`, isLive: true, liveTicket: "t_pub",
+      }).text();
+      expect(Buffer.byteLength(html, "utf8")).toBeLessThan(16_384);
+      const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][1][1];
+      const posted = [], listeners = [], noop = () => {}, fw = { postMessage: (m) => posted.push(m) };
+      const els = {
+        "alook-public-frame": { contentWindow: fw, dataset: {}, addEventListener: noop, removeAttribute: noop },
+        "alook-public-loading": { classList: { add: noop, remove: noop } },
+        "alook-public-error": { hidden: true }, "alook-public-retry": { addEventListener: noop },
+      };
+      vm.runInNewContext(script, {
+        Error, Math, Date, encodeURIComponent, setTimeout: () => 1, clearTimeout: noop,
+        ...(uuid ? { crypto: { randomUUID: () => uuid } } : {}),
+        localStorage: store,
+        document: { getElementById: (id) => els[id] ?? null },
+        window: { addEventListener: (_t, fn) => listeners.push(fn) },
+      });
+      const initMsg = { channel: "alook-page-v1", id: "i1", method: "init" };
+      listeners.forEach((fn) => fn({ source: fw, origin, data: initMsg }));
+      return posted[0].result.vid;
+    };
+    const memStore = new Map();
+    const ls = { getItem: (k) => memStore.get(k) ?? null, setItem: (k, v) => memStore.set(k, v) };
+    const vid1 = await runShellVid(token, ls, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    expect(vid1).toBe("aaaaaaaabbbbccccddddeeeeeeeeeeee");
+    expect(await runShellVid(token, ls)).toBe(vid1);
+    const otherToken = "H".repeat(43);
+    const vidOther = await runShellVid(otherToken, ls, "ffffffff-1111-2222-3333-444444444444");
+    expect(vidOther).toBe("ffffffff111122223333444444444444");
+    expect(vidOther).not.toBe(vid1);
+    expect(memStore.has("alook_vid")).toBe(false);
+    memStore.set(`alook_vid:${token}`, "bad<vid>");
+    const vidReplaced = await runShellVid(token, ls);
+    expect(vidReplaced).toMatch(/^[A-Za-z0-9_-]{12,64}$/);
+    expect(memStore.get(`alook_vid:${token}`)).toBe(vidReplaced);
+    const blockedLs = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } };
+    expect(await runShellVid(token, blockedLs)).toMatch(/^[A-Za-z0-9_-]{12,64}$/);
+
+    // SDK room + scores behavior (strips vid from ready(), forwards vid, handles 4005/4006 without retry)
+    const sdkSrc = await (await run(new Request(`${origin}/_alook/sdk.js`))).text();
+    let onMsg, ticketSeq = 0, nextClose = { code: 1006, reason: "" }, deferTicket = null;
+    const seenHeaders = [], sdkSockets = [], roomEvents = [];
+    const win = {
+      location: { protocol: "https:", host: "art-gameapp1234.alook.page" },
+      parent: {
+        postMessage(m) {
+          const reply = () => {
+            const t = m.method === "live.ticket" ? `t_sdk_${++ticketSeq}` : "t_sdk_0";
+            const r = { isLive: true, liveTicket: t, vid: "vid_sdk_999999" };
+            onMsg({ source: win.parent, data: { channel: "alook-page-v1", id: m.id, ok: true, result: r } });
+          };
+          if (deferTicket && m.method === "live.ticket") deferTicket = reply;
+          else reply();
+        },
+      },
+      addEventListener: (_t, fn) => { onMsg = fn; },
+    };
+    class RoomFakeWs extends MockSocket {
+      constructor(url) {
+        super();
+        this.url = url;
+        sdkSockets.push(this);
+        queueMicrotask(() => {
+          if (nextClose) {
+            const nc = nextClose;
+            nextClose = null;
+            if (nc.frame) this.emit("message", { data: JSON.stringify(nc.frame) });
+            this.emit("close", { code: nc.code, reason: nc.reason });
+            return;
+          }
+          this.emit("open", {});
+          this.emit("message", {
+            data: JSON.stringify({
+              t: "welcome", roomId: "r1", playerId: "p_1", hostId: "p_1", players: [], state: { s: 1 },
+            }),
+          });
+        });
+      }
+    }
+    vm.runInNewContext(sdkSrc, {
+      window: win, Map, Set, Promise, Error, Object, String, Boolean, Math, JSON, encodeURIComponent,
+      WebSocket: RoomFakeWs,
+      setTimeout: (...a) => globalThis.setTimeout(...a), clearTimeout: (...a) => globalThis.clearTimeout(...a),
+      setInterval: (...a) => globalThis.setInterval(...a), clearInterval: (...a) => globalThis.clearInterval(...a),
+      fetch: async (_url, init) => {
+        seenHeaders.push({ headers: init?.headers, body: init?.body });
+        return {
+          ok: true, status: 200,
+          json: async () => (init?.method === "POST"
+            ? { board: "b1", name: "A", score: 42, improved: true }
+            : { board: "b1", entries: [{ name: "A", score: 42 }] }),
+        };
+      },
+    });
+    const readyInfo = await win.alook.ready();
+    expect(readyInfo).toMatchObject({ isLive: true });
+    expect(readyInfo).not.toHaveProperty("vid");
+    const unsub = win.alook.room.onEvent((e) => roomEvents.push(e));
+    // First WS fails with 1006 (expired ticket) -> refreshes via live.ticket once and resolves!
+    const joined = await win.alook.room.join({ room: "r1", name: "A", maxPlayers: 4 });
+    expect(joined).toMatchObject({ roomId: "r1", playerId: "p_1", state: { s: 1 } });
+    expect(sdkSockets).toHaveLength(2);
+    expect(sdkSockets[1].url).toContain("ticket=t_sdk_1&room=r1&name=A&maxPlayers=4");
+    expect(win.alook.room.send("move", { x: 1 })).toBe(true);
+    expect(win.alook.room.setState({ s: 2 })).toBe(true);
+    sdkSockets[1].emit("message", {
+      data: JSON.stringify({ t: "msg", roomId: "r1", from: "p_2", type: "move", payload: { x: 2 } }),
+    });
+    expect(roomEvents.at(-1)).toEqual({ type: "msg", roomId: "r1", from: "p_2", event: "move", payload: { x: 2 } });
+    // Permanent disconnect (4003) emits { type: "closed", code, reason }
+    sdkSockets[1].emit("close", { code: 4003, reason: "Public sharing revoked" });
+    expect(roomEvents.at(-1)).toEqual({ type: "closed", code: 4003, reason: "Public sharing revoked" });
+    // P2-1: ROOM_FULL (4005), ROOM_LIMIT (4006), & QUOTA_EXCEEDED (4002) reject cleanly with 0 ticket retries
+    const ticketsBeforeCap = ticketSeq;
+    nextClose = {
+      code: 4005, reason: "Room is full", frame: { t: "error", code: "ROOM_FULL", message: "Room is full" },
+    };
+    await expect(win.alook.room.join({ room: "full" })).rejects.toMatchObject({
+      code: "ROOM_FULL", message: "Room is full",
+    });
+    nextClose = { code: 4006, reason: "Active room limit (8)" };
+    await expect(win.alook.room.join({ room: "over" })).rejects.toMatchObject({
+      code: "ROOM_LIMIT", message: "Active room limit (8)",
+    });
+    nextClose = {
+      code: 4002, reason: "2027-01-02T00:00:00.000Z",
+      frame: { t: "quota", code: "QUOTA_EXCEEDED", opensAt: "2027-01-02T00:00:00.000Z", retryAfterSec: 42 },
+    };
+    await expect(win.alook.room.join({ room: "quota" })).rejects.toMatchObject({
+      code: "QUOTA_EXCEEDED", opensAt: "2027-01-02T00:00:00.000Z", retryAfterSec: 42,
+    });
+    expect(ticketSeq).toBe(ticketsBeforeCap);
+    // Concurrent join() + leave() while ticket is pending opens 0 new sockets
+    deferTicket = true;
+    const beforeSockCount = sdkSockets.length;
+    const cancelledJoin = win.alook.room.join({ room: "r2" });
+    win.alook.room.leave();
+    if (typeof deferTicket === "function") deferTicket();
+    await expect(cancelledJoin).rejects.toMatchObject({ code: "ROOM_CANCELLED" });
+    expect(sdkSockets).toHaveLength(beforeSockCount);
+    unsub();
+    expect(await win.alook.scores.submit(42, { board: "b1", name: "A", meta: { k: 1 }, score: 999 }))
+      .toMatchObject({ score: 42, improved: true });
+    expect(seenHeaders[0].headers["x-alook-vid"]).toBe("vid_sdk_999999");
+    expect(JSON.parse(seenHeaders[0].body).score).toBe(42);
+    expect(await win.alook.scores.top({ board: "b1", limit: 5 })).toEqual([{ name: "A", score: 42 }]);
   });
 });
