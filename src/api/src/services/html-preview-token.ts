@@ -4,6 +4,7 @@ import { isHtmlPreviewFile, MAX_WORKER_HTML_PREVIEW_BYTES } from "@alook/shared/
 import { isD1OverloadError, isTransientD1Error } from "@alook/shared/db"
 import { createLogger } from "@alook/shared/logger"
 import { pageHostOrigin } from "@alook/shared/page-viewer"
+import { apiErrorResponse } from "./api-error"
 import { authorizeAttachment } from "./attachment-media"
 import { getPrimaryDb } from "./db"
 import {
@@ -294,10 +295,10 @@ export function validatePreviewableHtmlAttachment(row: {
   size: number | null
 }): Response | null {
   if (!isHtmlPreviewFile(row.filename, row.contentType)) {
-    return Response.json({ error: "HTML preview unavailable" }, { status: 415 })
+    return apiErrorResponse(415, "html_preview_unsupported", "HTML preview unavailable")
   }
   if (row.size !== null && row.size > MAX_WORKER_HTML_PREVIEW_BYTES) {
-    return Response.json({ error: "HTML exceeds the preview limit" }, { status: 422 })
+    return apiErrorResponse(422, "html_preview_too_large", "HTML exceeds the preview limit")
   }
   return null
 }
@@ -313,13 +314,18 @@ function jsonNoStoreError(body: Record<string, string>, status: number, retryAft
   })
 }
 
-function plainTextResponse(body: string | null, status: number): Response {
+function plainTextResponse(
+  body: string | null,
+  status: number,
+  extraHeaders?: Record<string, string>,
+): Response {
   return new Response(body, {
     status,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      ...extraHeaders,
     },
   })
 }
@@ -335,15 +341,11 @@ export async function handleHtmlPreviewHost(
 
   if (request.headers.get("x-forwarded-proto") === "http" && !isLoopbackHostname(url.hostname)) {
     if (url.pathname.startsWith("/_att/") || url.pathname === "/_sandbox") {
-      return new Response(request.method === "HEAD" ? null : "HTTPS required\n", {
-        status: 403,
-        headers: {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-store",
-          "Referrer-Policy": "no-referrer",
-          "X-Content-Type-Options": "nosniff",
-        },
-      })
+      return plainTextResponse(
+        request.method === "HEAD" ? null : "HTTPS required\n",
+        403,
+        { "Referrer-Policy": "no-referrer" },
+      )
     }
     const httpsUrl = new URL(url.toString())
     httpsUrl.protocol = "https:"

@@ -441,5 +441,10 @@ describe("createMessageActions", () => {
     const err = new Error("delete failed")
     harness.deleteMessageAsync.mockRejectedValueOnce(err)
     await expect(harness.actions.onDelete("m1")).rejects.toThrow("delete failed")
+    const opts = mocks.toastApiError.mock.calls.at(-1)?.[2] as
+      | { map?: Record<string, () => string> }
+      | undefined
+    expect(opts?.map?.system_message_delete_forbidden?.()).toMatch(/System messages/i)
+    expect(opts?.map?.message_delete_forbidden?.()).toMatch(/permission to delete/i)
   })
 })

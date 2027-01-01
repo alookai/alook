@@ -496,4 +496,41 @@ describe("ForwardMessageDialog", () => {
     fireEvent.click(view.getByTestId("forward-target-dm-claire"))
     expect(view.getByTestId(tid.forwardSubmitButton)).toBeDisabled()
   })
+
+  it("maps every canonical forward API domain code to localized copy via FORWARD_ERROR_MAP", async () => {
+    const apiClient = await import("@/lib/api/client")
+    const { ApiError } = await import("@/lib/errors")
+    const toastSpy = vi.spyOn(apiClient, "toastApiError").mockImplementation(() => {})
+    liveMockState.dmTargets = DMS
+    const view = render(
+      <ForwardMessageDialog
+        open
+        onOpenChange={vi.fn()}
+        sourceChannelId="ch-source"
+        messages={MESSAGES}
+      />,
+    )
+    try {
+      const err = new ApiError("blocked", 403, undefined, undefined, { domainCode: "user_blocked" })
+      mockMutateAsync.mockRejectedValueOnce(err)
+      fireEvent.click(view.getByTestId("forward-target-dm-claire"))
+      fireEvent.click(view.getByTestId(tid.forwardSubmitButton))
+      await waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(1))
+      const opts = toastSpy.mock.calls[0]?.[2] as { map?: Record<string, () => string> } | undefined
+      expect(opts?.map).toBeDefined()
+      for (const code of [
+        "rate_limited",
+        "user_blocked",
+        "system_message_forward_forbidden",
+        "interactive_card_forward_forbidden",
+        "forum_forward_forbidden",
+        "forward_messages_not_found",
+        "private_page_share_forbidden",
+      ]) {
+        expect(opts?.map?.[code]?.()).toMatch(/\S/)
+      }
+    } finally {
+      toastSpy.mockRestore()
+    }
+  })
 })

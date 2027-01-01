@@ -31,7 +31,9 @@ import { queries, type Database } from "@alook/shared/db"
 import { type OwnerMessageAuthInput } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { flattenError } from "zod"
+import { apiError } from "../../middleware/api-error"
 import { requireCommunityActor } from "../../middleware/auth"
+import { apiErrorResponse } from "../../services/api-error"
 import { ATTACHMENT_REUPLOAD_HINT } from "../../services/attachment-upload"
 import { getPrimaryDb } from "../../services/db"
 import { appendOwnerMessageAuthEmbed } from "../../services/message-payload"
@@ -55,7 +57,7 @@ function validateForwardableMessages(
 ): Response | null {
   for (const message of orderedMessages) {
     if (isSystemMessageType(message.type)) {
-      return Response.json({ error: "system messages cannot be forwarded" }, { status: 400 })
+      return apiErrorResponse(400, "system_message_forward_forbidden", "system messages cannot be forwarded")
     }
     const rawEmbeds = Array.isArray(message.embeds) ? message.embeds : undefined
     if (
@@ -70,9 +72,10 @@ function validateForwardableMessages(
       || extractEmailSendApprovalEmbed(rawEmbeds)
       || extractBotTriggerRequestEmbed(rawEmbeds)
     ) {
-      return Response.json(
-        { error: "interactive or system cards cannot be forwarded" },
-        { status: 400 },
+      return apiErrorResponse(
+        400,
+        "interactive_card_forward_forbidden",
+        "interactive or system cards cannot be forwarded",
       )
     }
   }
@@ -168,9 +171,10 @@ async function collectAndValidateForwardAssets(
     if (params.actorIsSdk === true) {
       return {
         ok: false,
-        response: Response.json(
-          { error: "forbidden: page sharing requires sign-in session" },
-          { status: 403 },
+        response: apiErrorResponse(
+          403,
+          "page_share_session_required",
+          "forbidden: page sharing requires sign-in session",
         ),
       }
     }
@@ -183,9 +187,10 @@ async function collectAndValidateForwardAssets(
         ) {
           return {
             ok: false,
-            response: Response.json(
-              { error: "Only the Page owner can share a private Page to chat" },
-              { status: 403 },
+            response: apiErrorResponse(
+              403,
+              "private_page_share_forbidden",
+              "Only the Page owner can share a private Page to chat",
             ),
           }
         }
@@ -377,19 +382,22 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
     let humanContract = COMMUNITY_RESOURCE_CONTRACT_VERSION
     const sendDeps = makeMessageSendDeps(c, db)
     const forumTargetResponse = () =>
-      c.json(
-        {
-          error:
-            "cannot forward directly into a forum; choose a channel, thread, or direct message",
-        },
+      apiError(
+        c,
         400,
+        "forum_forward_forbidden",
+        "cannot forward directly into a forum; choose a channel, thread, or direct message",
       )
 
     if (actor.kind === "bot") {
       const parsed = BotForwardMessagesRequestSchema.safeParse(rawBody)
       if (!parsed.success) {
         return c.json(
-          { error: "invalid forward request", details: flattenError(parsed.error) },
+          {
+            error: "invalid forward request",
+            code: "invalid_forward_request",
+            details: flattenError(parsed.error),
+          },
           400,
         )
       }
@@ -425,10 +433,9 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
         ),
       ])
       if (!rateLimit.allowed) {
-        return Response.json(
-          { error: "rate limited" },
-          { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } },
-        )
+        return apiErrorResponse(429, "rate_limited", "rate limited", undefined, {
+          "Retry-After": String(rateLimit.retryAfterSec),
+        })
       }
       if (!srcRes.ok) {
         return Response.json(
@@ -480,7 +487,7 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
         || sourceMessages.length !== parsedRefs.seqs.length
         || sourceMessages.some((message) => Boolean(message.deletedAt))
       ) {
-        return c.json({ error: "one or more messages were not found" }, 404)
+        return apiError(c, 404, "forward_messages_not_found", "one or more messages were not found")
       }
 
       orderedMessages = [...sourceMessages].sort((a, b) => a.seq - b.seq)
@@ -529,7 +536,7 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
         requestedCommunityContract(c.req.raw.headers) ?? COMMUNITY_RESOURCE_CONTRACT_VERSION
       const parsed = ForwardMessagesRequestSchema.safeParse(rawBody)
       if (!parsed.success) {
-        return c.json({ error: "invalid forward request" }, 400)
+        return apiError(c, 400, "invalid_forward_request", "invalid forward request")
       }
 
       const { sourceChannelId, targetChannelId, messageIds } = parsed.data
@@ -546,10 +553,9 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       ])
 
       if (!rateLimit.allowed) {
-        return Response.json(
-          { error: "rate limited" },
-          { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } },
-        )
+        return apiErrorResponse(429, "rate_limited", "rate limited", undefined, {
+          "Retry-After": String(rateLimit.retryAfterSec),
+        })
       }
       if (!srcRes.ok) {
         return Response.json({ error: srcRes.error }, { status: srcRes.status })
@@ -571,7 +577,7 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
         || sourceMessages.length !== uniqueMessageIds.length
         || sourceMessages.some((message) => Boolean(message.deletedAt))
       ) {
-        return c.json({ error: "one or more messages were not found" }, 404)
+        return apiError(c, 404, "forward_messages_not_found", "one or more messages were not found")
       }
 
       orderedMessages = [...sourceMessages].sort((a, b) => a.seq - b.seq)

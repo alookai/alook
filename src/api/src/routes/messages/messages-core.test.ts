@@ -57,6 +57,7 @@ const q = vi.hoisted(() => ({
     getChannelPermission: vi.fn(async () => null),
     getMessageSurfaceAccessContext: vi.fn(),
     getDirectChildThreadsByIds: vi.fn(async () => []),
+    getThreadChannelByParentMessage: vi.fn(),
     isChannelPrivate: vi.fn(),
     listChannelMemberIds: vi.fn(async () => ["human_1"]),
     filterChannelVisibleUserIds: vi.fn(async (_db: unknown, _cid: unknown, ids: string[]) => new Set(ids)),
@@ -150,7 +151,10 @@ describe("community/messages core, channel messages, batch, and forward routes",
   it("rejects bot on DELETE /api/community/messages/:id with 401 human session required", async () => {
     const res = await req.bot("DELETE", "/api/community/messages/msg_1")
     expect(res.status).toBe(401)
-    await expect(res.json()).resolves.toEqual({ error: "human session required" })
+    await expect(res.json()).resolves.toEqual({
+      error: "human session required",
+      code: "human_session_required",
+    })
   })
 
   it("soft-deletes human-authored message and schedules R2 media cleanup", async () => {
@@ -1102,5 +1106,255 @@ describe("community/messages core, channel messages, batch, and forward routes",
     expect(JSON.parse(r2CreateCall.embeds ?? "[]")).toEqual([
       { kind: "alook_page", id: "pg_doc_r2_err", type: "docs", title: "Resilient Doc" },
     ])
+  })
+
+  it("emits canonical domain codes across message item, batch, and send guard branches", async () => {
+    // batch.ts: >100 ids, missing channelId, access denied, thread_not_found
+    const tooMany = await req.human("POST", "/api/community/messages/batch", {
+      body: { channelId: "ch_1", ids: Array.from({ length: 101 }, (_, i) => `m_${i}`) },
+    })
+    expect(tooMany.status).toBe(400)
+    await expect(tooMany.json()).resolves.toMatchObject({ error: { domainCode: "batch_too_many_ids" } })
+
+    const noCh = await req.human("POST", "/api/community/messages/batch", { body: { ids: [] } })
+    expect(noCh.status).toBe(400)
+    await expect(noCh.json()).resolves.toMatchObject({ error: { domainCode: "missing_channel_id" } })
+
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(null)
+    const batchDenied = await req.human("POST", "/api/community/messages/batch", {
+      body: { channelId: "ch_missing", ids: [] },
+    })
+    expect(batchDenied.status).toBe(404)
+    await expect(batchDenied.json()).resolves.toMatchObject({ error: { domainCode: "channel_not_found" } })
+
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext())
+    q.communityChannel.getDirectChildThreadsByIds.mockResolvedValueOnce([])
+    const threadMissing = await req.human("POST", "/api/community/messages/batch", {
+      body: { channelId: "ch_1", firstInChannelIds: ["th_missing"] },
+    })
+    expect(threadMissing.status).toBe(404)
+    await expect(threadMissing.json()).resolves.toMatchObject({ error: { domainCode: "thread_not_found" } })
+
+    const tagsTooMany = await req.human("POST", "/api/community/messages/tags/batch", {
+      body: { channelId: "ch_1", messageIds: Array.from({ length: 101 }, (_, i) => `m_${i}`) },
+    })
+    expect(tagsTooMany.status).toBe(400)
+    await expect(tagsTooMany.json()).resolves.toMatchObject({ error: { domainCode: "batch_too_many_ids" } })
+
+    const tagsNoCh = await req.human("POST", "/api/community/messages/tags/batch", { body: { messageIds: [] } })
+    expect(tagsNoCh.status).toBe(400)
+    await expect(tagsNoCh.json()).resolves.toMatchObject({ error: { domainCode: "missing_channel_id" } })
+
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(null)
+    const tagsDenied = await req.human("POST", "/api/community/messages/tags/batch", {
+      body: { channelId: "ch_missing", messageIds: [] },
+    })
+    expect(tagsDenied.status).toBe(404)
+    await expect(tagsDenied.json()).resolves.toMatchObject({ error: { domainCode: "channel_not_found" } })
+
+    // item.ts: human GET /resolve, missing msg, access denied
+    const resResolve = await req.human("GET", "/api/community/messages/resolve")
+    expect(resResolve.status).toBe(400)
+    await expect(resResolve.json()).resolves.toMatchObject({ error: { domainCode: "missing_message_id" } })
+
+    q.communityMessage.getMessage.mockResolvedValueOnce(null)
+    const resMissing = await req.human("GET", "/api/community/messages/msg_missing")
+    expect(resMissing.status).toBe(404)
+    await expect(resMissing.json()).resolves.toMatchObject({ error: { domainCode: "message_not_found" } })
+
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_1", channelId: "ch_1", authorId: "human_1", seq: 1, content: "hi", type: "default", deletedAt: null,
+    })
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(null)
+    const resNoAccess = await req.human("GET", "/api/community/messages/msg_1")
+    expect(resNoAccess.status).toBe(404)
+    await expect(resNoAccess.json()).resolves.toMatchObject({ error: { domainCode: "message_not_found" } })
+
+    // item.ts: bot resolve invalid ref/seq/0/deleted
+    const botNoRef = await req.bot("GET", "/api/community/messages/resolve?seq=1")
+    expect(botNoRef.status).toBe(400)
+    await expect(botNoRef.json()).resolves.toMatchObject({ code: "channel_ref_required" })
+
+    const botBadSeq = await req.bot("GET", "/api/community/messages/resolve?ref=/srv%231234/ch&seq=abc")
+    expect(botBadSeq.status).toBe(400)
+    await expect(botBadSeq.json()).resolves.toMatchObject({ code: "invalid_seq" })
+
+    const botBigSeq = await req.bot(
+      "GET",
+      "/api/community/messages/resolve?ref=/srv%231234/ch&seq=999999999999999999999",
+    )
+    expect(botBigSeq.status).toBe(400)
+    await expect(botBigSeq.json()).resolves.toMatchObject({ code: "invalid_seq" })
+
+    const botSeq0 = await req.bot("GET", "/api/community/messages/resolve?ref=/srv%231234/ch&seq=0")
+    expect(botSeq0.status).toBe(404)
+    await expect(botSeq0.json()).resolves.toMatchObject({ code: "message_not_found" })
+
+    // item.ts: DELETE guards (resolve, missing, access denied, forum opener, system, forbidden)
+    const delResolve = await req.human("DELETE", "/api/community/messages/resolve")
+    expect(delResolve.status).toBe(400)
+    await expect(delResolve.json()).resolves.toMatchObject({ error: { domainCode: "missing_message_id" } })
+
+    q.communityMessage.getMessage.mockResolvedValueOnce(null)
+    const delMissing = await req.human("DELETE", "/api/community/messages/msg_none")
+    expect(delMissing.status).toBe(404)
+
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_1",
+      channelId: "ch_1",
+      authorId: "human_1",
+      seq: 1,
+      content: "hi",
+      type: "default",
+      deletedAt: null,
+    })
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(null)
+    const delNoAccess = await req.human("DELETE", "/api/community/messages/msg_1")
+    expect(delNoAccess.status).toBe(404)
+
+    const forumCtx = makeChannelSurfaceContext({
+      channel: { id: "ch_forum", type: "forum", serverId: "srv_1", archived: 0, readOnly: 0 },
+    })
+    const forumMsg = (authorId: string) => ({
+      id: "msg_forum",
+      channelId: "ch_forum",
+      authorId,
+      seq: 1,
+      content: "post",
+      type: "default",
+      deletedAt: null,
+    })
+
+    q.communityMessage.getMessage.mockResolvedValueOnce(forumMsg("human_1"))
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(forumCtx)
+    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce(null)
+    const delNoChild = await req.human("DELETE", "/api/community/messages/msg_forum")
+    expect(delNoChild.status).toBe(409)
+    await expect(delNoChild.json()).resolves.toMatchObject({ error: { domainCode: "forum_opener_required" } })
+
+    q.communityMessage.getMessage.mockResolvedValueOnce(forumMsg("other_1"))
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(forumCtx)
+    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({
+      id: "th_1", type: "thread", parentChannelId: "ch_forum", parentMessageId: "msg_forum", serverId: "srv_1",
+    })
+    q.communityMember.getMember.mockResolvedValueOnce(null)
+    const delNoMember = await req.human("DELETE", "/api/community/messages/msg_forum")
+    expect(delNoMember.status).toBe(403)
+
+    q.communityMessage.getMessage.mockResolvedValueOnce(forumMsg("other_1"))
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(forumCtx)
+    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({
+      id: "th_1", type: "thread", parentChannelId: "ch_forum", parentMessageId: "msg_forum", serverId: "srv_1",
+    })
+    q.communityMember.getMember.mockResolvedValueOnce({ role: "member" })
+    const delForumForbidden = await req.human("DELETE", "/api/community/messages/msg_forum")
+    expect(delForumForbidden.status).toBe(403)
+    await expect(delForumForbidden.json()).resolves.toMatchObject({ error: { domainCode: "message_delete_forbidden" } })
+
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_sys",
+      channelId: "ch_1",
+      authorId: "human_1",
+      seq: 1,
+      content: "joined",
+      type: "system",
+      deletedAt: null,
+    })
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext())
+    const delSys = await req.human("DELETE", "/api/community/messages/msg_sys")
+    expect(delSys.status).toBe(409)
+    await expect(delSys.json()).resolves.toMatchObject({ error: { domainCode: "system_message_delete_forbidden" } })
+
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_other",
+      channelId: "ch_1",
+      authorId: "other_user",
+      seq: 1,
+      content: "hi",
+      type: "default",
+      deletedAt: null,
+    })
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext())
+    q.user.getUserInternal.mockResolvedValueOnce({ id: "other_user", isBot: false, ownerUserId: null })
+    q.communityMember.getMember.mockResolvedValueOnce({ role: "member" })
+    q.communityChannel.isChannelPrivate.mockResolvedValueOnce(false)
+    const delForbidden = await req.human("DELETE", "/api/community/messages/msg_other")
+    expect(delForbidden.status).toBe(403)
+    await expect(delForbidden.json()).resolves.toMatchObject({ error: { domainCode: "message_delete_forbidden" } })
+
+    // item.ts: PUT/DELETE /tags error branches
+    q.communityMessage.getMessage.mockResolvedValueOnce(null)
+    const putTagMissing = await req.human("PUT", "/api/community/messages/msg_none/tags", { body: { tags: ["bug"] } })
+    expect(putTagMissing.status).toBe(404)
+    await expect(putTagMissing.json()).resolves.toMatchObject({ error: { domainCode: "message_not_found" } })
+
+    q.communityMessage.getMessage.mockResolvedValueOnce(null)
+    const delTagMissing = await req.human("DELETE", "/api/community/messages/msg_none/tags/bug")
+    expect(delTagMissing.status).toBe(404)
+    await expect(delTagMissing.json()).resolves.toMatchObject({ error: { domainCode: "message_not_found" } })
+
+    // item.ts: bot resolve target error & missing seq message
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([])
+    const botTargetMiss = await req.bot("GET", "/api/community/messages/resolve?ref=/srv%231234/ch&seq=1")
+    expect(botTargetMiss.status).toBe(404)
+    await expect(botTargetMiss.json()).resolves.toMatchObject({ code: "channel_not_found" })
+
+    // message-send.ts & message-send-bot.ts: sendHumanForwardedMessage srv: nonce + handleBotSend srv: nonce
+    const { sendHumanForwardedMessage } = await import("../../services/message-send")
+    const { handleBotSend } = await import("../../services/message-send-bot")
+    const fwdSrvNonce = await sendHumanForwardedMessage(
+      { db: {} as never, env: makeEnv() },
+      {
+        authorId: "human_1",
+        target: { kind: "channel", channelId: "ch_1", serverId: "srv_1" },
+        content: "hi",
+        embeds: "[]",
+        clientNonce: "srv:reserved",
+        contract: BUSINESS_SCHEMA_VERSION,
+      },
+    )
+    expect(fwdSrvNonce.status).toBe(400)
+    await expect(fwdSrvNonce.json()).resolves.toMatchObject({ code: "invalid_client_nonce" })
+
+    const botPayloadBad = await handleBotSend({ db: {} as never, env: makeEnv() }, "bot_1", {})
+    expect(botPayloadBad.status).toBe(400)
+    await expect(botPayloadBad.json()).resolves.toMatchObject({ code: "invalid_payload" })
+
+    const { sendBotForwardedMessage } = await import("../../services/message-send-bot")
+    const botSrvNonce = await sendBotForwardedMessage(
+      { db: {} as never, env: makeEnv() },
+      "bot_1",
+      {
+        targetRef: "/srv#1234/ch",
+        content: "hi",
+        embeds: "[]",
+        nonce: "srv:reserved",
+        resolvedTarget: {
+          canonicalRef: "/srv#1234/ch",
+          target: { kind: "channel", channelId: "ch_1", serverId: "srv_1" },
+          access: makeChannelSurfaceContext(),
+        } as never,
+      },
+    )
+    expect(botSrvNonce.status).toBe(400)
+    await expect(botSrvNonce.json()).resolves.toMatchObject({ code: "invalid_client_nonce" })
+
+    const { handleHumanSend } = await vi.importActual<typeof import("../../services/message-send")>(
+      "../../services/message-send",
+    )
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeChannelSurfaceContext({
+        channel: { id: "ch_forum", type: "forum", serverId: "srv_1", archived: 0, readOnly: 0 },
+      }),
+    )
+    const forumReplyNonce = await handleHumanSend(
+      { db: {} as never, env: makeEnv() },
+      "human_1",
+      { id: "ch_forum" },
+      { content: "Post", initialReply: { nonce: "srv:bad", content: "hi" } },
+      BUSINESS_SCHEMA_VERSION,
+    )
+    expect(forumReplyNonce.status).toBe(400)
+    await expect(forumReplyNonce.json()).resolves.toMatchObject({ code: "invalid_client_nonce" })
   })
 })

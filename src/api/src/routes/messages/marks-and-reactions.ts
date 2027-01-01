@@ -5,6 +5,7 @@ import {
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
@@ -49,7 +50,7 @@ function decodeReactionEmojiParam(reqUrl: string, fallbackParam: string | undefi
 export const messageMarksAndReactionsRoutes = new Hono<AppEnv>()
   .get("/:id/marks", requireHumanAuth(), async (c) => {
     const messageId = c.req.param("id")
-    if (!messageId) return c.json({ error: "missing message id" }, 400)
+    if (!messageId) return apiError(c, 400, "missing_message_id", "missing message id")
     const userId = c.get("humanAuth")!.userId
 
     const db = getDb(c.env.DB)
@@ -62,16 +63,18 @@ export const messageMarksAndReactionsRoutes = new Hono<AppEnv>()
     if (bodyErr) return bodyErr
 
     const messageId = c.req.param("id")
-    if (!messageId) return c.json({ error: "missing message id" }, 400)
-    if (!body.channelId) return c.json({ error: "missing channelId" }, 400)
+    if (!messageId) return apiError(c, 400, "missing_message_id", "missing message id")
+    if (!body.channelId) return apiError(c, 400, "missing_channel_id", "missing channelId")
 
     const userId = c.get("humanAuth")!.userId
     const auth = await requireMessageSurfaceAccess(db, body.channelId, userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    if (!auth.ok) {
+      return apiError(c, auth.status, auth.status === 404 ? "channel_not_found" : "forbidden", auth.error)
+    }
 
     const target = await queries.communityMessage.getMessage(db, messageId)
     if (!target || target.channelId !== body.channelId || target.deletedAt) {
-      return c.json({ error: "message not found" }, 404)
+      return apiError(c, 404, "message_not_found", "message not found")
     }
 
     await queries.communityMessageMark.markMessage(db, {
@@ -91,7 +94,7 @@ export const messageMarksAndReactionsRoutes = new Hono<AppEnv>()
   .delete("/:id/marks", requireHumanAuth(), async (c) => {
     const db = getPrimaryDb(c.env.DB)
     const messageId = c.req.param("id")
-    if (!messageId) return c.json({ error: "missing message id" }, 400)
+    if (!messageId) return apiError(c, 400, "missing_message_id", "missing message id")
     const userId = c.get("humanAuth")!.userId
 
     const removed = await queries.communityMessageMark.unmarkMessage(db, { userId, messageId })
@@ -107,22 +110,24 @@ export const messageMarksAndReactionsRoutes = new Hono<AppEnv>()
   })
   .get("/:id/reactions", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind !== "human") return c.json({ error: "human session required" }, 401)
+    if (actor.kind !== "human") return apiError(c, 401, "human_session_required", "human session required")
     const messageId = c.req.param("id")
-    if (!messageId) return c.json({ error: "missing message id" }, 400)
+    if (!messageId) return apiError(c, 400, "missing_message_id", "missing message id")
 
     const searchParams = new URL(c.req.url).searchParams
     const rawEmoji = searchParams.get("emoji")
     const emoji = rawEmoji?.trim() || undefined
-    if (rawEmoji !== null && !emoji) return c.json({ error: "invalid emoji" }, 400)
+    if (rawEmoji !== null && !emoji) return apiError(c, 400, "invalid_emoji", "invalid emoji")
     const rawLimit = searchParams.get("limit")
     const rawCursor = searchParams.get("cursor")
     const cursor = validateReactionDetailsCursor(rawCursor, emoji)
-    if (cursor === null) return c.json({ error: "invalid cursor" }, 400)
+    if (cursor === null) return apiError(c, 400, "invalid_cursor", "invalid cursor")
 
     const db = getDb(c.env.DB)
     const access = await authorizeReaction(db, messageId, actor.userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
+    if (!access.ok) {
+      return apiError(c, access.status, access.status === 404 ? "message_not_found" : "forbidden", access.error)
+    }
 
     const paginatedRequest = emoji !== undefined || rawLimit !== null || cursor !== undefined
     const limit = parseBoundedInt(
@@ -184,16 +189,16 @@ export const messageMarksAndReactionsRoutes = new Hono<AppEnv>()
   })
   .put("/:id/reactions/:emoji", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind === "bot") return c.json({ error: "not found" }, 404)
+    if (actor.kind === "bot") return apiError(c, 404, "not_found", "not found")
 
     const messageId = c.req.param("id")
     const rawEmoji = c.req.param("emoji")
     if (!messageId || messageId === "resolve" || !rawEmoji) {
-      return c.json({ error: "missing params" }, 400)
+      return apiError(c, 400, "missing_params", "missing params")
     }
 
     const emoji = decodeReactionEmojiParam(c.req.url, rawEmoji)
-    if (emoji === null) return c.json({ error: "invalid emoji" }, 400)
+    if (emoji === null) return apiError(c, 400, "invalid_emoji", "invalid emoji")
     const db = getPrimaryDb(c.env.DB)
 
     const result = await setReactionForActor(makeFanoutDeps(c, db), {
@@ -201,27 +206,41 @@ export const messageMarksAndReactionsRoutes = new Hono<AppEnv>()
       userId: actor.userId,
       emoji,
     })
-    if (!result.ok) return c.json({ error: result.error }, result.status)
+    if (!result.ok) {
+      return apiError(
+        c,
+        result.status,
+        result.status === 404 ? "message_not_found" : result.status === 403 ? "forbidden" : "invalid_reaction",
+        result.error,
+      )
+    }
     if (!result.value.changed) return c.json({ ok: true, duplicate: true })
     return c.json(result.value.reaction)
   })
   .delete("/:id/reactions/:emoji", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind === "bot") return c.json({ error: "not found" }, 404)
+    if (actor.kind === "bot") return apiError(c, 404, "not_found", "not found")
 
     const messageId = c.req.param("id")
     const rawEmoji = c.req.param("emoji")
-    if (!messageId || !rawEmoji) return c.json({ error: "missing params" }, 400)
+    if (!messageId || !rawEmoji) return apiError(c, 400, "missing_params", "missing params")
 
     const emoji = decodeReactionEmojiParam(c.req.url, rawEmoji)
-    if (emoji === null) return c.json({ error: "invalid emoji" }, 400)
+    if (emoji === null) return apiError(c, 400, "invalid_emoji", "invalid emoji")
     const db = getPrimaryDb(c.env.DB)
     const result = await removeReactionForActor(makeFanoutDeps(c, db), {
       messageId,
       userId: actor.userId,
       emoji,
     })
-    if (!result.ok) return c.json({ error: result.error }, result.status)
+    if (!result.ok) {
+      return apiError(
+        c,
+        result.status,
+        result.status === 404 ? "message_not_found" : result.status === 403 ? "forbidden" : "invalid_reaction",
+        result.error,
+      )
+    }
 
     return new Response(null, { status: 204 })
   })

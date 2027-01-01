@@ -8,8 +8,10 @@ import {
   type ParsedMediaByteRange,
 } from "@alook/shared/media-edge"
 import { Hono } from "hono"
+import { apiError } from "../middleware/api-error"
 import { requireCommunityActor } from "../middleware/auth"
 import { handleRouteInternalError } from "../middleware/error-handler"
+import { apiErrorResponse } from "../services/api-error"
 import {
   API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
   API_BUFFERED_ATTACHMENT_MAX_BYTES,
@@ -29,10 +31,10 @@ import {
 import { withR2Retry } from "../services/r2-retry"
 import { checkRateLimit } from "../services/rate-limit"
 import type { AppEnv } from "../types"
-import { rateLimitExceededResponse } from "./route-helpers"
 
 const downloadLog = createLogger({ service: "community-attachments-download" })
 const thumbnailLog = createLogger({ service: "community-attachment-thumbnail-download" })
+const abortedResponse = () => apiErrorResponse(499, "request_aborted", "request aborted")
 
 type AttachmentLoadResult =
   | { kind: "missing" }
@@ -61,14 +63,14 @@ export const attachmentsRoutes = new Hono<AppEnv>()
     async (c) => {
     const attachmentId = c.req.param("attachmentId")
     if (!attachmentId) {
-      return c.json({ error: "attachment not found" }, 404)
+      return apiError(c, 404, "attachment_not_found", "attachment not found")
     }
 
     const isHead = c.req.method === "HEAD"
     const actor = c.get("actor")!
     const signal = c.req.raw.signal
     if (c.req.query("preview") === "html") {
-      return c.json({ error: "attachment not found" }, 404)
+      return apiError(c, 404, "attachment_not_found", "attachment not found")
     }
     const isExternalSend = c.req.query("purpose") === "external_send"
     const cacheControl = isExternalSend ? "private, no-store" : API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE
@@ -103,12 +105,12 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       } else {
         const authz = await authorizeAttachmentRead(actor, c.env.DB, attachmentId)
         if (!authz.ok) {
-          return c.json({ error: "attachment not found" }, 404)
+          return apiError(c, 404, "attachment_not_found", "attachment not found")
         }
         row = authz.row
       }
       if (signal?.aborted) {
-        return new Response(null, { status: 499 })
+        return abortedResponse()
       }
 
       const isStoredMedia = isStoredMediaAttachment(row.filename, row.contentType)
@@ -147,10 +149,13 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         return c.json({ error: "attachment storage unavailable" }, 502)
       }
       if (loaded.kind === "range-invalid") {
-        return new Response(null, {
-          status: 416,
-          headers: { "Accept-Ranges": "bytes", "Content-Range": `bytes */${loaded.totalSize}` },
-        })
+        return apiErrorResponse(
+          416,
+          "range_not_satisfiable",
+          "Requested range not satisfiable",
+          undefined,
+          { "Accept-Ranges": "bytes", "Content-Range": `bytes */${loaded.totalSize}` },
+        )
       }
       if (loaded.kind === "not-modified") {
         const headers: Record<string, string> = {
@@ -166,7 +171,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         if (loaded.kind === "body" && loaded.buffer === null && "body" in loaded.obj) {
           await loaded.obj.body?.cancel?.().catch(() => undefined)
         }
-        return new Response(null, { status: 499 })
+        return abortedResponse()
       }
 
       const { obj, buffer, etag, activeRange, totalSize } = loaded
@@ -179,7 +184,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         if (buffer !== null) return new Response(buffer, { status, headers })
         if (signal?.aborted) {
           await objStream?.cancel?.().catch(() => undefined)
-          return new Response(null, { status: 499 })
+          return abortedResponse()
         }
         return new Response(objStream ? createAbortableStream(objStream, signal) : null, { status, headers })
       }
@@ -218,7 +223,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       return sendMedia(headers, activeRange ? 206 : 200)
     } catch (err) {
       if (signal?.aborted) {
-        return new Response(null, { status: 499 })
+        return abortedResponse()
       }
       return handleRouteInternalError(c, downloadLog, "attachment_route_failure", {
         route: "channels/[id]/attachments/[attachmentId]",
@@ -230,7 +235,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
   .get("/:id/attachments/:attachmentId/thumbnail", requireCommunityActor(), async (c) => {
     const attachmentId = c.req.param("attachmentId")
     if (!attachmentId) {
-      return c.json({ error: "attachment not found" }, 404)
+      return apiError(c, 404, "attachment_not_found", "attachment not found")
     }
 
     const isHead = c.req.method === "HEAD"
@@ -239,10 +244,10 @@ export const attachmentsRoutes = new Hono<AppEnv>()
     try {
       const authz = await authorizeAttachmentRead(actor, c.env.DB, attachmentId)
       if (!authz.ok || authz.row.thumbnailR2Key === null) {
-        return c.json({ error: "attachment not found" }, 404)
+        return apiError(c, 404, "attachment_not_found", "attachment not found")
       }
       if (signal?.aborted) {
-        return new Response(null, { status: 499 })
+        return abortedResponse()
       }
 
       const thumbnailR2Key = authz.row.thumbnailR2Key
@@ -281,7 +286,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         return new Response(null, { status: 304, headers })
       }
       if (fetched.kind === "aborted" || signal?.aborted) {
-        return new Response(null, { status: 499 })
+        return abortedResponse()
       }
 
       const normalizedThumbType = normalizeMediaContentType(fetched.contentType)
@@ -301,7 +306,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       })
     } catch (err) {
       if (signal?.aborted) {
-        return new Response(null, { status: 499 })
+        return abortedResponse()
       }
       return handleRouteInternalError(c, thumbnailLog, "attachment_thumbnail_route_failure", {
         route: "channels/[id]/attachments/[attachmentId]/thumbnail",
@@ -316,16 +321,17 @@ export const attachmentsRoutes = new Hono<AppEnv>()
     async (c) => {
       const actor = c.get("actor")!
       if (actor.kind !== "human" || actor.isBot) {
-        return c.json({ error: "forbidden" }, 403)
+        return apiError(c, 403, "human_only_endpoint", "forbidden")
       }
       const channelId = c.req.param("id")
       const attachmentId = c.req.param("attachmentId")
       if (!channelId || !attachmentId) {
-        return c.json({ error: "attachment not found" }, 404)
+        return apiError(c, 404, "attachment_not_found", "attachment not found")
       }
       const rate = await checkRateLimit(c.env, "community:pageOpen", actor.userId)
       if (!rate.allowed) {
-        return rateLimitExceededResponse(rate.retryAfterSec, "Too many preview requests", {
+        return apiError(c, 429, "rate_limited", "Too many preview requests", undefined, {
+          "Retry-After": String(rate.retryAfterSec),
           "Cache-Control": "private, no-store",
         })
       }
@@ -336,7 +342,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
           channelId,
         })
         if (!authz.ok) {
-          return c.json({ error: "attachment not found" }, 404)
+          return apiError(c, 404, "attachment_not_found", "attachment not found")
         }
         const invalid = validatePreviewableHtmlAttachment(authz.row)
         if (invalid) return invalid

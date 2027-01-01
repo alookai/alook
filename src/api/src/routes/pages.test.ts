@@ -156,6 +156,7 @@ describe("pages & public-pages routes", () => {
       contractVersion: BUSINESS_SCHEMA_VERSION,
       error: {
         code: "not_allowed",
+        domainCode: "bot_only_endpoint",
         message: "forbidden: bot-only endpoint",
         retryable: false,
       },

@@ -129,7 +129,7 @@ describe("InboxInlineReply", () => {
       fireEvent.click(view.getByTestId("inline-send"))
 
       await waitFor(() => {
-        expect(view.getByRole("alert")).toHaveTextContent("Sync boom")
+        expect(view.getByRole("alert")).toHaveTextContent("Could not send reply — try again.")
       })
       expect(input).toHaveValue("Keep me")
       // Draft restored keeps blocker active until cleared; clearing unblocks (in-flight blocker did not leak)
@@ -140,5 +140,14 @@ describe("InboxInlineReply", () => {
       view.unmount()
       unregisterProbe()
     }
+  })
+
+  it("formats domainCode rate_limited and user_blocked via INLINE_REPLY_ERROR_MAP", async () => {
+    const { ApiError } = await import("@/lib/errors")
+    const { formatInlineReplyError } = await import("./inbox-inline-reply")
+    const rl = new ApiError("rate limited", 400, undefined, undefined, { domainCode: "rate_limited" })
+    expect(formatInlineReplyError(rl)).toMatch(/too quickly/i)
+    const blocked = new ApiError("blocked", 403, undefined, undefined, { domainCode: "user_blocked" })
+    expect(formatInlineReplyError(blocked)).toMatch(/cannot send messages/i)
   })
 })

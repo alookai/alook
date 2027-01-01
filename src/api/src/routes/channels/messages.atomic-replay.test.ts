@@ -482,7 +482,12 @@ describe("message HTTP route — concurrent nonce with real SQL writes", () => {
       expect(await conflictRes.json()).toEqual(
         mode === "automation"
           ? { error: "clientNonce already used in another channel" }
-          : expectedContractConflict,
+          : mode === "human"
+            ? {
+                ...expectedContractConflict,
+                error: { ...expectedContractConflict.error, domainCode: "message_conflict" },
+              }
+            : expectedContractConflict,
       )
       expect(
         fixture.sqlite.prepare("SELECT count(*) AS count FROM community_message WHERE author_id='author'").get(),

@@ -176,6 +176,7 @@ describe("community contract and Zod v4 validation middleware", () => {
       contractVersion: BUSINESS_SCHEMA_VERSION,
       error: {
         code: "invalid_input",
+        domainCode: "invalid_request_body",
         message: "invalid request body",
         retryable: false,
       },
@@ -207,7 +208,10 @@ describe("community contract and Zod v4 validation middleware", () => {
       body: "not-json",
     })
     expect(malformed.status).toBe(400)
-    await expect(malformed.json()).resolves.toEqual({ error: "invalid request body" })
+    await expect(malformed.json()).resolves.toEqual({
+      error: "invalid request body",
+      code: "invalid_request_body",
+    })
 
     const validWithoutHeader = await testApp.request("/api/public/items", {
       method: "POST",

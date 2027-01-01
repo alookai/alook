@@ -11,7 +11,9 @@ import {
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import type { Context } from "hono"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { isAgentActor, requireCommunityActor } from "../../middleware/auth"
+import { apiErrorResponse } from "../../services/api-error"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastToUserSafe,
@@ -67,17 +69,17 @@ function parseProperty(
   raw: unknown,
 ): { ok: true; property: ParsedPropertyValue } | { ok: false; response: Response } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { ok: false, response: Response.json({ error: "property must be an object" }, { status: 400 }) }
+    return { ok: false, response: apiErrorResponse(400, "invalid_property", "property must be an object") }
   }
   const property = raw as Partial<ParsedPropertyValue>
   if (property.type !== "tag" && property.type !== "emoji" && property.type !== "mark") {
-    return { ok: false, response: Response.json({ error: "unknown property type" }, { status: 400 }) }
+    return { ok: false, response: apiErrorResponse(400, "unknown_property_type", "unknown property type") }
   }
   const keys = Object.keys(raw)
   const allowed: readonly string[] =
     property.type === "mark" ? ["type", "value", ...MARK_OPTIONAL_FIELDS] : ["type", "value"]
   if (!keys.includes("value") || keys.some((key) => !allowed.includes(key))) {
-    return { ok: false, response: Response.json({ error: "invalid property fields" }, { status: 400 }) }
+    return { ok: false, response: apiErrorResponse(400, "invalid_property_fields", "invalid property fields") }
   }
   const parsed: ParsedPropertyValue = { type: property.type, value: property.value }
   for (const field of MARK_OPTIONAL_FIELDS) {
@@ -115,12 +117,20 @@ function parseOptionalMarkActors(
   if (flagActive && !hasField) {
     return {
       ok: false,
-      response: Response.json({ error: `${field} is required when ${flagName} is true`, hint }, { status: 400 }),
+      response: Response.json(
+        { error: `${field} is required when ${flagName} is true`, code: "invalid_mark_actors", hint },
+        { status: 400 },
+      ),
     }
   }
   if (!hasField) return { ok: true, handles: null }
   const checked = parseBlockedByHandles(rawValue, field)
-  if (!checked.ok) return { ok: false, response: Response.json({ error: checked.error, hint }, { status: 400 }) }
+  if (!checked.ok) {
+    return {
+      ok: false,
+      response: Response.json({ error: checked.error, code: "invalid_mark_actors", hint }, { status: 400 }),
+    }
+  }
   return { ok: true, handles: checked.handles }
 }
 
@@ -453,6 +463,7 @@ function unsupportedProperty(
   return Response.json(
     {
       error: `property type '${type}' is not supported for ${channelType} messages`,
+      code: "unsupported_property_type",
       hint: `supported property types: ${capabilities.join(", ")}`,
     },
     { status: 400 },
@@ -464,7 +475,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
   const gate = requireBotActor(actor)
   if (!gate.ok) return gate.response
   const agentActor = gate.bot
-  if (c.req.param("id") !== "resolve") return c.json({ error: "not found" }, 404)
+  if (c.req.param("id") !== "resolve") return apiError(c, 404, "not_found", "not found")
 
   const [raw, jsonErr] = await parseJsonBody<unknown>(c.req.raw, "invalid JSON body")
   if (jsonErr) return jsonErr
@@ -478,10 +489,13 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         ? agentActor.userId
         : undefined,
   })
-  if (!target.ok) return Response.json({ error: target.error }, { status: target.status })
+  if (!target.ok) {
+    const code = target.status === 404 ? "message_not_found" : target.status === 403 ? "forbidden" : "invalid_target"
+    return apiErrorResponse(target.status, code, target.error)
+  }
 
   if (!hasExactMutationKeys(raw)) {
-    return c.json({ error: "request must contain exactly channel, seq, and property" }, 400)
+    return apiError(c, 400, "invalid_property_request", "request must contain exactly channel, seq, and property")
   }
   const parsed = parseProperty(raw.property)
   if (!parsed.ok) return parsed.response
@@ -493,9 +507,11 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
 
   if (parsed.property.type === "tag") {
     if (target.canWrite === false) {
-      return c.json(
-        { error: formatAccessDeniedError(target.writeBlockedReason, "This channel is read-only") },
+      return apiError(
+        c,
         403,
+        "channel_read_only",
+        formatAccessDeniedError(target.writeBlockedReason, "This channel is read-only"),
       )
     }
     const result = await mutateForumTagsForActor(fanoutDeps, {
@@ -515,13 +531,15 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
 
   if (parsed.property.type === "mark") {
     if (target.writeBlockedReason === "server_read_only") {
-      return c.json(
-        { error: formatAccessDeniedError(target.writeBlockedReason, "This channel is read-only") },
+      return apiError(
+        c,
         403,
+        "channel_read_only",
+        formatAccessDeniedError(target.writeBlockedReason, "This channel is read-only"),
       )
     }
     if (parsed.property.value !== true) {
-      return c.json({ error: "mark value must be true" }, 400)
+      return apiError(c, 400, "invalid_mark_value", "mark value must be true")
     }
     const hasNote = Object.hasOwn(parsed.property, "note")
     if (
@@ -529,32 +547,31 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       && (action !== "set"
         || (parsed.property.note !== null && typeof parsed.property.note !== "string"))
     ) {
-      return c.json(
-        {
-          error:
-            action === "set"
-              ? "mark note must be a string or null"
-              : "note is only supported when setting a mark",
-        },
+      return apiError(
+        c,
         400,
+        "invalid_mark_note",
+        action === "set" ? "mark note must be a string or null" : "note is only supported when setting a mark",
       )
     }
     if (
       typeof parsed.property.note === "string"
       && new TextEncoder().encode(parsed.property.note).byteLength > MAX_MARK_NOTE_BYTES
     ) {
-      return c.json({ error: `mark note must be at most ${MAX_MARK_NOTE_BYTES} UTF-8 bytes` }, 400)
+      return apiError(
+        c,
+        400,
+        "mark_note_too_long",
+        `mark note must be at most ${MAX_MARK_NOTE_BYTES} UTF-8 bytes`,
+      )
     }
     for (const field of ["follow", "blocked", "hold"] as const) {
       if (Object.hasOwn(parsed.property, field) && (action !== "set" || typeof parsed.property[field] !== "boolean")) {
-        return c.json(
-          {
-            error:
-              action === "set"
-                ? `mark ${field} must be a boolean`
-                : `${field} is only supported when setting a mark`,
-          },
+        return apiError(
+          c,
           400,
+          "invalid_mark_flag",
+          action === "set" ? `mark ${field} must be a boolean` : `${field} is only supported when setting a mark`,
         )
       }
     }
@@ -567,13 +584,14 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       [hasHoldBy, "holdBy"],
     ] as const) {
       if (present && action !== "set") {
-        return c.json({ error: `${field} is only supported when setting a mark` }, 400)
+        return apiError(c, 400, "invalid_mark_actors", `${field} is only supported when setting a mark`)
       }
     }
     if (hasBlocked && parsed.property.blocked === true && hasHold && parsed.property.hold === true) {
       return c.json(
         {
           error: "blocked and hold cannot both be true",
+          code: "mark_state_conflict",
           hint:
             'Use "blocked":true with "blockedBy" when waiting on a reply (reminders stay on), '
             + 'or "hold":true with "holdBy" when explicitly deferred (pauses reminders).',
@@ -585,16 +603,25 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       (hasBlocked && parsed.property.blocked === false && hasBlockedBy)
       || (hasHold && parsed.property.hold === true && hasBlockedBy)
     ) {
-      return c.json({ error: "blockedBy is only allowed when blocked is true", hint: BLOCKED_BY_HINT }, 400)
+      return c.json(
+        { error: "blockedBy is only allowed when blocked is true", code: "invalid_mark_actors", hint: BLOCKED_BY_HINT },
+        400,
+      )
     }
     if (
       (hasHold && parsed.property.hold === false && hasHoldBy)
       || (hasBlocked && parsed.property.blocked === true && hasHoldBy)
     ) {
-      return c.json({ error: "holdBy is only allowed when hold is true", hint: HOLD_BY_HINT }, 400)
+      return c.json(
+        { error: "holdBy is only allowed when hold is true", code: "invalid_mark_actors", hint: HOLD_BY_HINT },
+        400,
+      )
     }
     if (hasBlockedBy && hasHoldBy) {
-      return c.json({ error: "blockedBy and holdBy cannot both be set", hint: BLOCKED_BY_HINT }, 400)
+      return c.json(
+        { error: "blockedBy and holdBy cannot both be set", code: "invalid_mark_actors", hint: BLOCKED_BY_HINT },
+        400,
+      )
     }
     const blockedByParsed = parseOptionalMarkActors(
       hasBlocked && parsed.property.blocked === true,
@@ -649,10 +676,16 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     ])
 
     if (!hasBlocked && hasBlockedBy && !prevMark?.blocked) {
-      return c.json({ error: "blockedBy is only allowed when blocked is true", hint: BLOCKED_BY_HINT }, 400)
+      return c.json(
+        { error: "blockedBy is only allowed when blocked is true", code: "invalid_mark_actors", hint: BLOCKED_BY_HINT },
+        400,
+      )
     }
     if (!hasHold && hasHoldBy && !prevMark?.hold) {
-      return c.json({ error: "holdBy is only allowed when hold is true", hint: HOLD_BY_HINT }, 400)
+      return c.json(
+        { error: "holdBy is only allowed when hold is true", code: "invalid_mark_actors", hint: HOLD_BY_HINT },
+        400,
+      )
     }
 
     const effectiveFollow =
@@ -691,7 +724,11 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       })
       if (!authResult.ok) {
         return c.json(
-          { error: authResult.error, hint: activeActorField === "holdBy" ? HOLD_BY_HINT : BLOCKED_BY_HINT },
+          {
+            error: authResult.error,
+            code: "invalid_mark_actors",
+            hint: activeActorField === "holdBy" ? HOLD_BY_HINT : BLOCKED_BY_HINT,
+          },
           400,
         )
       }
@@ -884,9 +921,9 @@ export const messagePropertiesRoutes = new Hono<AppEnv>()
   .get("/:id/properties", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     if (!isAgentActor(actor)) {
-      return c.json({ error: "forbidden: bot-only endpoint" }, 403)
+      return apiError(c, 403, "bot_only_endpoint", "forbidden: bot-only endpoint")
     }
-    if (c.req.param("id") !== "resolve") return c.json({ error: "not found" }, 404)
+    if (c.req.param("id") !== "resolve") return apiError(c, 404, "not_found", "not found")
 
     const url = new URL(c.req.url)
     const ref = url.searchParams.get("ref") ?? ""
@@ -894,7 +931,10 @@ export const messagePropertiesRoutes = new Hono<AppEnv>()
     const seq = seqRaw !== null && /^[1-9]\d*$/.test(seqRaw) ? Number(seqRaw) : NaN
     const db = getDb(c.env.DB)
     const target = await resolveTarget(db, actor.userId, { channel: ref, seq })
-    if (!target.ok) return Response.json({ error: target.error }, { status: target.status })
+    if (!target.ok) {
+      const code = target.status === 404 ? "message_not_found" : target.status === 403 ? "forbidden" : "invalid_target"
+      return apiErrorResponse(target.status, code, target.error)
+    }
 
     const capabilities = [...messagePropertyCapabilities(target.channelType)]
     const prefetched = target.channel

@@ -12,7 +12,7 @@ import {
 } from "@/lib/community/messages/message-selection-quote"
 import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"
 import type { CommunityRuntime } from "@/stores/community/runtime"
-import { isAbortError } from "@/lib/errors"
+import { isAbortError, type FeatureErrorMap } from "@/lib/errors"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
 import type {
@@ -35,6 +35,11 @@ export type MessageActionContext = {
   uiHandlers: MessageUiHandlers
   onOpenThread?: (threadId: string) => void
   onOpenPinned?: () => void
+}
+
+const MESSAGE_DELETE_ERROR_MAP: FeatureErrorMap = {
+  system_message_delete_forbidden: () => m.community_messages_err_system_delete_forbidden(),
+  message_delete_forbidden: () => m.community_messages_err_delete_forbidden(),
 }
 
 export function createMessageActions({
@@ -234,7 +239,12 @@ export function createMessageActions({
         })
         if (current(original)) toast(m.community_schedule_source_deleted_badge())
       } catch (error) {
-        if (!isAbortError(error)) toastApiError(error, m.community_channels_dm_delete_message_failed(), original)
+        if (!isAbortError(error)) {
+          toastApiError(error, m.community_channels_dm_delete_message_failed(), {
+            assertActive: original,
+            map: MESSAGE_DELETE_ERROR_MAP,
+          })
+        }
         throw error
       }
     },

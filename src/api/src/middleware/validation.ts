@@ -7,6 +7,7 @@ const JSON_MEDIA_TYPE_RE = /^application\/([\w.-]+\+)?json$/i
 
 interface ValidationErrorBody {
   error: string
+  code: string
   details?: string[]
 }
 
@@ -21,11 +22,10 @@ function validationErrorHook(
   c: Context,
 ) {
   if (!result.success) {
-    const body: ValidationErrorBody = {
-      error: "validation error",
-      details: formatZodIssues(result.error.issues),
-    }
-    return c.json(body, 400)
+    return c.json<ValidationErrorBody, 400>(
+      { error: "validation error", code: "validation_error", details: formatZodIssues(result.error.issues) },
+      400,
+    )
   }
 }
 
@@ -38,16 +38,14 @@ export function validateJson<T extends v4.$ZodType>(schema: T) {
       try {
         raw = await c.req.json()
       } catch {
-        const body: ValidationErrorBody = { error: "invalid request body" }
-        return c.json(body, 400)
+        return c.json<ValidationErrorBody, 400>({ error: "invalid request body", code: "invalid_request_body" }, 400)
       }
       const parsed = await v4.safeParseAsync(schema, raw)
       if (!parsed.success) {
-        const body: ValidationErrorBody = {
-          error: "validation error",
-          details: formatZodIssues(parsed.error.issues),
-        }
-        return c.json(body, 400)
+        return c.json<ValidationErrorBody, 400>(
+          { error: "validation error", code: "validation_error", details: formatZodIssues(parsed.error.issues) },
+          400,
+        )
       }
       c.req.addValidatedData("json", parsed.data as never)
       return await next()
@@ -56,8 +54,7 @@ export function validateJson<T extends v4.$ZodType>(schema: T) {
       return await inner(c, next)
     } catch (err) {
       if (err instanceof HTTPException && err.status === 400) {
-        const body: ValidationErrorBody = { error: "invalid request body" }
-        return c.json(body, 400)
+        return c.json<ValidationErrorBody, 400>({ error: "invalid request body", code: "invalid_request_body" }, 400)
       }
       throw err
     }

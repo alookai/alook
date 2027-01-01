@@ -8,6 +8,7 @@ import {
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
+import { apiError } from "../middleware/api-error"
 import { requireHumanAuth } from "../middleware/auth"
 import { handleRouteInternalError } from "../middleware/error-handler"
 import { recordAnalyticsEvent } from "../services/analytics"
@@ -40,7 +41,7 @@ function builtinMemeVersion(url: string): string | null {
 export const memesRoutes = new Hono<AppEnv>()
   .get("/builtin/:slug", async (c) => {
     const builtin = findBuiltinMemeBySlug(c.req.param("slug"))
-    if (!builtin) return c.json({ error: "builtin meme not found" }, 404)
+    if (!builtin) return apiError(c, 404, "builtin_meme_not_found", "builtin meme not found")
     try {
       const expectedVersion = builtinMemeVersion(builtin.url)
       const isCanonicalVersion = expectedVersion !== null && c.req.query("v") === expectedVersion
@@ -63,7 +64,7 @@ export const memesRoutes = new Hono<AppEnv>()
           { cacheControl: BUILTIN_MEME_SHORT_CACHE, defaultContentType: contentType },
         )
       }
-      if (!res) return c.json({ error: "builtin meme not found" }, 404)
+      if (!res) return apiError(c, 404, "builtin_meme_not_found", "builtin meme not found")
       res.headers.set("Content-Type", contentType)
       res.headers.set("Content-Disposition", "inline")
       res.headers.set("Content-Security-Policy", "sandbox; default-src 'none'")
@@ -91,11 +92,9 @@ export const memesRoutes = new Hono<AppEnv>()
     try {
       const rate = await checkRateLimit(c.env, "community:upload", userId)
       if (!rate.allowed) {
-        return c.json(
-          { error: "Upload limit reached. Try again shortly." },
-          429,
-          { "Retry-After": String(rate.retryAfterSec) },
-        )
+        return apiError(c, 429, "rate_limited", "Upload limit reached. Try again shortly.", undefined, {
+          "Retry-After": String(rate.retryAfterSec),
+        })
       }
 
       const db = getPrimaryDb(c.env.DB)
@@ -108,7 +107,7 @@ export const memesRoutes = new Hono<AppEnv>()
         const [body, errRes] = await parseJsonBody(c.req.raw)
         if (errRes) return errRes
         const parsed = CollectMemeBodySchema.safeParse(body)
-        if (!parsed.success) return c.json({ error: "invalid meme collect payload" }, 400)
+        if (!parsed.success) return apiError(c, 400, "invalid_meme_payload", "invalid meme collect payload")
         result = await collectAttachmentToUserMeme({
           db,
           bucket: c.env.COMMUNITY_MEDIA,
@@ -116,7 +115,12 @@ export const memesRoutes = new Hono<AppEnv>()
           sourceAttachmentId: parsed.data.sourceAttachmentId,
         })
       } else {
-        return c.json({ error: "Content-Type must be application/json or multipart/form-data" }, 400)
+        return apiError(
+          c,
+          400,
+          "unsupported_content_type",
+          "Content-Type must be application/json or multipart/form-data",
+        )
       }
 
       if (result.ok && readAnalyticsConsent(c.req.raw.headers.get("cookie") ?? "") !== "denied") {
@@ -126,7 +130,7 @@ export const memesRoutes = new Hono<AppEnv>()
         ? "builtin" in result
           ? c.json({ meme: null, deduped: true as const, builtin: true as const, builtinSlug: result.builtinSlug }, result.status)
           : c.json({ meme: result.meme, deduped: result.deduped }, result.status)
-        : c.json({ error: result.error }, result.status)
+        : apiError(c, result.status, result.code, result.error, result.params)
     } catch (err) {
       return internalError(c, "memes_create_failed", { userId }, err)
     }
@@ -137,7 +141,7 @@ export const memesRoutes = new Hono<AppEnv>()
     try {
       const db = getPrimaryDb(c.env.DB)
       const result = await queries.communityMeme.deleteUserMeme(db, userId, memeId)
-      if (!result.deleted) return c.json({ error: "meme not found" }, 404)
+      if (!result.deleted) return apiError(c, 404, "meme_not_found", "meme not found")
       if (result.orphanedR2Keys.length > 0) {
         scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, tryGetExecutionCtx(c), {
           keys: result.orphanedR2Keys,

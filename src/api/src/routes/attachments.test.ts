@@ -106,7 +106,7 @@ describe("GET attachment download and thumbnail routes", () => {
     const res = await reqAttachment("c1/attachments/att_1", { headers: { Authorization: "Bearer crk_abc" } })
     expect(res.status).toBe(404)
     expect(res.headers.get("Cache-Control")).toBe("private, no-store")
-    await expect(res.json()).resolves.toEqual({ error: "attachment not found" })
+    await expect(res.json()).resolves.toEqual({ error: "attachment not found", code: "attachment_not_found" })
     expect(m.r2Get).not.toHaveBeenCalled()
   })
 
@@ -665,5 +665,318 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(mismatch.headers.get("Content-Range")).toBe("bytes 0-3/1024")
     expect(new Uint8Array(await mismatch.arrayBuffer())).toEqual(slice)
     expect(m.r2Head).not.toHaveBeenCalled()
+  })
+
+  it("emits canonical codes across attachment preview, upload validation, and avatar-media helpers", async () => {
+    const htmlQuery = await humanGet("c1/attachments/att_1?preview=html")
+    expect(htmlQuery.status).toBe(404)
+    await expect(htmlQuery.json()).resolves.toMatchObject({ code: "attachment_not_found" })
+
+    const botPreview = await reqAttachment("c1/attachments/att_1/preview-token", {
+      method: "POST",
+      headers: { Authorization: "Bearer crk_abc" },
+    })
+    expect(botPreview.status).toBe(403)
+    await expect(botPreview.json()).resolves.toMatchObject({ code: "human_only_endpoint" })
+
+    const rateLimitedEnv: ApiEnv = {
+      ...makeEnv(),
+      WS_DO_WORKER: {
+        fetch: vi.fn(async () => Response.json({ allowed: false, retryAfterSec: 12 })),
+      } as unknown as Fetcher,
+    }
+    const rlPreview = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1/preview-token",
+      {
+        method: "POST",
+        headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      },
+      rateLimitedEnv,
+    )
+    expect(rlPreview.status).toBe(429)
+    await expect(rlPreview.json()).resolves.toMatchObject({ error: { domainCode: "rate_limited" } })
+
+    m.getReadableAttachmentById.mockResolvedValueOnce(null)
+    const missingPreview = await humanGet(
+      "c1/attachments/att_missing/preview-token",
+      { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      { method: "POST" },
+    )
+    expect(missingPreview.status).toBe(404)
+    await expect(missingPreview.json()).resolves.toMatchObject({ error: { domainCode: "attachment_not_found" } })
+
+    const { handleAttachmentUpload, runHumanAttachmentUpload, uploadAndPersistAttachment } = await import(
+      "../services/attachment-upload"
+    )
+    const fakeBucket = { put: vi.fn(), head: vi.fn(async () => null) } as unknown as R2Bucket
+
+    const badModeForm = new FormData()
+    badModeForm.append("file", new File([new Uint8Array(10)], "a.png", { type: "image/png" }))
+    badModeForm.append("displayMode", "invalid_mode")
+    expect(
+      await handleAttachmentUpload(
+        new Request("https://alook.ai/upload", { method: "POST", body: badModeForm }),
+        fakeBucket,
+      ),
+    ).toMatchObject({ ok: false, status: 400, code: "invalid_display_mode" })
+
+    const badStickerForm = new FormData()
+    badStickerForm.append("file", new File([new Uint8Array(16)], "s.webp", { type: "image/webp" }))
+    badStickerForm.append("displayMode", "sticker")
+    expect(
+      await handleAttachmentUpload(
+        new Request("https://alook.ai/upload", { method: "POST", body: badStickerForm }),
+        fakeBucket,
+      ),
+    ).toMatchObject({ ok: false, status: 400, code: "meme_invalid_type" })
+
+    const thumbReqForm = new FormData()
+    thumbReqForm.append("file", new File([new Uint8Array(10)], "big.png", { type: "image/png" }))
+    thumbReqForm.append("width", "1000")
+    thumbReqForm.append("height", "1000")
+    expect(
+      await handleAttachmentUpload(
+        new Request("https://alook.ai/upload", { method: "POST", body: thumbReqForm }),
+        fakeBucket,
+      ),
+    ).toMatchObject({ ok: false, status: 400, code: "thumbnail_required" })
+
+    const badThumbMedia = new FormData()
+    badThumbMedia.append("file", new File(["hi"], "a.txt", { type: "text/plain" }))
+    badThumbMedia.append("thumbnail", new File([new Uint8Array(10)], "t.jpg", { type: "image/jpeg" }))
+    expect(
+      await handleAttachmentUpload(
+        new Request("https://alook.ai/upload", { method: "POST", body: badThumbMedia }),
+        fakeBucket,
+      ),
+    ).toMatchObject({ ok: false, status: 400, code: "thumbnail_unsupported_media" })
+
+    const nonJpegThumb = new FormData()
+    nonJpegThumb.append("file", new File([new Uint8Array(10)], "a.png", { type: "image/png" }))
+    nonJpegThumb.append("thumbnail", new File([new Uint8Array(10)], "t.png", { type: "image/png" }))
+    expect(
+      await handleAttachmentUpload(
+        new Request("https://alook.ai/upload", { method: "POST", body: nonJpegThumb }),
+        fakeBucket,
+      ),
+    ).toMatchObject({ ok: false, status: 400, code: "thumbnail_invalid" })
+
+    const badJpegThumb = new FormData()
+    badJpegThumb.append("file", new File([new Uint8Array(10)], "a.png", { type: "image/png" }))
+    badJpegThumb.append("thumbnail", new File([new Uint8Array(10)], "t.jpg", { type: "image/jpeg" }))
+    expect(
+      await handleAttachmentUpload(
+        new Request("https://alook.ai/upload", { method: "POST", body: badJpegThumb }),
+        fakeBucket,
+      ),
+    ).toMatchObject({ ok: false, status: 400, code: "thumbnail_invalid" })
+
+    const badBuiltin = await uploadAndPersistAttachment(
+      new Request("https://alook.ai/upload", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{bad",
+      }),
+      {} as never,
+      fakeBucket,
+      "u1",
+    )
+    expect(badBuiltin.status).toBe(400)
+    await expect(badBuiltin.json()).resolves.toMatchObject({ code: "invalid_request_body" })
+
+    const badPayload = await uploadAndPersistAttachment(
+      new Request("https://alook.ai/upload", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ builtinMemeSlug: 123 }),
+      }),
+      {} as never,
+      fakeBucket,
+      "u1",
+    )
+    expect(badPayload.status).toBe(400)
+    await expect(badPayload.json()).resolves.toMatchObject({ code: "invalid_builtin_meme" })
+
+    const badSlug = await uploadAndPersistAttachment(
+      new Request("https://alook.ai/upload", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ builtinMemeSlug: "nope" }),
+      }),
+      {} as never,
+      fakeBucket,
+      "u1",
+    )
+    expect(badSlug.status).toBe(400)
+    await expect(badSlug.json()).resolves.toMatchObject({ code: "builtin_meme_not_found" })
+
+    const noChRl = await runHumanAttachmentUpload(new Request("https://alook.ai/u", { method: "POST" }), {
+      db: {} as never,
+      bucket: fakeBucket,
+      userId: "u1",
+      channelId: "",
+      rateLimitPromise: Promise.resolve({ allowed: false, retryAfterSec: 9 }),
+    })
+    expect(noChRl.status).toBe(429)
+    await expect(noChRl.json()).resolves.toMatchObject({ code: "rate_limited" })
+
+    const noCh = await runHumanAttachmentUpload(new Request("https://alook.ai/u", { method: "POST" }), {
+      db: {} as never,
+      bucket: fakeBucket,
+      userId: "u1",
+      channelId: "",
+    })
+    expect(noCh.status).toBe(400)
+    await expect(noCh.json()).resolves.toMatchObject({ code: "missing_channel_id" })
+
+    const { resolveAvatarMediaDelivery, uploadAndPublishBotAvatar } = await import("../services/avatar-media")
+    const onInvalid = vi.fn()
+    const invalidDelivery = resolveAvatarMediaDelivery(
+      new Request("https://alook.ai/api/community/bots/bot-1/avatar"),
+      { kind: "bot", id: "bot-1" },
+      { avatarVersion: 2, avatarObjectKey: "bot-avatar/other-bot/objects/x" },
+      onInvalid,
+    )
+    expect(invalidDelivery.kind).toBe("response")
+    if (invalidDelivery.kind === "response") {
+      expect(invalidDelivery.response.status).toBe(404)
+      await expect(invalidDelivery.response.json()).resolves.toMatchObject({ code: "avatar_not_found" })
+    }
+
+    // Aborted download & thumbnail requests -> 499 request_aborted
+    const aborted = new AbortController()
+    aborted.abort()
+    m.getReadableAttachmentById.mockResolvedValueOnce(persistedRow())
+    const abortedDl = await humanGet("c1/attachments/att_1", undefined, { signal: aborted.signal })
+    expect(abortedDl.status).toBe(499)
+
+    m.getReadableAttachmentById.mockResolvedValueOnce(persistedRow({ thumbnailR2Key: "thumbs/t1" }))
+    const abortedThumb = await humanGet("c1/attachments/att_1/thumbnail", undefined, { signal: aborted.signal })
+    expect(abortedThumb.status).toBe(499)
+
+    // Thumbnail 404, 416 invalid range, invalid jpeg thumbnail dimensions
+    m.getReadableAttachmentById.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
+    const missThumb = await humanGet("c1/attachments/att_none/thumbnail")
+    expect(missThumb.status).toBe(404)
+
+    m.getReadableAttachmentById.mockResolvedValueOnce(
+      persistedRow({ filename: "clip.mp4", contentType: "video/mp4", size: 100 }),
+    )
+    const badRange = await humanGet("c1/attachments/att_1", { Range: "bytes=999-2000" })
+    expect(badRange.status).toBe(416)
+    await expect(badRange.json()).resolves.toMatchObject({ code: "range_not_satisfiable" })
+
+    const badJpegThumb2 = new FormData()
+    badJpegThumb2.append("file", new File([new Uint8Array(10)], "a.png", { type: "image/png" }))
+    badJpegThumb2.append("thumbnail", new File([new Uint8Array([1, 2, 3, 4])], "t.jpg", { type: "image/jpeg" }))
+    expect(
+      await handleAttachmentUpload(
+        new Request("https://alook.ai/upload", { method: "POST", body: badJpegThumb2 }),
+        fakeBucket,
+      ),
+    ).toMatchObject({ ok: false, status: 400, code: "thumbnail_invalid" })
+
+    // Oversized sticker/attachment & oversized thumbnail & collect/upload meme error codes
+    const hugeSticker = new FormData()
+    hugeSticker.append("file", new File([new Uint8Array(2 * 1024 * 1024 + 5)], "big.webp", { type: "image/webp" }))
+    hugeSticker.append("displayMode", "sticker")
+    expect(
+      await handleAttachmentUpload(
+        new Request("https://alook.ai/upload", { method: "POST", body: hugeSticker }),
+        fakeBucket,
+      ),
+    ).toMatchObject({ ok: false, status: 413, code: "meme_size_limit" })
+
+    const hugeThumb = new FormData()
+    hugeThumb.append("file", new File([new Uint8Array(10)], "a.png", { type: "image/png" }))
+    hugeThumb.append("thumbnail", new File([new Uint8Array(300 * 1024)], "t.jpg", { type: "image/jpeg" }))
+    expect(
+      await handleAttachmentUpload(
+        new Request("https://alook.ai/upload", { method: "POST", body: hugeThumb }),
+        fakeBucket,
+      ),
+    ).toMatchObject({ ok: false, status: 400, code: "thumbnail_too_large" })
+
+    const { collectAttachmentToUserMeme, uploadUserMeme } = await import("../services/attachment-upload")
+    m.getReadableAttachmentById.mockResolvedValueOnce(null)
+    expect(
+      await collectAttachmentToUserMeme({
+        db: {} as never,
+        bucket: fakeBucket,
+        userId: "u1",
+        sourceAttachmentId: "att_none",
+      }),
+    ).toMatchObject({ ok: false, status: 404, code: "attachment_not_found" })
+
+    m.getReadableAttachmentById.mockResolvedValueOnce(persistedRow({ size: 3 * 1024 * 1024 }))
+    expect(
+      await collectAttachmentToUserMeme({
+        db: {} as never,
+        bucket: fakeBucket,
+        userId: "u1",
+        sourceAttachmentId: "att_big",
+      }),
+    ).toMatchObject({ ok: false, status: 413, code: "meme_size_limit" })
+
+    m.getReadableAttachmentById.mockResolvedValueOnce(persistedRow({ size: 100 }))
+    const emptyBucket = { get: vi.fn(async () => null) } as unknown as R2Bucket
+    expect(
+      await collectAttachmentToUserMeme({
+        db: {} as never,
+        bucket: emptyBucket,
+        userId: "u1",
+        sourceAttachmentId: "att_r2_miss",
+      }),
+    ).toMatchObject({ ok: false, status: 502, code: "attachment_storage_unavailable" })
+
+    m.getReadableAttachmentById.mockResolvedValueOnce(persistedRow({ size: null }))
+    const oversizedR2Bucket = {
+      get: vi.fn(async () => ({ size: 3 * 1024 * 1024, body: { cancel: vi.fn(async () => undefined) } })),
+    } as unknown as R2Bucket
+    expect(
+      await collectAttachmentToUserMeme({
+        db: {} as never,
+        bucket: oversizedR2Bucket,
+        userId: "u1",
+        sourceAttachmentId: "att_r2_big",
+      }),
+    ).toMatchObject({ ok: false, status: 413, code: "meme_size_limit" })
+
+    const badMemeUpload = await uploadUserMeme({
+      req: new Request("https://alook.ai/memes", { method: "POST", body: "not-multipart" }),
+      db: {} as never,
+      bucket: fakeBucket,
+      userId: "u1",
+    })
+    expect(badMemeUpload).toMatchObject({ ok: false, status: 400, code: "invalid_upload" })
+
+    const hugeMemeForm = new FormData()
+    hugeMemeForm.append("file", new File([new Uint8Array(2 * 1024 * 1024 + 5)], "big.webp", { type: "image/webp" }))
+    const hugeMemeUpload = await uploadUserMeme({
+      req: new Request("https://alook.ai/memes", { method: "POST", body: hugeMemeForm }),
+      db: {} as never,
+      bucket: fakeBucket,
+      userId: "u1",
+    })
+    expect(hugeMemeUpload).toMatchObject({ ok: false, status: 413, code: "meme_size_limit" })
+
+    // avatar-media uploadAndPublishBotAvatar invalid upload
+    const sharedDb = await import("@alook/shared/db")
+    const botOwnedSpy = vi
+      .spyOn(sharedDb.queries.communityBot, "getBotOwnedBy")
+      .mockResolvedValueOnce({ id: "bot-1", ownerUserId: "u1" } as never)
+    try {
+      const badAv = await uploadAndPublishBotAvatar(
+        new Request("https://alook.ai/avatar", { method: "POST", body: "not-multipart" }),
+        {} as never,
+        fakeBucket as never,
+        undefined,
+        { botId: "bot-1", ownerId: "u1", onAliasUnavailable: vi.fn(), onPublished: vi.fn() },
+      )
+      expect(badAv.status).toBe(400)
+      await expect(badAv.json()).resolves.toMatchObject({ code: "invalid_avatar_upload" })
+    } finally {
+      botOwnedSpy.mockRestore()
+    }
   })
 })

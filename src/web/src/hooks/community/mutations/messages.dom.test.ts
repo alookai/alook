@@ -16,9 +16,16 @@ import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { ingestMessages } from "@/lib/community-db/sync"
 
 const apiFetchMock = vi.fn(), toastMock = vi.fn(), clearNativeNotificationsMock = vi.fn()
+let lastToastApiErrorMap: Record<string, () => string> | undefined
 vi.mock("@/lib/api/client", () => ({
   apiFetch: (...args: unknown[]) => apiFetchMock(...args),
-  toastApiError: (error: unknown, fallback: string, assertActive?: () => void) => {
+  toastApiError: (
+    error: unknown,
+    fallback: string,
+    options?: (() => void) | { assertActive?: () => void; map?: Record<string, () => string> },
+  ) => {
+    const assertActive = typeof options === "function" ? options : options?.assertActive
+    if (options && typeof options === "object") lastToastApiErrorMap = options.map
     try {
       assertActive?.()
     } catch {
@@ -2868,5 +2875,14 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
       conversationRef: "/Server#0001/Parent",
       replyToRef: "#42",
     })
+
+    // Verify MESSAGE_SEND_ERROR_MAP localized resolvers via captured map
+    apiFetchMock.mockRejectedValueOnce(new Error("fail"))
+    await act(async () => {
+      await sendChannel.mutateAsync(makeSendArgs("ch_task_unopened", "trigger map", "n_map_check")).catch(() => {})
+    })
+    expect(lastToastApiErrorMap?.rate_limited?.()).toMatch(/too quickly/i)
+    expect(lastToastApiErrorMap?.user_blocked?.()).toMatch(/cannot send messages/i)
+    expect(lastToastApiErrorMap?.attachment_too_large?.()).toMatch(/too large/i)
   })
 })

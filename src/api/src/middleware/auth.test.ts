@@ -743,5 +743,13 @@ describe("Hono community auth middleware", () => {
     expect((await call("GET", "/api/community/servers/channels", { [COMMUNITY_BOT_ACTOR_HEADER]: "bot_owned" })).status).toBe(403)
     expect((await call("POST", "/api/community/cookie-human", { Origin: "https://alook.ai" })).status).toBe(401)
     expect((await call("GET", "/api/community/automation/access-codes")).status).toBe(401)
+
+    const optBot = await app.request(
+      "https://alook.ai/api/community/optional",
+      { headers: { ...VALID_CONTRACT, [COMMUNITY_BOT_ACTOR_HEADER]: "bot_1" } },
+      sdkEnv,
+    )
+    expect(optBot.status).toBe(403)
+    await expect(optBot.json()).resolves.toMatchObject({ error: { domainCode: "bot_selection_unsupported" } })
   })
 })

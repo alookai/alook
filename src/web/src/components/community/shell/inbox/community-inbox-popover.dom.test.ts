@@ -1435,9 +1435,11 @@ describe("InboxPopover inline reply in Unreads", () => {
       expect(firstNonce).toEqual(expect.any(String))
       expect(onReplyChannel.mock.calls[0]?.[3]?.attachments?.[0]?.file.name).toBe("notes.txt")
 
-      // If the background send rejects while still mounted, surface the inline alert
+      // If the background send rejects while still mounted, surface the localized inline alert
       rejectFirst(new Error("Temporary outage"))
-      await waitFor(() => expect(renderer.getByRole("alert")).toHaveTextContent("Temporary outage"))
+      await waitFor(() =>
+        expect(renderer.getByRole("alert")).toHaveTextContent("Could not send reply — try again."),
+      )
 
       // Sending again uses a fresh nonce and clears immediately
       attachTextFile(fileInput, "retry.txt", "retry")
@@ -1500,7 +1502,9 @@ describe("InboxPopover inline reply in Unreads", () => {
     await withCoarsePointer(async () => {
       const onReplyChannel = vi.fn()
         .mockRejectedValueOnce(new ApiError("Too many requests", 429))
-        .mockRejectedValueOnce(new ApiError("User is blocked", 403))
+        .mockRejectedValueOnce(
+          new ApiError("User is blocked", 403, undefined, undefined, { domainCode: "user_blocked" }),
+        )
         .mockRejectedValueOnce(new ApiError("Server overloaded", 500))
         .mockRejectedValueOnce("unexpected")
         .mockResolvedValueOnce({ id: "m_ok", seq: 5 })
@@ -1533,10 +1537,14 @@ describe("InboxPopover inline reply in Unreads", () => {
       )
 
       await submitFile("second.txt")
-      await waitFor(() => expect(renderer.getByRole("alert")).toHaveTextContent("User is blocked"))
+      await waitFor(() =>
+        expect(renderer.getByRole("alert")).toHaveTextContent("You cannot send messages to this user"),
+      )
 
       await submitFile("third.txt")
-      await waitFor(() => expect(renderer.getByRole("alert")).toHaveTextContent("Server overloaded"))
+      await waitFor(() =>
+        expect(renderer.getByRole("alert")).toHaveTextContent("Something went wrong."),
+      )
 
       await submitFile("fourth.txt")
       await waitFor(() => expect(renderer.getByRole("alert")).toHaveTextContent("Could not send reply — try again."))

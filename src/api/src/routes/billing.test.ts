@@ -213,6 +213,7 @@ describe("billing and stripe/webhook routes", () => {
       contractVersion: BUSINESS_SCHEMA_VERSION,
       error: {
         code: "not_allowed",
+        domainCode: "forbidden",
         message: "FORBIDDEN",
         retryable: false,
       },

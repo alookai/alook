@@ -129,20 +129,62 @@ function commonHeaders(csp: string): Record<string, string> {
   }
 }
 
-export function renderPublicPageUnavailableResponse(status = 404): Response {
+function renderPublicPageStateResponse(
+  status: number,
+  input: {
+    title: string
+    iconHtml: string
+    heading: string
+    message: string
+    testId?: string
+    extraHeaders?: Record<string, string>
+  },
+): Response {
   const nonce = randomBytes(18).toString("base64url")
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">${PUBLIC_FAVICON_HTML}<title>Page unavailable · Alook</title><style nonce="${nonce}">${BASE_CSS}</style></head><body><main class="state" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageUnavailable}"><span class="state-icon" aria-hidden="true">&#128274;</span><div><h1>Page unavailable</h1><p>This page is unavailable or sharing is turned off.</p></div><a href="${ALOOK_HOME_URL}" class="btn">Go to Alook</a></main>${PUBLIC_BADGE_HTML}<script nonce="${nonce}">${PUBLIC_BADGE_SCRIPT}</script></body></html>`
-  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; font-src 'self' https://alook.ai; img-src 'self' https://alook.ai data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
-  return new Response(html, { status, headers: commonHeaders(csp) })
+  const testIdAttr = input.testId ? ` data-testid="${input.testId}"` : ""
+  const html = [
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    '<meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">',
+    `${PUBLIC_FAVICON_HTML}<title>${input.title}</title><style nonce="${nonce}">${BASE_CSS}</style>`,
+    `</head><body><main class="state"${testIdAttr}><span class="state-icon" aria-hidden="true">`,
+    `${input.iconHtml}</span><div><h1>${input.heading}</h1><p>${input.message}</p></div>`,
+    `<a href="${ALOOK_HOME_URL}" class="btn">Go to Alook</a></main>${PUBLIC_BADGE_HTML}`,
+    `<script nonce="${nonce}">${PUBLIC_BADGE_SCRIPT}</script></body></html>`,
+  ].join("")
+  const csp = [
+    "default-src 'none'",
+    `script-src 'nonce-${nonce}'`,
+    `style-src 'nonce-${nonce}'`,
+    "font-src 'self' https://alook.ai",
+    "img-src 'self' https://alook.ai data:",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ")
+  return new Response(html, {
+    status,
+    headers: { ...commonHeaders(csp), ...input.extraHeaders },
+  })
+}
+
+export function renderPublicPageUnavailableResponse(status = 404): Response {
+  return renderPublicPageStateResponse(status, {
+    title: "Page unavailable · Alook",
+    iconHtml: "&#128274;",
+    heading: "Page unavailable",
+    message: "This page is unavailable or sharing is turned off.",
+    testId: PUBLIC_PAGE_TESTIDS.publicPageUnavailable,
+  })
 }
 
 export function renderPublicPageRateLimitedResponse(retryAfterSec: number): Response {
-  const nonce = randomBytes(18).toString("base64url")
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">${PUBLIC_FAVICON_HTML}<title>Too many requests · Alook</title><style nonce="${nonce}">${BASE_CSS}</style></head><body><main class="state"><span class="state-icon" aria-hidden="true">!</span><div><h1>Please try again shortly</h1><p>Too many page opens in a short time. Wait a moment and reload.</p></div><a href="${ALOOK_HOME_URL}" class="btn">Go to Alook</a></main>${PUBLIC_BADGE_HTML}<script nonce="${nonce}">${PUBLIC_BADGE_SCRIPT}</script></body></html>`
-  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; font-src 'self' https://alook.ai; img-src 'self' https://alook.ai data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
-  return new Response(html, {
-    status: 429,
-    headers: { ...commonHeaders(csp), "Retry-After": String(retryAfterSec) },
+  return renderPublicPageStateResponse(429, {
+    title: "Too many requests · Alook",
+    iconHtml: "!",
+    heading: "Please try again shortly",
+    message: "Too many page opens in a short time. Wait a moment and reload.",
+    extraHeaders: { "Retry-After": String(retryAfterSec) },
   })
 }
 

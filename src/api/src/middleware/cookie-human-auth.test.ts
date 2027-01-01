@@ -123,7 +123,7 @@ describe("cookie-human-auth middleware", () => {
       env,
     )
     expect(crossOrigin.status).toBe(403)
-    await expect(crossOrigin.json()).resolves.toEqual({ error: "FORBIDDEN" })
+    await expect(crossOrigin.json()).resolves.toEqual({ error: "FORBIDDEN", code: "forbidden" })
 
     const getMethod = await testApp.request(
       "https://alook.ai/api/community/test-cookie",
@@ -148,7 +148,7 @@ describe("cookie-human-auth middleware", () => {
       env,
     )
     expect(withAuth.status).toBe(401)
-    await expect(withAuth.json()).resolves.toEqual({ error: "UNAUTHORIZED" })
+    await expect(withAuth.json()).resolves.toEqual({ error: "UNAUTHORIZED", code: "unauthorized" })
   })
 
   it("clears all four auth cookies when session belongs to a bot or deleted user", async () => {
