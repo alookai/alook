@@ -138,6 +138,24 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     if (err) return err
     const { bot: before, botId: id, db } = ctx
     const authUser = c.get("humanAuth")!
+    const pushBotUpdated = (input: {
+      machineId: string
+      name: string
+      discriminator: string
+      description?: string
+      owner: { name: string; discriminator: string }
+      ownerAuth?: OwnerAuthEnvelope
+    }) =>
+      pushBotEventToMachine(c.env, input.machineId, {
+        type: "bot:updated",
+        botId: id,
+        name: input.name,
+        discriminator: input.discriminator,
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ownerName: input.owner.name,
+        ownerDiscriminator: input.owner.discriminator,
+        ...(input.ownerAuth ? { ownerAuth: input.ownerAuth } : {}),
+      })
 
     if (body.profileOwnerAuthBackfill) {
       const buildBackfillResponse = (applied: boolean) =>
@@ -206,14 +224,12 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         const owner = await queries.user.getUserPublic(db, before.ownerUserId)
         if (owner) {
           const wsDescription = authCheck.proofCoversDescription ? (before.description ?? "") : undefined
-          await pushBotEventToMachine(c.env, before.machineId, {
-            type: "bot:updated",
-            botId: id,
+          await pushBotUpdated({
+            machineId: before.machineId,
             name: before.name,
             discriminator: before.discriminator,
             ...(wsDescription !== undefined ? { description: wsDescription } : {}),
-            ownerName: owner.name,
-            ownerDiscriminator: owner.discriminator,
+            owner,
             ownerAuth: authCheck.profileOwnerAuth,
           })
         }
@@ -455,14 +471,12 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         : body.description !== undefined
           ? (updated.description ?? "")
           : (updated.description || undefined)
-      await pushBotEventToMachine(c.env, before.machineId, {
-        type: "bot:updated",
-        botId: id,
+      await pushBotUpdated({
+        machineId: before.machineId,
         name: updated.name,
         discriminator: updated.discriminator,
         ...(wsDescription !== undefined ? { description: wsDescription } : {}),
-        ownerName: owner.name,
-        ownerDiscriminator: owner.discriminator,
+        owner,
         ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),
       })
     }
