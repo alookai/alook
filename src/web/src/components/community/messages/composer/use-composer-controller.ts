@@ -22,7 +22,6 @@ import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload
 import { resolveStickerDisplayUrl } from "@/hooks/community/use-memes"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { schedulePostFrame } from "@/lib/post-frame"
-import { tid } from "@/lib/community/testids"
 import { emitThemeInteraction } from "@/lib/theme/pack-registry-runtime"
 import {
   buildPlainTextComposerDoc,
@@ -57,6 +56,7 @@ import { mentionNodesForCaretInsertion, textNodeForCaretInsertion } from "./care
 import type { ComposerViewProps } from "./composer-view"
 import { useComposerSuggestions } from "./use-composer-suggestions"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
+import { useComposerAutoFocus } from "@/hooks/community/use-composer-auto-focus"
 import { useComposerReplyMention } from "./use-composer-reply-mention"
 import { createComposerFilePickerKeyboard } from "./composer-file-picker-keyboard"
 
@@ -897,37 +897,16 @@ export function useComposerController(
     send, setComposing, suppressSuggestions, syncDocState,
   ])
 
-  useEffect(() => {
-    if (!active || !autoFocus || !editor || isForumThreadBody || editor.isFocused) return
-    let cancelled = false
-    let cancelPostFrame: (() => void) | null = null
-    const frameId = requestAnimationFrame(() => {
-      cancelPostFrame = schedulePostFrame(() => {
-        if (cancelled || editor.isDestroyed || !protocol.get().active || editor.isFocused) return
-        if (shouldAutoFocus && !shouldAutoFocus()) return
-        const activeEl = document.activeElement
-        if (
-          activeEl?.closest(
-            `[data-testid="${tid.serverRailScroll}"], [data-testid="${tid.serverRailQuickSwitcher}"]`,
-          )
-        ) {
-          return
-        }
-        const blockingSurface = document.querySelector(
-          `[role="dialog"], [role="alertdialog"], [data-testid="${tid.messageSelectionQuotePill}"]`,
-        )
-        if (blockingSurface && !blockingSurface.contains(editor.view.dom)) return
-        const activeOverlay = activeEl?.closest('[role="menu"], [role="listbox"]')
-        if (activeOverlay && !activeOverlay.contains(editor.view.dom)) return
-        suppressSuggestions(() => editor.commands.focus("end", { scrollIntoView: false }))
-      })
-    })
-    return () => {
-      cancelled = true
-      cancelAnimationFrame(frameId)
-      cancelPostFrame?.()
-    }
-  }, [active, autoFocus, editor, channel, isForumThreadBody, protocol, shouldAutoFocus, suppressSuggestions])
+  useComposerAutoFocus({
+    active,
+    autoFocus,
+    editor,
+    channel,
+    isForumThreadBody,
+    protocol,
+    shouldAutoFocus,
+    suppressSuggestions,
+  })
 
   useComposerReplyMention({ editor, channelType, isForumThreadBody, replyingTo, members, suppressSuggestions })
 

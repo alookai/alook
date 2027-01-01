@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   composerDocumentExtensions: vi.fn(),
   preservePlainTextPaste: vi.fn(),
   serializeDocument: vi.fn(),
+  textSelectionAtEnd: vi.fn(),
   hoverCapable: true,
 }))
 
@@ -39,6 +40,11 @@ vi.mock("@tiptap/react", () => ({
 vi.mock("@tiptap/pm/model", () => ({
   DOMParser: {
     fromSchema: (...args: unknown[]) => mocks.fromSchema(...args),
+  },
+}))
+vi.mock("@tiptap/pm/state", () => ({
+  TextSelection: {
+    atEnd: (...args: unknown[]) => mocks.textSelectionAtEnd(...args),
   },
 }))
 vi.mock("@/hooks/use-file-attachments", () => ({
@@ -142,8 +148,14 @@ type TestEditor = {
   getJSON: ReturnType<typeof vi.fn>
   options?: { editable?: boolean }
   state: {
-    tr: object
-    selection: { from: number; to: number }
+    tr: {
+      setSelection?: ReturnType<typeof vi.fn>
+    }
+    selection: {
+      from: number
+      to: number
+      eq?: ReturnType<typeof vi.fn>
+    }
     doc: {
       content: { size: number }
       isEmpty?: () => boolean
@@ -153,6 +165,7 @@ type TestEditor = {
   view: {
     composing?: boolean
     dispatch: ReturnType<typeof vi.fn>
+    focus?: ReturnType<typeof vi.fn>
     dom: {
       setAttribute: ReturnType<typeof vi.fn>
       getAttribute?: ReturnType<typeof vi.fn>
@@ -188,10 +201,11 @@ describe("useComposerController", () => {
   let editor: TestEditor
   let clearContent: ReturnType<typeof vi.fn>
   let focus: ReturnType<typeof vi.fn>
+  let viewFocus: ReturnType<typeof vi.fn>
   let setContent: ReturnType<typeof vi.fn>
   let dispatch: ReturnType<typeof vi.fn>
   let setDomAttribute: ReturnType<typeof vi.fn>
-  let transaction: object
+  let transaction: { setSelection: ReturnType<typeof vi.fn> }
   let chainFocus: ReturnType<typeof vi.fn>
   let insertContent: ReturnType<typeof vi.fn>
   let run: ReturnType<typeof vi.fn>
@@ -210,10 +224,11 @@ describe("useComposerController", () => {
     pendingFiles = []
     clearContent = vi.fn()
     focus = vi.fn()
+    viewFocus = vi.fn()
     setContent = vi.fn()
     dispatch = vi.fn()
     setDomAttribute = vi.fn()
-    transaction = {}
+    transaction = { setSelection: vi.fn((selection: unknown) => ({ selection })) }
     run = vi.fn()
     insertContent = vi.fn(() => ({ run }))
     chainFocus = vi.fn(() => ({ insertContent }))
@@ -236,14 +251,22 @@ describe("useComposerController", () => {
       getJSON: vi.fn(() => ({ type: "doc" })),
       state: {
         tr: transaction,
-        selection: { from: 5, to: 5 },
+        selection: {
+          from: 5,
+          to: 5,
+          eq: vi.fn((other: { from: number; to: number }) => other.from === 5 && other.to === 5),
+        },
         doc: {
           content: { size: 10 },
           isEmpty: () => editor.isEmpty,
           textBetween: vi.fn((from: number, to: number) => to === 5 ? "o" : from === 5 ? "w" : ""),
         },
       },
-      view: { dispatch, dom: { setAttribute: setDomAttribute } },
+      view: {
+        dispatch,
+        focus: viewFocus,
+        dom: { setAttribute: setDomAttribute, contains: vi.fn(() => false) },
+      },
       setEditable: vi.fn(),
       commands: {
         blur: vi.fn(),
@@ -261,6 +284,10 @@ describe("useComposerController", () => {
     mocks.serializeDocument.mockImplementation((currentEditor: TestEditor) =>
       currentEditor.getText({ blockSeparator: "\n\n" }),
     )
+    mocks.textSelectionAtEnd.mockImplementation((doc: { content: { size: number } }) => ({
+      from: doc.content.size,
+      to: doc.content.size,
+    }))
     mocks.fromSchema.mockReturnValue({ parseSlice: mocks.parseSlice })
     mocks.useEditor.mockImplementation((options) => {
       editorOptions = options
@@ -1068,6 +1095,7 @@ describe("useComposerController", () => {
         }))
       })
       expect(document.activeElement).toBe(button)
+      expect(viewFocus).not.toHaveBeenCalled()
       expect(focus).not.toHaveBeenCalled()
       button.blur()
       await act(async () => {
@@ -1078,8 +1106,10 @@ describe("useComposerController", () => {
         }))
       })
       await waitFor(() => {
-        expect(focus).toHaveBeenCalledWith("end", { scrollIntoView: false })
+        expect(viewFocus).toHaveBeenCalledOnce()
       })
+      expect(dispatch).toHaveBeenCalledWith({ selection: { from: 10, to: 10 } })
+      expect(focus).not.toHaveBeenCalled()
     } finally {
       rail.remove()
     }
@@ -1098,9 +1128,12 @@ describe("useComposerController", () => {
       )
     })
     await waitFor(() => {
-      expect(focus).toHaveBeenCalledWith("end", { scrollIntoView: false })
+      expect(viewFocus).toHaveBeenCalledOnce()
     })
-    focus.mockClear()
+    expect(dispatch).toHaveBeenCalledWith({ selection: { from: 10, to: 10 } })
+    expect(focus).not.toHaveBeenCalled()
+    viewFocus.mockClear()
+    dispatch.mockClear()
 
     await act(async () => {
       renderer.rerender(
@@ -1111,6 +1144,7 @@ describe("useComposerController", () => {
         }),
       )
     })
+    expect(viewFocus).not.toHaveBeenCalled()
     expect(focus).not.toHaveBeenCalled()
     await act(async () => {
       renderer.rerender(
@@ -1123,9 +1157,10 @@ describe("useComposerController", () => {
       )
     })
     await waitFor(() => {
-      expect(focus).toHaveBeenCalledTimes(1)
+      expect(viewFocus).toHaveBeenCalledTimes(1)
     })
-    expect(focus).toHaveBeenLastCalledWith("end", { scrollIntoView: false })
+    expect(dispatch).toHaveBeenCalledWith({ selection: { from: 10, to: 10 } })
+    expect(focus).not.toHaveBeenCalled()
 
     focus.mockClear()
     await act(async () => {
@@ -2083,13 +2118,15 @@ describe("useComposerController", () => {
           autoFocus: true,
         }))
       })
-      expect(focus).not.toHaveBeenCalled()
+      expect(viewFocus).not.toHaveBeenCalled()
       act(() => { flushNextRaf() })
-      expect(focus).not.toHaveBeenCalled()
+      expect(viewFocus).not.toHaveBeenCalled()
       await act(async () => { await flushPostFrameTick() })
-      expect(focus).toHaveBeenCalledTimes(1)
-      expect(focus).toHaveBeenLastCalledWith("end", { scrollIntoView: false })
-      focus.mockClear()
+      expect(viewFocus).toHaveBeenCalledTimes(1)
+      expect(dispatch).toHaveBeenCalledWith({ selection: { from: 10, to: 10 } })
+      expect(focus).not.toHaveBeenCalled()
+      viewFocus.mockClear()
+      dispatch.mockClear()
 
       // 2. Cancels pending rAF on channel switch so only the latest channel focuses once.
       await act(async () => {
@@ -2113,8 +2150,9 @@ describe("useComposerController", () => {
       expect(rafQueue.size).toBe(1)
       act(() => { flushNextRaf() })
       await act(async () => { await flushPostFrameTick() })
-      expect(focus).toHaveBeenCalledTimes(1)
-      focus.mockClear()
+      expect(viewFocus).toHaveBeenCalledTimes(1)
+      expect(focus).not.toHaveBeenCalled()
+      viewFocus.mockClear()
 
       // 3. Cancels pending post-frame callback on unmount before flushPostFrameQueue runs.
       await act(async () => {
@@ -2128,7 +2166,7 @@ describe("useComposerController", () => {
       act(() => { flushNextRaf() })
       renderer.unmount()
       await act(async () => { await flushPostFrameTick() })
-      expect(focus).not.toHaveBeenCalled()
+      expect(viewFocus).not.toHaveBeenCalled()
 
       // 4. Same-tick sibling schedulePostFrame unmount trips cancelled guard cleanly.
       await act(async () => {
@@ -2141,7 +2179,7 @@ describe("useComposerController", () => {
       schedulePostFrame(() => { renderer.unmount() })
       act(() => { flushNextRaf() })
       await act(async () => { await flushPostFrameTick() })
-      expect(focus).not.toHaveBeenCalled()
+      expect(viewFocus).not.toHaveBeenCalled()
 
       // 5. Skips focus when rail item, blocking dialog, menu, shouldAutoFocus=false, isDestroyed, isFocused, or inactive trips before post-paint callback.
       const rail = document.createElement("div")
@@ -2160,7 +2198,7 @@ describe("useComposerController", () => {
         railButton.focus()
         act(() => { flushNextRaf() })
         await act(async () => { await flushPostFrameTick() })
-        expect(focus).not.toHaveBeenCalled()
+        expect(viewFocus).not.toHaveBeenCalled()
         railButton.blur()
         renderer.unmount()
       } finally {
@@ -2183,7 +2221,7 @@ describe("useComposerController", () => {
         })
         act(() => { flushNextRaf() })
         await act(async () => { await flushPostFrameTick() })
-        expect(focus).not.toHaveBeenCalled()
+        expect(viewFocus).not.toHaveBeenCalled()
         renderer.unmount()
       } finally {
         dialog.remove()
@@ -2205,7 +2243,7 @@ describe("useComposerController", () => {
         menuItem.focus()
         act(() => { flushNextRaf() })
         await act(async () => { await flushPostFrameTick() })
-        expect(focus).not.toHaveBeenCalled()
+        expect(viewFocus).not.toHaveBeenCalled()
         menuItem.blur()
         renderer.unmount()
       } finally {
@@ -2225,7 +2263,7 @@ describe("useComposerController", () => {
       allowFocus = false
       act(() => { flushNextRaf() })
       await act(async () => { await flushPostFrameTick() })
-      expect(focus).not.toHaveBeenCalled()
+      expect(viewFocus).not.toHaveBeenCalled()
       renderer.unmount()
 
       await act(async () => {
@@ -2238,7 +2276,7 @@ describe("useComposerController", () => {
       editor.isDestroyed = true
       act(() => { flushNextRaf() })
       await act(async () => { await flushPostFrameTick() })
-      expect(focus).not.toHaveBeenCalled()
+      expect(viewFocus).not.toHaveBeenCalled()
       editor.isDestroyed = false
       renderer.unmount()
 
@@ -2252,7 +2290,7 @@ describe("useComposerController", () => {
       editor.isFocused = true
       act(() => { flushNextRaf() })
       await act(async () => { await flushPostFrameTick() })
-      expect(focus).not.toHaveBeenCalled()
+      expect(viewFocus).not.toHaveBeenCalled()
       editor.isFocused = false
       renderer.unmount()
 
@@ -2266,7 +2304,7 @@ describe("useComposerController", () => {
       editor.on.mock.calls.filter(([event]) => event === "destroy").at(-1)?.[1]?.()
       act(() => { flushNextRaf() })
       await act(async () => { await flushPostFrameTick() })
-      expect(focus).not.toHaveBeenCalled()
+      expect(viewFocus).not.toHaveBeenCalled()
       renderer.unmount()
     } finally {
       rafSpy.mockRestore()
