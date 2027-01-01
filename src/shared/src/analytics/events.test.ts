@@ -12,6 +12,9 @@ import {
   BOT_REPLY_TTFT_EVENT,
   BOT_STEER_ACK_EVENT,
   DAEMON_CLONE_LIFECYCLE_EVENT,
+  DAEMON_INBOX_PULL_EVENT,
+  DAEMON_MESSAGE_SEND_EVENT,
+  DAEMON_PROXY_OP_ERROR_CODES,
   HISTORY_PAGINATE_OLDER_EVENT,
   NATIVE_SSH_ENROLL_EVENT,
   isPrivacyOptOutExempt,
@@ -410,6 +413,70 @@ describe("unified analytics contract", () => {
       { ...base, target: "create", outcome: "error", errorCode: "raw_error_message" },
       { ...base, kind: "lifecycle", target: "create", outcome: "error", errorCode: "clone_not_found" },
       { ...base, target: "delete", errorCode: "clone_not_found" },
+    ]
+    for (const ev of invalid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
+  })
+
+  it("enforces strict 0-PII allowlists for daemon.inbox_pull and daemon.message_send", () => {
+    const defaults = {
+      actorId: "u_123",
+      clientType: "daemon" as const,
+      platform: "macos" as const,
+      appVersion: "27.1.101",
+    }
+    const op = (
+      name: string,
+      surface: string,
+      target: string,
+      extra?: Record<string, unknown>,
+    ) => ({ kind: "operation", name, surface, target, ...extra })
+    const valid = [
+      op(DAEMON_INBOX_PULL_EVENT, "main", "cloud", { outcome: "ok", durationMs: 42 }),
+      op(DAEMON_INBOX_PULL_EVENT, "clone", "local", { outcome: "ok", durationMs: 0 }),
+      op(DAEMON_INBOX_PULL_EVENT, "main", "cloud", {
+        outcome: "timeout", errorCode: "upstream_timeout", durationMs: 20_000,
+      }),
+      op(DAEMON_INBOX_PULL_EVENT, "main", "cloud", {
+        outcome: "cancelled", errorCode: "client_aborted", durationMs: 12,
+      }),
+      op(DAEMON_MESSAGE_SEND_EVENT, "main", "community", { outcome: "ok", durationMs: 55 }),
+      op(DAEMON_MESSAGE_SEND_EVENT, "main", "forward", {
+        outcome: "error", errorCode: "dm_forward_forbidden", durationMs: 3,
+      }),
+      op(DAEMON_MESSAGE_SEND_EVENT, "main", "external", {
+        outcome: "timeout", errorCode: "pii_plugin_timeout", durationMs: 250,
+      }),
+      op(DAEMON_MESSAGE_SEND_EVENT, "clone", "local", {
+        outcome: "error", errorCode: "channel_not_aligned", durationMs: 1,
+      }),
+    ]
+    for (const ev of valid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).not.toBeNull()
+    for (const code of DAEMON_PROXY_OP_ERROR_CODES) {
+      expect(
+        parseAnalyticsEvent(
+          op(DAEMON_MESSAGE_SEND_EVENT, "main", "community", { outcome: "error", errorCode: code, durationMs: 5 }),
+          defaults,
+        ),
+        code,
+      ).not.toBeNull()
+    }
+
+    const invalid = [
+      op(DAEMON_INBOX_PULL_EVENT, "bot_wake", "cloud", { outcome: "ok" }),
+      op(DAEMON_INBOX_PULL_EVENT, "main", "community", { outcome: "ok" }),
+      op(DAEMON_INBOX_PULL_EVENT, "main", "cloud", { outcome: "ok", errorCode: "upstream_error" }),
+      op(DAEMON_INBOX_PULL_EVENT, "main", "cloud", { outcome: "error" }),
+      op(DAEMON_INBOX_PULL_EVENT, "main", "cloud", { outcome: "error", errorCode: "alice@example.com" }),
+      op(DAEMON_INBOX_PULL_EVENT, "main", "cloud", { outcome: "error", errorCode: "raw_error_code" }),
+      { kind: "lifecycle", name: DAEMON_INBOX_PULL_EVENT, surface: "main", target: "cloud", outcome: "ok" },
+      op(DAEMON_INBOX_PULL_EVENT, "main", "cloud"),
+      op(DAEMON_MESSAGE_SEND_EVENT, "workbench", "community", { outcome: "ok" }),
+      op(DAEMON_MESSAGE_SEND_EVENT, "main", "cloud", { outcome: "ok" }),
+      op(DAEMON_MESSAGE_SEND_EVENT, "main", "community", { outcome: "ok", errorCode: "pii_blocked" }),
+      op(DAEMON_MESSAGE_SEND_EVENT, "main", "community", { outcome: "timeout" }),
+      op(DAEMON_MESSAGE_SEND_EVENT, "main", "local", { outcome: "error", errorCode: "secret_token_leak" }),
+      { kind: "interaction", name: DAEMON_MESSAGE_SEND_EVENT, surface: "main", target: "local", outcome: "ok" },
+      op(DAEMON_MESSAGE_SEND_EVENT, "clone", "local"),
     ]
     for (const ev of invalid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
   })

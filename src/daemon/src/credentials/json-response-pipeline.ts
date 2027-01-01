@@ -3,6 +3,7 @@ import * as zlib from "node:zlib";
 import { AgentWakeCommandSchema, MAX_LOCAL_BRIDGE_WAKE_FRAMES } from "@alook/shared";
 import type { LocalWakeIngressResult } from "../daemon/local-services.js";
 import { normalizeContentEncoding } from "./proxy-body-helpers.js";
+import { tagProxyOpErrorCode } from "./proxy-op-telemetry.js";
 
 const DEFAULT_JSON_PIPELINE_MAX_BYTES = 64 * 1024;
 export const OWNER_VERIFY_MAX_BUFFER_BYTES = 2 * 1024 * 1024;
@@ -72,6 +73,7 @@ export function writeOwnerAuthVerifyFailed502(
   code = "owner_auth_verify_failed",
 ): void {
   if (res.destroyed || res.writableEnded) return;
+  tagProxyOpErrorCode(res, code);
   const payload = Buffer.from(JSON.stringify({ error, code }), "utf8");
   res.writeHead(502, { "content-type": "application/json", "content-length": String(payload.byteLength) });
   res.end(payload);

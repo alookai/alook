@@ -62,6 +62,7 @@ import {
   EmailOutboundRateLimiter,
 } from "./proxy-local-mail.js";
 import { createTriggerRoutes } from "./proxy-local-triggers.js";
+import { setProxyOpTarget } from "./proxy-op-telemetry.js";
 import { createRemoteTunnelClient } from "./proxy-remote-tunnel.js";
 import {
   DEFAULT_CAPABILITY_RESOLVER,
@@ -269,6 +270,7 @@ export async function startCredentialProxy(
       const isMutatingMethod = method !== "GET" && method !== "HEAD";
       const assertCloudWriteAlive = (): boolean => !isMutatingMethod || assertWriteAlive();
       if (reg.clone && matched.spec.id === "users.inbox.pull" && !reg.clone.ownerDmChannelId) {
+        setProxyOpTarget(res, "local");
         if (!assertCloudWriteAlive()) {
           req.resume();
           return;

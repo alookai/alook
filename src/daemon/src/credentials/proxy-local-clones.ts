@@ -23,6 +23,7 @@ import {
   writeJson,
 } from "./proxy-body-helpers.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
+import { setProxyOpTarget } from "./proxy-op-telemetry.js";
 import type { MatchedProxyRoute } from "./route-policy.js";
 
 const STRICT_POS_INT_RE = /^[1-9]\d*$/;
@@ -457,9 +458,11 @@ export async function dispatchLocalInboxPull(params: {
         const target = parseLocalClonesTarget(ack);
         if (!target) {
           if (!isLocalRef(ack)) return false;
+          setProxyOpTarget(res, "local");
           writeJson(res, 400, { error: "invalid local clones ref", code: "invalid_ref" });
           return true;
         }
+        setProxyOpTarget(res, "local");
         if (target.seq !== null) {
           writeJson(res, 400, {
             error: "inbox pull --ack target must be a channel or thread ref, not a message ref",
@@ -482,6 +485,7 @@ export async function dispatchLocalInboxPull(params: {
       }
     }
   }
+  setProxyOpTarget(res, "local");
 
   if (maxInvalid) {
     writeJson(res, 400, { error: "max must be a positive integer", code: "invalid_max" });
