@@ -499,7 +499,7 @@ internal object MobileLiveStatusNotifier {
             context, viewerUserId, presentation.primaryDeepLink, secret, LIVE_STATUS_ID,
         ) ?: return false
 
-        val builder = NotificationCompat.Builder(context, LIVE_STATUS_CHANNEL_ID)
+        val builder = createAlookNotificationBuilder(context, LIVE_STATUS_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_alook_live_status)
             .setContentTitle(presentation.title)
             .setContentText(presentation.collapsedText)

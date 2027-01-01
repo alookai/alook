@@ -20,6 +20,20 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import java.util.UUID
 
+internal const val ALOOK_ALLOW_SYSTEM_GENERATED_CONTEXTUAL_ACTIONS = false
+
+internal fun <T> applyAlookNotificationPolicy(
+    builder: T,
+    setAllowContextual: (T, Boolean) -> T,
+): T = setAllowContextual(builder, ALOOK_ALLOW_SYSTEM_GENERATED_CONTEXTUAL_ACTIONS)
+
+internal fun createAlookNotificationBuilder(
+    context: Context,
+    channelId: String,
+): NotificationCompat.Builder = applyAlookNotificationPolicy(
+    NotificationCompat.Builder(context, channelId),
+) { builder, allow -> builder.setAllowSystemGeneratedContextualActions(allow) }
+
 internal fun notifyIfPermitted(
     context: Context,
     tag: String,
@@ -120,7 +134,7 @@ internal fun buildPublicMessageNotification(
 ): Notification {
     val count = messageCount.coerceAtLeast(1)
     val body = context.resources.getQuantityString(R.plurals.alook_push_new_messages, count, count)
-    return NotificationCompat.Builder(context, AlookFirebaseMessagingService.CHANNEL_ID)
+    return createAlookNotificationBuilder(context, AlookFirebaseMessagingService.CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_alook_notification)
         .setContentTitle(context.getString(R.string.alook_widget_brand_name))
         .setContentText(body)
@@ -169,7 +183,7 @@ internal fun buildConversationNotification(
         putBoolean(EXTRA_NOTIFICATION_CAN_DIRECT_REPLY, canDirectReply)
     }
 
-    val builder = NotificationCompat.Builder(context, AlookFirebaseMessagingService.CHANNEL_ID)
+    val builder = createAlookNotificationBuilder(context, AlookFirebaseMessagingService.CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_alook_notification)
         .setContentTitle(conversationTitle)
         .setContentText(transientNotice ?: latestDisplay)
@@ -331,7 +345,7 @@ internal fun reconcileAccountNotificationSummary(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
-    val summaryBuilder = NotificationCompat.Builder(context, AlookFirebaseMessagingService.CHANNEL_ID)
+    val summaryBuilder = createAlookNotificationBuilder(context, AlookFirebaseMessagingService.CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_alook_notification)
         .setContentTitle(brand)
         .setContentText(summaryText)
