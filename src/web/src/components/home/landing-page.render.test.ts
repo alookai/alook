@@ -63,6 +63,7 @@ describe("landing identity profile preview", () => {
       const footer = dom.window.document.querySelector("footer")
       expect(footer).not.toBeNull()
       const brand = footer!.querySelector('a[aria-label="Alook home"]')
+      expect(dom.window.document.querySelector('[data-alook-language-trigger]')).not.toBeNull()
       const slogan = Array.from(footer!.querySelectorAll("p")).find(element => element.textContent === "Multi-Agent Collaboration for Team and Friends")
       const social = footer!.querySelector('[aria-label="Alook social links"]')
       const navigation = footer!.querySelector('nav[aria-label="Footer navigation"]')

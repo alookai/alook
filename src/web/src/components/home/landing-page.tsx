@@ -29,6 +29,7 @@ import { getLandingHeroHeadlineCopy, LANDING_HERO, type LandingValue } from "./l
 import { LandingHeroBackendBadge } from "./landing-hero-backend-badge"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link"
+import { LandingLanguageToggle } from "@/components/i18n/language-switcher"
 import { ThemeToggle } from "@/components/theme/theme-toggle"
 import { LandingClosingCollage } from "./landing-closing-collage"
 import { LandingReleaseSection } from "./landing-release-section"
@@ -228,8 +229,9 @@ export function LandingPageShell({
         artworkDecoration={<PaperFlurry />}
       />
 
-      {/* Light/dark switch pinned to the hero's bottom-left (Gus #2470). */}
+      {/* Light/dark & language controls pinned to the hero's top-right corner. */}
       <div className={styles.heroThemeToggle}>
+        <LandingLanguageToggle surface="landing_hero" />
         <ThemeToggle />
       </div>
 

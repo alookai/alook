@@ -10,7 +10,7 @@ import { BusinessFixtures } from "../preview/business-fixtures"
 import { SAMPLE_DB_PARTNER_PACK } from "../stories/business/server-themes-fixtures"
 import { BotPiiList } from "@/components/community/bots/bot-pii-list"
 import { AppearanceSettings } from "@/components/community/settings/appearance-settings"
-import { LanguageSettings } from "@/components/community/settings/language-settings"
+import { LanguageSwitcherButton } from "@/components/i18n/language-switcher"
 import { AutomationCodeForm } from "@/components/community/settings/automation-settings"
 import { ServerSettingsAdminTheme } from "@/components/community/settings/server-settings-theme"
 import { InboxPopover } from "@/components/community/shell/inbox/community-inbox-popover"
@@ -118,30 +118,52 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
   )
 
   it.each([
-    { widthPx: 358, expectedDirection: "column" as const, scale: "default" as const },
-    { widthPx: 414, expectedDirection: "column" as const, scale: "default" as const },
-    { widthPx: 576, expectedDirection: "row" as const, scale: "default" as const },
-    { widthPx: 350, expectedDirection: "column" as const, scale: "xlarge" as const },
-    { widthPx: 640, expectedDirection: "row" as const, scale: "xlarge" as const },
+    { widthPx: 358, scale: "default" as const },
+    { widthPx: 414, scale: "default" as const },
+    { widthPx: 576, scale: "default" as const },
+    { widthPx: 350, scale: "xlarge" as const },
+    { widthPx: 640, scale: "xlarge" as const },
   ])(
-    "keeps Language selector row responsive with zero horizontal overflow (width=$widthPx, scale=$scale)",
-    async ({ widthPx, expectedDirection, scale }) => {
+    "keeps Language switcher button and popover aligned with zero dividers or overflow (width=$widthPx, scale=$scale)",
+    async ({ widthPx, scale }) => {
       if (scale === "xlarge") document.documentElement.setAttribute(TEXT_SCALE_ATTR, "xlarge")
-      const host = await mountAtWidth(<LanguageSettings />, widthPx)
-      const card = host.querySelector<HTMLElement>("[data-language-settings-group]")!
-      expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1)
-
-      const row = card.firstElementChild as HTMLElement
-      const label = row.querySelector<HTMLElement>('[data-slot="label"]')!
-      const trigger = row.querySelector<HTMLElement>('[data-slot="select-trigger"]')!
-      const rowStyle = getComputedStyle(row)
-      expect(rowStyle.flexDirection).toBe(expectedDirection)
-      expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth + 1)
+      const host = await mountAtWidth(
+        <div className="flex items-center justify-end p-2">
+          <LanguageSwitcherButton />
+        </div>,
+        widthPx,
+      )
+      const trigger = host.querySelector<HTMLButtonElement>("[data-alook-language-trigger]")!
+      expect(trigger).not.toBeNull()
       expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
 
-      const labelRect = label.getBoundingClientRect()
-      const triggerRect = trigger.getBoundingClientRect()
-      expect(triggerRect.top >= labelRect.bottom - 1).toBe(expectedDirection === "column")
+      flushSync(() => {
+        trigger.click()
+      })
+      let popover: HTMLElement | null = null
+      for (let i = 0; i < 40 && !popover; i += 1) {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+        popover = document.querySelector<HTMLElement>("[data-alook-language-popover]")
+      }
+      expect(popover).not.toBeNull()
+      popover = popover!
+      expect(popover.querySelectorAll('hr, [data-slot="separator"]')).toHaveLength(0)
+      expect(popover.scrollWidth).toBeLessThanOrEqual(popover.clientWidth + 1)
+
+      const options = Array.from(popover.querySelectorAll<HTMLElement>('[data-slot="language-option"]'))
+      expect(options).toHaveLength(6)
+      const lefts: number[] = []
+      for (const option of options) {
+        const cs = getComputedStyle(option)
+        expect(cs.borderTopWidth).toBe("0px")
+        expect(cs.borderBottomWidth).toBe("0px")
+        const primary = option.querySelectorAll<HTMLElement>("span")[1]!
+        lefts.push(primary.getBoundingClientRect().left)
+        for (const span of option.querySelectorAll<HTMLElement>("span")) {
+          expect(span.scrollHeight).toBeLessThanOrEqual(span.clientHeight + 1.5)
+        }
+      }
+      expect(Math.max(...lefts) - Math.min(...lefts)).toBeLessThanOrEqual(0.5)
     },
   )
 

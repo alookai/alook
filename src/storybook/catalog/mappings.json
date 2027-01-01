@@ -2186,19 +2186,33 @@
     ],
     "reason": "UserSettings mounts the original AppearanceSettings controls. Theme selection is local; operating-system resolution requires separate runtime evidence."
   },
-  "src/web/src/components/community/settings/language-settings.tsx": {
+  "src/web/src/components/i18n/language-switcher-menu.tsx": {
     "kind": "composition",
     "examples": [
       {
         "story": "web-business-language-settings--english-light",
-        "region": "UserSettings > Language: standalone Language tab with dual-column locale dropdown (Light, English)"
-      },
-      {
-        "story": "web-business-language-settings--simplified-chinese-dark",
-        "region": "UserSettings > Language: standalone Language tab with dual-column locale dropdown (Dark, Simplified Chinese)"
+        "region": "UserSettings header: lazy-loaded zero-divider locale popover menu"
       }
     ],
-    "reason": "UserSettings mounts the original LanguageSettings controls. Locale persistence writes cookie and localStorage; page reload requires full browser runtime evidence."
+    "reason": "Mounted lazily by LanguageSwitcherButton and LandingLanguageToggle upon user interaction."
+  },
+  "src/web/src/components/i18n/language-switcher.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-language-settings--english-light",
+        "region": "UserSettings header: LanguageSwitcherButton beside Close opening zero-divider locale menu (Light, English)"
+      },
+      {
+        "story": "web-business-language-settings--mobile-english-dark",
+        "region": "UserSettings mobile header: LanguageSwitcherButton and >=44px locale options (Dark, Mobile)"
+      },
+      {
+        "story": "web-business-language-settings--landing-nav-light",
+        "region": "MarketingNav: LandingLanguageToggle beside ThemeToggle opening shared locale menu"
+      }
+    ],
+    "reason": "UserSettings and MarketingNav mount the shared LanguageSwitcherButton and LandingLanguageToggle controls. Locale persistence writes cookie and localStorage; page reload requires full browser runtime evidence."
   },
   "src/web/src/components/community/settings/user-settings.tsx": {
     "kind": "composition",
