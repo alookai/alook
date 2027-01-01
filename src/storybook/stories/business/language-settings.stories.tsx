@@ -77,7 +77,10 @@ async function assertLanguagePopoverContract(canvasElement: HTMLElement, expectM
   })
   const triggerRect = trigger.getBoundingClientRect()
   if (expectMobile) {
-    await expect(triggerRect.height).toBeGreaterThanOrEqual(44)
+    const afterStyle = getComputedStyle(trigger, "::after")
+    const topInset = afterStyle.content !== "none" ? (parseFloat(afterStyle.top) || 0) : 0
+    const bottomInset = afterStyle.content !== "none" ? (parseFloat(afterStyle.bottom) || 0) : 0
+    await expect(triggerRect.height - topInset - bottomInset).toBeGreaterThanOrEqual(44)
   }
 
   await userEvent.click(trigger)

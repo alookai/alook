@@ -94,10 +94,9 @@ export function LanguageSwitcherButton({
         onFocus={preload}
         onClick={handleClick}
         className={cn(
-          "h-11 max-w-44 gap-1.5 rounded-lg px-2.5 text-sm font-medium",
+          "h-8 max-w-44 gap-1.5 rounded-lg px-2.5 text-xs font-medium",
           "text-muted-foreground hover:text-foreground",
           "aria-expanded:bg-accent aria-expanded:text-foreground",
-          "sm:h-8 sm:text-xs",
           className,
         )}
       >
