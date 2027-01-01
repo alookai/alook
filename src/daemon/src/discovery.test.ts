@@ -4,8 +4,14 @@ import * as os from "os";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import {
+  AGENT_CLI_MISSING_CODE,
+  AGENT_CLI_MISSING_MESSAGE,
   resolveAlookCliPath,
   deriveCliFallbackCandidates,
+  deriveGlobalNpmCliCandidates,
+  isAlookBinShimPath,
+  isRealNonShimCliFile,
+  refreshWorkspaceCliLink,
   resolveAlookCliPathWithFallback,
   detectRuntimes,
   getAvailableRuntimes,
@@ -119,20 +125,331 @@ describe("deriveCliFallbackCandidates", () => {
     const candidates = deriveCliFallbackCandidates(primary);
     expect(candidates).not.toContain(primary);
   });
-});
-
-describe("resolveAlookCliPathWithFallback", () => {
-  it("returns existing path as-is", () => {
-    // Use this test file as a path we know exists
-    const thisFile = fileURLToPath(import.meta.url);
-    const result = resolveAlookCliPathWithFallback(thisFile);
-    expect(result).toBe(thisFile);
+  it("derives @alook/daemon candidate on Windows and rejects .alook/bin shim paths", () => {
+    const winPrimary = "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@other\\pkg\\dist\\cli\\index.js";
+    expect(deriveCliFallbackCandidates(winPrimary, "win32")).toEqual([
+      "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@alook\\daemon\\dist\\cli\\index.js",
+    ]);
+    expect(deriveCliFallbackCandidates("/home/user/ws/.alook/bin/alook", "linux")).toEqual([]);
+    expect(deriveCliFallbackCandidates("C:\\ws\\.alook\\bin\\alook.cmd", "win32")).toEqual([]);
   });
 
-  it("returns null resolved path when primary is missing and no fallbacks", () => {
-    const result = resolveAlookCliPathWithFallback("/tmp/definitely-does-not-exist-xyz.js");
-    // Should return the original (no fallback found either)
-    expect(result).toBe("/tmp/definitely-does-not-exist-xyz.js");
+  it("derives global npm candidates for POSIX and Windows (%APPDATA%\\npm) and rejects shim/empty paths", () => {
+    expect(deriveGlobalNpmCliCandidates("/usr/local/bin/node", "linux", {})).toEqual([
+      "/usr/local/lib/node_modules/@alook/daemon/dist/cli/index.js",
+    ]);
+    expect(deriveGlobalNpmCliCandidates("C:\\Program Files\\nodejs\\node.exe", "win32", {})).toEqual([
+      "C:\\Program Files\\nodejs\\node_modules\\@alook\\daemon\\dist\\cli\\index.js",
+    ]);
+    expect(deriveGlobalNpmCliCandidates(
+      "C:\\Program Files\\nodejs\\node.exe",
+      "win32",
+      { appdata: "C:\\Users\\user\\AppData\\Roaming" },
+    )).toEqual([
+      "C:\\Program Files\\nodejs\\node_modules\\@alook\\daemon\\dist\\cli\\index.js",
+      "C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@alook\\daemon\\dist\\cli\\index.js",
+    ]);
+    expect(deriveGlobalNpmCliCandidates("", "linux", {})).toEqual([]);
+    expect(deriveGlobalNpmCliCandidates("/ws/.alook/bin/node", "win32", {
+      APPDATA: "C:\\ws\\.alook\\bin",
+    })).toEqual([]);
+  });
+
+  it("detects .alook/bin shim paths across POSIX, Windows, and mixed casing without false positives", () => {
+    expect(isAlookBinShimPath("/home/user/ws/.alook/bin/alook")).toBe(true);
+    expect(isAlookBinShimPath("C:\\ws\\.Alook\\Bin\\alook.cmd")).toBe(true);
+    expect(isAlookBinShimPath("/home/user/.alook/runtime/slots/27.1.101/dist/cli/index.js")).toBe(false);
+  });
+});
+
+function writeSlotEntry(managedRoot: string, version: string): string {
+  const entry = path.join(managedRoot, "slots", version, "dist", "cli", "index.js");
+  fs.mkdirSync(path.dirname(entry), { recursive: true });
+  fs.writeFileSync(entry, "#!/usr/bin/env node\n", { mode: 0o755 });
+  return entry;
+}
+
+describe("resolveAlookCliPathWithFallback", () => {
+  it("returns existing real file as-is (fast path)", () => {
+    const thisFile = fileURLToPath(import.meta.url);
+    expect(resolveAlookCliPathWithFallback(thisFile)).toBe(thisFile);
+  });
+
+  it("returns null when primary is missing and no fallbacks exist", () => {
+    const root = mkTmp();
+    const result = resolveAlookCliPathWithFallback("/tmp/definitely-does-not-exist-xyz.js", {
+      managedRoot: null,
+      execPath: path.join(root, "bin", "node"),
+    });
+    expect(result).toBeNull();
+    expect(AGENT_CLI_MISSING_CODE).toBe("agent_cli_missing");
+    expect(AGENT_CLI_MISSING_MESSAGE).toContain("npx cache");
+  });
+
+  it("heals via sibling node_modules candidate before managed slots", () => {
+    const root = mkTmp();
+    const sibling = path.join(root, "node_modules", "@alook", "daemon", "dist", "cli", "index.js");
+    fs.mkdirSync(path.dirname(sibling), { recursive: true });
+    fs.writeFileSync(sibling, "#!/usr/bin/env node\n");
+    const missing = path.join(root, "node_modules", "@other", "pkg", "dist", "cli", "index.js");
+    const result = resolveAlookCliPathWithFallback(missing, {
+      managedRoot: null,
+      execPath: path.join(root, "bin", "node"),
+    });
+    expect(result).toBe(sibling);
+  });
+
+  it("heals deleted _npx path via ALOOK_HOME managed slots (exact daemonVersion > active pointer > newest)", () => {
+    const alookHome = mkTmp();
+    const managedRoot = path.join(alookHome, "runtime");
+    const vOld = writeSlotEntry(managedRoot, "27.1.100");
+    const vCur = writeSlotEntry(managedRoot, "27.1.101");
+    const vNew = writeSlotEntry(managedRoot, "27.1.102");
+    fs.writeFileSync(
+      path.join(managedRoot, "current.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        currentSlot: "27.1.100",
+        minSecurityVersion: "27.1.100",
+        highestManifestTimestamp: 1,
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+    const missingNpx = path.join(
+      mkTmp(), ".npm", "_npx", "dead", "node_modules", "@alook", "daemon", "dist", "cli", "index.js",
+    );
+    const isolatedExec = path.join(mkTmp(), "bin", "node");
+
+    // 1. Exact daemonVersion slot preferred even when active pointer and newer slots exist.
+    expect(resolveAlookCliPathWithFallback(missingNpx, {
+      daemonVersion: "27.1.101",
+      env: { ALOOK_HOME: alookHome },
+      execPath: isolatedExec,
+    })).toBe(vCur);
+
+    // 2. When exact daemonVersion is absent, respects valid active pointer in current.json.
+    expect(resolveAlookCliPathWithFallback(missingNpx, {
+      daemonVersion: "27.1.999",
+      env: { ALOOK_MANAGED_ROOT: managedRoot },
+      execPath: isolatedExec,
+    })).toBe(vOld);
+
+    // 3. When current.json is corrupt, falls back to newest valid slot in slots/.
+    fs.writeFileSync(path.join(managedRoot, "current.json"), "{not-json");
+    expect(resolveAlookCliPathWithFallback(missingNpx, {
+      daemonVersion: "27.1.999",
+      env: { ALOOK_HOME: alookHome },
+      execPath: isolatedExec,
+    })).toBe(vNew);
+  });
+
+  it("rejects .alook/bin shims, symlinks, and invalid slot directories", () => {
+    const root = mkTmp();
+    const shimPath = path.join(root, "ws", ".alook", "bin", "alook");
+    fs.mkdirSync(path.dirname(shimPath), { recursive: true });
+    fs.writeFileSync(shimPath, "#!/bin/sh\n", { mode: 0o755 });
+
+    const managedRoot = path.join(root, "runtime");
+    const realTarget = path.join(root, "real-cli.js");
+    fs.writeFileSync(realTarget, "#!/usr/bin/env node\n");
+
+    // Symlinked slot entry & non-version directory must be skipped.
+    const badSlotCliDir = path.join(managedRoot, "slots", "27.1.105", "dist", "cli");
+    fs.mkdirSync(badSlotCliDir, { recursive: true });
+    fs.symlinkSync(realTarget, path.join(badSlotCliDir, "index.js"));
+    fs.mkdirSync(path.join(managedRoot, "slots", "not-a-version", "dist", "cli"), { recursive: true });
+    fs.writeFileSync(path.join(managedRoot, "slots", "not-a-version", "dist", "cli", "index.js"), "x");
+
+    const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+    // Symlinked slot directory must be skipped.
+    const externalSlot = path.join(root, "ext-slot");
+    fs.mkdirSync(path.join(externalSlot, "dist", "cli"), { recursive: true });
+    fs.writeFileSync(path.join(externalSlot, "dist", "cli", "index.js"), "x");
+    fs.symlinkSync(externalSlot, path.join(managedRoot, "slots", "27.1.104"), dirLinkType);
+
+    const validSlot = writeSlotEntry(managedRoot, "27.1.103");
+    const isolatedExec = path.join(root, "bin", "node");
+
+    // Passing a real .alook/bin/alook shim file MUST NOT return itself; heals to real valid slot.
+    expect(resolveAlookCliPathWithFallback(shimPath, {
+      daemonVersion: "27.1.105",
+      managedRoot,
+      execPath: isolatedExec,
+    })).toBe(validSlot);
+
+    // Symlinked primary with no fallbacks returns null.
+    const primaryLink = path.join(root, "link-cli.js");
+    fs.symlinkSync(realTarget, primaryLink);
+    expect(resolveAlookCliPathWithFallback(primaryLink, {
+      managedRoot: null,
+      execPath: isolatedExec,
+    })).toBeNull();
+
+    // Managed slots dir with only incomplete/invalid slots returns null.
+    const emptyManaged = path.join(root, "empty-managed");
+    fs.mkdirSync(path.join(emptyManaged, "slots", "27.1.106", "dist", "cli"), { recursive: true });
+    expect(resolveAlookCliPathWithFallback(path.join(root, "missing.js"), {
+      daemonVersion: "27.1.101",
+      managedRoot: emptyManaged,
+      execPath: isolatedExec,
+    })).toBeNull();
+
+    // Semver sort picks 27.1.101 over 27.1.9 (not lexicographical).
+    const semverManaged = path.join(root, "semver-managed");
+    writeSlotEntry(semverManaged, "27.1.9");
+    const v101 = writeSlotEntry(semverManaged, "27.1.101");
+    expect(resolveAlookCliPathWithFallback(path.join(root, "missing.js"), {
+      daemonVersion: "27.1.500",
+      managedRoot: semverManaged,
+      execPath: isolatedExec,
+    })).toBe(v101);
+
+    // Symlinked parent directory pointing into .alook/bin is rejected via realpathSync.
+    const aliasParent = path.join(root, "alias-bin");
+    fs.symlinkSync(path.dirname(shimPath), aliasParent, dirLinkType);
+    expect(isRealNonShimCliFile(path.join(aliasParent, "alook"))).toBe(false);
+    expect(resolveAlookCliPathWithFallback(path.join(aliasParent, "alook"), {
+      managedRoot: null,
+      execPath: isolatedExec,
+    })).toBeNull();
+
+    // Symlinked managedRoot is rejected.
+    const realManagedTarget = path.join(root, "real-managed-target");
+    writeSlotEntry(realManagedTarget, "27.1.101");
+    const symManagedRoot = path.join(root, "sym-managed-root");
+    fs.symlinkSync(realManagedTarget, symManagedRoot, dirLinkType);
+    expect(resolveAlookCliPathWithFallback(path.join(root, "missing.js"), {
+      daemonVersion: "27.1.101",
+      managedRoot: symManagedRoot,
+      execPath: isolatedExec,
+    })).toBeNull();
+
+    // Explicit ALOOK_MANAGED_ROOT takes precedence over ALOOK_HOME/runtime even when both have slots.
+    const competingAlookHome = path.join(root, "competing-alook-home");
+    writeSlotEntry(path.join(competingAlookHome, "runtime"), "27.1.101");
+    expect(resolveAlookCliPathWithFallback(path.join(root, "missing.js"), {
+      daemonVersion: "27.1.101",
+      env: { ALOOK_HOME: competingAlookHome, ALOOK_MANAGED_ROOT: realManagedTarget },
+      execPath: isolatedExec,
+    })).toBe(path.join(realManagedTarget, "slots", "27.1.101", "dist", "cli", "index.js"));
+
+    // When ALOOK_HOME/runtime has no slots, falls through to ALOOK_MANAGED_ROOT / resolveManagedRoot(env).
+    const emptyAlookHome = path.join(root, "empty-alook-home");
+    fs.mkdirSync(path.join(emptyAlookHome, "runtime"), { recursive: true });
+    expect(resolveAlookCliPathWithFallback(path.join(root, "missing.js"), {
+      daemonVersion: "27.1.101",
+      env: { ALOOK_HOME: emptyAlookHome, ALOOK_MANAGED_ROOT: realManagedTarget },
+      execPath: isolatedExec,
+    })).toBe(path.join(realManagedTarget, "slots", "27.1.101", "dist", "cli", "index.js"));
+
+    // readdirSync failure on slots/ falls through cleanly to Step 4 (sibling global npm).
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const globalRoot = path.join(root, "global-node");
+      const globalExec = path.join(globalRoot, "bin", "node");
+      const globalEntry = path.join(globalRoot, "lib", "node_modules", "@alook", "daemon", "dist", "cli", "index.js");
+      fs.mkdirSync(path.dirname(globalEntry), { recursive: true });
+      fs.writeFileSync(globalEntry, "#!/usr/bin/env node\n");
+      const unreadableManaged = path.join(root, "unreadable-managed");
+      const unreadableSlots = path.join(unreadableManaged, "slots");
+      fs.mkdirSync(unreadableSlots, { recursive: true });
+      fs.chmodSync(unreadableSlots, 0o000);
+      try {
+        expect(resolveAlookCliPathWithFallback(path.join(root, "missing.js"), {
+          daemonVersion: "27.1.999",
+          managedRoot: unreadableManaged,
+          execPath: globalExec,
+          platform: "linux",
+        })).toBe(globalEntry);
+      } finally {
+        fs.chmodSync(unreadableSlots, 0o755);
+      }
+    }
+  });
+
+  it("heals via sibling global npm install next to execPath only when real file", () => {
+    const root = mkTmp();
+    const isWin = process.platform === "win32";
+    const fakeExec = isWin ? path.join(root, "node.exe") : path.join(root, "bin", "node");
+    const globalCli = isWin
+      ? path.join(root, "node_modules", "@alook", "daemon", "dist", "cli", "index.js")
+      : path.join(root, "lib", "node_modules", "@alook", "daemon", "dist", "cli", "index.js");
+    fs.mkdirSync(path.dirname(globalCli), { recursive: true });
+    fs.writeFileSync(globalCli, "#!/usr/bin/env node\n");
+
+    const missing = path.join(root, "gone", "index.js");
+    expect(resolveAlookCliPathWithFallback(missing, {
+      managedRoot: null,
+      execPath: fakeExec,
+      env: {},
+    })).toBe(globalCli);
+
+    // Replacing global CLI with symlink rejects it.
+    const other = path.join(root, "other.js");
+    fs.writeFileSync(other, "x");
+    fs.unlinkSync(globalCli);
+    fs.symlinkSync(other, globalCli);
+    expect(resolveAlookCliPathWithFallback(missing, {
+      managedRoot: null,
+      execPath: fakeExec,
+      env: {},
+    })).toBeNull();
+
+    // On Windows, also resolves real %APPDATA%\npm global install when sibling next to execPath is absent.
+    if (isWin) {
+      const appDataRoot = path.join(root, "appdata");
+      const appDataCli = path.join(
+        appDataRoot, "npm", "node_modules", "@alook", "daemon", "dist", "cli", "index.js",
+      );
+      fs.mkdirSync(path.dirname(appDataCli), { recursive: true });
+      fs.writeFileSync(appDataCli, "#!/usr/bin/env node\n");
+      expect(resolveAlookCliPathWithFallback(missing, {
+        managedRoot: null,
+        execPath: fakeExec,
+        env: { APPDATA: appDataRoot },
+      })).toBe(appDataCli);
+    }
+  });
+
+  it("refreshes workspace .alook/bin/alook wrapper on POSIX & Windows and preserves proxy-config.json", () => {
+    const root = mkTmp();
+    const workdir = path.join(root, "bot-ws");
+    const stateDir = path.join(workdir, ".alook");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const proxyConfigPath = path.join(stateDir, "proxy-config.json");
+    fs.writeFileSync(proxyConfigPath, JSON.stringify({ proxyUrl: "http://127.0.0.1:9", tokenFile: "/tmp/t" }));
+
+    const healedCli = path.join(root, "slots", "27.1.101", "dist", "cli", "index.js");
+    fs.mkdirSync(path.dirname(healedCli), { recursive: true });
+    fs.writeFileSync(healedCli, "#!/usr/bin/env node\n");
+
+    expect(refreshWorkspaceCliLink(workdir, healedCli, "linux")).toBe(true);
+    const posixWrapper = fs.readFileSync(path.join(stateDir, "bin", "alook"), "utf8");
+    expect(posixWrapper).toContain(healedCli);
+    expect(posixWrapper).toContain("ALOOK_PROXY_CONFIG=");
+
+    expect(refreshWorkspaceCliLink(workdir, healedCli, "win32")).toBe(true);
+    const winCmd = fs.readFileSync(path.join(stateDir, "bin", "alook.cmd"), "utf8");
+    expect(winCmd).toContain(healedCli);
+    expect(winCmd).toContain("ALOOK_PROXY_CONFIG=");
+
+    // Without proxy-config.json, refreshes cleanly without proxy env prefix.
+    fs.unlinkSync(proxyConfigPath);
+    expect(refreshWorkspaceCliLink(workdir, healedCli, "linux")).toBe(true);
+    expect(fs.readFileSync(path.join(stateDir, "bin", "alook"), "utf8")).not.toContain("ALOOK_PROXY_CONFIG=");
+
+    // Invalid workdir, shim CLI path, or symlinked .alook stateDir returns false cleanly.
+    expect(refreshWorkspaceCliLink(path.join(root, "missing-dir"), healedCli, "linux")).toBe(false);
+    expect(refreshWorkspaceCliLink(workdir, path.join(stateDir, "bin", "alook"), "linux")).toBe(false);
+    const symWs = path.join(root, "sym-ws");
+    const outsideDir = path.join(root, "outside-dir");
+    fs.mkdirSync(symWs, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.symlinkSync(
+      outsideDir,
+      path.join(symWs, ".alook"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    expect(refreshWorkspaceCliLink(symWs, healedCli, "linux")).toBe(false);
   });
 });
 

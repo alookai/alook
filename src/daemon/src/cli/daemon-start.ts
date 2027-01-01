@@ -670,7 +670,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         baseDir,
         daemonDir: daemonDirById(baseDir, machineId),
         statusFilePath: statusFilePathById(baseDir, machineId),
-        agentCliPath: resolveAlookCliPathWithFallback() ?? process.argv[1],
+        agentCliPath: resolveAlookCliPathWithFallback(undefined, { daemonVersion }) ?? process.argv[1],
         runtimeReport,
         healthyRuntimeIds,
         hostname: os.hostname(),

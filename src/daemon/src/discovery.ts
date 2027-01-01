@@ -8,10 +8,23 @@ import type {
   BackendUpdateCapability,
   RuntimeReasoningCatalog,
 } from "@alook/agent-driver";
+import { readEnvCaseInsensitive, writeCliLink } from "@alook/agent-driver/host";
+import { compareVersions, parseReleaseVersion } from "@alook/shared";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { applyAccountEnvToBase } from "./accounts/account-env.js";
 import { AccountStoreError, type ResolveAccountEnvFn } from "./accounts/account-store.js";
+import { managedSlotEntryPath, readManagedCurrentPointer, resolveManagedRoot } from "./cli/managed-slot-update.js";
 import { injectSystemProxyEnv } from "./daemon/system-proxy.js";
+import { readDaemonVersion } from "./version.js";
+
+export const AGENT_CLI_MISSING_CODE = "agent_cli_missing" as const;
+export const AGENT_CLI_MISSING_MESSAGE =
+  "Daemon CLI entrypoint is missing on disk (for example, an npx cache directory was cleaned). "
+  + "Restart or update @alook/daemon to restore bot replies.";
+export type ResolveAgentCliOptions = {
+  daemonVersion?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform;
+  execPath?: string; managedRoot?: string | null;
+};
 
 /**
  * Locate the Alook agent CLI entry point.
@@ -50,32 +63,81 @@ export function resolveAlookCliPath(moduleDir?: string): string | null {
   return fs.existsSync(target) ? target : null;
 }
 
-export function deriveCliFallbackCandidates(cliPath: string): string[] {
-  if (!cliPath) return [];
-  const normalized = cliPath.split(path.sep).join("/");
-  const marker = "/node_modules/";
-  const idx = normalized.indexOf(marker);
-  if (idx === -1) return [];
-
-  const globalRoot = cliPath.slice(0, idx + marker.length - 1);
-  const tail = path.join("dist", "cli", "index.js");
-  return [
-    path.join(globalRoot, "@alook", "daemon", tail),
-  ].filter((candidate) => candidate !== cliPath);
+const pathApiFor = (platform: NodeJS.Platform) => (platform === "win32" ? path.win32 : path.posix);
+export const isAlookBinShimPath = (p: string): boolean => /(?:^|[\\/])\.alook[\\/]bin(?:[\\/]|$)/i.test(p);
+const lstatOrNull = (p: string): fs.Stats | null => {
+  try { return fs.lstatSync(p); } catch { return null; }
+};
+const isDir = (p: string) => Boolean(lstatOrNull(p)?.isDirectory());
+export function isRealNonShimCliFile(p: string): boolean {
+  if (!p || isAlookBinShimPath(p) || !lstatOrNull(p)?.isFile()) return false;
+  try { return !isAlookBinShimPath(fs.realpathSync(p)); } catch { return false; }
 }
-
-export function resolveAlookCliPathWithFallback(primary?: string | null): string | null {
-  const resolved = primary ?? resolveAlookCliPath();
-  if (resolved && fs.existsSync(resolved)) return resolved;
-
-  if (resolved) {
-    const fallbacks = deriveCliFallbackCandidates(resolved);
-    for (const fallback of fallbacks) {
-      if (fs.existsSync(fallback)) return fallback;
+function resolveManagedSlotCliPath(opts?: ResolveAgentCliOptions): string | null {
+  const env = opts?.env ?? process.env;
+  const alookHome = readEnvCaseInsensitive(env, "ALOOK_HOME")?.trim();
+  const explicitManaged = readEnvCaseInsensitive(env, "ALOOK_MANAGED_ROOT")?.trim() || null;
+  const roots = opts?.managedRoot !== undefined
+    ? [opts.managedRoot]
+    : [explicitManaged, alookHome ? path.join(alookHome, "runtime") : null, resolveManagedRoot(env)];
+  for (const root of new Set(roots)) {
+    const slotsDir = root ? path.join(root, "slots") : null;
+    if (!root || !slotsDir || !isDir(root) || !isDir(slotsDir)) continue;
+    let active: string | undefined;
+    try { active = readManagedCurrentPointer(root)?.currentSlot; } catch {}
+    let scanned: string[] = [];
+    try {
+      scanned = fs.readdirSync(slotsDir, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && parseReleaseVersion(e.name) !== null)
+        .map((e) => e.name)
+        .sort((a, b) => compareVersions(parseReleaseVersion(b)!, parseReleaseVersion(a)!));
+    } catch {}
+    for (const ver of new Set([opts?.daemonVersion ?? readDaemonVersion(), active, ...scanned])) {
+      if (!ver || !parseReleaseVersion(ver)) continue;
+      const entry = managedSlotEntryPath(root, ver);
+      const cliDir = path.dirname(entry);
+      const dirs = [path.join(slotsDir, ver), path.dirname(cliDir), cliDir];
+      if (dirs.every(isDir) && isRealNonShimCliFile(entry)) return entry;
     }
   }
-
-  return resolved;
+  return null;
+}
+export function deriveGlobalNpmCliCandidates(
+  execPath = process.execPath, platform = process.platform, env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  const api = pathApiFor(platform);
+  const isWin = platform === "win32";
+  const tail = ["node_modules", "@alook", "daemon", "dist", "cli", "index.js"] as const;
+  const appData = isWin ? readEnvCaseInsensitive(env, "APPDATA")?.trim() : "";
+  const sib = execPath ? api.resolve(api.dirname(execPath), ...(isWin ? [] : ["..", "lib"]), ...tail) : "";
+  const cands = [sib, appData ? api.resolve(appData, "npm", ...tail) : ""];
+  return [...new Set(cands.filter((c) => Boolean(c) && !isAlookBinShimPath(c)))];
+}
+export function deriveCliFallbackCandidates(cliPath: string, platform = process.platform): string[] {
+  if (!cliPath || isAlookBinShimPath(cliPath)) return [];
+  const idx = cliPath.replaceAll("\\", "/").toLowerCase().indexOf("/node_modules/");
+  if (idx === -1) return [];
+  const cand = pathApiFor(platform).join(cliPath.slice(0, idx + 13), "@alook", "daemon", "dist", "cli", "index.js");
+  return cand !== cliPath && !isAlookBinShimPath(cand) ? [cand] : [];
+}
+export function resolveAlookCliPathWithFallback(primary?: string | null, opts?: ResolveAgentCliOptions): string | null {
+  const current = primary ?? resolveAlookCliPath();
+  if (current && isRealNonShimCliFile(current)) return current;
+  const platform = opts?.platform ?? process.platform;
+  const step4 = () =>
+    deriveGlobalNpmCliCandidates(opts?.execPath ?? process.execPath, platform, opts?.env).find(isRealNonShimCliFile);
+  return (current ? deriveCliFallbackCandidates(current, platform).find(isRealNonShimCliFile) : null)
+    ?? resolveManagedSlotCliPath(opts) ?? step4() ?? null;
+}
+export function refreshWorkspaceCliLink(workdir: string, cliPath: string, platform = process.platform): boolean {
+  if (!workdir || !isDir(workdir) || !isRealNonShimCliFile(cliPath)) return false;
+  const stateDir = path.join(workdir, ".alook");
+  const proxyConfigPath = path.join(stateDir, "proxy-config.json");
+  const opts = lstatOrNull(proxyConfigPath)?.isFile() ? { proxyConfigPath, envPrefix: "ALOOK" } : undefined;
+  try {
+    writeCliLink(stateDir, "alook", cliPath, platform, opts);
+    return true;
+  } catch { return false; }
 }
 
 export interface RuntimeInfo {

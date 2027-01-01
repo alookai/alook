@@ -199,6 +199,7 @@ function buildCloneWorkloadSpec(
           ...(latest.ownerDmRef ? { ownerDmRef: latest.ownerDmRef } : {}), hostConfig: config,
         }),
         ...(host.opts.resolveAccountEnv ? { resolveAccountEnv: host.opts.resolveAccountEnv } : {}),
+        agentCliPath: liveMain.agentCliPath, onAgentCliPathHealed: liveMain.onAgentCliPathHealed,
         credentialProxy: {
           broker: host.broker, proxyUrl: "", runnerKey: liveMain.runnerKey ?? "",
           capabilities: voucher.capabilities, preMintedVoucher: voucher,
@@ -215,6 +216,7 @@ function buildCloneWorkloadSpec(
         runtimeConfig: sessionRuntimeConfig,
         ...(ctx.config.sessionId ? { resumeSessionId: ctx.config.sessionId } : {}),
         ...(ctx.resolveAccountEnv ? { resolveAccountEnv: ctx.resolveAccountEnv } : {}),
+        agentCliPath: ctx.agentCliPath, onAgentCliPathHealed: ctx.onAgentCliPathHealed,
         ...(prepareDeliveryBatch ? { prepareDeliveryBatch } : {}),
       });
     },

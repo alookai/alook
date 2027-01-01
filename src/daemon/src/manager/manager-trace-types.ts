@@ -111,6 +111,8 @@ export interface PendingDeliveryTrace {
 
 export interface ActiveSpawnState {
   agentId: string;
+  workingDirectory?: string; agentCliPath?: string;
+  onAgentCliPathHealed?: (nextPath: string) => void;
   session: DaemonAgentSession | null;
   pendingFactory?: Promise<void>;
   pendingStop?: Promise<void>;

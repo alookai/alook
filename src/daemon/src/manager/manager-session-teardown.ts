@@ -4,7 +4,8 @@ import { isPoolRateLimitError } from "../accounts/account-autoswitch.js";
 import { sanitizeExitErrorCode } from "../telemetry/native-analytics.js";
 import type { AgentMsg, ManagerEvent } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
-import { abortUnreadForAccountRollover } from "./manager-delivery-pipeline.js";
+import { AGENT_CLI_MISSING_CODE } from "../discovery.js";
+import { abortUnreadForAccountRollover, guardWarmCliDelivery } from "./manager-delivery-pipeline.js";
 import {
   emitWorkloadRuntimeError,
   emitWorkloadTurnEnded,
@@ -99,6 +100,7 @@ export function createSessionLifecycleHandlers(
       && (
         reason === "authentication_required"
         || reason === "incompatible_configuration"
+        || reason === AGENT_CLI_MISSING_CODE
         || isPoolRateLimitError(driverId, reason ?? "", message ?? "")
       );
     if (refusedCloneFallback) {
@@ -585,8 +587,12 @@ export function createSessionLifecycleHandlers(
   };
 
   const hasUnreadPreparer = Boolean(workload?.prepareUnreadDelivery ?? host.opts.prepareUnreadDelivery);
-  const prepareDeliveryBatch: DeliveryBatchPreparer | undefined = hasUnreadPreparer
+  const prepareDeliveryBatch: DeliveryBatchPreparer | undefined = hasUnreadPreparer || Boolean(state.agentCliPath)
     ? async (batch, context) => {
+        if (state.hasEstablished && !guardWarmCliDelivery(
+          host, state, batch.map((m) => m.id), driverId, state.activeSpan != null, state.activeSpan,
+        )) return [];
+        if (!hasUnreadPreparer) return batch;
         const unreadIndices: number[] = [];
         for (let i = 0; i < batch.length; i += 1) {
           if (state.pendingUnreadMessages.has(batch[i]!.id)) {

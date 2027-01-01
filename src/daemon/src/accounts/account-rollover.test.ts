@@ -558,7 +558,7 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       workingDirectory: root,
       standingPrompt: "test",
       prompt: "hi",
-      agentCliPath: "/usr/local/bin/alook",
+      agentCliPath: process.execPath,
       resolveAccountEnv,
       credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "rk_1", capabilities: ["read"] },
       config: { runtimeConfig: makeRuntimeConfig({ runtime: backend }) },

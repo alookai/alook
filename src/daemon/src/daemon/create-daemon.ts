@@ -295,7 +295,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   }, 24 * 60 * 60 * 1000);
   timelineSweepTimer.unref?.();
 
-  const resolvedCliPath = resolveAlookCliPathWithFallback(opts.agentCliPath);
+  let liveAgentCliPath =
+    resolveAlookCliPathWithFallback(opts.agentCliPath, { daemonVersion: opts.daemonVersion }) ?? opts.agentCliPath;
+  const onAgentCliPathHealed = (nextPath: string): void => {
+    if (liveAgentCliPath === nextPath) return;
+    log.warn("agent CLI path missing; self-healed", { previousPath: liveAgentCliPath ?? null, healedPath: nextPath });
+    liveAgentCliPath = nextPath;
+  };
   const onRuntimeRawLine = createRuntimeRawLineTap({
     traceDir: opts.fsmTraceDir,
     enabledAgentIds: parseRuntimeRawTraceAgentIds(process.env[RUNTIME_RAW_TRACE_AGENT_IDS_ENV]),
@@ -460,7 +466,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     broker,
     machineService: localMachineService,
     capabilities: opts.capabilities,
-    agentCliPath: resolvedCliPath ?? opts.agentCliPath,
+    agentCliPath: () => liveAgentCliPath, onAgentCliPathHealed,
     workdirFor,
     daemonSessionFactory,
     sessionSupportsBatchPreparation: opts.sessionSupportsBatchPreparation ?? !opts.sessionFactory,
@@ -714,7 +720,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
 
   const manager = new AgentProcessManager(createDaemonManagerOptions({
     opts,
-    resolvedCliPath,
+    resolvedCliPath: () => liveAgentCliPath, onAgentCliPathHealed,
     workdirFor,
     broker,
     proxyUrl: proxy.url,

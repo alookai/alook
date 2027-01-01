@@ -404,6 +404,7 @@ describe("native-analytics", () => {
     expect(sanitizeExitErrorCode(null, null)).toBe("abnormal_exit");
 
     expect(sanitizeCloneErrorCode("enoent", "clone_spawn_failed")).toBe("enoent");
+    expect(sanitizeCloneErrorCode("agent_cli_missing", "errored")).toBe("agent_cli_missing");
     expect(sanitizeCloneErrorCode("signal_sigterm", "abnormal_exit")).toBe("signal_sigterm");
     expect(sanitizeCloneErrorCode("exit_0xc000013a", "abnormal_exit")).toBe("exit_0xc000013a");
     expect(sanitizeCloneErrorCode("claude.rate_limited", "errored")).toBe("claude.rate_limited");

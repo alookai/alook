@@ -29,7 +29,8 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   broker: CredentialBroker;
   machineService?: CloneMachineRuntimeReader;
   capabilities: string[];
-  agentCliPath: string | undefined;
+  agentCliPath: string | undefined | (() => string | undefined);
+  onAgentCliPathHealed?: (nextPath: string) => void;
   workdirFor: (agentId: string) => string;
   daemonSessionFactory: SessionFactory;
   sessionSupportsBatchPreparation?: boolean;
@@ -184,6 +185,8 @@ export function createDaemonLocalCloneRuntime(
         ...(!hasLiveMain && !botMeta.runtime ? { runtimeHydrationPending: true } : {}),
         model: activeModel,
         hostConfig: buildBotHostConfig(botMeta),
+        agentCliPath: typeof deps.agentCliPath === "function" ? deps.agentCliPath() : deps.agentCliPath,
+        onAgentCliPathHealed: deps.onAgentCliPathHealed,
       };
     },
     ...(deps.isStopping ? { isStopping: deps.isStopping } : {}),
@@ -211,6 +214,7 @@ export function createDaemonLocalCloneRuntime(
       resumeSessionId,
       resolveAccountEnv: pinnedResolveAccountEnv,
       prepareDeliveryBatch,
+      agentCliPath, onAgentCliPathHealed,
     }) => {
       const { botMeta, runnerKey, activeBackend: parentBackend } = resolveParentState(agentId);
       if (!runtimeConfig || !runnerKey || (!parentBackend && !clone.override)) {
@@ -228,7 +232,7 @@ export function createDaemonLocalCloneRuntime(
         ...(prepareDeliveryBatch ? { prepareDeliveryBatch } : {}),
         ctx: {
           agentId, launchId: voucher.launchId, workingDirectory, standingPrompt, prompt: "",
-          agentCliPath: deps.agentCliPath,
+          agentCliPath, onAgentCliPathHealed,
           ...(resolveAccountEnv ? { resolveAccountEnv } : {}),
           credentialProxy: {
             broker: deps.broker, proxyUrl: proxyUrlRef, runnerKey,

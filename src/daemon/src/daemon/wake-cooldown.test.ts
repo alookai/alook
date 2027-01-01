@@ -679,6 +679,40 @@ describe("Daemon background-wake cooldown gates", () => {
     cooldown.clearAgent("bot_generic");
     expect(cooldown.canRunBackgroundWake("bot_generic", "local_trigger")).toBe(true);
 
+    // agent_cli_missing arms per-agent background-wake cooldown and clears on observeTurnSuccess
+    const cliCooldownOps: Array<{ name: string; errorCode?: string }> = [];
+    const cliCooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "codex-cli", accountId: null, hasCustomEndpoint: false }),
+      onOpTelemetry: (ev) => {
+        cliCooldownOps.push({ name: ev.name, errorCode: ev.errorCode });
+      },
+      now: () => nowMs,
+    });
+    expect(cliCooldown.observeRuntimeError({
+      agentId: "bot_cli",
+      backendId: "codex-cli",
+      code: "agent_cli_missing",
+      message: "Daemon CLI entrypoint is missing on disk.",
+    })).toBeNull();
+    expect(cliCooldown.canRunBackgroundWake("bot_cli", "cloud_schedule")).toBe(true);
+    const cliArmed = cliCooldown.observeRuntimeError({
+      agentId: "bot_cli",
+      backendId: "codex-cli",
+      code: "agent_cli_missing",
+      message: "Daemon CLI entrypoint is missing on disk.",
+    });
+    expect(cliArmed).toMatchObject({
+      kind: "spawn_failure",
+      code: "agent_cli_missing",
+      untilMs: nowMs + SPAWN_FAILURE_BACKOFF_MS[0]!,
+    });
+    expect(cliCooldown.canRunBackgroundWake("bot_cli", "cloud_schedule")).toBe(false);
+    expect(cliCooldown.canRunBackgroundWake("bot_cli", "local_trigger")).toBe(false);
+    expect(cliCooldown.canRunBackgroundWake("bot_other", "cloud_schedule")).toBe(true);
+    expect(cliCooldownOps).toEqual([{ name: "daemon.wake_cooldown", errorCode: "agent_cli_missing" }]);
+    cliCooldown.observeTurnSuccess("bot_cli");
+    expect(cliCooldown.canRunBackgroundWake("bot_cli", "cloud_schedule")).toBe(true);
+
     // End-to-end manager teardown check: failed_to_start details -> telemetry, audit, and cooldown arming
     const opEvents: Array<{ errorCode?: string; target?: string }> = [];
     const auditEvents: Array<{ kind: string; payload: { code?: string } }> = [];
