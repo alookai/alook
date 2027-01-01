@@ -16,6 +16,7 @@ import {
   writeShareCardToClipboard,
 } from "@/lib/community/media/share-image-export"
 import { copyMobileShareImage, saveMobileShareImage } from "@/lib/community/media/mobile-share-image"
+import { parseTauriCommandError } from "@/lib/community/native-error"
 import { getTransferCapabilities, probeMobileTransferCapabilities } from "./capabilities"
 
 export type MediaTransferSource =
@@ -163,17 +164,24 @@ export async function copyImage(
     return { status: "ok", message: m.common_state_copied() }
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return { status: "cancelled" }
-    const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
-      ? error.code
-      : undefined
-    if (code === "cancelled") return { status: "cancelled" }
-    if (code === "image_too_large") {
-      return { status: "error", code, message: m.community_messages_transfer_image_too_large_copy() }
+    const parsed = parseTauriCommandError(error)
+    const token = parsed.code ?? (parsed.message || undefined)
+    if (token === "cancelled") return { status: "cancelled" }
+    if (token === "image_too_large") {
+      return {
+        status: "error",
+        code: "image_too_large",
+        message: m.community_messages_transfer_image_too_large_copy(),
+      }
     }
-    if (code === "busy") {
-      return { status: "error", code, message: m.community_messages_transfer_in_progress() }
+    if (token === "busy") {
+      return { status: "error", code: "busy", message: m.community_messages_transfer_in_progress() }
     }
-    return { status: "error", code, message: m.community_messages_transfer_copy_error() }
+    return {
+      status: "error",
+      ...(parsed.code ? { code: parsed.code } : {}),
+      message: m.community_messages_transfer_copy_error(),
+    }
   }
 }
 
@@ -224,17 +232,24 @@ export async function saveToPhotos(
     return { status: "ok", message, destination: receipt.destination }
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return { status: "cancelled" }
-    const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
-      ? error.code
-      : undefined
-    if (code === "cancelled") return { status: "cancelled" }
-    if (code === "permission_denied") {
-      return { status: "error", code, message: m.community_messages_transfer_allow_photos() }
+    const parsed = parseTauriCommandError(error)
+    const token = parsed.code ?? (parsed.message || undefined)
+    if (token === "cancelled") return { status: "cancelled" }
+    if (token === "permission_denied") {
+      return { status: "error", code: "permission_denied", message: m.community_messages_transfer_allow_photos() }
     }
-    if (code === "image_too_large") {
-      return { status: "error", code, message: m.community_messages_transfer_image_too_large_save() }
+    if (token === "image_too_large") {
+      return {
+        status: "error",
+        code: "image_too_large",
+        message: m.community_messages_transfer_image_too_large_save(),
+      }
     }
-    return { status: "error", code, message: m.community_messages_transfer_save_error() }
+    return {
+      status: "error",
+      ...(parsed.code ? { code: parsed.code } : {}),
+      message: m.community_messages_transfer_save_error(),
+    }
   }
 }
 
@@ -278,7 +293,8 @@ export async function shareOutText(
         destination: receipt.destination ?? "share",
       }
     } catch (error) {
-      const token = typeof error === "string" ? error : error instanceof Error ? error.message : ""
+      const parsed = parseTauriCommandError(error)
+      const token = parsed.code ?? parsed.message
       if (token === "cancelled") return { status: "cancelled" }
       if (token === "busy") {
         return { status: "error", code: "busy", message: m.community_messages_transfer_share_already_open() }

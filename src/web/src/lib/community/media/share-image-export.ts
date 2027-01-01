@@ -35,29 +35,39 @@ export class ShareImageExportError extends Error {
   }
 }
 
-import { isOutdatedNativeError } from "../native-error"
+import { isOutdatedNativeError, parseTauriCommandError } from "../native-error"
 
 export { isOutdatedNativeError }
 
 function shareImageExportErrorCode(error: unknown): string | null {
-  if (typeof error !== "object" || error === null) return null
-  const value = error as { name?: unknown; code?: unknown }
-  if (typeof value.code !== "string") return null
+  const parsed = parseTauriCommandError(error)
+  if (!parsed.code) return null
+  const name = typeof error === "object" && error !== null
+    ? (error as { name?: unknown }).name
+    : undefined
   if (
-    value.name === "ShareImageExportError"
-    || value.name === "MobileShareImageError"
-    || value.code === "image_too_large"
+    name === "ShareImageExportError"
+    || name === "MobileShareImageError"
+    || parsed.code === "image_too_large"
+    || parsed.code === "cancelled"
+    || parsed.code === "permission_denied"
+    || parsed.code === "outdated_client"
   ) {
-    return value.code
+    return parsed.code
   }
   return null
 }
 
 function isNonRecoverableDesktopClipboardError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false
-  const value = error as { name?: unknown; code?: unknown }
-  if (value.name === "AbortError") return true
-  return value.code === "image_too_large" || value.code === "untrusted_caller"
+  if (
+    typeof error === "object"
+    && error !== null
+    && (error as { name?: unknown }).name === "AbortError"
+  ) {
+    return true
+  }
+  const { code } = parseTauriCommandError(error)
+  return code === "image_too_large" || code === "untrusted_caller"
 }
 
 function normalizeDesktopClipboardError(nativeError: unknown, fallbackError?: unknown): unknown {

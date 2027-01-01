@@ -1044,4 +1044,89 @@ describe("unified outbound transfer actions", () => {
     fireEvent.click(saveItem)
     await waitFor(() => expect(errorSpy).toHaveBeenCalledWith("Couldn’t save"))
   })
+
+  it("handles structured TauriCommandError, JSON-encoded, and N-1 legacy strings across transfer actions", async () => {
+    vi.stubGlobal("Blob", NodeBlob)
+    const copyInvoke = vi.fn()
+      .mockRejectedValueOnce({ code: "busy", message: "Another image action is active" })
+      .mockRejectedValueOnce(JSON.stringify({ code: "image_too_large", message: "Too large" }))
+      .mockRejectedValueOnce("cancelled")
+      .mockRejectedValueOnce({ code: "write_failed", message: "Clipboard write failed" })
+    installTauri(copyInvoke, "Macintosh")
+
+    expect(await copyImage({ kind: "blob", blob: makePngBlob(), name: "a.png" })).toEqual({
+      status: "error",
+      code: "busy",
+      message: "Another transfer is already in progress",
+    })
+    expect(await copyImage({ kind: "blob", blob: makePngBlob(), name: "a.png" })).toEqual({
+      status: "error",
+      code: "image_too_large",
+      message: "Image is too large to copy",
+    })
+    expect(await copyImage({ kind: "blob", blob: makePngBlob(), name: "a.png" })).toEqual({
+      status: "cancelled",
+    })
+    expect(await copyImage({ kind: "blob", blob: makePngBlob(), name: "a.png" })).toEqual({
+      status: "error",
+      code: "write_failed",
+      message: "Couldn’t copy",
+    })
+
+    resetTransferCapabilitiesForTest()
+    const legacySaveInvoke = vi.fn(async (cmd: string) => {
+      if (cmd === "mobile_transfer_capabilities") {
+        throw new Error("Command mobile_transfer_capabilities not found")
+      }
+      throw { code: "permission_denied", message: "Photos denied" }
+    })
+    installTauri(legacySaveInvoke, "iPhone")
+    expect(await saveToPhotos({ kind: "blob", blob: makePngBlob(), name: "a.png" })).toEqual({
+      status: "error",
+      code: "permission_denied",
+      message: "Allow Photos access in Settings",
+    })
+
+    legacySaveInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "mobile_transfer_capabilities") {
+        throw new Error("Command mobile_transfer_capabilities not found")
+      }
+      throw { code: "cancelled", message: "Cancelled" }
+    })
+    expect(await saveToPhotos({ kind: "blob", blob: makePngBlob(), name: "a.png" })).toEqual({
+      status: "cancelled",
+    })
+
+    legacySaveInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "mobile_transfer_capabilities") {
+        throw new Error("Command mobile_transfer_capabilities not found")
+      }
+      throw { code: "image_too_large", message: "Too large" }
+    })
+    expect(await saveToPhotos({ kind: "blob", blob: makePngBlob(), name: "a.png" })).toEqual({
+      status: "error",
+      code: "image_too_large",
+      message: "Image is too large — try Save file",
+    })
+
+    resetTransferCapabilitiesForTest()
+    let shareError: unknown = { code: "busy", message: "Share sheet open" }
+    const shareInvoke = makeFileSaveInvoke({
+      onShareText: () => { throw shareError },
+    })
+    installTauri(shareInvoke, "iPhone")
+    expect(await shareOutText({ text: "hello" })).toEqual({
+      status: "error",
+      code: "busy",
+      message: "Another share is already open",
+    })
+    shareError = JSON.stringify({ code: "cancelled", message: "User dismissed" })
+    expect(await shareOutText({ text: "hello" })).toEqual({ status: "cancelled" })
+    shareError = "busy"
+    expect(await shareOutText({ text: "hello" })).toEqual({
+      status: "error",
+      code: "busy",
+      message: "Another share is already open",
+    })
+  })
 })

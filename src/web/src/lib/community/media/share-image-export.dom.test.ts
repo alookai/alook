@@ -179,4 +179,32 @@ describe("share-image-export", () => {
       setLocale("en", { reload: false })
     }
   })
+
+  it("handles structured and JSON-encoded TauriCommandError payloads in clipboard and share messages", async () => {
+    const jsonTooLarge = JSON.stringify({
+      code: "image_too_large",
+      message: "Image exceeds the desktop limit",
+    })
+    const invoke = vi.fn().mockRejectedValue(jsonTooLarge)
+    const write = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal("window", { __TAURI__: { core: { invoke } } })
+    vi.stubGlobal("navigator", { userAgent: "Macintosh", clipboard: { write } })
+    vi.stubGlobal("ClipboardItem", ClipboardItemStub)
+
+    await expect(
+      writeShareCardToClipboard(new Blob(["png"], { type: "image/png" })),
+    ).rejects.toBe(jsonTooLarge)
+    expect(write).not.toHaveBeenCalled()
+
+    expect(shareImageErrorMessage(jsonTooLarge, "copy", false)).toBe(
+      m.community_messages_share_too_large_messages(),
+    )
+    expect(shareImageErrorMessage({ code: "cancelled", message: "Cancelled" }, "download", true)).toBeNull()
+    expect(shareImageErrorMessage({ code: "permission_denied", message: "Denied" }, "download", true)).toBe(
+      m.community_messages_share_photos_permission(),
+    )
+    expect(shareImageErrorMessage({ code: "write_failed", message: "Disk full" }, "copy", false)).toBe(
+      m.community_messages_share_copy_try_download(),
+    )
+  })
 })

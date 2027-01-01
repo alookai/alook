@@ -1,3 +1,4 @@
+use crate::ipc_error::TauriCommandError;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 
@@ -44,21 +45,6 @@ pub struct Activation {
     pub deep_link_path: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct MobileSystemNotificationError {
-    pub code: String,
-    pub message: String,
-}
-
-impl MobileSystemNotificationError {
-    pub fn new(code: &str, message: impl Into<String>) -> Self {
-        Self {
-            code: code.to_string(),
-            message: message.into(),
-        }
-    }
-}
-
 fn safe_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
@@ -68,11 +54,11 @@ fn safe_id(value: &str) -> bool {
 }
 
 #[cfg_attr(not(mobile), allow(dead_code))]
-pub fn validate_target_id(target_id: &str) -> Result<(), MobileSystemNotificationError> {
+pub fn validate_target_id(target_id: &str) -> Result<(), TauriCommandError> {
     if safe_id(target_id) {
         Ok(())
     } else {
-        Err(MobileSystemNotificationError::new(
+        Err(TauriCommandError::new(
             "invalid_request",
             "Notification target id is invalid",
         ))
@@ -147,35 +133,35 @@ pub fn valid_deep_link_path(value: &str) -> bool {
 }
 
 #[cfg_attr(not(mobile), allow(dead_code))]
-pub fn validate_direct_reply_token(token: &str) -> Result<(), MobileSystemNotificationError> {
+pub fn validate_direct_reply_token(token: &str) -> Result<(), TauriCommandError> {
     let valid = token
         .strip_prefix("adr_")
         .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
     if valid {
         Ok(())
     } else {
-        Err(MobileSystemNotificationError::new("invalid_request", "Direct reply token is invalid"))
+        Err(TauriCommandError::new("invalid_request", "Direct reply token is invalid"))
     }
 }
 
 #[cfg_attr(not(mobile), allow(dead_code))]
 pub fn validate_live_status_snapshot_json(
     value: &serde_json::Value,
-) -> Result<String, MobileSystemNotificationError> {
+) -> Result<String, TauriCommandError> {
     if !value.is_object() {
-        return Err(MobileSystemNotificationError::new("invalid_request", "Live status snapshot must be an object"));
+        return Err(TauriCommandError::new("invalid_request", "Live status snapshot must be an object"));
     }
     let serialized = serde_json::to_string(value)
-        .map_err(|_| MobileSystemNotificationError::new("invalid_request", "Live status snapshot is invalid"))?;
+        .map_err(|_| TauriCommandError::new("invalid_request", "Live status snapshot is invalid"))?;
     if serialized.len() > 1536 {
-        return Err(MobileSystemNotificationError::new("invalid_request", "Live status snapshot exceeds maximum size"));
+        return Err(TauriCommandError::new("invalid_request", "Live status snapshot exceeds maximum size"));
     }
     Ok(serialized)
 }
 
 #[cfg_attr(not(mobile), allow(dead_code))]
-pub fn validate_live_status_avatar_url(value: &str) -> Result<(), MobileSystemNotificationError> {
-    let invalid = || MobileSystemNotificationError::new("invalid_request", "Live status avatar url is invalid");
+pub fn validate_live_status_avatar_url(value: &str) -> Result<(), TauriCommandError> {
+    let invalid = || TauriCommandError::new("invalid_request", "Live status avatar url is invalid");
     if value.is_empty() || value.len() > 180 || value.contains("..") {
         return Err(invalid());
     }
@@ -192,8 +178,8 @@ pub fn validate_live_status_avatar_url(value: &str) -> Result<(), MobileSystemNo
 }
 
 #[cfg_attr(not(mobile), allow(dead_code))]
-pub fn validate_live_status_avatar_base64(value: &str) -> Result<(), MobileSystemNotificationError> {
-    let invalid = || MobileSystemNotificationError::new("invalid_request", "Live status avatar data is invalid");
+pub fn validate_live_status_avatar_base64(value: &str) -> Result<(), TauriCommandError> {
+    let invalid = || TauriCommandError::new("invalid_request", "Live status avatar data is invalid");
     const MAX_BYTES: usize = 16 * 1024;
     if value.is_empty() || value.len() > 21_848 {
         return Err(invalid());
@@ -207,14 +193,14 @@ pub fn validate_live_status_avatar_base64(value: &str) -> Result<(), MobileSyste
 
 pub fn validate_permission(
     permission: PermissionResponse,
-) -> Result<PermissionResponse, MobileSystemNotificationError> {
+) -> Result<PermissionResponse, TauriCommandError> {
     if matches!(
         permission.permission_state.as_str(),
         "granted" | "denied" | "prompt"
     ) {
         Ok(permission)
     } else {
-        Err(MobileSystemNotificationError::new(
+        Err(TauriCommandError::new(
             "invalid_native_response",
             "Native permission state is invalid",
         ))
@@ -223,7 +209,7 @@ pub fn validate_permission(
 
 pub fn validate_snapshot(
     snapshot: RegistrationSnapshot,
-) -> Result<RegistrationSnapshot, MobileSystemNotificationError> {
+) -> Result<RegistrationSnapshot, TauriCommandError> {
     if !uuid(&snapshot.installation_id)
         || !matches!(snapshot.platform.as_str(), "ios" | "android")
         || !matches!(
@@ -257,7 +243,7 @@ pub fn validate_snapshot(
             .as_deref()
             .is_some_and(|token| !valid_hex_live_activity_token(token))
     {
-        return Err(MobileSystemNotificationError::new(
+        return Err(TauriCommandError::new(
             "invalid_native_response",
             "Native registration state is invalid",
         ));
@@ -265,11 +251,11 @@ pub fn validate_snapshot(
     Ok(snapshot)
 }
 
-pub fn validate_provider_token(token: &str) -> Result<(), MobileSystemNotificationError> {
+pub fn validate_provider_token(token: &str) -> Result<(), TauriCommandError> {
     if valid_token(token) {
         Ok(())
     } else {
-        Err(MobileSystemNotificationError::new(
+        Err(TauriCommandError::new(
             "invalid_request",
             "Provider token is invalid",
         ))
@@ -278,11 +264,11 @@ pub fn validate_provider_token(token: &str) -> Result<(), MobileSystemNotificati
 
 pub fn validate_notification_id(
     notification_id: &str,
-) -> Result<(), MobileSystemNotificationError> {
+) -> Result<(), TauriCommandError> {
     if uuid(notification_id) {
         Ok(())
     } else {
-        Err(MobileSystemNotificationError::new(
+        Err(TauriCommandError::new(
             "invalid_request",
             "Notification id is invalid",
         ))
@@ -291,7 +277,7 @@ pub fn validate_notification_id(
 
 pub fn validate_activation(
     activation: Option<Activation>,
-) -> Result<Option<Activation>, MobileSystemNotificationError> {
+) -> Result<Option<Activation>, TauriCommandError> {
     if let Some(value) = activation.as_ref() {
         if !uuid(&value.notification_id)
             || !safe_id(&value.message_id)
@@ -315,7 +301,7 @@ pub fn validate_activation(
                 .as_deref()
                 .is_some_and(|path| !valid_deep_link_path(path))
         {
-            return Err(MobileSystemNotificationError::new(
+            return Err(TauriCommandError::new(
                 "invalid_native_response",
                 "Native notification route is invalid",
             ));
