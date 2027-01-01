@@ -171,6 +171,56 @@ export const ExternalSendRequestSchema = z
   });
 export type ExternalSendRequest = z.input<typeof ExternalSendRequestSchema>;
 
+export const EXTERNAL_SEND_FAILED_REASON_MAX_LENGTH = 160;
+
+export const EXTERNAL_SEND_ATTACHMENT_ERROR_CODES = [
+  "file_too_large",
+  "unsupported_media",
+  "upload_failed",
+  "send_failed",
+  "rate_limited",
+  "timeout",
+  "network_error",
+  "api_error",
+] as const;
+export const ExternalSendAttachmentErrorCodeSchema = z.enum(EXTERNAL_SEND_ATTACHMENT_ERROR_CODES);
+export type ExternalSendAttachmentErrorCode = z.infer<typeof ExternalSendAttachmentErrorCodeSchema>;
+
+export const ExternalSendFailedAttachmentSchema = z.strictObject({
+  index: z.number().int().nonnegative(),
+  filename: z.string().min(1).max(255),
+  code: ExternalSendAttachmentErrorCodeSchema,
+  reason: z.string().min(1).max(EXTERNAL_SEND_FAILED_REASON_MAX_LENGTH),
+});
+export type ExternalSendFailedAttachment = z.infer<typeof ExternalSendFailedAttachmentSchema>;
+
+export function sanitizeExternalSendErrorReason(
+  raw: string,
+  fallback = "Attachment send failed",
+): string {
+  const redacted = raw
+    .replace(/https?:\/\/[^\s"'<>]+/gi, "[redacted-url]")
+    .replace(/\b(?:Bearer|Basic)\s+[^\s"'<>]+/gi, "[redacted-token]")
+    .replace(/\bbot\d+:[A-Za-z0-9_-]{8,}\b/g, "[redacted-token]")
+    .replace(/\bxox[a-z]-[A-Za-z0-9-]+\b/gi, "[redacted-token]")
+    .replace(/\bt-[A-Za-z0-9_-]{12,}\b/g, "[redacted-token]")
+    .replace(
+      /\b(?:encrypted_query_param|access_token|bot_token|api_key|token|secret|sig|signature)=[^\s&"'<>]+/gi,
+      "[redacted]",
+    )
+    .replace(/\?[^\s"'<>]+/g, "")
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const value = redacted || fallback;
+  if (value.length <= EXTERNAL_SEND_FAILED_REASON_MAX_LENGTH) return value;
+  return `${value.slice(0, EXTERNAL_SEND_FAILED_REASON_MAX_LENGTH - 1)}…`;
+}
+
+export function formatPartialAttachmentErrorSummary(failedCount: number, totalCount: number): string {
+  return `partial_attachments_failed: ${failedCount}/${totalCount}`;
+}
+
 const ExternalSendPlatformSchema = z.enum([...BOT_IM_PROVIDERS, ...BOT_EMAIL_PROVIDERS]);
 const ExternalSendPiiSchema = z.strictObject({
   triggeredFilters: z.array(z.strictObject({
@@ -186,6 +236,7 @@ export const ExternalSendResponseSchema = z.discriminatedUnion("state", [
     platform: ExternalSendPlatformSchema,
     messageId: z.string().nullable(),
     attachmentCount: z.number().int().nonnegative().optional(),
+    failedAttachments: z.array(ExternalSendFailedAttachmentSchema).min(1).max(BOT_IM_MAX_ATTACHMENTS).optional(),
     pii: ExternalSendPiiSchema.optional(),
   }),
   z.strictObject({

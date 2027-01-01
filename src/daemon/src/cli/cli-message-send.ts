@@ -215,6 +215,9 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
       ...("accountEmail" in res && res.accountEmail ? { accountEmail: res.accountEmail } : {}),
       ...("triggerId" in res && res.triggerId ? { triggerId: res.triggerId } : {}),
       ...("attachmentCount" in res && res.attachmentCount !== undefined ? { attachmentCount: res.attachmentCount } : {}),
+      ...("failedAttachments" in res && res.failedAttachments?.length
+        ? { failedAttachments: res.failedAttachments }
+        : {}),
       ...pii,
     };
   }

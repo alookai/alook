@@ -815,4 +815,203 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
     });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it("continues remaining WeChat attachments on non-fatal upload/size/send errors, emits daemon.im send_attachment telemetry, aborts on fatal 401/403, and fails when 0 text + all attachments fail", async () => {
+    const { sendWeChatMessage } = await import("./wechat-ilink-outbound.js");
+    const makeCtx = (fetchImpl: typeof fetch, telemetry: unknown[] = [], onSessionExpired = vi.fn()) => ({
+      getConfig: () => makeTrigger({ allowedSenders: ["owner_1", "peer_1"] }),
+      state: {
+        version: 1 as const,
+        baseUrl: DEFAULT_ILINK_BASE_URL,
+        token: "tok_1",
+        accountId: "acc_1",
+        ownerUserId: "owner_1",
+        cursor: "",
+        replyRefs: { wx_1: { peerUserId: "peer_1", contextToken: "ctx_1", updatedAtMs: Date.now() } },
+      },
+      fetchImpl,
+      cdnBaseUrl: DEFAULT_ILINK_CDN_BASE_URL,
+      logger: null,
+      onSessionExpired,
+      onOpTelemetry: (ev: unknown) => {
+        telemetry.push(ev);
+      },
+    });
+
+    // 1. Partial success: att0 empty (413), att1 ok, att2 CDN timeout throw, att3 sendmessage 502
+    const telemetry1: Array<Record<string, unknown>> = [];
+    const sentItems1: string[] = [];
+    const partialFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const s = String(url);
+      if (s.includes("/getuploadurl")) {
+        const rawSize = JSON.parse(String(init?.body ?? "{}")).rawsize as number;
+        return Response.json({ ret: 0, upload_param: `up_${rawSize}` });
+      }
+      if (s.includes("/upload?")) {
+        if (s.includes("up_2")) {
+          throw new Error("request timed out at https://cdn.example/upload?encrypted_query_param=secret");
+        }
+        const encTag = s.includes("up_1") ? "1" : "3";
+        return new Response("ok", {
+          status: 200,
+          headers: { "x-encrypted-param": `enc_${encTag}` },
+        });
+      }
+      const parsedBody = JSON.parse(String(init?.body ?? "{}")) as {
+        msg: { item_list: Array<Record<string, any>> };
+      };
+      const item = parsedBody.msg.item_list[0]!;
+      if (item.file_item?.file_name === "sendfail.txt") {
+        return new Response("upstream down", { status: 502 });
+      }
+      sentItems1.push(item.text_item?.text ?? item.file_item?.file_name ?? "other");
+      return Response.json({ ret: 0 });
+    }) as unknown as typeof fetch;
+
+    const partialRes = await sendWeChatMessage(makeCtx(partialFetch, telemetry1), "wx_1", "Body text", [
+      { bytes: new Uint8Array(0), filename: "empty.txt", contentType: "text/plain", size: 0 },
+      { bytes: new Uint8Array(1), filename: "good.txt", contentType: "text/plain", size: 1 },
+      { bytes: new Uint8Array(2), filename: "timeout.txt", contentType: "text/plain", size: 2 },
+      { bytes: new Uint8Array(3), filename: "sendfail.txt", contentType: "text/plain", size: 3 },
+    ]);
+    expect(sentItems1).toEqual(["Body text", "good.txt"]);
+    expect(partialRes).toMatchObject({
+      ok: true,
+      attachmentCount: 1,
+      failedAttachments: [
+        { index: 0, filename: "empty.txt", code: "file_too_large" },
+        { index: 2, filename: "timeout.txt", code: "timeout", reason: "request timed out at [redacted-url]" },
+        { index: 3, filename: "sendfail.txt", code: "send_failed", reason: "WeChat sendmessage failed (502)" },
+      ],
+    });
+    // Telemetry emitted once per failed attachment on daemon.im / wechat / send_attachment with 0 PII
+    expect(telemetry1).toEqual([
+      {
+        kind: "operation",
+        name: "daemon.im",
+        surface: "wechat",
+        target: "send_attachment",
+        outcome: "error",
+        errorCode: "file_too_large",
+      },
+      {
+        kind: "operation",
+        name: "daemon.im",
+        surface: "wechat",
+        target: "send_attachment",
+        outcome: "timeout",
+        errorCode: "timeout",
+      },
+      {
+        kind: "operation",
+        name: "daemon.im",
+        surface: "wechat",
+        target: "send_attachment",
+        outcome: "error",
+        errorCode: "http_5xx",
+      },
+    ]);
+
+    // 1b. Network throw during media sendmessage -> recorded as network_error without aborting text
+    const telNet: Array<Record<string, unknown>> = [];
+    const netSendFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const s = String(url);
+      if (s.includes("/getuploadurl")) return Response.json({ ret: 0, upload_param: "up_net" });
+      if (s.includes("/upload?")) {
+        return new Response("ok", {
+          status: 200,
+          headers: { "x-encrypted-param": "enc_net" },
+        });
+      }
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+        msg: { item_list: Array<{ type?: number }> };
+      };
+      if (parsed.msg.item_list[0]?.type === 1) return Response.json({ ret: 0 });
+      throw new Error("socket network reset");
+    }) as unknown as typeof fetch;
+    const netRes = await sendWeChatMessage(makeCtx(netSendFetch, telNet), "wx_1", "Text ok", [
+      { bytes: new Uint8Array([1]), filename: "net.txt", contentType: "text/plain", size: 1 },
+    ]);
+    expect(netRes).toMatchObject({
+      ok: true,
+      attachmentCount: 0,
+      failedAttachments: [{ index: 0, filename: "net.txt", code: "network_error", reason: "socket network reset" }],
+    });
+    expect(telNet).toContainEqual({
+      kind: "operation",
+      name: "daemon.im",
+      surface: "wechat",
+      target: "send_attachment",
+      outcome: "error",
+      errorCode: "network_error",
+    });
+
+    // 2. 0-text + all attachments fail non-fatally -> returns ok: false (never ok: true)
+    const allFailRes = await sendWeChatMessage(
+      makeCtx(vi.fn(async () => new Response("err", { status: 502 })) as unknown as typeof fetch),
+      "wx_1",
+      "",
+      [{ bytes: new Uint8Array([1, 2]), filename: "a.txt", contentType: "text/plain", size: 2 }],
+    );
+    expect(allFailRes).toEqual({
+      ok: false,
+      status: 502,
+      error: "WeChat getuploadurl failed (502)",
+    });
+
+    // 3. Fatal 401 on getuploadurl, 403 on CDN, and 401 on media sendmessage abort immediately
+    const telFatal: Array<Record<string, unknown>> = [];
+    const fatal401 = await sendWeChatMessage(
+      makeCtx(vi.fn(async () => new Response("unauth", { status: 401 })) as unknown as typeof fetch, telFatal),
+      "wx_1",
+      "",
+      [
+        { bytes: new Uint8Array([1]), filename: "a.txt", contentType: "text/plain", size: 1 },
+        { bytes: new Uint8Array([2]), filename: "b.txt", contentType: "text/plain", size: 1 },
+      ],
+    );
+    expect(fatal401).toEqual({ ok: false, status: 401, error: "WeChat getuploadurl failed (401)" });
+    expect(telFatal).toContainEqual({
+      kind: "operation",
+      name: "daemon.im",
+      surface: "wechat",
+      target: "send_attachment",
+      outcome: "error",
+      errorCode: "auth_failed",
+    });
+
+    const fatalCdn403 = await sendWeChatMessage(
+      makeCtx(
+        vi.fn(async (url: string | URL | Request) =>
+          String(url).includes("/getuploadurl")
+            ? Response.json({ ret: 0, upload_param: "up_1" })
+            : new Response("forbidden", { status: 403 }),
+        ) as unknown as typeof fetch,
+      ),
+      "wx_1",
+      "",
+      [{ bytes: new Uint8Array([1]), filename: "a.txt", contentType: "text/plain", size: 1 }],
+    );
+    expect(fatalCdn403).toEqual({ ok: false, status: 403, error: "WeChat CDN upload failed (403)" });
+
+    const fatalSend401 = await sendWeChatMessage(
+      makeCtx(
+        vi.fn(async (url: string | URL | Request) => {
+          const s = String(url);
+          if (s.includes("/getuploadurl")) return Response.json({ ret: 0, upload_param: "up_1" });
+          if (s.includes("/upload?")) {
+            return new Response("ok", {
+              status: 200,
+              headers: { "x-encrypted-param": "enc_1" },
+            });
+          }
+          return new Response("unauth", { status: 401 });
+        }) as unknown as typeof fetch,
+      ),
+      "wx_1",
+      "",
+      [{ bytes: new Uint8Array([1]), filename: "a.txt", contentType: "text/plain", size: 1 }],
+    );
+    expect(fatalSend401).toEqual({ ok: false, status: 401, error: "WeChat sendmessage failed (401)" });
+  });
 });

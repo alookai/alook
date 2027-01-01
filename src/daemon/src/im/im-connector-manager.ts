@@ -4,7 +4,9 @@ import {
   EMAIL_APPROVE_SEND_RESULT_FRAME_TYPE,
   EMAIL_CONNECT_RESULT_FRAME_TYPE,
   defaultBotImAccessPolicy,
+  formatPartialAttachmentErrorSummary,
   isEmailReplyRef,
+  sanitizeExternalSendErrorReason,
   type EmailAccountSummary,
   type EmailApproveSendCommand,
   type EmailApproveSendResultFrame,
@@ -412,17 +414,27 @@ export class ImConnectorManager {
         ? { ok: false, status: 403, error: "Bot or WeChat connector is no longer active" }
         : result;
     }
+    const failedAttachments = result.ok ? (result.failedAttachments ?? []) : [];
+    const deliveredAttachmentCount = result.ok
+      ? (result.attachmentCount ?? attachments.length)
+      : 0;
+    const reportLastError = result.ok
+      ? (failedAttachments.length > 0
+        ? formatPartialAttachmentErrorSummary(failedAttachments.length, attachments.length)
+        : null)
+      : truncate(sanitizeExternalSendErrorReason(result.error, "WeChat send failed"), 240);
     this.report({
       triggerId: adapter.triggerConfig.triggerId, botId, direction: "outbound", status: result.ok ? "dispatched" : "failed",
       eventType: "im.reply", summary: summarizeWeChat(text, attachments.map((a) => a.filename)),
-      lastError: result.ok ? null : truncate(result.error, 240), occurredAtMs: Date.now(), recordAuditWake: false,
+      lastError: reportLastError, occurredAtMs: Date.now(), recordAuditWake: false,
     });
     if (!result.ok) return result;
     return {
       ok: true,
       response: {
         state: "sent", externalRef, platform: "wechat", messageId: result.messageId,
-        ...(attachments.length ? { attachmentCount: attachments.length } : {}),
+        ...(attachments.length ? { attachmentCount: deliveredAttachmentCount } : {}),
+        ...(failedAttachments.length ? { failedAttachments } : {}),
       },
     };
   }

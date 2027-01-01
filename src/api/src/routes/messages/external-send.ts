@@ -1,8 +1,18 @@
-import { BOT_WEBHOOK_SUMMARY_MAX_LENGTH, ExternalSendRequestSchema, isFeishuFamilyProvider, MAX_ATTACHMENT_SIZE_BYTES, parseImReplyRefPlatform, resolveFeishuRegion } from "@alook/shared"
+import {
+  BOT_WEBHOOK_SUMMARY_MAX_LENGTH,
+  ExternalSendRequestSchema,
+  formatPartialAttachmentErrorSummary,
+  isFeishuFamilyProvider,
+  MAX_ATTACHMENT_SIZE_BYTES,
+  parseImReplyRefPlatform,
+  resolveFeishuRegion,
+  sanitizeExternalSendErrorReason,
+} from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
 import { mapWithConcurrency } from "@alook/shared/concurrency"
+import { recordAnalyticsEvent } from "../../services/analytics"
 import {
   sendFeishuAttachments,
   sendFeishuMessage,
@@ -11,6 +21,7 @@ import {
   sendTelegramAttachments,
   sendTelegramMessage,
   type ApiCloudImReplyTarget,
+  type ApiExternalSendResult,
   type ApiImOutboundAttachment,
 } from "../../services/bot-external-send"
 import { ATTACHMENT_REUPLOAD_HINT } from "../../services/attachment-upload"
@@ -31,6 +42,29 @@ function summarizeReply(text: string, attachmentFilenames: readonly string[]): s
       : "(attachment)"
   if (base.length <= BOT_WEBHOOK_SUMMARY_MAX_LENGTH) return base
   return `${base.slice(0, BOT_WEBHOOK_SUMMARY_MAX_LENGTH - 1)}…`
+}
+
+const EXTERNAL_SEND_ERROR_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/missing_scope/, "missing_scope"],
+  [/\b429\b|rate.?limit|too many requests/, "rate_limited"],
+  [
+    /\b401\b|unauthorized|invalid_auth|not_authed|token_revoked|token_expired|auth failed/,
+    "auth_failed",
+  ],
+  [
+    /\b403\b|forbidden|chat not found|channel_not_found|not_in_channel|no_permission|is_archived|kicked|blocked/,
+    "chat_forbidden",
+  ],
+  [/timeout|timed out|abort/, "timeout"],
+  [/unreachable|network|fetch|socket|econn/, "network_error"],
+]
+
+function classifyExternalSendTelemetryError(error: string, attachmentOnly: boolean): string {
+  const lower = error.toLowerCase()
+  for (const [pattern, code] of EXTERNAL_SEND_ERROR_RULES) {
+    if (pattern.test(lower)) return code
+  }
+  return attachmentOnly ? "all_attachments_failed" : "api_error"
 }
 
 export const messageExternalSendRoutes = new Hono<AppEnv>().post(
@@ -149,7 +183,8 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
       }
     }
 
-    let sendResult: { ok: true; messageId: string | null } | { ok: false; error: string }
+    const startedAt = Date.now()
+    let sendResult: ApiExternalSendResult
     if (creds.platform === "telegram" && target.platform === "telegram") {
       sendResult =
         resolvedAttachments.length > 0
@@ -187,6 +222,16 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
       return c.json({ error: "Reply target platform mismatch" }, 400)
     }
 
+    const failedAttachments = sendResult.ok ? (sendResult.failedAttachments ?? []) : []
+    const deliveredAttachmentCount = sendResult.ok
+      ? (sendResult.attachmentCount ?? resolvedAttachments.length)
+      : 0
+    const sanitizedError = sendResult.ok
+      ? (failedAttachments.length > 0
+        ? formatPartialAttachmentErrorSummary(failedAttachments.length, resolvedAttachments.length)
+        : null)
+      : sanitizeExternalSendErrorReason(sendResult.error, `Failed to send ${refRow.platform} reply`)
+
     const summary = summarizeReply(
       body.text,
       resolvedAttachments.map((att) => att.filename),
@@ -201,11 +246,49 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
       summary,
       promptText: "",
       status: sendResult.ok ? "dispatched" : "failed",
-      lastError: sendResult.ok ? null : sendResult.error.slice(0, 240),
+      lastError: sanitizedError,
     })
 
+    const sendTarget =
+      resolvedAttachments.length === 0
+        ? "text_only"
+        : !sendResult.ok
+          ? "attachments_failed"
+          : failedAttachments.length > 0
+            ? "attachments_partial"
+            : "attachments_ok"
+    recordAnalyticsEvent(c.env, {
+      kind: "operation",
+      name: "im.external_send",
+      actorId: trigger.ownerUserId,
+      surface: refRow.platform,
+      target: sendTarget,
+      outcome: sendResult.ok ? "ok" : "error",
+      ...(sendResult.ok
+        ? {}
+        : {
+            errorCode: classifyExternalSendTelemetryError(
+              sendResult.error,
+              resolvedAttachments.length > 0 && !body.text.trim(),
+            ),
+          }),
+      durationMs: Math.max(0, Date.now() - startedAt),
+      ...(failedAttachments.length > 0 ? { value: failedAttachments.length } : {}),
+    })
+    for (const failed of failedAttachments) {
+      recordAnalyticsEvent(c.env, {
+        kind: "operation",
+        name: "im.external_send_attachment",
+        actorId: trigger.ownerUserId,
+        surface: refRow.platform,
+        target: "attachment",
+        outcome: failed.code === "timeout" ? "timeout" : "error",
+        errorCode: failed.code,
+      })
+    }
+
     if (!sendResult.ok) {
-      return c.json({ error: `Failed to send ${refRow.platform} reply: ${sendResult.error}` }, 502)
+      return c.json({ error: `Failed to send ${refRow.platform} reply: ${sanitizedError}` }, 502)
     }
 
     return c.json({
@@ -213,7 +296,8 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
       externalRef: body.externalRef,
       platform: refRow.platform,
       messageId: sendResult.messageId,
-      ...(resolvedAttachments.length > 0 ? { attachmentCount: resolvedAttachments.length } : {}),
+      ...(resolvedAttachments.length > 0 ? { attachmentCount: deliveredAttachmentCount } : {}),
+      ...(failedAttachments.length > 0 ? { failedAttachments } : {}),
     })
   },
 )

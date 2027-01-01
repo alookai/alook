@@ -847,4 +847,73 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
     expect(res8).toMatchObject({ ok: false, status: 403 });
     expect(env8.reports.filter((r) => r.direction === "outbound")).toHaveLength(0);
   });
+
+  it("propagates actual delivered attachmentCount, redacted failedAttachments, and partial lastError summary on WeChat sendExternalReply", async () => {
+    let cdnAttempt = 0;
+    const sentPayloads: any[] = [];
+    const fetchImpl = createIlinkFetch({
+      qrCode: "qr_partial_1",
+      confirmed: { bot_token: "wx_partial_tok", ilink_bot_id: "bot@im.bot", ilink_user_id: "owner_wx" },
+      onGetUpdates: (call) =>
+        call === 1
+          ? jsonRes({ ret: 0, get_updates_buf: "c1", msgs: [makeTextMsg("m_p1", "owner_wx", "ctx_p1", "send docs")] })
+          : new Promise<Response>(() => {}),
+      onSendMessage: (_call, body) => {
+        sentPayloads.push(body);
+        return jsonRes({ ret: 0 });
+      },
+      onOther: (url) => {
+        if (url.includes("/ilink/bot/getuploadurl")) {
+          cdnAttempt += 1;
+          if (cdnAttempt === 1) {
+            return jsonRes({ ret: 0, upload_param: "up_fail_1" });
+          }
+          return jsonRes({ ret: 0, upload_param: "up_ok_2" });
+        }
+        if (url.includes("up_fail_1")) {
+          return new Response("cdn down", { status: 503 });
+        }
+        if (url.includes("up_ok_2")) {
+          return new Response("ok", { status: 200, headers: { "x-encrypted-param": "enc_ok_2" } });
+        }
+        return undefined;
+      },
+    });
+
+    const { manager, delivered, reports } = await startWechatTrigger({
+      triggerId: "bwh_wx_partial",
+      requestId: "req_partial",
+      fetchImpl,
+    });
+    await vi.waitFor(() => expect(delivered).toHaveLength(1), { timeout: 2000 });
+    const ref = JSON.parse(delivered[0]!.line).ref as string;
+
+    const reply = await manager.sendExternalReply("bot_1", ref, "Here are your files", [
+      { bytes: new Uint8Array([1, 2]), filename: "broken.pdf", contentType: "application/pdf", size: 2 },
+      { bytes: new Uint8Array([3, 4]), filename: "good.txt", contentType: "text/plain", size: 2 },
+    ]);
+    expect(reply).toMatchObject({
+      ok: true,
+      response: {
+        state: "sent",
+        externalRef: ref,
+        platform: "wechat",
+        attachmentCount: 1,
+        failedAttachments: [
+          {
+            index: 0,
+            filename: "broken.pdf",
+            code: "upload_failed",
+            reason: "WeChat CDN upload failed (503)",
+          },
+        ],
+      },
+    });
+    expect(sentPayloads).toHaveLength(2); // text + good.txt only
+    const outboundReport = reports.find((r) => r.direction === "outbound");
+    expect(outboundReport).toMatchObject({
+      status: "dispatched",
+      lastError: "partial_attachments_failed: 1/2",
+    });
+  });
 });

@@ -15,20 +15,27 @@ export function verifyTelegramSecretToken(headerValue: string | null, expectedSe
   return constantTimeStringEqual(provided, expectedSecret)
 }
 
-export async function telegramApiCall<T extends { ok?: boolean; description?: string }>(
+export async function telegramApiCall<
+  T extends { ok?: boolean; description?: string; error_code?: number },
+>(
   botToken: string,
   method: string,
   init: RequestInit | undefined,
   label: string,
   fetchImpl: typeof fetch,
-): Promise<{ ok: true; json: T } | { ok: false; error: string }> {
+): Promise<{ ok: true; json: T } | { ok: false; error: string; status: number; errorCode?: number }> {
   const res = await fetchImpl(
     `https://api.telegram.org/bot${encodeURIComponent(botToken)}/${method}`,
     init,
   )
   const json = (await res.json().catch(() => null)) as T | null
   if (!res.ok || !json?.ok) {
-    return { ok: false, error: json?.description || `Telegram ${label} failed (${res.status})` }
+    return {
+      ok: false,
+      error: json?.description || `Telegram ${label} failed (${res.status})`,
+      status: res.status,
+      ...(typeof json?.error_code === "number" ? { errorCode: json.error_code } : {}),
+    }
   }
   return { ok: true, json }
 }

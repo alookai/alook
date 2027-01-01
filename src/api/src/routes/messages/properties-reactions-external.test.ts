@@ -828,14 +828,46 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     expect(slackFailRes).toEqual({ ok: false, error: "Slack missing_scope (ensure files:write scope is granted)" })
     expect(completeCalled).toBe(false)
 
-    // Slack upload_url transfer non-ok + fetch throw
+    // Slack upload_url transfer non-ok + fetch throw: attachment-only fails, text + failed file falls back to chat.postMessage
     expect(await callSlack([makeAtt("x.txt")], vi.fn(async (url: string | URL | Request) =>
       String(url).includes("getUploadURLExternal")
         ? Response.json({ ok: true, upload_url: "https://files.slack.com/x", file_id: "F_x" })
         : new Response("fail", { status: 500 }),
-    ) as unknown as typeof fetch)).toEqual({ ok: false, error: "Slack upload_url transfer failed (500)" })
-    expect(await callSlack([makeAtt("x.txt")], vi.fn(async () => { throw new Error("slack net down") }) as unknown as typeof fetch))
-      .toEqual({ ok: false, error: "slack net down" })
+    ) as unknown as typeof fetch, "")).toEqual({ ok: false, error: "Slack upload_url transfer failed (500)" })
+    const slackThrowFetch = vi.fn(async () => {
+      throw new Error("slack net down")
+    }) as unknown as typeof fetch
+    expect(await callSlack([makeAtt("x.txt")], slackThrowFetch, "")).toEqual({
+      ok: false,
+      error: "slack net down",
+    })
+    const slackFallbackFetch = vi.fn(async (url: string | URL | Request) => {
+      const s = String(url)
+      if (s.includes("getUploadURLExternal")) {
+        return Response.json({
+          ok: true,
+          upload_url: "https://files.slack.com/x",
+          file_id: "F_x",
+        })
+      }
+      if (s.includes("chat.postMessage")) {
+        return Response.json({ ok: true, ts: "1700.fallback" })
+      }
+      return new Response("fail", { status: 500 })
+    }) as unknown as typeof fetch
+    expect(await callSlack([makeAtt("x.txt")], slackFallbackFetch, "ordered")).toEqual({
+      ok: true,
+      messageId: "1700.fallback",
+      attachmentCount: 0,
+      failedAttachments: [
+        {
+          index: 0,
+          filename: "x.txt",
+          code: "upload_failed",
+          reason: "Slack upload_url transfer failed (500)",
+        },
+      ],
+    })
 
     // 3. Feishu pipelined upload (image + opus + mp4 + file types), mid-pipeline cancel, send fail & throw
     const feishuSent: string[] = []
@@ -865,6 +897,7 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     expect(fsPeak).toBeGreaterThan(1)
     expect(feishuSent).toEqual(["text:hello", "image:ik_pic", "audio:fk_voice.opus", "media:fk_clip.mp4", "file:fk_doc.txt"])
 
+    // Fatal Feishu permission error (403 / 99991672) short-circuits remaining pipeline uploads
     const fsUploaded: string[] = []
     const fsFailRes = await callFeishu(
       ["f0.txt", "f1.txt", "f2.txt", "f3.txt", "f4.txt", "f5.txt"].map((n) => makeAtt(n)),
@@ -872,13 +905,13 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
         if (String(url).includes("tenant_access_token")) return Response.json({ code: 0, tenant_access_token: "t_2", expire: 7200 })
         const name = String((init?.body as FormData).get("file_name") ?? "")
         fsUploaded.push(name)
-        if (name === "f0.txt") return Response.json({ code: 99, msg: "f0 upload failed" })
+        if (name === "f0.txt") return Response.json({ code: 99991672, msg: "f0 forbidden" }, { status: 403 })
         await delay(25)
         return Response.json({ code: 0, data: { file_key: `fk_${name}` } })
       }) as unknown as typeof fetch,
       "",
     )
-    expect(fsFailRes).toEqual({ ok: false, error: "f0 upload failed" })
+    expect(fsFailRes).toEqual({ ok: false, error: "f0 forbidden" })
     expect(fsUploaded).not.toContain("f4.txt")
     expect(fsUploaded).not.toContain("f5.txt")
 
@@ -941,6 +974,140 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
         error: "IM recipient is no longer allowed by access policy",
       })
       expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it("returns 200 with actual attachmentCount, redacted failedAttachments, lastError summary, and 0-PII WAE telemetry on partial /external-send", async () => {
+    const credsEnc = await encryptCredsForTest("test-encryption-key-material", {
+      platform: "slack",
+      botToken: "xoxb-secret-token-999",
+    })
+    const waePoints: Array<{ blobs?: string[]; doubles?: number[] }> = []
+    const env = makeApiEnv(SECRET, {
+      overrides: {
+        ENCRYPTION_KEY: "test-encryption-key-material",
+        ANALYTICS: {
+          writeDataPoint: (point: { blobs?: string[]; doubles?: number[] }) => {
+            waePoints.push(point)
+          },
+        } as unknown as AnalyticsEngineDataset,
+        COMMUNITY_MEDIA: {
+          get: async (key: string) => ({
+            arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+            httpMetadata: { contentType: key.endsWith("att_a") ? "text/plain" : "application/pdf" },
+          }),
+        } as unknown as R2Bucket,
+      },
+    })
+
+    const mockRefAndTrigger = () => {
+      q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
+        ref: "ext_sl_partial",
+        ownerUserId: "human_1",
+        triggerId: "wh_sl_1",
+        platform: "slack",
+        targetJson: JSON.stringify({ platform: "slack", channel: "C123" }),
+        expiresAtMs: Date.now() + 60_000,
+      })
+      q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
+        id: "wh_sl_1",
+        ownerUserId: "human_1",
+        enabled: true,
+        provider: "slack",
+        config: {},
+        outboundCredsEnc: credsEnc,
+      })
+      q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce({ inserted: true })
+    }
+
+    q.communityAttachment.getBotAttachableAttachmentById.mockImplementation(async (_db: unknown, id: string) => ({
+      id,
+      r2Key: `r2/${id}`,
+      filename: id === "att_a" ? "ok.txt" : "big.pdf",
+      contentType: id === "att_a" ? "text/plain" : "application/pdf",
+      size: 3,
+      uploadScope: "bot",
+    }))
+
+    // 1. Partial delivery -> 200, attachmentCount: 1, failedAttachments, lastError summary, 0-PII telemetry
+    mockRefAndTrigger()
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const s = String(input)
+        if (s.includes("getUploadURLExternal")) {
+          const name = new URLSearchParams(String(init?.body ?? "")).get("filename") ?? ""
+          if (name === "big.pdf") return Response.json({ ok: false, error: "file_too_large" })
+          return Response.json({ ok: true, upload_url: "https://files.slack.com/ok", file_id: "F_ok" })
+        }
+        if (s.includes("files.slack.com/")) return new Response("ok", { status: 200 })
+        return Response.json({ ok: true, files: [{ id: "F_ok" }] })
+      },
+    )
+    try {
+      const res = await req.bot("POST", "/api/community/messages/external-send", {
+        env,
+        body: { externalRef: "ext_sl_partial", text: "Partial body", attachments: ["att_a", "att_b"] },
+      })
+      expect(res.status).toBe(200)
+      const json = (await res.json()) as Record<string, unknown>
+      expect(json).toEqual({
+        state: "sent",
+        externalRef: "ext_sl_partial",
+        platform: "slack",
+        messageId: "F_ok",
+        attachmentCount: 1,
+        failedAttachments: [
+          {
+            index: 1,
+            filename: "big.pdf",
+            code: "file_too_large",
+            reason: "Slack files.getUploadURLExternal failed: file_too_large",
+          },
+        ],
+      })
+      expect(q.communityBotWebhook.createBotWebhookDelivery).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          status: "dispatched",
+          lastError: "partial_attachments_failed: 1/2",
+        }),
+      )
+      // Verify 0-PII telemetry: im.external_send (attachments_partial) + im.external_send_attachment (file_too_large)
+      const serialized = JSON.stringify(waePoints)
+      expect(serialized).toContain("im.external_send")
+      expect(serialized).toContain("attachments_partial")
+      expect(serialized).toContain("im.external_send_attachment")
+      expect(serialized).toContain("file_too_large")
+      expect(serialized).not.toContain("big.pdf")
+      expect(serialized).not.toContain("xoxb-secret-token-999")
+      expect(serialized).not.toContain("Partial body")
+
+      // 2. Total failure (0-text + all attachments fail) -> 502 + im.external_send error telemetry
+      waePoints.length = 0
+      mockRefAndTrigger()
+      fetchSpy.mockImplementation(async () => Response.json({ ok: false, error: "missing_scope" }))
+      const failRes = await req.bot("POST", "/api/community/messages/external-send", {
+        env,
+        body: { externalRef: "ext_sl_partial", text: "", attachments: ["att_b"] },
+      })
+      expect(failRes.status).toBe(502)
+      const failSerialized = JSON.stringify(waePoints)
+      expect(failSerialized).toContain("im.external_send")
+      expect(failSerialized).toContain("attachments_failed")
+      expect(failSerialized).toContain("missing_scope")
+
+      // 3. Non-fatal all-attachments-failed with 0 text -> all_attachments_failed telemetry code
+      waePoints.length = 0
+      mockRefAndTrigger()
+      fetchSpy.mockImplementation(async () => Response.json({ ok: false, error: "file_too_large" }))
+      const allFailRes = await req.bot("POST", "/api/community/messages/external-send", {
+        env,
+        body: { externalRef: "ext_sl_partial", text: "", attachments: ["att_b"] },
+      })
+      expect(allFailRes.status).toBe(502)
+      expect(JSON.stringify(waePoints)).toContain("all_attachments_failed")
     } finally {
       fetchSpy.mockRestore()
     }
