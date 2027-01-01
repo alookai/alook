@@ -947,7 +947,10 @@ export function findRawOwnerMessageAuthEmbed(
   );
 }
 
-/** Fail-closed check for `GET /owner-security/inventory` JSON: returns `true` when `rootKeyId` is set or payload/inventory is missing/malformed. */
+/**
+ * Fail-closed check for `GET /owner-security/inventory` JSON: returns `true` when
+ * `rootKeyId` is set or payload/inventory is missing/malformed.
+ */
 export function isOwnerSecurityInventoryProtected(payload: unknown): boolean {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return true;
   const inv = (payload as { inventory?: unknown }).inventory;

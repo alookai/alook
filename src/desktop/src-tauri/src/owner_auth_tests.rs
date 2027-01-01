@@ -1008,9 +1008,25 @@ fn control_signing_confirms_only_high_risk_actions_and_signs_routine_silently() 
     let high_risk: &[(&str, Value)] = &[
         ("bot:delete", serde_json::json!({ "type": "bot:delete", "botId": "bot_1" })),
         ("machine:delete", serde_json::json!({ "type": "machine:delete", "machineId": "cm_1" })),
+        ("pii:manage", serde_json::json!({
+            "type": "pii:manage", "botId": "bot_1",
+            "operation": { "action": "setEnabled", "enabled": false },
+        })),
+        ("pii:manage", serde_json::json!({
+            "type": "pii:manage", "botId": "bot_1",
+            "operation": { "action": "remove", "pluginId": "email" },
+        })),
+        ("accounts:manage", serde_json::json!({
+            "type": "accounts:manage",
+            "operation": { "type": "remove", "poolId": "claude", "accountId": "acct_1" },
+        })),
         ("im:policy", serde_json::json!({
             "type": "im:config_sync", "botId": "bot_1", "provider": "wechat",
             "action": "upsert", "accessPolicy": "anyone", "allowedSenders": [],
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "botId": "bot_1", "provider": "wechat",
+            "action": "upsert", "enabled": true,
         })),
         ("im:policy", serde_json::json!({
             "type": "im:config_sync", "botId": "bot_1", "provider": "gmail",
@@ -1075,11 +1091,21 @@ fn control_signing_confirms_only_high_risk_actions_and_signs_routine_silently() 
         ("machine:update", serde_json::json!({ "type": "machine:update_runtime", "machineId": "cm_1", "runtimeId": "codex" })),
         ("diagnostics:collect", serde_json::json!({ "type": "diagnostics:collect", "agentId": "bot_1", "clientNonce": "n1" })),
         ("local_triggers:manage", serde_json::json!({ "type": "local_triggers:manage", "botId": "bot_1", "operation": { "action": "upsert" } })),
-        ("pii:manage", serde_json::json!({ "type": "pii:manage", "botId": "bot_1", "operation": { "action": "setEnabled", "enabled": false } })),
-        ("accounts:manage", serde_json::json!({ "type": "accounts:manage", "operation": { "type": "set_active" } })),
+        ("accounts:manage", serde_json::json!({ "type": "accounts:manage", "operation": { "type": "switch", "poolId": "claude" } })),
+        ("accounts:manage", serde_json::json!({ "type": "accounts:manage", "operation": { "type": "set_policy", "poolId": "claude" } })),
+        ("accounts:manage", serde_json::json!({ "type": "accounts:manage", "operation": { "type": "rename", "poolId": "claude" } })),
         ("im:policy", serde_json::json!({ "type": "im:config_sync", "botId": "bot_1", "provider": "wechat", "action": "allow_sender", "senderId": "wx_1" })),
         ("im:policy", serde_json::json!({ "type": "im:config_sync", "botId": "bot_1", "provider": "gmail", "action": "set_enabled", "enabled": true })),
         ("im:policy", serde_json::json!({ "type": "im:config_sync", "botId": "bot_1", "provider": "gmail", "action": "delete" })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "botId": "bot_1", "provider": "wechat",
+            "action": "upsert", "accessPolicy": "allowlist", "allowedSenders": ["wx_1"],
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "botId": "bot_1", "provider": "gmail",
+            "action": "upsert", "accessPolicy": "allowlist", "outboundPolicy": "approval_required",
+            "readScope": "allowed_senders", "allowedSenders": ["a@example.com"],
+        })),
         ("im:policy", serde_json::json!({
             "type": "im:config_sync", "botId": "bot_1", "provider": "gmail",
             "action": "upsert", "accessPolicy": "allowlist", "outboundPolicy": "approval_required",
@@ -1116,18 +1142,83 @@ fn control_signing_confirms_only_high_risk_actions_and_signs_routine_silently() 
         verify_ctrl_sig(&env, scope, payload);
     }
 
-    // Fail-closed: unknown/future scopes and missing/unknown/malformed im:policy fields MUST require confirm.
+    // Fail-closed: unknown/future scopes, non-object/wrong-type/extra-key/null/omitted im:policy,
+    // and destructive/unknown accounts:manage payloads MUST require OS confirm.
     for (scope, payload) in [
         ("owner:disable", serde_json::json!({})),
         ("future:destructive_action", serde_json::json!({ "ok": true })),
+        ("accounts:manage", serde_json::json!({ "type": "accounts:manage", "operation": { "type": "unknown_op" } })),
+        ("accounts:manage", serde_json::json!({ "type": "wrong_type", "operation": { "type": "switch" } })),
+        ("im:policy", serde_json::json!("not-an-object")),
+        ("im:policy", serde_json::json!([])),
+        ("im:policy", serde_json::json!({
+            "type": "wrong_type", "provider": "wechat", "action": "upsert", "accessPolicy": "allowlist",
+        })),
         ("im:policy", serde_json::json!({ "type": "im:config_sync", "botId": "bot_1" })),
-        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "grant_all" })),
-        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "accessPolicy": "org_wide" })),
-        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "accessPolicy": true })),
-        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "outboundPolicy": "scheduled" })),
-        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "replyMode": "auto_reply" })),
-        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "replyMode": 123 })),
-        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "readScope": "all_mail" })),
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "provider": "wechat", "action": "grant_all" })),
+        // P0-1: omitted accessPolicy on WeChat/Gmail upsert MUST require confirm (WeChat defaults to "anyone"!).
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "provider": "wechat", "action": "upsert", "enabled": true })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "gmail", "action": "upsert",
+            "outboundPolicy": "approval_required", "readScope": "allowed_senders",
+        })),
+        // P0-1: Gmail upsert missing explicit outboundPolicy or readScope MUST require confirm.
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "gmail", "action": "upsert",
+            "accessPolicy": "allowlist", "readScope": "allowed_senders",
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "gmail", "action": "upsert",
+            "accessPolicy": "allowlist", "outboundPolicy": "approval_required",
+        })),
+        // P0-1: null policy fields MUST NEVER be treated as safe.
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "wechat", "action": "upsert", "accessPolicy": null,
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "gmail", "action": "upsert",
+            "accessPolicy": "allowlist", "outboundPolicy": "approval_required",
+            "readScope": "allowed_senders", "replyMode": null,
+        })),
+        // P0-1: unknown/missing provider, extra unknown top-level keys, and policy keys on non-upsert actions.
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "slack", "action": "upsert", "accessPolicy": "allowlist",
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "action": "upsert", "accessPolicy": "allowlist",
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "wechat", "action": "upsert",
+            "accessPolicy": "allowlist", "futureWideningFlag": true,
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "wechat", "action": "allow_sender",
+            "senderId": "wx_1", "accessPolicy": "allowlist",
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "wechat", "action": "upsert", "accessPolicy": "org_wide",
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "wechat", "action": "upsert", "accessPolicy": true,
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "gmail", "action": "upsert",
+            "accessPolicy": "allowlist", "outboundPolicy": "scheduled", "readScope": "allowed_senders",
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "gmail", "action": "upsert",
+            "accessPolicy": "allowlist", "outboundPolicy": "approval_required",
+            "readScope": "allowed_senders", "replyMode": "auto_reply",
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "gmail", "action": "upsert",
+            "accessPolicy": "allowlist", "outboundPolicy": "approval_required",
+            "readScope": "allowed_senders", "replyMode": 123,
+        })),
+        ("im:policy", serde_json::json!({
+            "type": "im:config_sync", "provider": "gmail", "action": "upsert",
+            "accessPolicy": "allowlist", "outboundPolicy": "approval_required", "readScope": "all_mail",
+        })),
     ] {
         assert!(control_requires_native_confirm(scope, &payload), "expected fail-closed confirm for {scope}: {payload}");
     }
@@ -1162,7 +1253,7 @@ fn control_signing_confirms_only_high_risk_actions_and_signs_routine_silently() 
 fn linux_secret_service_classifies_all_locked_keyring_paths_as_keychain_locked() {
     use owner_auth_keystore::linux_secret_service::{
         classify_dbus_error, classify_empty_search_lock_probe, classify_unlock_dbus_error,
-        ensure_no_prompt, ensure_non_interactive_unlock, is_locked_dbus_error,
+        ensure_non_interactive_unlock, is_locked_dbus_error,
         resolve_default_collection_path, DEFAULT_COLL_ALIAS_PATH,
     };
 
@@ -1176,6 +1267,13 @@ fn linux_secret_service_classifies_all_locked_keyring_paths_as_keychain_locked()
     assert!(!is_locked_dbus_error(unavailable_err));
     let mapped_unavail = classify_dbus_error(unavailable_err);
     assert!(mapped_unavail.starts_with("[keychain_unavailable]"), "got: {mapped_unavail}");
+
+    // Bounded D-Bus method_timeout error maps to [keychain_unavailable] initially and preserves
+    // [keychain_locked] once the keyring is known to be locked.
+    let timeout_err = "Input/output error: timed out";
+    assert!(classify_dbus_error(timeout_err).starts_with("[keychain_unavailable]"));
+    assert!(classify_unlock_dbus_error(timeout_err, false).starts_with("[keychain_unavailable]"));
+    assert!(classify_unlock_dbus_error(timeout_err, true).starts_with("[keychain_locked]"));
 
     // ReadAlias("default") canonical resolution with fallback to alias path.
     assert_eq!(
@@ -1191,14 +1289,10 @@ fn linux_secret_service_classifies_all_locked_keyring_paths_as_keychain_locked()
     assert!(classify_unlock_dbus_error(unavailable_err, false).starts_with("[keychain_unavailable]"));
     assert!(classify_unlock_dbus_error(is_locked_err, false).starts_with("[keychain_locked]"));
 
-    // Unlock returning a prompt path OR zero unlocked items MUST map to [keychain_locked].
+    // Unlock / CreateItem returning a prompt path OR zero unlocked items MUST map to [keychain_locked].
     assert!(ensure_non_interactive_unlock(1, "/org/freedesktop/secrets/prompt/p1").unwrap_err().starts_with("[keychain_locked]"));
     assert!(ensure_non_interactive_unlock(0, "/").unwrap_err().starts_with("[keychain_locked]"));
     assert!(ensure_non_interactive_unlock(1, "/").is_ok());
-
-    // CreateItem returning a non-root prompt path MUST map to [keychain_locked].
-    assert!(ensure_no_prompt("/org/freedesktop/secrets/prompt/p2").unwrap_err().starts_with("[keychain_locked]"));
-    assert!(ensure_no_prompt("/").is_ok());
 
     // KWallet/KeePassXC empty SearchItems probe: Locked=true requests unlock+retry; Locked=false or
     // missing default collection (NoSuchObject) returns false (Ok(None)); IsLocked fails closed.

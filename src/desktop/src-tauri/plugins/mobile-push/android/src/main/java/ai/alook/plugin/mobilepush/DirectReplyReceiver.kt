@@ -279,7 +279,7 @@ class DirectReplyReceiver : BroadcastReceiver() {
         }
         val icons = active?.let { extractCachedSenderIcons(it.notification) } ?: emptyMap()
         val keepReplyAction = outcome is DirectReplyOutcome.Sent || outcome is DirectReplyOutcome.TransientFailure
-        val rawEntriesForBuild = updatedEntries.ifEmpty {
+        val entriesForBuild = updatedEntries.ifEmpty {
             listOf(
                 StackedPushMessage(
                     notificationId = updatedRoute.notificationId,
@@ -289,13 +289,9 @@ class DirectReplyReceiver : BroadcastReceiver() {
                     text = meta.originalBody.ifEmpty { context.getString(R.string.alook_push_fallback_body) },
                     timestampMs = (nowMs - 1_000L).coerceAtLeast(1L),
                     isSelf = false,
+                    canDirectReply = if (outcome is DirectReplyOutcome.AppRequired) false else null,
                 ),
             )
-        }
-        val entriesForBuild = if (outcome is DirectReplyOutcome.AppRequired) {
-            rawEntriesForBuild.map { it.copy(canDirectReply = false) }
-        } else {
-            rawEntriesForBuild
         }
         val rebuilt = buildConversationNotification(
             context = context,

@@ -376,14 +376,67 @@ fn clip_preview(clean: &str, with_total: bool) -> String {
     if with_total { format!("{clipped}… ({count} chars total)") } else { format!("{clipped}…") }
 }
 
-/// Native OS confirmation on Main Computer is fail-closed: only explicitly allowlisted
-/// routine daily controls sign silently; high-risk, widening, and unknown scopes confirm.
-pub(crate) fn control_requires_native_confirm(scope: &str, payload: &Value) -> bool {
-    let is_absent_or_in = |key: &str, allowed: &[&str]| match payload.get(key) {
-        None | Some(Value::Null) => true,
+const IM_POLICY_ALLOWED_KEYS: &[&str] = &[
+    "type", "botId", "triggerId", "provider", "action", "senderId", "enabled", "name",
+    "accessPolicy", "allowedSenders", "instruction", "accountEmail", "folderOrLabel",
+    "outboundPolicy", "replyMode", "readScope",
+];
+
+fn is_routine_im_policy(payload: &Value) -> bool {
+    let Some(map) = payload.as_object() else { return false };
+    if map.get("type").and_then(Value::as_str) != Some("im:config_sync") {
+        return false;
+    }
+    if map.keys().any(|k| !IM_POLICY_ALLOWED_KEYS.contains(&k.as_str())) {
+        return false;
+    }
+    let has_str = |key: &str, allowed: &[&str]| {
+        matches!(map.get(key), Some(Value::String(s)) if allowed.contains(&s.as_str()))
+    };
+    let absent_or_str = |key: &str, allowed: &[&str]| match map.get(key) {
+        None => true,
         Some(Value::String(s)) => allowed.contains(&s.as_str()),
         Some(_) => false,
     };
+    match map.get("action").and_then(Value::as_str) {
+        Some("upsert") => {
+            if !has_str("accessPolicy", &["allowlist"]) {
+                return false;
+            }
+            match map.get("provider").and_then(Value::as_str) {
+                Some("gmail") => {
+                    has_str("outboundPolicy", &["approval_required"])
+                        && has_str("readScope", &["allowed_senders"])
+                        && absent_or_str("replyMode", &["read_only", "draft_only", "ask_first"])
+                }
+                Some("wechat") => {
+                    absent_or_str("outboundPolicy", &["approval_required"])
+                        && absent_or_str("replyMode", &["read_only", "draft_only", "ask_first"])
+                        && absent_or_str("readScope", &["allowed_senders"])
+                }
+                _ => false,
+            }
+        }
+        Some("allow_sender" | "set_enabled" | "delete") => {
+            ["accessPolicy", "outboundPolicy", "replyMode", "readScope"]
+                .iter()
+                .all(|k| !map.contains_key(*k))
+        }
+        _ => false,
+    }
+}
+
+fn is_routine_accounts_manage(payload: &Value) -> bool {
+    payload.get("type").and_then(Value::as_str) == Some("accounts:manage")
+        && matches!(
+            payload.get("operation").and_then(|o| o.get("type")).and_then(Value::as_str),
+            Some("switch" | "set_policy" | "reorder" | "rename" | "login_start" | "login_submit_code" | "login_cancel")
+        )
+}
+
+/// Native OS confirmation on Main Computer is fail-closed: only explicitly allowlisted
+/// routine daily controls sign silently; high-risk, widening, and unknown scopes confirm.
+pub(crate) fn control_requires_native_confirm(scope: &str, payload: &Value) -> bool {
     match scope {
         "bot:bind"
         | "local_clones:teardown_remote"
@@ -392,19 +445,9 @@ pub(crate) fn control_requires_native_confirm(scope: &str, payload: &Value) -> b
         | "im:qr_start"
         | "machine:update"
         | "diagnostics:collect"
-        | "local_triggers:manage"
-        | "pii:manage"
-        | "accounts:manage" => false,
-        "im:policy" => !(
-            matches!(
-                payload.get("action").and_then(Value::as_str),
-                Some("upsert" | "allow_sender" | "set_enabled" | "delete")
-            )
-            && is_absent_or_in("accessPolicy", &["allowlist"])
-            && is_absent_or_in("outboundPolicy", &["approval_required"])
-            && is_absent_or_in("replyMode", &["read_only", "draft_only", "ask_first"])
-            && is_absent_or_in("readScope", &["allowed_senders"])
-        ),
+        | "local_triggers:manage" => false,
+        "accounts:manage" => !is_routine_accounts_manage(payload),
+        "im:policy" => !is_routine_im_policy(payload),
         _ => true,
     }
 }

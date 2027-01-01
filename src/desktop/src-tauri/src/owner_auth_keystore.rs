@@ -282,10 +282,6 @@ pub(crate) mod linux_secret_service {
         Ok(())
     }
 
-    pub(crate) fn ensure_no_prompt(prompt_path: &str) -> Result<(), String> {
-        ensure_non_interactive_unlock(1, prompt_path)
-    }
-
     /// On KWallet/KeePassXC, `SearchItems` can return empty when the default collection is locked.
     /// Returns `Ok(true)` if the default collection is locked and must be unlocked before retrying,
     /// `Ok(false)` if unlocked or absent (`NoSuchObject` etc.), and `Err([keychain_locked])` on `IsLocked`.
@@ -303,13 +299,14 @@ pub(crate) mod linux_secret_service {
 mod platform {
     use super::linux_secret_service::{
         classify_dbus_error, classify_empty_search_lock_probe, classify_unlock_dbus_error,
-        ensure_no_prompt, ensure_non_interactive_unlock, is_locked_dbus_error,
-        resolve_default_collection_path, DEFAULT_COLL_ALIAS_PATH, LOCKED_KEYRING_MSG,
+        ensure_non_interactive_unlock, is_locked_dbus_error,
+        resolve_default_collection_path, LOCKED_KEYRING_MSG,
     };
     use super::SERVICE_NAME;
     use std::collections::HashMap;
     use std::path::Path;
-    use zbus::blocking::{Connection, Proxy};
+    use std::time::Duration;
+    use zbus::blocking::{connection::Builder as ConnectionBuilder, Connection, Proxy};
     use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
     use zeroize::Zeroizing;
 
@@ -318,6 +315,7 @@ mod platform {
     const IFACE_SVC: &str = "org.freedesktop.Secret.Service";
     const IFACE_COLL: &str = "org.freedesktop.Secret.Collection";
     const IFACE_ITEM: &str = "org.freedesktop.Secret.Item";
+    const DBUS_METHOD_TIMEOUT: Duration = Duration::from_secs(5);
 
     fn map_dbus_err(err: zbus::Error) -> String {
         classify_dbus_error(&err.to_string())
@@ -328,7 +326,11 @@ mod platform {
     }
 
     fn open_session() -> Result<(Connection, OwnedObjectPath), String> {
-        let conn = Connection::session().map_err(map_dbus_err)?;
+        let conn = ConnectionBuilder::session()
+            .map_err(map_dbus_err)?
+            .method_timeout(DBUS_METHOD_TIMEOUT)
+            .build()
+            .map_err(map_dbus_err)?;
         let (_out, session): (OwnedValue, OwnedObjectPath) = svc_proxy(&conn)?
             .call("OpenSession", &("plain", Value::from("")))
             .map_err(map_dbus_err)?;
@@ -415,12 +417,12 @@ mod platform {
 
     pub(super) fn store_pkcs8(_dir: &Path, account: &str, pkcs8: &[u8]) -> Result<(), String> {
         let (conn, session) = open_session()?;
-        let coll = Proxy::new(&conn, DEST, DEFAULT_COLL_ALIAS_PATH, IFACE_COLL).map_err(map_dbus_err)?;
+        let svc = svc_proxy(&conn)?;
+        let coll_path_str = default_collection_path(&svc);
+        let coll = Proxy::new(&conn, DEST, coll_path_str.as_str(), IFACE_COLL).map_err(map_dbus_err)?;
         let prompt = match create_item(&coll, &session, account, pkcs8) {
             Ok(prompt) => prompt,
             Err(err) if is_locked_dbus_error(&err.to_string()) => {
-                let svc = svc_proxy(&conn).map_err(|_| LOCKED_KEYRING_MSG.to_string())?;
-                let coll_path_str = default_collection_path(&svc);
                 let coll_path = OwnedObjectPath::try_from(coll_path_str.as_str())
                     .map_err(|_| LOCKED_KEYRING_MSG.to_string())?;
                 unlock_non_interactive(&svc, coll_path, true)?;
@@ -428,7 +430,7 @@ mod platform {
             }
             Err(err) => return Err(map_dbus_err(err)),
         };
-        ensure_no_prompt(prompt.as_str())
+        ensure_non_interactive_unlock(1, prompt.as_str())
     }
 
     #[cfg(test)]
