@@ -1,7 +1,4 @@
-import { execFileSync } from "node:child_process";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
+import * as crypto from "node:crypto";
 import * as tls from "node:tls";
 
 export interface TestCertPair {
@@ -9,29 +6,170 @@ export interface TestCertPair {
   cert: string;
 }
 
+export interface SelfSignedTlsCertOptions {
+  commonName?: string;
+  dnsNames?: readonly string[];
+  ipAddresses?: readonly string[];
+  validDays?: number;
+}
+
+const OID_ECDSA_WITH_SHA256 = "1.2.840.10045.4.3.2";
+const OID_COMMON_NAME = "2.5.4.3";
+const OID_KEY_USAGE = "2.5.29.15";
+const OID_SUBJECT_ALT_NAME = "2.5.29.17";
+const OID_BASIC_CONSTRAINTS = "2.5.29.19";
+const OID_EXT_KEY_USAGE = "2.5.29.37";
+const OID_SERVER_AUTH = "1.3.6.1.5.5.7.3.1";
+
+function derLength(length: number): Buffer {
+  if (length < 0x80) return Buffer.from([length]);
+  const bytes: number[] = [];
+  let n = length;
+  while (n > 0) {
+    bytes.unshift(n & 0xff);
+    n >>>= 8;
+  }
+  return Buffer.from([0x80 | bytes.length, ...bytes]);
+}
+
+function derTag(tag: number, content: Buffer): Buffer {
+  return Buffer.concat([Buffer.from([tag]), derLength(content.length), content]);
+}
+
+function derSequence(...items: Buffer[]): Buffer {
+  return derTag(0x30, Buffer.concat(items));
+}
+
+function derSet(...items: Buffer[]): Buffer {
+  return derTag(0x31, Buffer.concat(items));
+}
+
+function derInteger(bytes: Buffer): Buffer {
+  let offset = 0;
+  while (offset < bytes.length - 1 && bytes[offset] === 0) offset += 1;
+  const trimmed = bytes.subarray(offset);
+  const content = (trimmed[0]! & 0x80) !== 0 ? Buffer.concat([Buffer.from([0x00]), trimmed]) : trimmed;
+  return derTag(0x02, content);
+}
+
+function derBitString(bytes: Buffer, unusedBits = 0): Buffer {
+  return derTag(0x03, Buffer.concat([Buffer.from([unusedBits]), bytes]));
+}
+
+function derOctetString(bytes: Buffer): Buffer {
+  return derTag(0x04, bytes);
+}
+
+function derOid(dotted: string): Buffer {
+  const parts = dotted.split(".").map((segment) => Number.parseInt(segment, 10));
+  const out: number[] = [parts[0]! * 40 + parts[1]!];
+  for (let i = 2; i < parts.length; i += 1) {
+    let value = parts[i]!;
+    const encoded = [value & 0x7f];
+    value >>>= 7;
+    while (value > 0) {
+      encoded.unshift((value & 0x7f) | 0x80);
+      value >>>= 7;
+    }
+    out.push(...encoded);
+  }
+  return derTag(0x06, Buffer.from(out));
+}
+
+function derUtf8String(value: string): Buffer {
+  return derTag(0x0c, Buffer.from(value, "utf8"));
+}
+
+function derUtcTime(date: Date): Buffer {
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const yy = String(date.getUTCFullYear() % 100).padStart(2, "0");
+  const formatted = `${yy}${pad2(date.getUTCMonth() + 1)}${pad2(date.getUTCDate())}`
+    + `${pad2(date.getUTCHours())}${pad2(date.getUTCMinutes())}${pad2(date.getUTCSeconds())}Z`;
+  return derTag(0x17, Buffer.from(formatted, "ascii"));
+}
+
+function derExtension(oid: string, value: Buffer, critical = false): Buffer {
+  const parts = [derOid(oid)];
+  if (critical) parts.push(derTag(0x01, Buffer.from([0xff])));
+  parts.push(derOctetString(value));
+  return derSequence(...parts);
+}
+
+function encodeIpv4(ip: string): Buffer {
+  const octets = ip.split(".").map((part) => Number.parseInt(part, 10));
+  if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    throw new Error(`Unsupported IPv4 SAN entry: ${ip}`);
+  }
+  return Buffer.from(octets);
+}
+
+/** Generate a self-signed EC P-256 X.509 v3 TLS cert purely in-process (no openssl subprocess). */
+export function generateSelfSignedTlsCert(options: SelfSignedTlsCertOptions = {}): TestCertPair {
+  const commonName = options.commonName ?? "127.0.0.1";
+  const dnsNames = options.dnsNames ?? ["localhost"];
+  const ipAddresses = options.ipAddresses ?? ["127.0.0.1"];
+  const validDays = options.validDays ?? 1;
+
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", {
+    namedCurve: "prime256v1",
+  });
+  const spkiDer = publicKey.export({ type: "spki", format: "der" });
+  const keyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+
+  const sigAlg = derSequence(derOid(OID_ECDSA_WITH_SHA256));
+  const serial = derInteger(Buffer.concat([Buffer.from([0x01]), crypto.randomBytes(15)]));
+  const name = derSequence(derSet(derSequence(derOid(OID_COMMON_NAME), derUtf8String(commonName))));
+  const now = Date.now();
+  const validity = derSequence(
+    derUtcTime(new Date(now - 60_000)),
+    derUtcTime(new Date(now + validDays * 86_400_000)),
+  );
+
+  const sanEntries: Buffer[] = [
+    ...dnsNames.map((dns) => derTag(0x82, Buffer.from(dns, "ascii"))),
+    ...ipAddresses.map((ip) => derTag(0x87, encodeIpv4(ip))),
+  ];
+  const extensions = [
+    // CA:TRUE + keyCertSign/cRLSign + digitalSignature so strict TLS accepts self-signed ca: cert.
+    derExtension(OID_BASIC_CONSTRAINTS, derSequence(derTag(0x01, Buffer.from([0xff]))), true),
+    derExtension(OID_KEY_USAGE, derBitString(Buffer.from([0x86]), 1), true),
+    derExtension(OID_EXT_KEY_USAGE, derSequence(derOid(OID_SERVER_AUTH))),
+    ...(sanEntries.length > 0 ? [derExtension(OID_SUBJECT_ALT_NAME, derSequence(...sanEntries))] : []),
+  ];
+
+  const tbsCert = derSequence(
+    derTag(0xa0, derInteger(Buffer.from([2]))),
+    serial,
+    sigAlg,
+    name,
+    validity,
+    name,
+    spkiDer,
+    derTag(0xa3, derSequence(...extensions)),
+  );
+
+  const signature = crypto.sign("sha256", tbsCert, privateKey);
+  const certDer = derSequence(tbsCert, sigAlg, derBitString(signature));
+  const certPem = [
+    "-----BEGIN CERTIFICATE-----",
+    ...(certDer.toString("base64").match(/.{1,64}/g) ?? []),
+    "-----END CERTIFICATE-----",
+    "",
+  ].join("\n");
+  return { key: keyPem, cert: certPem };
+}
+
 let cachedCertPair: TestCertPair | null = null;
 
-/** Generate and process-cache a fast EC P-256 self-signed localhost TLS cert. */
+/** Generate and process-cache a fast in-process EC P-256 self-signed localhost TLS cert. */
 export function getCachedLocalTlsCert(): TestCertPair {
   if (cachedCertPair) return cachedCertPair;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-mock-tls-"));
-  try {
-    const keyPath = path.join(dir, "key.pem");
-    const certPath = path.join(dir, "cert.pem");
-    execFileSync(
-      "openssl",
-      [
-        "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-        "-keyout", keyPath, "-out", certPath, "-days", "1", "-nodes",
-        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
-      ],
-      { stdio: "ignore" },
-    );
-    cachedCertPair = { key: fs.readFileSync(keyPath, "utf8"), cert: fs.readFileSync(certPath, "utf8") };
-    return cachedCertPair;
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  cachedCertPair = generateSelfSignedTlsCert({
+    commonName: "127.0.0.1",
+    dnsNames: ["localhost"],
+    ipAddresses: ["127.0.0.1"],
+  });
+  return cachedCertPair;
 }
 
 export function createMockTlsConnect(certPair: TestCertPair, port: number) {

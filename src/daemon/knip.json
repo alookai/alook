@@ -15,8 +15,7 @@
   ],
   "ignoreBinaries": [
     "ffmpeg",
-    "mkfifo",
-    "openssl"
+    "mkfifo"
   ],
   "vitest": {
     "entry": [

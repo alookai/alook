@@ -1,12 +1,9 @@
-import { execFileSync } from "node:child_process";
-import * as fs from "node:fs";
 import * as http from "node:http";
 import * as https from "node:https";
 import * as net from "node:net";
-import * as os from "node:os";
-import * as path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { generateSelfSignedTlsCert } from "../im/email/__tests__/mock-gmail-tls.js";
 import {
   fetchManagedSlotBytes,
   resolveManagedProxyConfig,
@@ -141,58 +138,48 @@ describe("managed-slot-http", () => {
     }]);
 
     // Real 200 Connection Established HTTPS CONNECT tunnel: proves Node 22 https.request uses createConnection (no agent:false bypass).
-    const certDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-connect-tls-"));
-    try {
-      const keyPath = path.join(certDir, "key.pem");
-      const certPath = path.join(certDir, "cert.pem");
-      execFileSync("openssl", [
-        "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-        "-keyout", keyPath, "-out", certPath, "-days", "1",
-        "-subj", "/CN=releases.alook.ai",
-        "-addext", "subjectAltName=DNS:releases.alook.ai",
-      ], { stdio: "ignore" });
-      const key = fs.readFileSync(keyPath);
-      const cert = fs.readFileSync(certPath);
-      const upstream = https.createServer({ key, cert }, (req, res) => {
-        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ tunneled: req.url }));
-      });
-      servers.push(upstream as unknown as http.Server);
-      await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-      const upstreamPort = (upstream.address() as AddressInfo).port;
+    const { key, cert } = generateSelfSignedTlsCert({
+      commonName: "releases.alook.ai",
+      dnsNames: ["releases.alook.ai"],
+      ipAddresses: [],
+    });
+    const upstream = https.createServer({ key, cert }, (req, res) => {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ tunneled: req.url }));
+    });
+    servers.push(upstream as unknown as http.Server);
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const upstreamPort = (upstream.address() as AddressInfo).port;
 
-      let tunnelEstablished = false;
-      const tunnelProxy = await startServer(
-        (_req, res) => res.writeHead(400).end(),
-        (_req, clientSocket, head) => {
-          openSockets.add(clientSocket);
-          const upstreamSocket = net.connect(upstreamPort, "127.0.0.1", () => {
-            tunnelEstablished = true;
-            clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-            if (head.length > 0) upstreamSocket.write(head);
-            upstreamSocket.pipe(clientSocket);
-            clientSocket.pipe(upstreamSocket);
-          });
-          openSockets.add(upstreamSocket);
-          upstreamSocket.on("close", () => clientSocket.destroy());
-          clientSocket.on("close", () => upstreamSocket.destroy());
-          upstreamSocket.on("error", () => clientSocket.destroy());
-          clientSocket.on("error", () => upstreamSocket.destroy());
-        },
-      );
+    let tunnelEstablished = false;
+    const tunnelProxy = await startServer(
+      (_req, res) => res.writeHead(400).end(),
+      (_req, clientSocket, head) => {
+        openSockets.add(clientSocket);
+        const upstreamSocket = net.connect(upstreamPort, "127.0.0.1", () => {
+          tunnelEstablished = true;
+          clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+          if (head.length > 0) upstreamSocket.write(head);
+          upstreamSocket.pipe(clientSocket);
+          clientSocket.pipe(upstreamSocket);
+        });
+        openSockets.add(upstreamSocket);
+        upstreamSocket.on("close", () => clientSocket.destroy());
+        clientSocket.on("close", () => upstreamSocket.destroy());
+        upstreamSocket.on("error", () => clientSocket.destroy());
+        clientSocket.on("error", () => upstreamSocket.destroy());
+      },
+    );
 
-      const tunneledBody = await fetchManagedSlotBytes({
-        initialUrl: "https://releases.alook.ai/daemon/manifest.json",
-        maxBytes: 4096,
-        allowLocal: false,
-        env: { HTTPS_PROXY: `http://127.0.0.1:${tunnelProxy.port}` },
-        tlsOptions: { ca: cert, rejectUnauthorized: true },
-        timeoutMs: 5_000,
-      });
-      expect(tunnelEstablished).toBe(true);
-      expect(JSON.parse(tunneledBody.toString("utf8"))).toEqual({ tunneled: "/daemon/manifest.json" });
-    } finally {
-      fs.rmSync(certDir, { recursive: true, force: true });
-    }
+    const tunneledBody = await fetchManagedSlotBytes({
+      initialUrl: "https://releases.alook.ai/daemon/manifest.json",
+      maxBytes: 4096,
+      allowLocal: false,
+      env: { HTTPS_PROXY: `http://127.0.0.1:${tunnelProxy.port}` },
+      tlsOptions: { ca: cert, rejectUnauthorized: true },
+      timeoutMs: 5_000,
+    });
+    expect(tunnelEstablished).toBe(true);
+    expect(JSON.parse(tunneledBody.toString("utf8"))).toEqual({ tunneled: "/daemon/manifest.json" });
   });
 
   it("enforces idle-chunk stall timeout, total timeout, byte cap, and body.cancel() on injected fetchFn", async () => {
