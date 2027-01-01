@@ -16,6 +16,7 @@ import {
 } from "@alook/shared"
 import {
   extractMachineOwnerSecurity,
+  OWNER_BOT_CERT_CAPABILITY,
   OWNER_MSG_SIG_CAPABILITY,
   OWNER_SIG_ENFORCED_CAPABILITY,
   OWNER_SIG_VERIFY_CAPABILITY,
@@ -262,6 +263,7 @@ export async function handleReadyFrame(
   const ownerSig = ready.capabilities.includes(OWNER_SIG_VERIFY_CAPABILITY)
   const ownerSigEnforced = ready.capabilities.includes(OWNER_SIG_ENFORCED_CAPABILITY)
   const ownerMsgSig = ready.capabilities.includes(OWNER_MSG_SIG_CAPABILITY)
+  const ownerBotCert = ready.capabilities.includes(OWNER_BOT_CERT_CAPABILITY)
   const writeSocketAttachment = (heartbeatEnabled: boolean): void => {
     patchAttachment({
       controlHeartbeat: heartbeatEnabled,
@@ -280,6 +282,7 @@ export async function handleReadyFrame(
       ownerSig,
       ownerSigEnforced,
       ownerMsgSig,
+      ownerBotCert,
       ...(heartbeatEnabled ? { lastHeartbeatAckAt: Date.now() } : {}),
       pendingHeartbeatNonce: undefined,
       platform: normalizeAnalyticsPlatform(ready.platform),
@@ -342,7 +345,7 @@ export async function handleReadyFrame(
     const availableRuntimes: CommunityMachineRuntime[] = ready.runtimeReport
     const deviceFingerprint = ready.deviceFingerprint
 
-    const hasOwnerSecurity = ownerSig || ownerSigEnforced || ownerMsgSig
+    const hasOwnerSecurity = ownerSig || ownerSigEnforced || ownerMsgSig || ownerBotCert
       || Boolean(ready.pinnedRootKeyId || ready.machineBotKeyId || ready.machineBotPubKey)
     const metadataPatch: Record<string, unknown> = {}
     if (hasOwnerSecurity) {
@@ -350,6 +353,7 @@ export async function handleReadyFrame(
         ownerSig,
         ownerSigEnforced,
         ownerMsgSig,
+        ...(ownerBotCert ? { ownerBotCert: true } : {}),
         ...(ready.pinnedRootKeyId ? { pinnedRootKeyId: ready.pinnedRootKeyId } : {}),
         ...(ready.machineBotKeyId ? { machineBotKeyId: ready.machineBotKeyId } : {}),
         ...(ready.machineBotPubKey ? { machineBotPubKey: ready.machineBotPubKey } : {}),
@@ -642,6 +646,9 @@ export async function handleReadyFrame(
     const ownerSecurityChanged =
       priorOwnerSec?.pinnedRootKeyId !== nextOwnerSec?.pinnedRootKeyId
       || priorOwnerSec?.ownerSigEnforced !== nextOwnerSec?.ownerSigEnforced
+      || priorOwnerSec?.ownerBotCert !== nextOwnerSec?.ownerBotCert
+      || priorOwnerSec?.machineBotCertExpiresAt !== nextOwnerSec?.machineBotCertExpiresAt
+      || priorOwnerSec?.machineBotKeyId !== nextOwnerSec?.machineBotKeyId
     const becameOnline = priorStatus !== "online" || Boolean(sync?.pendingOnlinePresenceBroadcast)
     const shouldBroadcastPresence =
       becameOnline || priorCanonical !== nextCanonical || priorDaemonVersion !== daemonVersion || ownerSecurityChanged

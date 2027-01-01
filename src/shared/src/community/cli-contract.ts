@@ -32,6 +32,10 @@ import {
   OwnerAuthEnvelopeSchema, OwnerRevocationListHostCommandSchema,
   type MachineBotReadyFields, type OwnerAuthEnvelope, type OwnerRevocationListHostCommand,
 } from "../contracts/owner-auth-envelope";
+import {
+  OwnerBotCertHostCommandSchema,
+  type OwnerBotCertHostCommand,
+} from "../contracts/owner-bot-cert-contract";
 export * from "../contracts/im-contract";
 import type { BotFeedbackInput } from "./feedback";
 import type { ForwardRequest } from "./forward";
@@ -788,7 +792,7 @@ interface BotLifecycleProfileFields {
 
 export type HostCommand =
   | { type: "machine:heartbeat"; nonce: string }
-  | OwnerRevocationListHostCommand
+  | OwnerRevocationListHostCommand | OwnerBotCertHostCommand
   | RuntimeModelDiscoveryCommand
   | PiiCommand
   | LocalTriggerCommand
@@ -1272,11 +1276,11 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("sidechat:renamed"),
     botId: z.string().min(1),
-    channelId: z.string().min(1),
-    name: z.string().min(1),
+    channelId: z.string().min(1), name: z.string().min(1),
   }),
   DiagnosticCollectCommandSchema,
   OwnerRevocationListHostCommandSchema,
+  ...OwnerBotCertHostCommandSchema.options,
   ...RemoteClonesHostCommandSchema.options,
 ]);
 

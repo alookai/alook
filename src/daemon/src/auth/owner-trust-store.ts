@@ -4,58 +4,24 @@ import * as path from "node:path";
 import { z } from "zod";
 import type { DaemonImTriggerConfig } from "@alook/shared";
 import {
-  OWNER_AUTH_CERT_DOMAIN,
-  OWNER_AUTH_CLOCK_SKEW_MS,
-  OWNER_AUTH_CTRL_DOMAIN,
-  OWNER_AUTH_EPHEMERAL_MAX_TTL_MS,
-  OWNER_AUTH_REVOKE_DOMAIN,
-  OWNER_ED25519_PUBKEY_RE,
-  OWNER_KEY_ID_RE,
-  OWNER_REVOCATION_MAX_TTL_MS,
-  OWNER_ROOT_ONLY_SCOPES,
-  OwnerAuthEnvelopeSchema,
-  OwnerDeviceCertSchema,
-  OwnerRevocationListSchema,
-  buildOwnerSigningInput,
-  isBotMessageCertScopes,
-  normalizeOwnerHandle,
-  validateOwnerCertStructure,
-  type OwnerAuthEnvelope,
-  type OwnerAuthErrorCode,
-  type OwnerAuthScope,
-  type OwnerDeviceCert,
+  OWNER_AUTH_CERT_DOMAIN, OWNER_AUTH_CLOCK_SKEW_MS, OWNER_AUTH_CTRL_DOMAIN,
+  OWNER_AUTH_EPHEMERAL_MAX_TTL_MS, OWNER_AUTH_REVOKE_DOMAIN, OWNER_ED25519_PUBKEY_RE,
+  OWNER_KEY_ID_RE, OWNER_REVOCATION_MAX_TTL_MS, OWNER_ROOT_ONLY_SCOPES,
+  OwnerAuthEnvelopeSchema, OwnerDeviceCertSchema, OwnerRevocationListSchema,
+  buildOwnerSigningInput, isBotMessageCertScopes, normalizeOwnerHandle, validateOwnerCertStructure,
+  type OwnerAuthEnvelope, type OwnerAuthErrorCode, type OwnerAuthScope, type OwnerDeviceCert,
 } from "@alook/shared/owner-auth";
+import { readPrivateRegularFile, writePrivateJsonExclusive, writePrivateTextAtomic } from "../cli/private-json-file.js";
 import {
-  readPrivateRegularFile,
-  writePrivateJsonExclusive,
-  writePrivateTextAtomic,
-} from "../cli/private-json-file.js";
-import {
-  CompactOwnerJournal,
-  computeOwnerKeyIdSync,
-  computeOwnerPayloadHashSync,
-  computeSha256HexSync,
-  generateEd25519KeyPairSync,
-  importEd25519PrivateKeySync,
-  importEd25519PubKey,
-  verifyEd25519Signature,
+  CompactOwnerJournal, computeOwnerKeyIdSync, computeOwnerPayloadHashSync, computeSha256HexSync,
+  generateEd25519KeyPairSync, importEd25519PrivateKeySync, importEd25519PubKey, verifyEd25519Signature,
 } from "./owner-crypto-journal.js";
 import {
-  OwnerSchedulePinSchema,
-  fitSchedulePinsToByteLimit,
-  scheduleLedgerKey,
-  seedSchedulePins,
-  upsertSchedulePin,
-  verifyScheduledTaskPrompt,
-  type SchedulePinPatch,
-  type SeedScheduleItem,
+  OwnerSchedulePinSchema, fitSchedulePinsToByteLimit, scheduleLedgerKey, seedSchedulePins,
+  upsertSchedulePin, verifyScheduledTaskPrompt, type SchedulePinPatch, type SeedScheduleItem,
 } from "./owner-schedule-ledger.js";
 
-export {
-  computeOwnerKeyIdSync,
-  computeOwnerPayloadHashSync,
-  computeSha256HexSync,
-};
+export { computeOwnerKeyIdSync, computeOwnerPayloadHashSync, computeSha256HexSync };
 
 const OWNER_TRUST_MAX_BYTES = 256 * 1024;
 const TRUST_STAT_TTL_MS = 1_000;
@@ -156,19 +122,14 @@ const toPublicMachineAuth = (ma?: OwnerMachineAuthRecord): OwnerMachineAuthPubli
 export const toMachineBotWireFields = (
   ma?: OwnerMachineAuthPublicInfo | null,
 ): { machineBotKeyId?: string; machineBotPubKey?: string; machineBotCertExpiresAt?: number } =>
-  ma
-    ? {
-        machineBotKeyId: ma.keyId,
-        machineBotPubKey: ma.pubKey,
-        ...(ma.certExpiresAt !== undefined ? { machineBotCertExpiresAt: ma.certExpiresAt } : {}),
-      }
-    : {};
+  ma ? {
+    machineBotKeyId: ma.keyId, machineBotPubKey: ma.pubKey,
+    ...(ma.certExpiresAt !== undefined ? { machineBotCertExpiresAt: ma.certExpiresAt } : {}),
+  } : {};
 
 export function stripPrivateMachineAuth(
   trust: OwnerTrustRecord,
-): Omit<OwnerTrustRecord, "machineAuth"> & {
-  machineAuth?: { keyId: string; pubKey: string; cert?: OwnerDeviceCert };
-} {
+): Omit<OwnerTrustRecord, "machineAuth"> & { machineAuth?: { keyId: string; pubKey: string; cert?: OwnerDeviceCert } } {
   if (!trust.machineAuth) return trust;
   const { machineAuth: { keyId, pubKey, cert }, ...rest } = trust;
   return { ...rest, machineAuth: { keyId, pubKey, ...(cert ? { cert } : {}) } };
@@ -545,36 +506,42 @@ export class OwnerTrustStore {
     );
     if (!verdict.ok) return mutFail(403, verdict.code, verdict.error);
     if (trust.machineAuth.cert?.issuerSig === cert.issuerSig) return { ok: true, status: 200, trust };
+    const prev = trust.machineAuth.cert;
+    if (prev && (cert.issuedAt < prev.issuedAt || cert.expiresAt < prev.expiresAt)) {
+      return mutFail(409, "OWNER_CERT_INVALID", "Machine bot cert downgrade rejected.");
+    }
     const next: OwnerTrustRecord = { ...trust, machineAuth: { ...trust.machineAuth, cert } };
     this.writeTrustAtomic(next);
     return { ok: true, status: 200, trust: next };
   }
 
-  getMachineBotSigner(nowMs = this.nowFn()): MachineBotSigner | null {
+  getMachineBotSigner(
+    nowMs = this.nowFn(), opts?: { forRenewal?: boolean; renewWindowMs?: number },
+  ): MachineBotSigner | null {
     const s = this.loadTrustState();
     if (s.state !== "pinned" || !s.trust.machineAuth?.cert) return null;
     const { trust } = s;
     const ma = trust.machineAuth!;
     const cert = ma.cert!;
-    if (!isBotMessageCertScopes(cert.allowedScopes) || nowMs > cert.expiresAt - 5_000) return null;
-    const cached = this.cachedBotSignerCert;
-    if (cached && cached.issuerSig === cert.issuerSig && cached.rootPubKey === trust.ownerRootPubKey
-      && cached.deviceKeyId === ma.keyId) {
-      if (this.checkRevocationFreshness(trust, trust.minRequiredRevocationRev, nowMs)
-        || trust.revokedKeyIds.includes(ma.keyId) || nowMs < cert.issuedAt - OWNER_AUTH_CLOCK_SKEW_MS) return null;
+    if (!isBotMessageCertScopes(cert.allowedScopes)) return null;
+    if (opts?.forRenewal) {
+      if (trust.revokedKeyIds.includes(ma.keyId)) return null;
+      if (nowMs >= cert.expiresAt + 30 * 86_400_000 + OWNER_AUTH_CLOCK_SKEW_MS) return null;
+      const renewWindowMs = opts.renewWindowMs ?? 7 * 86_400_000;
+      if (cert.expiresAt > nowMs && cert.expiresAt - nowMs >= renewWindowMs) return null;
     } else {
-      const v = this.verifyCertAgainstTrust(
-        cert,
-        trust,
-        { keyId: ma.keyId, pubKey: ma.pubKey, scope: "bot:message" },
-        nowMs,
-      );
-      if (!v.ok) return null;
-      this.cachedBotSignerCert = {
-        issuerSig: cert.issuerSig,
-        rootPubKey: trust.ownerRootPubKey,
-        deviceKeyId: ma.keyId,
-      };
+      if (nowMs > cert.expiresAt - 5_000) return null;
+      const c = this.cachedBotSignerCert;
+      if (c && c.issuerSig === cert.issuerSig && c.rootPubKey === trust.ownerRootPubKey && c.deviceKeyId === ma.keyId) {
+        if (this.checkRevocationFreshness(trust, trust.minRequiredRevocationRev, nowMs)
+          || trust.revokedKeyIds.includes(ma.keyId) || nowMs < cert.issuedAt - OWNER_AUTH_CLOCK_SKEW_MS) return null;
+      } else {
+        const exp = { keyId: ma.keyId, pubKey: ma.pubKey, scope: "bot:message" as const };
+        if (!this.verifyCertAgainstTrust(cert, trust, exp, nowMs).ok) return null;
+        this.cachedBotSignerCert = {
+          issuerSig: cert.issuerSig, rootPubKey: trust.ownerRootPubKey, deviceKeyId: ma.keyId,
+        };
+      }
     }
     if (this.cachedMachKey?.encoded !== ma.privKeyPkcs8Base64Url) {
       const imported = importEd25519PrivateKeySync(ma.privKeyPkcs8Base64Url);

@@ -10,6 +10,7 @@ import {
 import { toast } from "sonner"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { signOut } from "@/lib/auth-client"
+import { parseTauriCommandError } from "@/lib/community/native-error"
 import { openExternalLink } from "@/lib/external-link"
 import * as deviceAuth from "@/lib/owner-auth/device-auth"
 import {
@@ -19,6 +20,7 @@ import {
   hasAuthorizedDeviceCertHint,
   onOwnerAuthRequired,
   onOwnerSecurityChanged,
+  onOwnerTrustedDevicesChanged,
   setDesktopRole,
   syncCrossTabDeviceCertHint,
   type OwnerAuthRequiredEvent,
@@ -140,6 +142,15 @@ function syncDesktopRoleWs(role: "main_computer" | "secondary_desktop" | undefin
   try { getActiveOwnerWsSender()?.({ type: "client.desktop_role", role }) } catch { /* best-effort */ }
 }
 
+function triggerSecondaryBotSync(viewerId: string): void {
+  void safe(
+    ownerSigner.syncSecondaryDesktopBotCertIfNeeded(viewerId),
+    "skipped" as const,
+    "owner_security.secondary_bot_sync",
+    "sync_failed",
+  )
+}
+
 function triggerSilentRenew(
   cur: HostRuntime,
   viewerId: string,
@@ -182,8 +193,8 @@ async function handleSilentRenewal(
       currentCert: frame.currentCert, renewPopSig: frame.renewPopSig, iat: frame.iat, nonce: frame.nonce,
     })
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error ?? "")
-    revoked = /^\[device_revoked\]/.test(msg.trim())
+    const parsed = parseTauriCommandError(error)
+    revoked = parsed.code === "device_revoked" || parsed.message.includes("[device_revoked]")
     const code = revoked ? "device_revoked" : "renew_failed"
     track("owner_security.silent_renew", "error", code, code)
   }
@@ -321,6 +332,10 @@ export function useOwnerDeviceAuthHost(
             { forceFresh: true },
           )
         }
+      }),
+      onOwnerTrustedDevicesChanged(() => {
+        void safe(inv.syncDesktopInventorySnapshot(), null, "owner_security.inventory_sync", "sync_failed")
+          .finally(() => { if (isLive()) void qc.invalidateQueries(invQuery()) })
       }),
       ownerSigner.subscribeOwnerDeviceFrames((frame) => {
         if (!ownerSigner.isDesktopOwnerAuthAvailable()) return
@@ -509,6 +524,7 @@ export function useOwnerDeviceAuthHost(
             syncDesktopRoleWs(role)
             if (role === "secondary_desktop") {
               triggerSilentRenew(cur, viewerId, getActiveOwnerWsSender())
+              triggerSecondaryBotSync(viewerId)
             }
           }
         }).finally(() => { cur.crlRefreshing = false })
@@ -588,6 +604,7 @@ export function useOwnerDeviceAuthHost(
         setRequester(null)
         track("owner_security.approval_complete", "ok")
         toast.success(m.community_machines_approve_toast_ok())
+        if (desktopSecondary && startViewer) triggerSecondaryBotSync(startViewer)
         return void qc.invalidateQueries(invQuery())
       }
       const isTooMany = msg.includes("too_many_attempts")

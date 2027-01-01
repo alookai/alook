@@ -1,4 +1,3 @@
-import * as crypto from "node:crypto";
 import type * as http from "node:http";
 import * as path from "node:path";
 import type {
@@ -10,7 +9,7 @@ import type {
   LocalTriggerCommand, MachineAccountsManageCommand, MachineUpdateRuntimeCommand, PiiCommand,
 } from "@alook/shared";
 import {
-  OWNER_MSG_SIG_CAPABILITY, OWNER_SIG_ENFORCED_CAPABILITY, OWNER_SIG_VERIFY_CAPABILITY,
+  OWNER_BOT_CERT_CAPABILITY, OWNER_MSG_SIG_CAPABILITY, OWNER_SIG_ENFORCED_CAPABILITY, OWNER_SIG_VERIFY_CAPABILITY,
   buildBotAddedPayloadCandidates, normalizeOwnerHandle, normalizeOwnerSignedPayload,
   type OwnerAuthErrorCode, type OwnerAuthScope,
 } from "@alook/shared/owner-auth";
@@ -22,67 +21,35 @@ import {
 } from "../clones/e2ee-trust.js";
 import { parsePositiveSeq } from "../credentials/inbox-ack-beacon-store.js";
 import {
-  isValidLocalMachineId,
-  sanitizePinnedUnreadNotice,
-  type MachineTunnelReqFrame,
-  type MachineTunnelResFrame,
-  type Message,
+  isValidLocalMachineId, sanitizePinnedUnreadNotice,
+  type MachineTunnelReqFrame, type MachineTunnelResFrame, type Message,
 } from "../server/contract.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import {
-  OwnerMessageTrust,
-  sanitizeHistoryJsonBody,
-  signOutboundBotMessageBuffer,
-  tagPinnedServerFields,
-  tagServerText,
-  type OwnerMessageVerifyOpts,
+  OwnerMessageTrust, sanitizeHistoryJsonBody, signOutboundBotMessageBuffer,
+  tagPinnedServerFields, tagServerText, type OwnerMessageVerifyOpts,
 } from "./owner-message-trust.js";
 import {
-  verifyDurableBotProfileProof,
-  verifyLiveBotUpdatedCommand,
-  type DurableBotProfileSyncOutcome,
+  verifyDurableBotProfileProof, verifyLiveBotUpdatedCommand, type DurableBotProfileSyncOutcome,
 } from "./owner-profile-proof.js";
 import { fetchSchedulesForSeed, type SchedulePinPatch } from "./owner-schedule-ledger.js";
 import {
-  createOwnerRevocationSyncController,
-  watchOwnerTrustFile,
-  type RevocationSyncControllerOpts,
+  KNOWN_LOCAL_TRUST_PATHS, LOCAL_BRIDGE_NATIVE_REBIND_HEADER, LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV,
+  createOwnerRevocationSyncController, emitLocalTrustBridgeReject, isNativeRebindAuthorized,
+  timingSafeEqualUtf8, watchOwnerTrustFile, type RevocationSyncControllerOpts,
 } from "./owner-revocation-sync.js";
+import {
+  createOwnerBotCertController, verifyBotCertInstallWsCommand,
+  type OwnerBotCertController, type OwnerBotCertControllerOpts,
+} from "./owner-bot-cert-renew.js";
 import { classifyWsCommandBlockCategory, OwnerSecurityBlockLog } from "./owner-security-block-log.js";
 import {
-  OwnerTrustStore,
-  REPLY_MODE_RANK,
-  pickImCeilingFields,
-  stripPrivateMachineAuth,
-  toMachineBotWireFields,
-  type ImPolicyDelta,
-  type OwnerBotProfilePin,
-  type OwnerImPolicyCeiling,
-  type OwnerTrustMutationResult,
-  type OwnerVerifyCommandResult,
+  OwnerTrustStore, REPLY_MODE_RANK, pickImCeilingFields, stripPrivateMachineAuth, toMachineBotWireFields,
+  type ImPolicyDelta, type OwnerBotProfilePin, type OwnerImPolicyCeiling,
+  type OwnerTrustMutationResult, type OwnerVerifyCommandResult,
 } from "./owner-trust-store.js";
 
-export const LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV = "ALOOK_DESKTOP_NATIVE_REBIND_SECRET";
-export const LOCAL_BRIDGE_NATIVE_REBIND_HEADER = "x-alook-native-rebind-secret";
-const MIN_NATIVE_REBIND_SECRET_LEN = 32;
-
-function timingSafeEqualUtf8(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
-  return bufA.byteLength === bufB.byteLength && crypto.timingSafeEqual(bufA, bufB);
-}
-
-function isNativeRebindAuthorized(
-  req: Pick<http.IncomingMessage, "headers">,
-  secretOrEnv: string | Readonly<Record<string, string | undefined>> = process.env,
-): boolean {
-  const expected = (typeof secretOrEnv === "string" ? secretOrEnv : secretOrEnv[LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV])
-    ?.trim();
-  if (!expected || expected.length < MIN_NATIVE_REBIND_SECRET_LEN) return false;
-  const raw = req.headers[LOCAL_BRIDGE_NATIVE_REBIND_HEADER];
-  const supplied = Array.isArray(raw) ? raw[0] : raw;
-  return typeof supplied === "string" && supplied.length > 0 && timingSafeEqualUtf8(supplied, expected);
-}
+export { emitLocalTrustBridgeReject, LOCAL_BRIDGE_NATIVE_REBIND_HEADER, LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV };
 
 export type DaemonWsIngressPolicy =
   | "owner_signed_control"
@@ -99,19 +66,6 @@ export const PROXY_OWNER_INGRESS_POLICIES = [
 ] as const;
 export type ProxyOwnerIngressPolicy = (typeof PROXY_OWNER_INGRESS_POLICIES)[number];
 const VALID_PROXY_INGRESS_SET = new Set<string>(PROXY_OWNER_INGRESS_POLICIES);
-const KNOWN_LOCAL_TRUST_PATHS = new Set<string>([
-  "/v1/owner-trust/status", "/v1/owner-trust/bootstrap", "/v1/owner-trust/rebind",
-  "/v1/owner-trust/machine-cert", "/v1/owner-trust/revoke",
-]);
-
-export function emitLocalTrustBridgeReject(
-  onTelemetry: ((event: DaemonOpEvent) => void) | undefined, pathname: string, errorCode: string,
-): void {
-  const target = KNOWN_LOCAL_TRUST_PATHS.has(pathname) ? pathname : "unknown_route";
-  try {
-    onTelemetry?.({ kind: "operation", name: "owner_auth.bridge_reject", target, outcome: "error", errorCode });
-  } catch {}
-}
 
 /** Compile-time exhaustive ingress classification covering EVERY `HostCommand["type"]`. */
 export const HOST_COMMAND_INGRESS_POLICY = {
@@ -125,6 +79,9 @@ export const HOST_COMMAND_INGRESS_POLICY = {
   "local_clones:teardown_remote": "owner_signed_control",
   "local_triggers:manage": "owner_signed_control",
   "owner:revocation_list": "owner_signed_control",
+  "owner:bot_cert_challenge": "owner_signed_control",
+  "owner:bot_cert_install": "owner_signed_control",
+  "owner:bot_cert_reject": "owner_signed_control",
   "diagnostics:collect": "owner_signed_control",
   "machine:update": "owner_signed_control",
   "machine:update_runtime": "owner_signed_control",
@@ -401,7 +358,10 @@ export class DaemonGateway {
   } {
     const capabilities: string[] = [OWNER_SIG_VERIFY_CAPABILITY, OWNER_MSG_SIG_CAPABILITY];
     const st = this.store?.getStatus();
-    if (st?.pinned) capabilities.push(OWNER_SIG_ENFORCED_CAPABILITY);
+    if (st?.pinned) {
+      capabilities.push(OWNER_SIG_ENFORCED_CAPABILITY);
+      if (!("corrupt" in st)) capabilities.push(OWNER_BOT_CERT_CAPABILITY);
+    }
     const pinnedRootKeyId = st?.pinned && !("corrupt" in st) ? st.trust.rootKeyId : undefined;
     const ma = this.store?.ensureMachineAuthKey() ?? this.store?.getMachineAuthPublicInfo();
     return {
@@ -467,6 +427,11 @@ export class DaemonGateway {
     opts: RevocationSyncControllerOpts,
   ): { start: (fromLocalBootstrap?: boolean) => void; clear: () => void } {
     return createOwnerRevocationSyncController(this.store, this.onTelemetry, opts);
+  }
+  createBotCertController(opts: Omit<OwnerBotCertControllerOpts, "store">): OwnerBotCertController | undefined {
+    return this.store
+      ? createOwnerBotCertController({ store: this.store, now: this.nowFn, onOpTelemetry: this.onTelemetry, ...opts })
+      : undefined;
   }
   clampImTriggers(triggers: readonly DaemonImTriggerConfig[]): DaemonImTriggerConfig[] {
     return this.store ? this.store.clampImTriggersForPullSync(triggers) : [...triggers];
@@ -655,6 +620,7 @@ export class DaemonGateway {
     pathname: string;
     req: Pick<http.IncomingMessage, "headers">;
     record?: Record<string, unknown>;
+    machineId?: string;
     daemonOwnerUserId?: string;
     getSeeds?: () => {
       seedBotIds: string[];
@@ -674,7 +640,13 @@ export class DaemonGateway {
       }
       const st = store.getStatus();
       const safeStatus = st.pinned && !("corrupt" in st) ? { ...st, trust: stripPrivateMachineAuth(st.trust) } : st;
-      return { status: 200, body: { ...safeStatus, machineAuth: store.getMachineAuthPublicInfo() } };
+      const machineAuth = st.pinned && !("corrupt" in st)
+        ? store.ensureMachineAuthKey()
+        : store.getMachineAuthPublicInfo();
+      return {
+        status: 200,
+        body: { ...safeStatus, machineAuth, ...(args.machineId ? { machineId: args.machineId } : {}) },
+      };
     }
     if (args.method !== "POST" || !args.record) {
       const code = args.method !== "POST" ? "invalid_method" : "invalid_body";
@@ -753,7 +725,12 @@ export class DaemonGateway {
       ? stripPrivateMachineAuth(latest.trust) : stripPrivateMachineAuth(outcome.trust);
     return {
       status: 200,
-      body: { ok: true, trust, machineAuth: store.getMachineAuthPublicInfo() },
+      body: {
+        ok: true,
+        trust,
+        machineAuth: store.getMachineAuthPublicInfo(),
+        ...(args.machineId ? { machineId: args.machineId } : {}),
+      },
       readyChanged,
       trustRootChanged,
     };
@@ -930,6 +907,14 @@ export class DaemonGateway {
       if (!res.ok) return reject(policy, res.code, res.error, cmdType);
       this.emitOk("owner_auth.ws_control", cmdType, performance.now() - t0);
       return { ok: true, policy, command, mode: "enforced" };
+    }
+    if (command.type === "owner:bot_cert_challenge" || command.type === "owner:bot_cert_reject") {
+      return { ok: true, policy, command, mode: pinned ? "enforced" : "unpinned" };
+    }
+    if (command.type === "owner:bot_cert_install") {
+      if (!pinned) return { ok: true, policy, command, mode: "unpinned" };
+      const v = verifyBotCertInstallWsCommand(this.store, command.cert, this.nowFn());
+      return v.ok ? { ok: true, policy, command, mode: "enforced" } : reject(policy, v.code, v.error, cmdType);
     }
     if (command.type === "machine:update" && opts?.managedSlotUpdate === true) {
       return { ok: true, policy, command, mode: pinned ? "enforced" : "unpinned" };

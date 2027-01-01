@@ -1541,3 +1541,212 @@ fn qr_devices_transactional_rollback_on_save_io_and_revoked_capacity_errors() {
         assert_eq!(acct.devices.revocation_rev, rev_before);
     }
 }
+
+#[test]
+fn attest_remote_bot_verifies_secondary_cert_and_rejects_escalation_revocation_or_tamper() {
+    let _guard = OWNER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    clear_identity_cache_for_account_switch();
+    let dir = make_temp_dir("attest_remote_bot");
+    let ks = InMemoryKeyStore::new();
+    let owner_uid = "u_alice";
+    let now = 1_750_000_000_000u64;
+
+    let state = get_state_in(&dir, owner_uid, Some("Mac Studio"), &ks, now).unwrap();
+    mark_primary_in(&dir, owner_uid, None, &ks).unwrap();
+    let (raw_root_pub, _) = decode_ed25519_pubkey(&state.root_pub_key).unwrap();
+
+    // Generate a Secondary Desktop device keypair and a remote machine bot keypair.
+    let rng = ring::rand::SystemRandom::new();
+    let sec_pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+    let sec_kp = Ed25519KeyPair::from_pkcs8(sec_pkcs8.as_ref()).unwrap();
+    let sec_pub_b64 = URL_SAFE_NO_PAD.encode(sec_kp.public_key().as_ref());
+    let (_, sec_key_id) = decode_ed25519_pubkey(&sec_pub_b64).unwrap();
+
+    let bot_pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+    let bot_kp = Ed25519KeyPair::from_pkcs8(bot_pkcs8.as_ref()).unwrap();
+    let bot_pub_b64 = URL_SAFE_NO_PAD.encode(bot_kp.public_key().as_ref());
+    let (_, bot_key_id) = decode_ed25519_pubkey(&bot_pub_b64).unwrap();
+
+    let attacker_pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+    let attacker_kp = Ed25519KeyPair::from_pkcs8(attacker_pkcs8.as_ref()).unwrap();
+    let attacker_pub_b64 = URL_SAFE_NO_PAD.encode(attacker_kp.public_key().as_ref());
+
+    // Issue Secondary Desktop cert signed by the Main Computer root key.
+    let id = load_identity(&dir, owner_uid, &ks, false).unwrap().unwrap();
+    let sec_cert = sign_device_cert(
+        &id.key_pair, &id.key_id, owner_uid, &sec_pub_b64, "Secondary MacBook",
+        &DeviceAllowedScopes::Preset("all_delegatable".into()), now, now + OWNER_DEVICE_MAX_LIFETIME_MS,
+        Some(OWNER_DEVICE_CERT_ISSUE_TTL_MS), now,
+    ).unwrap();
+
+    let sign_attest = |kp: &Ed25519KeyPair, dev_key_id: &str, mid: &str, bpub: &str, bkid: &str, label: &str, iat: u64, nonce: &str| {
+        let input = signing_input(
+            owner_auth_bot_remote::OWNER_AUTH_BOT_ATTEST_DOMAIN,
+            &serde_json::json!({
+                "v": 1, "ownerUserId": owner_uid, "machineId": mid,
+                "machineBotKeyId": bkid, "machineBotPubKey": bpub, "deviceLabel": label,
+                "deviceKeyId": dev_key_id, "iat": iat, "nonce": nonce,
+            }),
+        ).unwrap();
+        URL_SAFE_NO_PAD.encode(kp.sign(input.as_bytes()).as_ref())
+    };
+
+    // Valid Secondary Desktop attestation issues a root-signed bot:message cert.
+    let iat = now + 2000;
+    let rng = ring::rand::SystemRandom::new();
+    let next_nonce = || {
+        use ring::rand::SecureRandom;
+        let mut buf = [0u8; 16];
+        rng.fill(&mut buf).unwrap();
+        URL_SAFE_NO_PAD.encode(buf)
+    };
+    let nonce1 = next_nonce();
+    let sig1 = sign_attest(
+        &sec_kp, &sec_key_id, "cm_sec_1", &bot_pub_b64, &bot_key_id, "Secondary MacBook", iat, &nonce1,
+    );
+    let (bot_cert, _) = owner_auth_bot_remote::attest_remote_bot_in(
+        &dir, owner_uid, &sec_cert, &sig1, "cm_sec_1", &bot_pub_b64, "Secondary MacBook", iat, &nonce1, &ks, iat,
+    ).unwrap();
+    assert_eq!(bot_cert.device_pub_key, bot_pub_b64);
+    assert_eq!(bot_cert.device_key_id, bot_key_id);
+    assert_eq!(bot_cert.allowed_scopes, DeviceAllowedScopes::List(vec!["bot:message".into()]));
+    let raw_cert_sig = URL_SAFE_NO_PAD.decode(&bot_cert.issuer_sig).unwrap();
+    UnparsedPublicKey::new(&ED25519, &raw_root_pub)
+        .verify(signing_input(OWNER_AUTH_CERT_DOMAIN, &cert_signing_value(&bot_cert)).unwrap().as_bytes(), &raw_cert_sig)
+        .unwrap();
+
+    // Replayed nonce MUST fail closed.
+    let replay_err = owner_auth_bot_remote::attest_remote_bot_in(
+        &dir, owner_uid, &sec_cert, &sig1, "cm_sec_1", &bot_pub_b64, "Secondary MacBook", iat, &nonce1, &ks, iat + 100,
+    ).unwrap_err();
+    assert!(replay_err.contains("already used"), "got: {replay_err}");
+
+    // Compromised Server substituting attacker bot_pub_key, machineId, OR deviceLabel MUST fail verification.
+    let nonce2 = next_nonce();
+    let sig2 = sign_attest(
+        &sec_kp, &sec_key_id, "cm_sec_1", &bot_pub_b64, &bot_key_id, "Secondary MacBook", iat, &nonce2,
+    );
+    let tamper_err = owner_auth_bot_remote::attest_remote_bot_in(
+        &dir, owner_uid, &sec_cert, &sig2, "cm_sec_1", &attacker_pub_b64, "Secondary MacBook", iat, &nonce2, &ks, iat,
+    ).unwrap_err();
+    assert!(tamper_err.starts_with("[attest_failed]"), "got: {tamper_err}");
+    let mid_err = owner_auth_bot_remote::attest_remote_bot_in(
+        &dir, owner_uid, &sec_cert, &sig2, "cm_other_9", &bot_pub_b64, "Secondary MacBook", iat, &nonce2, &ks, iat,
+    ).unwrap_err();
+    assert!(mid_err.starts_with("[attest_failed]"), "got: {mid_err}");
+    let label_err = owner_auth_bot_remote::attest_remote_bot_in(
+        &dir, owner_uid, &sec_cert, &sig2, "cm_sec_1", &bot_pub_b64, "Spoofed Label", iat, &nonce2, &ks, iat,
+    ).unwrap_err();
+    assert!(label_err.starts_with("[attest_failed]"), "got: {label_err}");
+
+    // Leading dash machineId MUST be rejected by attest_remote_bot_in.
+    for bad_mid in ["-cm_flag", "--ws-url", "cm_1; sh"] {
+        let bad_mid_err = owner_auth_bot_remote::attest_remote_bot_in(
+            &dir, owner_uid, &sec_cert, &sig2, bad_mid, &bot_pub_b64, "Secondary MacBook", iat, &nonce2, &ks, iat,
+        ).unwrap_err();
+        assert!(bad_mid_err.contains("invalid machineId"), "got: {bad_mid_err}");
+    }
+
+    // start_pairing_in MUST return canonical sanitized deviceLabel matching PakeSession.
+    let started = start_pairing_in(
+        &dir, owner_uid, "req_canon_label_1", "Mac  \tMini",
+        &DeviceAllowedScopes::List(vec!["bot:message".into()]), Some("Mac Studio"), &ks, iat,
+    ).unwrap();
+    assert_eq!(started["deviceLabel"].as_str(), Some("Mac Mini"));
+    assert!(cancel_challenge_in(&dir, owner_uid, "req_canon_label_1"));
+
+    // Restricted message:send-only cert AND bot:message cert MUST NOT attest another machine.
+    let msg_only_cert = sign_device_cert(
+        &id.key_pair, &id.key_id, owner_uid, &sec_pub_b64, "Phone Msg Only",
+        &DeviceAllowedScopes::List(vec!["message:send".into()]), now, now + OWNER_DEVICE_MAX_LIFETIME_MS,
+        Some(OWNER_DEVICE_CERT_ISSUE_TTL_MS), now,
+    ).unwrap();
+    let msg_only_err = owner_auth_bot_remote::attest_remote_bot_in(
+        &dir, owner_uid, &msg_only_cert, &sig2, "cm_sec_1", &bot_pub_b64, "Secondary MacBook", iat, &nonce2, &ks, iat,
+    ).unwrap_err();
+    assert!(msg_only_err.contains("all_delegatable"), "got: {msg_only_err}");
+
+    let nonce3 = next_nonce();
+    let (_, attacker_kid) = decode_ed25519_pubkey(&attacker_pub_b64).unwrap();
+    let bot_esc_sig = sign_attest(
+        &bot_kp, &bot_key_id, "cm_evil", &attacker_pub_b64, &attacker_kid, "Evil", iat, &nonce3,
+    );
+    let esc_err = owner_auth_bot_remote::attest_remote_bot_in(
+        &dir, owner_uid, &bot_cert, &bot_esc_sig, "cm_evil", &attacker_pub_b64, "Evil", iat, &nonce3, &ks, iat,
+    ).unwrap_err();
+    assert!(esc_err.contains("all_delegatable"), "got: {esc_err}");
+
+    // Expired bot cert past 30-day offline grace MUST be rejected in renew_device_in (P1-3).
+    assert_eq!(owner_auth_bot_remote::BOT_CERT_OFFLINE_RENEW_GRACE_MS, 30 * 86_400_000);
+    let past_grace_now = bot_cert.expires_at + owner_auth_bot_remote::BOT_CERT_OFFLINE_RENEW_GRACE_MS + 1000;
+    let grace_nonce = next_nonce();
+    let grace_pop = signing_input(OWNER_AUTH_RENEW_DOMAIN, &serde_json::json!({
+        "v": 1, "ownerUserId": owner_uid, "deviceKeyId": bot_key_id, "iat": past_grace_now, "nonce": grace_nonce,
+    })).unwrap();
+    let grace_sig = URL_SAFE_NO_PAD.encode(bot_kp.sign(grace_pop.as_bytes()).as_ref());
+    let grace_err = renew_device_in(
+        &dir, owner_uid, &bot_cert, &grace_sig, past_grace_now, &grace_nonce, &ks, past_grace_now,
+    ).unwrap_err();
+    assert!(grace_err.contains("30-day offline grace"), "got: {grace_err}");
+
+    // Non-existent account in renew_device_in MUST NOT create a new root key.
+    let ghost_dir = make_temp_dir("renew_no_create");
+    let ghost_ks = InMemoryKeyStore::new();
+    let ghost_nonce = next_nonce();
+    let ghost_err = renew_device_in(
+        &ghost_dir, owner_uid, &bot_cert, &grace_sig, bot_cert.expires_at + 1000, &ghost_nonce, &ghost_ks,
+        bot_cert.expires_at + 1000,
+    ).unwrap_err();
+    assert!(ghost_err.contains("not enabled"), "got: {ghost_err}");
+    assert!(load_identity(&ghost_dir, owner_uid, &ghost_ks, false).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(&ghost_dir);
+
+    // Offline-expired bot:message cert within 30-day grace STILL renews silently while trusted and unrevoked!
+    let expired_bot_now = bot_cert.expires_at + 10 * 86_400_000;
+    let bot_renew_nonce = next_nonce();
+    let bot_pop_in = signing_input(OWNER_AUTH_RENEW_DOMAIN, &serde_json::json!({
+        "v": 1, "ownerUserId": owner_uid, "deviceKeyId": bot_key_id, "iat": expired_bot_now, "nonce": bot_renew_nonce,
+    })).unwrap();
+    let bot_pop_sig = URL_SAFE_NO_PAD.encode(bot_kp.sign(bot_pop_in.as_bytes()).as_ref());
+    let (renewed_bot, _) = renew_device_in(
+        &dir, owner_uid, &bot_cert, &bot_pop_sig, expired_bot_now, &bot_renew_nonce, &ks, expired_bot_now,
+    ).unwrap();
+    assert_eq!(renewed_bot.expires_at, expired_bot_now + OWNER_DEVICE_CERT_ISSUE_TTL_MS);
+    assert_eq!(renewed_bot.device_pub_key, bot_pub_b64);
+
+    // Revoking target bot key blocks both renewal AND re-attestation with [device_revoked].
+    revoke_device_in(&dir, owner_uid, &bot_key_id, &ks, expired_bot_now + 1000).unwrap();
+    let rev_renew_nonce = next_nonce();
+    let rev_pop_in = signing_input(OWNER_AUTH_RENEW_DOMAIN, &serde_json::json!({
+        "v": 1, "ownerUserId": owner_uid, "deviceKeyId": bot_key_id,
+        "iat": expired_bot_now + 1000, "nonce": rev_renew_nonce,
+    })).unwrap();
+    let rev_pop_sig = URL_SAFE_NO_PAD.encode(bot_kp.sign(rev_pop_in.as_bytes()).as_ref());
+    let rev_renew_err = renew_device_in(
+        &dir, owner_uid, &bot_cert, &rev_pop_sig, expired_bot_now + 1000, &rev_renew_nonce, &ks, expired_bot_now + 1000,
+    ).unwrap_err();
+    assert!(rev_renew_err.starts_with("[device_revoked]"), "got: {rev_renew_err}");
+
+    let nonce4 = next_nonce();
+    let sig4 = sign_attest(
+        &sec_kp, &sec_key_id, "cm_sec_1", &bot_pub_b64, &bot_key_id, "Secondary MacBook", iat, &nonce4,
+    );
+    let rev_target_err = owner_auth_bot_remote::attest_remote_bot_in(
+        &dir, owner_uid, &sec_cert, &sig4, "cm_sec_1", &bot_pub_b64, "Secondary MacBook", iat, &nonce4, &ks, iat,
+    ).unwrap_err();
+    assert!(rev_target_err.starts_with("[device_revoked]"), "got: {rev_target_err}");
+
+    // Revoking the attesting Secondary Desktop also fails closed with [device_revoked].
+    revoke_device_in(&dir, owner_uid, &sec_key_id, &ks, iat + 5000).unwrap();
+    let nonce5 = next_nonce();
+    let sig5 = sign_attest(
+        &sec_kp, &sec_key_id, "cm_sec_2", &attacker_pub_b64, &attacker_kid, "Secondary MacBook", iat + 5000, &nonce5,
+    );
+    let rev_att_err = owner_auth_bot_remote::attest_remote_bot_in(
+        &dir, owner_uid, &sec_cert, &sig5, "cm_sec_2", &attacker_pub_b64, "Secondary MacBook",
+        iat + 5000, &nonce5, &ks, iat + 5000,
+    ).unwrap_err();
+    assert!(rev_att_err.starts_with("[device_revoked]"), "got: {rev_att_err}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -53,6 +53,7 @@ export type ConnectionState =
     ownerSig?: boolean
     ownerSigEnforced?: boolean
     ownerMsgSig?: boolean
+    ownerBotCert?: boolean
     controlHeartbeat?: boolean
     lastHeartbeatAckAt?: number
     pendingHeartbeatNonce?: string

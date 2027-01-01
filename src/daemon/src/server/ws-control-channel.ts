@@ -1,95 +1,42 @@
-
 import {
-  AgentWakeCommandSchema,
-  BotAuditEventAckFrameSchema,
-  type EmailApproveSendResultFrame,
-  type EmailConnectResultFrame,
-  type HostMachineTelemetry,
-  type LocalTriggerResultFrame,
-  type PiiResultFrame,
+  AgentWakeCommandSchema, BotAuditEventAckFrameSchema,
+  type EmailApproveSendResultFrame, type EmailConnectResultFrame,
+  type HostMachineTelemetry, type LocalTriggerResultFrame, type PiiResultFrame,
 } from "@alook/shared";
-import type { OwnerAuthErrorCode } from "@alook/shared/owner-auth";
+import type { OwnerAuthErrorCode, OwnerBotCertMachineFrame } from "@alook/shared/owner-auth";
 import { clampTimeoutMs } from "../util/security.js";
+import { classifyWsSocketError, classifyWsUpgradeStatus, WsTelemetryTracker } from "../telemetry/native-analytics.js";
 import {
-  classifyWsSocketError,
-  classifyWsUpgradeStatus,
-  WsTelemetryTracker,
-} from "../telemetry/native-analytics.js";
-import type {
-  HostControlChannel,
-  HostCommand,
-  HostReady,
-  AgentId,
-  AgentSessionReport,
-  SessionErrorFrame,
-  WebSocketLike,
-  HostAgentActivity,
-  HostBotAuditEventFrame,
-  HostRuntimeModelsFrame,
-  ImStatusFrame,
-  MachineTunnelResFrame,
-  MachineUpdateStatusFrame,
-  MachineAccountsResultFrame,
-  OwnerSecurityBlockFrame,
+  HostCommandSchema,
+  type AgentId, type HostAgentActivity, type HostBotAuditEventFrame, type HostCommand,
+  type HostControlChannel, type HostReady, type HostRuntimeModelsFrame, type ImStatusFrame,
+  type MachineAccountsResultFrame, type MachineTunnelResFrame, type MachineUpdateStatusFrame,
+  type OwnerSecurityBlockFrame, type SessionErrorFrame, type WebSocketLike,
 } from "./contract.js";
-import { HostCommandSchema } from "./contract.js";
 import { createLogger, type Logger } from "../logger.js";
 import { WakeCoordinator, type PullObservationToken } from "../manager/wake-coordinator.js";
 import {
-  WS_CONTROL_COMMAND_CONSUMED,
-  type AgentCommandAckError,
-  type AgentCommandAckStatus,
-  type CommandListener,
-  type ControlChannelOpenInfo,
-  type ControlChannelStatus,
-  type LocalWakeBoundaryCounters,
-  type LocalWakeIngressOutcome,
-  type MachineIdentityVerificationResult,
-  type OutboundFrame,
-  type WakeDesiredListener,
-  type WakeIngressSource,
-  type WsControlChannelOpts,
-  type WsControlTelemetryEvent,
+  DEFAULT_AUDIT_ACK_RETRY_MS, DEFAULT_RECONNECT_BASE_MS, DEFAULT_RECONNECT_MAX_MS,
+  HEARTBEAT_TIMER_JUMP_SLACK_MS, WS_CONTROL_COMMAND_CONSUMED, describeErr,
+  type AgentCommandAckError, type AgentCommandAckStatus, type CommandListener,
+  type ControlChannelOpenInfo, type ControlChannelStatus, type LocalWakeBoundaryCounters,
+  type LocalWakeIngressOutcome, type MachineIdentityVerificationResult, type OutboundFrame,
+  type ResyncProvider, type WakeDesiredListener, type WakeIngressSource,
+  type WsControlChannelOpts, type WsControlTelemetryEvent,
 } from "./ws-control-channel-types.js";
 
 export {
   WS_CONTROL_COMMAND_CONSUMED,
-  type AgentCommandAckError,
-  type AgentCommandAckStatus,
-  type AuthRejectedInfo,
-  type ControlChannelStatus,
-  type LocalWakeBoundaryCounters,
-  type LocalWakeIngressOutcome,
-  type WakeIngressSource,
-  type WebSocketFactory,
-  type WebSocketLike,
-  type WsControlChannelOpts,
-  type WsControlTelemetryEvent,
+  type AgentCommandAckError, type AgentCommandAckStatus, type AuthRejectedInfo,
+  type ControlChannelStatus, type LocalWakeBoundaryCounters, type LocalWakeIngressOutcome,
+  type WakeIngressSource, type WebSocketFactory, type WebSocketLike,
+  type WsControlChannelOpts, type WsControlTelemetryEvent,
 } from "./ws-control-channel-types.js";
 
 /** Heartbeat: how often we ping the server WebSocket. */
 const DEFAULT_PING_INTERVAL_MS = 15_000;
 /** Heartbeat: how long we wait for a pong or inbound message before declaring the socket dead. */
 const DEFAULT_PONG_TIMEOUT_MS = 45_000;
-/** Heartbeat: timer-coalescing / sleep jump slack above `pingIntervalMs` before granting one probe grace window. */
-const HEARTBEAT_TIMER_JUMP_SLACK_MS = 10_000;
-/** Reconnect: initial backoff after a drop, doubling each attempt up to the max. */
-const DEFAULT_RECONNECT_BASE_MS = 500;
-/** Reconnect: ceiling on the exponential backoff. */
-const DEFAULT_RECONNECT_MAX_MS = 30_000;
-/** Reliable audit receipt timeout; retried forever with this bounded cadence. */
-const DEFAULT_AUDIT_ACK_RETRY_MS = 5_000;
-
-type ResyncProvider = () => {
-  ready: HostReady;
-  sessions: AgentSessionReport[];
-  activities?: HostAgentActivity[] | Promise<HostAgentActivity[]>;
-  onActivitySent?: (activity: HostAgentActivity) => void;
-};
-
-function describeErr(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 export class WsControlChannel implements HostControlChannel {
   private statusValue: ControlChannelStatus = "idle";
@@ -437,6 +384,9 @@ export class WsControlChannel implements HostControlChannel {
   }
 
   reportOwnerSecurityBlock(frame: OwnerSecurityBlockFrame): boolean {
+    return this.sendFrame(frame);
+  }
+  reportOwnerBotCertFrame(frame: OwnerBotCertMachineFrame): boolean {
     return this.sendFrame(frame);
   }
 

@@ -53,17 +53,23 @@ fn extract_machine_auth_needing_cert(resp: &Value, expected_root: &str, now_ms: 
 fn already_pinned_result() -> OwnerTrustBridgeResult {
     OwnerTrustBridgeResult {
         status: "already_pinned".into(),
-        pub_key: None,
-        key_id: None,
-        state: None,
         daemon_synced: Some(true),
+        ..Default::default()
     }
 }
 
-fn verify_pinned_status(status_json: &Value, owner_user_id: &str, expected_root: &str) -> Result<(), String> {
-    if status_json.get("corrupt").and_then(Value::as_bool) == Some(true) {
+pub(super) async fn fetch_daemon_trust_status(
+    target: &crate::local_bridge::ResolvedBridgeTarget,
+) -> Result<Value, String> {
+    let (code, body) = send_bridge_request(target, "GET", "/v1/owner-trust/status", None, &[]).await?;
+    if code != 200 { return Err(format!("[bridge_rejected] owner trust status check rejected with HTTP {code}")); }
+    if body.get("corrupt").and_then(Value::as_bool) == Some(true) {
         return Err("[bridge_rejected] local daemon owner trust store is corrupt".into());
     }
+    Ok(body)
+}
+
+fn verify_pinned_status(status_json: &Value, owner_user_id: &str, expected_root: &str) -> Result<(), String> {
     let expected_owner = owner_user_id.trim();
     let pinned_owner = status_json.pointer("/trust/ownerUserId").and_then(Value::as_str);
     let pinned_root = status_json.pointer("/trust/ownerRootPubKey").and_then(Value::as_str);
@@ -126,13 +132,7 @@ pub(crate) async fn post_bridge_sync(
     auto_cert: Option<(PathBuf, Arc<dyn OwnerKeyStore>, u64)>,
 ) -> Result<OwnerTrustBridgeResult, String> {
     if !rebind {
-        let (st_code, st_json) = send_bridge_request(target, "GET", "/v1/owner-trust/status", None, &[]).await?;
-        if st_code != 200 {
-            return Err(format!("[bridge_rejected] owner trust status check rejected with HTTP {st_code}"));
-        }
-        if st_json.get("corrupt").and_then(Value::as_bool) == Some(true) {
-            return Err("[bridge_rejected] local daemon owner trust store is corrupt".into());
-        }
+        let st_json = fetch_daemon_trust_status(target).await?;
         match st_json.get("pinned").and_then(Value::as_bool) {
             Some(true) => {
                 verify_pinned_status(&st_json, owner_user_id, &snap.root_pub_key)?;
@@ -163,8 +163,8 @@ pub(crate) async fn post_bridge_sync(
                 status: if rebind { "rebound" } else { "bootstrapped" }.into(),
                 pub_key: Some(snap.root_pub_key.clone()),
                 key_id: Some(snap.root_key_id.clone()),
-                state: None,
                 daemon_synced: Some(true),
+                ..Default::default()
             })
         }
         (false, 409) => {
@@ -174,11 +174,7 @@ pub(crate) async fn post_bridge_sync(
                     return Err("[bridge_rejected] local daemon is pinned to a different owner key".into());
                 }
                 None => {
-                    let (st_code, st_json) =
-                        send_bridge_request(target, "GET", "/v1/owner-trust/status", None, &[]).await?;
-                    if st_code != 200 {
-                        return Err(format!("[bridge_rejected] owner trust status check rejected with HTTP {st_code}"));
-                    }
+                    let st_json = fetch_daemon_trust_status(target).await?;
                     verify_pinned_status(&st_json, owner_user_id, &snap.root_pub_key)?;
                     Some(st_json)
                 }
@@ -195,7 +191,9 @@ pub(super) fn bridge_result(
 ) -> OwnerTrustBridgeResult {
     let pub_key = snap.as_ref().map(|s| s.root_pub_key.clone());
     let key_id = snap.as_ref().map(|s| s.root_key_id.clone());
-    OwnerTrustBridgeResult { status: status.into(), pub_key, key_id, state: snap, daemon_synced }
+    OwnerTrustBridgeResult {
+        status: status.into(), pub_key, key_id, state: snap, daemon_synced, ..Default::default()
+    }
 }
 
 pub(super) async fn sync_daemon_for_ctx(
