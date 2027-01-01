@@ -1106,6 +1106,20 @@ fn control_signing_confirms_only_high_risk_actions_and_signs_routine_silently() 
         verify_ctrl_sig(&env, scope, payload);
     }
 
+    // Fail-closed: unknown/future scopes and missing/unknown/malformed im:policy fields MUST require confirm.
+    for (scope, payload) in [
+        ("owner:disable", serde_json::json!({})),
+        ("future:destructive_action", serde_json::json!({ "ok": true })),
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "botId": "bot_1" })),
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "grant_all" })),
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "accessPolicy": "org_wide" })),
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "accessPolicy": true })),
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "outboundPolicy": "scheduled" })),
+        ("im:policy", serde_json::json!({ "type": "im:config_sync", "action": "upsert", "readScope": "all_mail" })),
+    ] {
+        assert!(control_requires_native_confirm(scope, &payload), "expected fail-closed confirm for {scope}: {payload}");
+    }
+
     // Confirm error (e.g. account switched mid-dialog) aborts with Err without signing.
     let err = run_control_sign(
         "bot:delete",
@@ -1135,7 +1149,8 @@ fn control_signing_confirms_only_high_risk_actions_and_signs_routine_silently() 
 #[test]
 fn linux_secret_service_classifies_all_locked_keyring_paths_as_keychain_locked() {
     use owner_auth_keystore::linux_secret_service::{
-        classify_dbus_error, ensure_no_prompt, ensure_non_interactive_unlock, is_locked_dbus_error,
+        classify_dbus_error, classify_empty_search_lock_probe, ensure_no_prompt,
+        ensure_non_interactive_unlock, is_locked_dbus_error,
     };
 
     let is_locked_err = "MethodError(OwnedErrorName(\"org.freedesktop.Secret.Error.IsLocked\"), Some(\"Cannot create an item in a locked collection\"))";
@@ -1157,4 +1172,18 @@ fn linux_secret_service_classifies_all_locked_keyring_paths_as_keychain_locked()
     // CreateItem returning a non-root prompt path MUST map to [keychain_locked].
     assert!(ensure_no_prompt("/org/freedesktop/secrets/prompt/p2").unwrap_err().starts_with("[keychain_locked]"));
     assert!(ensure_no_prompt("/").is_ok());
+
+    // KWallet/KeePassXC empty SearchItems probe: Locked=true requests unlock+retry; Locked=false or
+    // missing default collection (NoSuchObject) returns false (Ok(None)); IsLocked fails closed.
+    assert_eq!(classify_empty_search_lock_probe(Ok(true)).unwrap(), true);
+    assert_eq!(classify_empty_search_lock_probe(Ok(false)).unwrap(), false);
+    assert_eq!(
+        classify_empty_search_lock_probe(Err("MethodError(OwnedErrorName(\"org.freedesktop.Secret.Error.NoSuchObject\"), None)")).unwrap(),
+        false,
+    );
+    assert!(
+        classify_empty_search_lock_probe(Err(is_locked_err))
+            .unwrap_err()
+            .starts_with("[keychain_locked]"),
+    );
 }

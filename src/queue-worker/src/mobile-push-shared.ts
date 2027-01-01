@@ -104,19 +104,35 @@ export function createPushMetricRecorder(
   }
 }
 
+function fetchWsDoInternal(
+  worker: NonNullable<Env["WS_DO_WORKER"]>,
+  internalToken: string | undefined,
+  method: "GET" | "POST",
+  path: string,
+  timeoutMs: number,
+  body?: unknown,
+): Promise<Response> {
+  const token = internalToken?.trim()
+  const signal = typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined
+  const headers: Record<string, string> = {
+    ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  }
+  return worker.fetch(`http://internal${path}`, {
+    method,
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
+    ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
+    ...(signal ? { signal } : {}),
+  })
+}
+
 export function getWsDoInternal(
   worker: NonNullable<Env["WS_DO_WORKER"]>,
   internalToken: string | undefined,
   path: string,
   timeoutMs: number,
 ): Promise<Response> {
-  const token = internalToken?.trim()
-  const signal = typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined
-  return worker.fetch(`http://internal${path}`, {
-    method: "GET",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    ...(signal ? { signal } : {}),
-  })
+  return fetchWsDoInternal(worker, internalToken, "GET", path, timeoutMs)
 }
 
 export function postWsDoInternal(
@@ -126,15 +142,5 @@ export function postWsDoInternal(
   body: unknown,
   timeoutMs: number,
 ): Promise<Response> {
-  const token = internalToken?.trim()
-  const signal = typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined
-  return worker.fetch(`http://internal${path}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify(body),
-    ...(signal ? { signal } : {}),
-  })
+  return fetchWsDoInternal(worker, internalToken, "POST", path, timeoutMs, body)
 }

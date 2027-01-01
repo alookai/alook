@@ -174,22 +174,25 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
     }
 
     if (
-      c.env.WS_DO_WORKER
-      && (await queries.communityNotificationTarget.isOwnedBotDmChannel(
+      await queries.communityNotificationTarget.isOwnedBotDmChannel(
         db,
         parsedBody.data.targetId,
         authedDevice.userId,
-      ))
+      )
     ) {
-      const fetched = await fetchUserOwnerSecurity<{ inventory?: { rootKeyId?: unknown } }>(
+      const fetched = await fetchUserOwnerSecurity<{ inventory?: unknown }>(
         c.env,
         authedDevice.userId,
         "inventory",
       )
+      const inv =
+        fetched.ok && fetched.data && typeof fetched.data === "object" && !Array.isArray(fetched.data)
+          ? fetched.data.inventory
+          : null
+      const validInv = Boolean(inv && typeof inv === "object" && !Array.isArray(inv))
+      const rootKeyId = validInv ? (inv as { rootKeyId?: unknown }).rootKeyId : undefined
       const protectionEnabled =
-        !fetched.ok
-        || (typeof fetched.data.inventory?.rootKeyId === "string"
-          && fetched.data.inventory.rootKeyId.trim().length > 0)
+        !validInv || (typeof rootKeyId === "string" && rootKeyId.trim().length > 0)
       if (protectionEnabled) {
         return c.json(
           { error: "open app to reply when device protection is enabled", code: "OWNER_AUTH_REQUIRED" },

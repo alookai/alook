@@ -573,7 +573,7 @@ describe("mobile rich notification API routes & signed push avatars", () => {
     expect(await blockedRes.json()).toMatchObject({ code: "OWNER_AUTH_REQUIRED" })
     expect(mockHandleHumanSend).not.toHaveBeenCalled()
 
-    // WS-DO inventory unavailable -> fail-closed 428.
+    // WS-DO inventory unavailable or missing/malformed inventory payload -> fail-closed 428.
     const unavailableRes = await app.request(
       "https://alook.test/api/community/notifications/direct-reply",
       { method: "POST", headers: drHeaders, body: JSON.stringify({ targetId: "dm_bot_1", content: "hi" }) },
@@ -581,6 +581,50 @@ describe("mobile rich notification API routes & signed push avatars", () => {
     )
     expect(unavailableRes.status).toBe(428)
     expect(mockHandleHumanSend).not.toHaveBeenCalled()
+
+    const emptyObjRes = await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      { method: "POST", headers: drHeaders, body: JSON.stringify({ targetId: "dm_bot_1", content: "hi" }) },
+      makeDirectReplyEnv(() => Response.json({})),
+    )
+    expect(emptyObjRes.status).toBe(428)
+    expect(mockHandleHumanSend).not.toHaveBeenCalled()
+
+    const arrayInvRes = await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      { method: "POST", headers: drHeaders, body: JSON.stringify({ targetId: "dm_bot_1", content: "hi" }) },
+      makeDirectReplyEnv(() => Response.json({ inventory: [] })),
+    )
+    expect(arrayInvRes.status).toBe(428)
+    expect(mockHandleHumanSend).not.toHaveBeenCalled()
+
+    // Local dev DEV_WS_DO_URL fallback (without WS_DO_WORKER binding) still enforces the guard.
+    vi.stubEnv("NODE_ENV", "development")
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input).includes("/owner-security/inventory")) {
+        return Response.json({ inventory: { rootKeyId: "rk_1234567890123456789012" } })
+      }
+      return Response.json({ allowed: true })
+    })
+    try {
+      const devUrlEnv = makeApiEnv(SECRET, {
+        overrides: {
+          ENCRYPTION_KEY: ENC_KEY,
+          WS_DO_WORKER: undefined as unknown as Fetcher,
+          DEV_WS_DO_URL: "http://127.0.0.1:8788",
+        },
+      })
+      const devUrlRes = await app.request(
+        "https://alook.test/api/community/notifications/direct-reply",
+        { method: "POST", headers: drHeaders, body: JSON.stringify({ targetId: "dm_bot_1", content: "hi" }) },
+        devUrlEnv,
+      )
+      expect(devUrlRes.status).toBe(428)
+      expect(mockHandleHumanSend).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+      vi.unstubAllEnvs()
+    }
 
     // Owner-Auth disabled (rootKeyId null) -> proceeds normally with 201.
     mockHandleHumanSend.mockResolvedValueOnce(Response.json(

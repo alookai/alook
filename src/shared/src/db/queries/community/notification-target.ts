@@ -20,7 +20,11 @@ import {
   normalizeMediaContentType,
 } from "../../../community/media-edge";
 import { isSystemMessageType } from "../../../community/message-types";
-import { ATTACHMENT_DISPLAY_MODE_STICKER, type MediaEdgeKind } from "../../../constants/community";
+import {
+  ATTACHMENT_DISPLAY_MODE_STICKER,
+  MAX_GROUP_DM_MEMBERS,
+  type MediaEdgeKind,
+} from "../../../constants/community";
 import type { CommunityNotificationConversationKind } from "../../../lib/community-notification-copy";
 import type { MessagePreviewInput } from "../../../lib/message-preview";
 import { dedupNonEmptyIds, runBatch } from "../../batch";
@@ -334,7 +338,7 @@ export async function isOwnedBotDmChannel(
   ownerUserId: string,
 ): Promise<boolean> {
   const scope = await getChannelScopeDescriptor(db, channelId);
-  if (!scope || scope.anchorType !== "dm") return false;
+  if (!scope || (scope.anchorType !== "dm" && scope.anchorType !== "group_dm")) return false;
   const rows = await db
     .select({
       userId: communityChannelMember.userId,
@@ -349,9 +353,10 @@ export async function isOwnedBotDmChannel(
         eq(communityChannelMember.relation, "access"),
       ),
     )
-    .limit(4);
-  return (
-    rows.some((r) => r.userId === ownerUserId)
-    && rows.some((r) => r.isBot && r.ownerUserId === ownerUserId)
-  );
+    .limit(MAX_GROUP_DM_MEMBERS + 1);
+  if (rows.length > MAX_GROUP_DM_MEMBERS) return false;
+  const hasOwner = rows.some((r) => r.userId === ownerUserId);
+  const hasOwnedBot = rows.some((r) => r.isBot && r.ownerUserId === ownerUserId);
+  if (!hasOwner || !hasOwnedBot) return false;
+  return !rows.some((r) => !r.isBot && r.userId !== ownerUserId);
 }

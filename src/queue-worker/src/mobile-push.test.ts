@@ -1253,13 +1253,27 @@ describe("desktop-active mobile push deferral and suppression", () => {
     expect(unprotectedOwnBot.inventoryCalls).toHaveLength(1)
     expect(unprotectedOwnBot.fcmPayload?.rich?.canDirectReply).toBe(true)
 
-    // 3. Own bot + WS-DO inventory failure -> fails closed (canDirectReply: false).
+    // 3. Own bot + WS-DO inventory failure or missing/malformed inventory -> fails closed (canDirectReply: false).
     const failedCheckOwnBot = await runCase({
       directReplyProtectedOwnerId: "user-1",
       wsFetchImpl: wsWithInventory(() => new Response("boom", { status: 503 })),
     })
     expect(failedCheckOwnBot.inventoryCalls).toHaveLength(1)
     expect(failedCheckOwnBot.fcmPayload?.rich?.canDirectReply).toBe(false)
+
+    const missingInventoryOwnBot = await runCase({
+      directReplyProtectedOwnerId: "user-1",
+      wsFetchImpl: wsWithInventory(() => Response.json({})),
+    })
+    expect(missingInventoryOwnBot.inventoryCalls).toHaveLength(1)
+    expect(missingInventoryOwnBot.fcmPayload?.rich?.canDirectReply).toBe(false)
+
+    const arrayInventoryOwnBot = await runCase({
+      directReplyProtectedOwnerId: "user-1",
+      wsFetchImpl: wsWithInventory(() => Response.json({ inventory: [] })),
+    })
+    expect(arrayInventoryOwnBot.inventoryCalls).toHaveLength(1)
+    expect(arrayInventoryOwnBot.fcmPayload?.rich?.canDirectReply).toBe(false)
 
     // 4. Another user's bot -> zero inventory check & canDirectReply stays true (zero Hide My Bots leak).
     const foreignBot = await runCase({

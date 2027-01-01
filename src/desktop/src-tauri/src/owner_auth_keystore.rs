@@ -267,18 +267,27 @@ pub(crate) mod linux_secret_service {
     }
 
     pub(crate) fn ensure_no_prompt(prompt_path: &str) -> Result<(), String> {
-        if prompt_path != "/" {
-            return Err(LOCKED_KEYRING_MSG.to_string());
+        ensure_non_interactive_unlock(1, prompt_path)
+    }
+
+    /// On KWallet/KeePassXC, `SearchItems` can return empty when the default collection is locked.
+    /// Returns `Ok(true)` if the default collection is locked and must be unlocked before retrying,
+    /// `Ok(false)` if unlocked or absent (`NoSuchObject` etc.), and `Err([keychain_locked])` on `IsLocked`.
+    pub(crate) fn classify_empty_search_lock_probe(locked_prop: Result<bool, &str>) -> Result<bool, String> {
+        match locked_prop {
+            Ok(true) => Ok(true),
+            Ok(false) => Ok(false),
+            Err(err) if is_locked_dbus_error(err) => Err(LOCKED_KEYRING_MSG.to_string()),
+            Err(_) => Ok(false),
         }
-        Ok(())
     }
 }
 
 #[cfg(target_os = "linux")]
 mod platform {
     use super::linux_secret_service::{
-        classify_dbus_error, ensure_no_prompt, ensure_non_interactive_unlock,
-        is_locked_dbus_error, NO_KEYRING_MSG,
+        classify_dbus_error, classify_empty_search_lock_probe, ensure_no_prompt,
+        ensure_non_interactive_unlock, is_locked_dbus_error, NO_KEYRING_MSG,
     };
     use super::SERVICE_NAME;
     use std::collections::HashMap;
@@ -314,6 +323,22 @@ mod platform {
         HashMap::from([("service", SERVICE_NAME), ("account", account)])
     }
 
+    fn unlock_non_interactive(svc: &Proxy<'_>, obj_path: OwnedObjectPath) -> Result<(), String> {
+        let (unlocked_out, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
+            svc.call("Unlock", &(vec![obj_path],)).map_err(map_dbus_err)?;
+        ensure_non_interactive_unlock(unlocked_out.len(), prompt.as_str())
+    }
+
+    fn search_items(svc: &Proxy<'_>, account: &str) -> Result<Option<(OwnedObjectPath, bool)>, String> {
+        let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
+            svc.call("SearchItems", &(attrs(account),)).map_err(map_dbus_err)?;
+        Ok(unlocked
+            .into_iter()
+            .next()
+            .map(|p| (p, false))
+            .or_else(|| locked.into_iter().next().map(|p| (p, true))))
+    }
+
     fn create_item(
         coll: &Proxy<'_>,
         session: &OwnedObjectPath,
@@ -334,19 +359,26 @@ mod platform {
     pub(super) fn load_pkcs8(_dir: &Path, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         let (conn, session) = open_session()?;
         let svc = svc_proxy(&conn)?;
-        let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
-            svc.call("SearchItems", &(attrs(account),)).map_err(map_dbus_err)?;
-        let (item_path, needs_unlock) = if let Some(path) = unlocked.into_iter().next() {
-            (path, false)
-        } else if let Some(path) = locked.into_iter().next() {
-            (path, true)
-        } else {
+        let mut found = search_items(&svc, account)?;
+        if found.is_none() {
+            let locked_probe = Proxy::new(&conn, DEST, COLL_PATH, IFACE_COLL)
+                .and_then(|coll| coll.get_property::<bool>("Locked"))
+                .map_err(|e| e.to_string());
+            let probe_ref = match &locked_probe {
+                Ok(&locked) => Ok(locked),
+                Err(err) => Err(err.as_str()),
+            };
+            if classify_empty_search_lock_probe(probe_ref)? {
+                let coll_path = OwnedObjectPath::try_from(COLL_PATH).map_err(|_| NO_KEYRING_MSG.to_string())?;
+                unlock_non_interactive(&svc, coll_path)?;
+                found = search_items(&svc, account)?;
+            }
+        }
+        let Some((item_path, needs_unlock)) = found else {
             return Ok(None);
         };
         if needs_unlock {
-            let (unlocked_out, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
-                svc.call("Unlock", &(vec![item_path.clone()],)).map_err(map_dbus_err)?;
-            ensure_non_interactive_unlock(unlocked_out.len(), prompt.as_str())?;
+            unlock_non_interactive(&svc, item_path.clone())?;
         }
         let item = Proxy::new(&conn, DEST, item_path, IFACE_ITEM).map_err(map_dbus_err)?;
         let (_s, _p, secret, _ct): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
@@ -361,9 +393,7 @@ mod platform {
             Ok(prompt) => prompt,
             Err(err) if is_locked_dbus_error(&err.to_string()) => {
                 let coll_path = OwnedObjectPath::try_from(COLL_PATH).map_err(|_| NO_KEYRING_MSG.to_string())?;
-                let (unlocked_out, unlock_prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
-                    svc_proxy(&conn)?.call("Unlock", &(vec![coll_path],)).map_err(map_dbus_err)?;
-                ensure_non_interactive_unlock(unlocked_out.len(), unlock_prompt.as_str())?;
+                unlock_non_interactive(&svc_proxy(&conn)?, coll_path)?;
                 create_item(&coll, &session, account, pkcs8).map_err(map_dbus_err)?
             }
             Err(err) => return Err(map_dbus_err(err)),

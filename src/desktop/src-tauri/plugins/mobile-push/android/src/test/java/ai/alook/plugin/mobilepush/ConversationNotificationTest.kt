@@ -205,4 +205,40 @@ class ConversationNotificationTest {
         assertFalse(shouldEnableDirectReply(isRichMessage = false, payloadCanDirectReply = "true", hasDirectReplyToken = true))
         assertFalse(shouldEnableDirectReply(isRichMessage = true, payloadCanDirectReply = "true", hasDirectReplyToken = false))
     }
+
+    @Test
+    fun tracksDirectReplyByNewestMessageSoLateOlderHumanFcmCannotReenableReplyOverNewerBot() {
+        val newerBot = entry(2, seq = 20L, senderName = "Elwira", text = "Done", timestampMs = 2000L)
+            .copy(canDirectReply = false)
+        val olderHuman = entry(1, seq = 10L, senderName = "Alice", text = "Earlier", timestampMs = 5000L)
+            .copy(canDirectReply = true)
+
+        // Newer own-bot message arrives first, late older human message arrives second.
+        val merged = mergeStackedPushMessage(listOf(newerBot), olderHuman)
+        assertEquals(listOf(10L, 20L), merged.map { it.seq })
+        assertEquals(merged, decodeStackedPushMessages(encodeStackedPushMessages(merged)))
+        assertFalse(
+            resolveStackedCanDirectReply(
+                entries = merged,
+                hasDirectReplyToken = true,
+                fallbackCanDirectReply = true,
+            ),
+        )
+
+        // Pruning the newer bot message restores direct-reply from the remaining human message.
+        val afterPrune = pruneStackedMessagesByNotificationId(merged, newerBot.notificationId)
+        assertTrue(
+            resolveStackedCanDirectReply(
+                entries = afterPrune,
+                hasDirectReplyToken = true,
+                fallbackCanDirectReply = false,
+            ),
+        )
+
+        // Missing token always disables direct-reply; legacy entries without dr fall back cleanly.
+        assertFalse(resolveStackedCanDirectReply(afterPrune, hasDirectReplyToken = false, fallbackCanDirectReply = true))
+        val legacyEntry = entry(3, seq = 30L)
+        assertTrue(resolveStackedCanDirectReply(listOf(legacyEntry), hasDirectReplyToken = true, fallbackCanDirectReply = true))
+        assertFalse(resolveStackedCanDirectReply(listOf(legacyEntry), hasDirectReplyToken = true, fallbackCanDirectReply = false))
+    }
 }

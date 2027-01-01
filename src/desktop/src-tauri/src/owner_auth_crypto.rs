@@ -376,17 +376,35 @@ fn clip_preview(clean: &str, with_total: bool) -> String {
     if with_total { format!("{clipped}… ({count} chars total)") } else { format!("{clipped}…") }
 }
 
-/// Native OS confirmation on Main Computer is reserved strictly for high-risk or
-/// irreversible control actions; routine daily controls sign silently like paired devices.
+/// Native OS confirmation on Main Computer is fail-closed: only explicitly allowlisted
+/// routine daily controls sign silently; high-risk, widening, and unknown scopes confirm.
 pub(crate) fn control_requires_native_confirm(scope: &str, payload: &Value) -> bool {
+    let is_absent_or = |key: &str, allowed: &str| match payload.get(key) {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) => s == allowed,
+        Some(_) => false,
+    };
     match scope {
-        "bot:delete" | "machine:delete" => true,
-        "im:policy" => {
-            payload.get("accessPolicy").and_then(Value::as_str) == Some("anyone")
-                || payload.get("outboundPolicy").and_then(Value::as_str) == Some("auto_send")
-                || payload.get("readScope").and_then(Value::as_str) == Some("folder")
-        }
-        _ => false,
+        "bot:bind"
+        | "local_clones:teardown_remote"
+        | "email:approve_send"
+        | "email:connect"
+        | "im:qr_start"
+        | "machine:update"
+        | "diagnostics:collect"
+        | "local_triggers:manage"
+        | "pii:manage"
+        | "accounts:manage" => false,
+        "im:policy" => !(
+            matches!(
+                payload.get("action").and_then(Value::as_str),
+                Some("upsert" | "allow_sender" | "set_enabled" | "delete")
+            )
+            && is_absent_or("accessPolicy", "allowlist")
+            && is_absent_or("outboundPolicy", "approval_required")
+            && is_absent_or("readScope", "allowed_senders")
+        ),
+        _ => true,
     }
 }
 

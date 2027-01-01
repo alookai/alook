@@ -472,5 +472,28 @@ describe("community notification target query", () => {
       + "('cm-8', 'dm-bot-thirdparty', 'bot-owned', 'access', 'added', '2026-09-12T00:00:00Z')",
     ).run();
     expect(await isOwnedBotDmChannel(db, "dm-bot-thirdparty", "owner-1")).toBe(false);
+
+    // Pure owned-bot group_dm & group_dm_thread return true; mixed human+bot and human-only group_dm return false.
+    sqlite.prepare(
+      "INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, created_at) VALUES "
+      + "('gdm-pure-bot', NULL, 'My Bots', 'group_dm', NULL, '2026-09-12T00:00:00Z'), "
+      + "('gdm-pure-bot-thread', NULL, 'Subtask', 'thread', 'gdm-pure-bot', '2026-09-12T00:00:00Z'), "
+      + "('gdm-mixed', NULL, 'Team + Bot', 'group_dm', NULL, '2026-09-12T00:00:00Z'), "
+      + "('gdm-human', NULL, 'Friends', 'group_dm', NULL, '2026-09-12T00:00:00Z')",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES "
+      + "('cm-9', 'gdm-pure-bot', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-10', 'gdm-pure-bot', 'bot-owned', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-11', 'gdm-mixed', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-12', 'gdm-mixed', 'owner-2', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-13', 'gdm-mixed', 'bot-owned', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-14', 'gdm-human', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-15', 'gdm-human', 'owner-2', 'access', 'added', '2026-09-12T00:00:00Z')",
+    ).run();
+    expect(await isOwnedBotDmChannel(db, "gdm-pure-bot", "owner-1")).toBe(true);
+    expect(await isOwnedBotDmChannel(db, "gdm-pure-bot-thread", "owner-1")).toBe(true);
+    expect(await isOwnedBotDmChannel(db, "gdm-mixed", "owner-1")).toBe(false);
+    expect(await isOwnedBotDmChannel(db, "gdm-human", "owner-1")).toBe(false);
   });
 });

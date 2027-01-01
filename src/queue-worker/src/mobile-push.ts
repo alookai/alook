@@ -107,12 +107,19 @@ async function fetchOwnerProtectionEnabled(
       void response.body?.cancel?.().catch?.(() => {})
       return true
     }
-    const body = (await response.json()) as { inventory?: { rootKeyId?: unknown } } | null
-    if (!body || typeof body !== "object" || (body.inventory !== undefined && (typeof body.inventory !== "object" || body.inventory === null))) {
+    const body = (await response.json()) as { inventory?: unknown } | null
+    if (
+      !body
+      || typeof body !== "object"
+      || Array.isArray(body)
+      || !body.inventory
+      || typeof body.inventory !== "object"
+      || Array.isArray(body.inventory)
+    ) {
       log.warn("mobile_push_owner_protection_check_failed", { reason: "malformed_response" })
       return true
     }
-    const rootKeyId = body.inventory?.rootKeyId
+    const rootKeyId = (body.inventory as { rootKeyId?: unknown }).rootKeyId
     return typeof rootKeyId === "string" && rootKeyId.trim().length > 0
   } catch (error) {
     log.warn("mobile_push_owner_protection_check_failed", {
