@@ -1809,4 +1809,70 @@ describe("current native conversation",()=>{
     rendered.unmount()
   })
 
+  it("finishes web push.e2e_dispatch with navigate_failed if pushImmediate throws", async () => {
+    const analytics = await import("@/lib/analytics-foundation")
+    analytics.resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    hookMocks.desktop = false
+    hookMocks.mobile = false
+    let capturedActivate: ((data: unknown, reply: (r: unknown) => void) => void) | undefined
+    hookMocks.webListen.mockImplementationOnce((cb: (data: unknown, reply: (r: unknown) => void) => void) => {
+      capturedActivate = cb
+      return () => undefined
+    })
+
+    const webRoute = {
+      frame: { pathname: "/c/me", href: "/c/me" },
+      navigation: {
+        publishedHref: "/c/me",
+        navigationPending: false,
+        pushImmediate: vi.fn(() => { throw new Error("router fail") }),
+        captureIntent: () => () => true,
+      },
+    }
+    const owner = await createCommunityQueryOwner("viewer")
+    const rendered = renderOwnedHook(
+      () =>
+        useNativeSystemNotifications(
+          "viewer",
+          webRoute.frame as never,
+          webRoute.navigation as never,
+          { current: null },
+        ),
+      { wrapper: makeOwnedWrapper(owner, { userId: "viewer", withRoute: false }) },
+    )
+    try {
+      await waitFor(() => expect(capturedActivate).toBeTypeOf("function"))
+      expect(() => capturedActivate!({
+        version: 1,
+        notificationId: "v1:viewer:m1",
+        viewerUserId: "viewer",
+        targetId: "ch_web_fail",
+        serverId: "srv_1",
+        messageId: "m1",
+        href: "/c/channels/srv_1/ch_web_fail",
+        pathname: "/c/channels/srv_1/ch_web_fail",
+      }, vi.fn())).toThrow("router fail")
+      analytics.flushAnalyticsEvents()
+      const payloads = await Promise.all(
+        sendBeacon.mock.calls.map(async (c) => {
+          const text = await (c[1] as Blob).text()
+          return JSON.parse(text) as { events: Array<Record<string, unknown>> }
+        }),
+      )
+      expect(payloads.flatMap((p) => p.events).filter((e) => e.name === "push.e2e_dispatch")).toEqual([
+        expect.objectContaining({
+          surface: "web",
+          target: "click_land",
+          outcome: "error",
+          errorCode: "navigate_failed",
+        }),
+      ])
+    } finally {
+      rendered.unmount()
+      analytics.resetAnalyticsFoundationForTests()
+    }
+  })
+
 })

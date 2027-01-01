@@ -1363,4 +1363,36 @@ describe("assigned question card realtime attention sync (Inbox closed)", () => 
     })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: pinsKey })
   })
+
+  it("emits message.sync_e2e on focused peer WS create and remains 100% fail-open if analytics throws", async () => {
+    const analytics = await import("@/lib/analytics-foundation")
+    const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {
+      throw new Error("analytics failure")
+    })
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0)
+      return 1
+    })
+    try {
+      await mountFocused({ channelId: "ch_sync_e2e", serverId: "s1" })
+      expect(() => {
+        emitEvent({
+          ...messageCreate("ch_sync_e2e", "m_sync_1"),
+          serverId: "s1",
+        })
+      }).not.toThrow()
+      const registry = getCommunityDbRegistry(capturedQueryClient)!
+      expect(registry.collections.messages.get("m_sync_1")?.content).toBe("hi")
+      expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+        kind: "operation",
+        name: "message.sync_e2e",
+        surface: "channel",
+        target: "paint",
+        outcome: "ok",
+      }))
+    } finally {
+      rafSpy.mockRestore()
+      trackSpy.mockRestore()
+    }
+  })
 })

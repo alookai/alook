@@ -611,6 +611,7 @@ export function absorbPassiveUnreadBumpInMemory(
   queryClient: QueryClient,
   channelId: string,
   incomingSeq?: number,
+  onMutated?: () => void,
 ): boolean {
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry) return false
@@ -631,6 +632,7 @@ export function absorbPassiveUnreadBumpInMemory(
     withCanonicalWriteContext(registry.queryClient, { kind: "event" }, () => {
       upsertRows(registry, "attentionScopes", [{ ...scope, lastUnreadSeq: incomingSeq }])
     })
+    onMutated?.()
   }
   return true
 }

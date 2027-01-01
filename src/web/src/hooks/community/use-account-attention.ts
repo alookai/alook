@@ -8,7 +8,8 @@ import {
   type AccountAttentionSnapshot,
 } from "@alook/shared"
 import { isAbortError } from "@/lib/errors"
-import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
+import { analyticsNowMs, measureAnalyticsOperation } from "@/lib/analytics-foundation"
+import { settlePendingBadgeSync } from "@/lib/community/analytics/core-message-e2e"
 import { conversationReadRetryPolicy } from "@/lib/community/navigation/conversation-read"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
@@ -149,7 +150,8 @@ const accountAttentionQueryFn = (
       ? token.registry?.collections.readStateClock.get("account")?.revision
       : undefined
     const query = queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })
-    if (meta) meta.attentionReadRevision = readRevision
+    const fetchStartedAt = analyticsNowMs()
+    if (meta) Object.assign(meta, { attentionReadRevision: readRevision, badgeSyncStartedAt: fetchStartedAt })
     const snapshot = await fetchAccountAttention(
       communityRequestOptions(queryClient, requestToken, signal),
       requestReadState,
@@ -204,6 +206,7 @@ const accountAttentionQueryFn = (
         proof: { token: requestToken, signal },
         alreadyValidated: true,
       })
+      settlePendingBadgeSync(queryClient, "ok", fetchStartedAt)
     } catch (error) {
       if (readState && token.registry?.runtime.lifecycle.get().active) {
         projectConfirmedAttention(
@@ -319,8 +322,16 @@ export async function reconcileAccountAttention(
 }
 
 function attentionReadRetryPolicy(queryClient: QueryClient) {
-  const retry = conversationReadRetryPolicy(queryClient.defaultQueryOptions({ queryKey: communityKeys.accountAttention() }).retry)
-  return (failures: number, error: Error) => error instanceof StaleAttentionReadError ? failures < 3 : retry(failures, error)
+  const key = communityKeys.accountAttention()
+  const retry = conversationReadRetryPolicy(queryClient.defaultQueryOptions({ queryKey: key }).retry)
+  return (failures: number, error: Error) => {
+    const shouldRetry = error instanceof StaleAttentionReadError ? failures < 3 : retry(failures, error)
+    if (!shouldRetry && !isAbortError(error)) {
+      const startedAt = queryClient.getQueryCache().find({ queryKey: key, exact: true })?.meta?.badgeSyncStartedAt
+      settlePendingBadgeSync(queryClient, "error", typeof startedAt === "number" ? startedAt : undefined)
+    }
+    return shouldRetry
+  }
 }
 
 const DEFAULT_ATTENTION_RECONCILE_DEBOUNCE_MS = 250

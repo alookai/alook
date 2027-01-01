@@ -51,6 +51,7 @@ import {
   isVisibleBotReplyAuthor,
   observeBotReplyFirstDelta,
 } from "@/lib/community/analytics/bot-interaction-spans"
+import { observeMessageSyncE2e } from "@/lib/community/analytics/core-message-e2e"
 
 function warmLiveForumChildOwner(
   queryClient: CommunityWsHandlerContext["queryClient"],
@@ -383,6 +384,7 @@ export function handleMessageCreate(
   // Replayed messages must not clear current typing; only the first delivery does.
   if (hasSeenMessage) return
   wsStore.actions.markSeenMessage(event.message.id)
+  if (matchesFocus(event)) observeMessageSyncE2e(queryClient, event, viewerId)
   observeBotReplyFirstDelta(queryClient, event.channelId, event.message.authorId, viewerId, event.serverId)
 
   if (

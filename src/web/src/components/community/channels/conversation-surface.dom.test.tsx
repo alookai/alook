@@ -442,6 +442,47 @@ describe("ConversationSurface", () => {
       ])
       expect(finishAnalyticsTimer("nav", { matchId: "ch_same" })).toBe(false)
       sameView.unmount()
+
+      // push.e2e_dispatch finishes on double-rAF paint when target channel lands ready
+      flushAnalyticsEvents()
+      sendBeacon.mockClear()
+      startAnalyticsTimer("push.e2e_dispatch", "push.e2e_dispatch", {
+        surface: "web",
+        target: "click_land",
+        matchId: "ch_push",
+        emitPhaseSpans: false,
+      })
+      const pushView = render(
+        <ConversationSurface
+          channelId="ch_push"
+          subtype="text"
+          loadingPending
+          header={<header>Push</header>}
+          messageListProps={{ channel: "push", messages: [], loading: true, onOpenThread: vi.fn() }}
+          footer={null}
+        />,
+      )
+      flushAnalyticsEvents()
+      expect(sendBeacon).not.toHaveBeenCalled()
+      pushView.rerender(
+        <ConversationSurface
+          channelId="ch_push"
+          subtype="text"
+          loadingPending={false}
+          header={<header>Push</header>}
+          messageListProps={{ channel: "push", messages: [], loading: false, onOpenThread: vi.fn() }}
+          footer={null}
+        />,
+      )
+      flushAnalyticsEvents()
+      expect(sendBeacon).toHaveBeenCalledTimes(1)
+      const pushPayload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as {
+        events: Array<Record<string, unknown>>
+      }
+      expect(pushPayload.events.map((e) => [e.kind, e.name, e.surface, e.target, e.outcome])).toEqual([
+        ["operation", "push.e2e_dispatch", "web", "click_land", "ok"],
+      ])
+      pushView.unmount()
     } finally {
       rafSpy.mockRestore()
       resetAnalyticsFoundationForTests()

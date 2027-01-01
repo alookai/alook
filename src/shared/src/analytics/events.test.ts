@@ -11,12 +11,17 @@ import {
   ANALYTICS_PUBLIC_MAX_VALUE,
   BOT_REPLY_TTFT_EVENT,
   BOT_STEER_ACK_EVENT,
+  CORE_E2E_MAX_LATENCY_MS,
   DAEMON_CLONE_LIFECYCLE_EVENT,
   DAEMON_INBOX_PULL_EVENT,
   DAEMON_MESSAGE_SEND_EVENT,
   DAEMON_PROXY_OP_ERROR_CODES,
   HISTORY_PAGINATE_OLDER_EVENT,
+  MESSAGE_SYNC_E2E_EVENT,
   NATIVE_SSH_ENROLL_EVENT,
+  NOTIFICATION_BADGE_SYNC_EVENT,
+  PUSH_E2E_DISPATCH_EVENT,
+  clampE2eLatencyMs,
   isPrivacyOptOutExempt,
   isValidAnalyticsSlug,
   isValidAnonymousActorId,
@@ -479,5 +484,88 @@ describe("unified analytics contract", () => {
       op(DAEMON_MESSAGE_SEND_EVENT, "clone", "local"),
     ]
     for (const ev of invalid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
+  })
+
+  it("enforces strict 0-PII allowlists for message.sync_e2e, notification.badge_sync, and push.e2e_dispatch", () => {
+    const defaults = {
+      actorId: "u_123",
+      clientType: "web" as const,
+      platform: "macos" as const,
+      appVersion: "27.1.101",
+    }
+    const op = (name: string, surface: string, target: string, extra?: Record<string, unknown>) => ({
+      kind: "operation", name, surface, target, ...extra,
+    })
+    const valid = [
+      op(MESSAGE_SYNC_E2E_EVENT, "channel", "paint", { outcome: "ok", durationMs: 85, value: 16 }),
+      op(MESSAGE_SYNC_E2E_EVENT, "dm", "paint", { outcome: "ok", durationMs: 42, value: 12 }),
+      op(MESSAGE_SYNC_E2E_EVENT, "thread", "paint", { outcome: "ok", durationMs: 120, value: 18 }),
+      op(NOTIFICATION_BADGE_SYNC_EVENT, "channel", "passive", { outcome: "ok", durationMs: 30, value: 10 }),
+      op(NOTIFICATION_BADGE_SYNC_EVENT, "dm", "reconcile", { outcome: "ok", durationMs: 210, value: 180 }),
+      op(NOTIFICATION_BADGE_SYNC_EVENT, "thread", "reconcile", {
+        outcome: "error", errorCode: "reconcile_failed", durationMs: 500, value: 450,
+      }),
+      op(PUSH_E2E_DISPATCH_EVENT, "apns", "dispatch", { outcome: "ok", durationMs: 420 }),
+      op(PUSH_E2E_DISPATCH_EVENT, "fcm", "deferred", {
+        outcome: "error", errorCode: "invalid_token", durationMs: 120_500,
+      }),
+      op(PUSH_E2E_DISPATCH_EVENT, "apns", "dispatch", {
+        outcome: "error", errorCode: "provider_send", durationMs: 600,
+      }),
+      op(PUSH_E2E_DISPATCH_EVENT, "web", "click_land", { outcome: "ok", durationMs: 180 }),
+      op(PUSH_E2E_DISPATCH_EVENT, "desktop", "click_land", {
+        outcome: "error", errorCode: "navigate_failed", durationMs: 25,
+      }),
+      op(PUSH_E2E_DISPATCH_EVENT, "mobile", "cold_open", { outcome: "ok", durationMs: 950 }),
+      op(PUSH_E2E_DISPATCH_EVENT, "mobile", "cold_open", {
+        outcome: "cancelled", errorCode: "aborted", durationMs: 40,
+      }),
+    ]
+    for (const ev of valid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).not.toBeNull()
+
+    const invalid = [
+      op(MESSAGE_SYNC_E2E_EVENT, "ch_secret_123", "paint", { outcome: "ok" }),
+      op(MESSAGE_SYNC_E2E_EVENT, "channel", "msg_456", { outcome: "ok" }),
+      op(MESSAGE_SYNC_E2E_EVENT, "channel", "paint", { outcome: "error", errorCode: "reconcile_failed" }),
+      op(MESSAGE_SYNC_E2E_EVENT, "channel", "paint", { outcome: "ok", errorCode: "reconcile_failed" }),
+      { kind: "interaction", name: MESSAGE_SYNC_E2E_EVENT, surface: "channel", target: "paint", outcome: "ok" },
+      op(NOTIFICATION_BADGE_SYNC_EVENT, "inbox", "passive", { outcome: "ok" }),
+      op(NOTIFICATION_BADGE_SYNC_EVENT, "dm", "passive", { outcome: "error", errorCode: "reconcile_failed" }),
+      op(NOTIFICATION_BADGE_SYNC_EVENT, "dm", "user_99", { outcome: "ok" }),
+      op(NOTIFICATION_BADGE_SYNC_EVENT, "dm", "reconcile", { outcome: "ok", errorCode: "reconcile_failed" }),
+      op(NOTIFICATION_BADGE_SYNC_EVENT, "dm", "reconcile", { outcome: "error", errorCode: "503" }),
+      op(NOTIFICATION_BADGE_SYNC_EVENT, "dm", "reconcile", { outcome: "error", errorCode: "alice@example.com" }),
+      op(NOTIFICATION_BADGE_SYNC_EVENT, "dm", "reconcile"),
+      op(PUSH_E2E_DISPATCH_EVENT, "apns", "cold_open", { outcome: "ok" }),
+      op(PUSH_E2E_DISPATCH_EVENT, "mobile", "dispatch", { outcome: "ok" }),
+      op(PUSH_E2E_DISPATCH_EVENT, "apns", "dispatch", { outcome: "ok", errorCode: "invalid_token" }),
+      op(PUSH_E2E_DISPATCH_EVENT, "fcm", "dispatch", { outcome: "error", errorCode: "500" }),
+      op(PUSH_E2E_DISPATCH_EVENT, "fcm", "dispatch", { outcome: "error", errorCode: "raw_secret_err" }),
+      op(PUSH_E2E_DISPATCH_EVENT, "fcm", "dispatch"),
+      { kind: "feature", name: PUSH_E2E_DISPATCH_EVENT, surface: "web", target: "click_land", outcome: "ok" },
+    ]
+    for (const ev of invalid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
+  })
+
+  it("clamps E2E latency against negative skew, huge skew, invalid timestamps, and custom bounds", () => {
+    const t0 = Date.parse("2027-01-01T12:00:00.000Z")
+    expect(clampE2eLatencyMs("2027-01-01T12:00:00.000Z", t0 + 145, 16)).toBe(145)
+    // Negative clock skew clamps to local floor instead of negative duration
+    expect(clampE2eLatencyMs("2027-01-01T12:00:10.000Z", t0 + 16, 16)).toBe(16)
+    expect(clampE2eLatencyMs("2027-01-01T12:00:10.000Z", t0, 0)).toBe(0)
+    // Huge positive clock skew clamps to CORE_E2E_MAX_LATENCY_MS by default (server),
+    // and falls back to local floor when fallbackOnOverflow is true (client E2E P99 hygiene)
+    expect(clampE2eLatencyMs("2027-01-01T11:00:00.000Z", t0, 10)).toBe(CORE_E2E_MAX_LATENCY_MS)
+    expect(clampE2eLatencyMs("2027-01-01T10:00:00.000Z", t0, 18, CORE_E2E_MAX_LATENCY_MS, true)).toBe(18)
+    // Custom worker cap honors ANALYTICS_MAX_DURATION_MS ceiling
+    expect(clampE2eLatencyMs("2027-01-01T11:57:00.000Z", t0, 50, ANALYTICS_MAX_DURATION_MS)).toBe(180_000)
+    expect(clampE2eLatencyMs("2026-01-01T00:00:00.000Z", t0, 50, ANALYTICS_MAX_DURATION_MS * 2)).toBe(
+      ANALYTICS_MAX_DURATION_MS,
+    )
+    // Missing, invalid, or non-finite inputs fall back cleanly to bounded floor
+    expect(clampE2eLatencyMs(undefined, t0, 22)).toBe(22)
+    expect(clampE2eLatencyMs("not-a-date", t0, 22)).toBe(22)
+    expect(clampE2eLatencyMs("2027-01-01T12:00:00.000Z", Number.NaN, 22)).toBe(22)
+    expect(clampE2eLatencyMs("2027-01-01T12:00:00.000Z", t0 + 100, -5, -1)).toBe(100)
   })
 })

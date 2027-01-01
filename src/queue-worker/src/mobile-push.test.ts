@@ -776,9 +776,86 @@ describe("desktop-active mobile push deferral and suppression", () => {
 
     expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[2], c[0].blobs[5], c[0].blobs[6], c[0].blobs[7], c[0].blobs[8], c[0].blobs[9]])).toEqual([
       ["push.deliver", "user-1", queueWorkerPkg.version, "apns", "ios", "ok", ""],
+      ["push.e2e_dispatch", "user-1", queueWorkerPkg.version, "apns", "dispatch", "ok", ""],
       ["push.deliver", "user-1", queueWorkerPkg.version, "apns", "ios", "error", "invalid_token"],
+      ["push.e2e_dispatch", "user-1", queueWorkerPkg.version, "apns", "dispatch", "error", "invalid_token"],
       ["push.deliver", "user-1", queueWorkerPkg.version, "apns", "ios", "error", "provider_send"],
+      ["push.e2e_dispatch", "user-1", queueWorkerPkg.version, "apns", "dispatch", "error", "provider_send"],
     ])
+  })
+
+  it(
+    "records push.e2e_dispatch for APNs/FCM ok/error/deferred with skew clamp, fail-open, and 0 D1 calls",
+    async () => {
+    const nowMs = Date.parse("2027-01-01T12:00:05.000Z")
+    const dateSpy = vi.spyOn(Date, "now").mockReturnValue(nowMs)
+    const writeDataPoint = vi.fn()
+    const strictZeroD1 = new Proxy({}, {
+      get() {
+        throw new Error("D1 must not be touched by push.e2e_dispatch recording")
+      },
+    }) as never
+    try {
+      const analyticsEnv = { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset }
+      const makeDeps = (createdAt: string | undefined) => {
+        const d = dependencies()
+        d.getTarget.mockResolvedValue({ ...target, ...(createdAt ? { createdAt } : {}) })
+        d.sendFcm.mockResolvedValue({ outcome: "sent" })
+        return d
+      }
+
+      // 1. APNs ok with real E2E createdAt -> dispatch_done (5000ms)
+      await processMobilePush(strictZeroD1, analyticsEnv, task, makeDeps("2027-01-01T12:00:00.000Z"))
+      // 2. FCM ok deferred after desktop active -> target: "deferred"
+      const fcmTask = { ...task, installationId: "installation-android", deferredAfterDesktopActive: true as const }
+      await processMobilePush(strictZeroD1, analyticsEnv, fcmTask, makeDeps("2027-01-01T11:58:00.000Z"))
+      // 3. FCM invalid-payload + negative clock skew (createdAt in future) -> clamped to >= 0
+      const fcmRejectDeps = makeDeps("2027-01-01T12:05:00.000Z")
+      fcmRejectDeps.sendFcm.mockResolvedValueOnce({ outcome: "invalid-payload" })
+      const androidTask = { ...task, installationId: "installation-android" }
+      await processMobilePush(strictZeroD1, analyticsEnv, androidTask, fcmRejectDeps)
+      // 4. FCM oauth_fetch provider error
+      const fcmErrDeps = makeDeps("2027-01-01T12:00:04.250Z")
+      fcmErrDeps.getFcmAccessToken.mockRejectedValueOnce(new PushProviderError("fcm", "oauth_fetch", 500, "down"))
+      await expect(
+        processMobilePush(strictZeroD1, analyticsEnv, androidTask, fcmErrDeps),
+      ).rejects.toThrow()
+
+      const e2eCalls = writeDataPoint.mock.calls
+        .map((c) => c[0])
+        .filter((dp) => dp.blobs[1] === "push.e2e_dispatch")
+      expect(e2eCalls.map((dp) => [dp.blobs[6], dp.blobs[7], dp.blobs[8], dp.blobs[9], dp.doubles[0]])).toEqual([
+        ["apns", "dispatch", "ok", "", 5_000],
+        ["fcm", "deferred", "ok", "", 125_000],
+        ["fcm", "dispatch", "error", "invalid_payload", 0],
+        ["fcm", "dispatch", "error", "oauth_fetch", 750],
+      ])
+
+      // 5. Missing ANALYTICS binding & throwing writeDataPoint are 100% silent fail-open
+      const noAnalyticsRes = await processMobilePush(
+        strictZeroD1,
+        { ...env, ANALYTICS: undefined },
+        task,
+        makeDeps("2027-01-01T12:00:04.000Z"),
+      )
+      expect(noAnalyticsRes).toEqual({ outcome: "processed", attempted: 1, sent: 1, invalidated: 0 })
+
+      const throwingEnv = {
+        ...env,
+        ANALYTICS: {
+          writeDataPoint: vi.fn(() => { throw new Error("WAE unavailable") }),
+        } as unknown as AnalyticsEngineDataset,
+      }
+      const throwingRes = await processMobilePush(
+        strictZeroD1,
+        throwingEnv,
+        task,
+        makeDeps("2027-01-01T12:00:04.000Z"),
+      )
+      expect(throwingRes).toEqual({ outcome: "processed", attempted: 1, sent: 1, invalidated: 0 })
+    } finally {
+      dateSpy.mockRestore()
+    }
   })
 
   it("batches eligibility, devices, desktop-active (>200 chunked), and targets across distinct messageIds", async () => {

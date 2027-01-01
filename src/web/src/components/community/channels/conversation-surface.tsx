@@ -7,6 +7,7 @@ import {
   ConversationFooterSlotProvider,
 } from "@/components/community/messages/composer/conversation-footer-shell"
 import { ConversationActivityContext, useConversationPresentation } from "@/contexts/view-activity"
+import { PUSH_E2E_DISPATCH_EVENT } from "@alook/shared/analytics"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
@@ -69,6 +70,8 @@ export function ConversationSurface({
     `${channelId}:${navSeqKey ?? ""}:${messageListProps?.scrollToMessageId ?? ""}`,
     { matchId: channelId, waiting: presented && !secondary && loadingPending },
   )
+  useFinishAnalyticsTimerOnPaint(PUSH_E2E_DISPATCH_EVENT, presented && !secondary && !loadingPending,
+    `${channelId}:${navSeqKey ?? ""}:${messageListProps?.scrollToMessageId ?? ""}`, { matchId: channelId })
   const overlayGpuKeyboard = presented && keyboard?.mode === "overlay-gpu"
   const breakpoint = useBreakpoint()
   const themeScope = useThemeScope()

@@ -777,4 +777,31 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
     expect(requestedUrls).toContain("/api/community/users/me/read-state?sinceRevision=7")
     expect(notificationMocks.clearDesktop).not.toHaveBeenCalled()
   })
+
+  it("emits notification.badge_sync on unread.bump reconcile and stays fail-open when analytics throws", async () => {
+    const analytics = await import("@/lib/analytics-foundation")
+    const { settlePendingBadgeSync } = await import("@/lib/community/analytics/core-message-e2e")
+    const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {
+      throw new Error("analytics down")
+    })
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0)
+      return 1
+    })
+    try {
+      await mountHook({ viewerUserId: "u_me" })
+      await capturedOnMessage!(currentCommunityEventFixture(unreadBump("ch_badge_1", "u_me", { serverId: "s1" })))
+      expect(() => settlePendingBadgeSync(capturedQueryClient, "ok")).not.toThrow()
+      expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+        kind: "operation",
+        name: "notification.badge_sync",
+        surface: "channel",
+        target: "reconcile",
+        outcome: "ok",
+      }))
+    } finally {
+      rafSpy.mockRestore()
+      trackSpy.mockRestore()
+    }
+  })
 })
