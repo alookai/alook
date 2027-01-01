@@ -148,7 +148,7 @@ describe("POST /api/analytics/events and recordAnalyticsEvent", () => {
     expect(writeDataPoint).toHaveBeenCalledTimes(1)
     expect(writeDataPoint.mock.calls[0]?.[0].blobs[2]).toBe("usr_long_session")
 
-    const tamperedCookie = `${uidCookie.slice(0, -4)}AAAA`
+    const tamperedCookie = `${uidCookie.slice(0, -4)}${uidCookie.endsWith("AAAA") ? "BBBB" : "AAAA"}`
     const expiredUidCookie = await createAnalyticsUidCookieValue({
       userId: "usr_long_session",
       sessionToken: "tok_long",

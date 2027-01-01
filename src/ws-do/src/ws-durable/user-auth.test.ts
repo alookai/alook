@@ -1829,7 +1829,8 @@ describe("current socket frame version admission", () => {
         await sendAuth(durable, ws, { token })
         expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized")
       }
-      await expectUnauthorized(badWs!, `${roTicket!.slice(0, -1)}X`)
+      const flippedChar = roTicket!.at(-2) === "A" ? "B" : "A"
+      await expectUnauthorized(badWs!, `${roTicket!.slice(0, -2)}${flippedChar}${roTicket!.at(-1)}`)
       mockGetActiveSdkAccessCode.mockResolvedValueOnce(null)
       await expectUnauthorized(revokedWs!, roTicket!)
       mockGetActiveSdkAccessCode.mockResolvedValueOnce({ ...sdkCode("code_ro", false), expiresAt: "not-a-date" })

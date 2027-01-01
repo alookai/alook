@@ -194,6 +194,22 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
   const makeTransferEnv = (overrides?: Record<string, unknown>) =>
     ({ DB: {}, COMMUNITY_MEDIA: bucket, BETTER_AUTH_SECRET: SECRET, ...overrides }) as any
 
+  const makeExecCtx = () => {
+    const pending: Promise<unknown>[] = []
+    const execCtx = {
+      waitUntil: (promise: Promise<unknown>) => {
+        pending.push(promise)
+      },
+      passThroughOnException: () => undefined,
+    } as unknown as ExecutionContext
+    const flushWaitUntil = async () => {
+      while (pending.length > 0) {
+        await Promise.allSettled(pending.splice(0))
+      }
+    }
+    return { execCtx, flushWaitUntil }
+  }
+
   beforeEach(() => {
     vi.clearAllMocks()
     bucket = makeFakeR2Bucket()
@@ -308,17 +324,20 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
     ).toBe(401)
 
     // Valid GET returns exact bytes with Cache-Control: private, no-store + nosniff and deletes from R2 on stream completion
+    const { execCtx, flushWaitUntil } = makeExecCtx()
     const getRes = await app.fetch(
       new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
         method: "GET",
         headers: { Authorization: `Bearer ${ticket.downloadToken}` },
       }),
       env,
+      execCtx,
     )
     expect(getRes.status).toBe(200)
     expect(getRes.headers.get("Cache-Control")).toBe("private, no-store")
     expect(getRes.headers.get("X-Content-Type-Options")).toBe("nosniff")
     expect(new Uint8Array(await getRes.arrayBuffer())).toEqual(payload)
+    await flushWaitUntil()
     expect(bucket.delete).toHaveBeenCalledWith(`ephemeral-transfer/${ticket.transferId}`)
     expect(bucket.store.has(`ephemeral-transfer/${ticket.transferId}`)).toBe(false)
 
@@ -376,11 +395,14 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
     )).json()) as { transferId: string; downloadToken: string; uploadToken: string }
 
     // Tampered token rejected
+    const tamperedDownloadToken = `${ticket.downloadToken.slice(0, -2)}${
+      ticket.downloadToken.endsWith("AA") ? "BB" : "AA"
+    }`
     expect(
       (await app.fetch(
         new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
           method: "GET",
-          headers: { Authorization: `Bearer ${ticket.downloadToken.slice(0, -2)}AA` },
+          headers: { Authorization: `Bearer ${tamperedDownloadToken}` },
         }),
         env,
       )).status,
@@ -391,14 +413,17 @@ describe("ephemeral E2EE transfer tickets & transfer-blobs R2 relay", () => {
       bytes: new Uint8Array([1, 2, 3]),
       customMetadata: { expiresAt: String(Date.now() - 1000) },
     })
+    const { execCtx: expiredExecCtx, flushWaitUntil: flushExpiredWaitUntil } = makeExecCtx()
     const expiredRes = await app.fetch(
       new Request(`http://localhost/api/community/machines/transfer-blobs/${ticket.transferId}`, {
         method: "GET",
         headers: { Authorization: `Bearer ${ticket.downloadToken}` },
       }),
       env,
+      expiredExecCtx,
     )
     expect(expiredRes.status).toBe(404)
+    await flushExpiredWaitUntil()
     expect(bucket.store.has(`ephemeral-transfer/${ticket.transferId}`)).toBe(false)
 
     // Cross-transferId token replay rejected with 401
