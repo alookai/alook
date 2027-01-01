@@ -1,5 +1,5 @@
 import Foundation
-#if canImport(ActivityKit)
+#if os(iOS) && canImport(ActivityKit)
 import ActivityKit
 #endif
 
@@ -37,7 +37,7 @@ public struct AlookLiveStatusContentState: Codable, Hashable, Sendable {
   public let items: [AlookLiveStatusRow]
 }
 
-#if canImport(ActivityKit)
+#if os(iOS) && canImport(ActivityKit)
 @available(iOS 16.2, *)
 public struct AlookLiveStatusAttributes: ActivityAttributes {
   public typealias ContentState = AlookLiveStatusContentState
