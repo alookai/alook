@@ -12,6 +12,8 @@ import {
   FeedbackDotMatrix,
   ZenFeedbackCardBody,
 } from "@/components/community/shell/rail/feedback-rail-popover-body"
+import { FeedbackRailTriggerView } from "@/components/community/shell/rail/feedback-rail-trigger"
+import type { UserFeedbackReply } from "@alook/shared"
 import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-trigger"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
 import { resolveCommunityUserBarClearancePx } from "@/components/community/shell/shell-frame-geometry"
@@ -105,6 +107,14 @@ const SAMPLE_MESSAGES = [
 const FULL_DRAFT_EXAMPLE =
   "The server rail feels so calm now. Adding a quick way to search inside one thread would make mornings effortless."
 
+const SAMPLE_TEAM_REPLY: UserFeedbackReply = {
+  id: "fb-reply-1",
+  feedbackText: "Adding a quick way to search inside one thread would make mornings effortless.",
+  replyText: "Just shipped in-thread search — press ⌘F inside any thread to filter messages right away. Thanks for nudging us on this!",
+  repliedAt: "2h\u00A0ago",
+  unread: true,
+}
+
 const STAGES_5 = [
   {
     badge: "0/28 · Empty",
@@ -146,9 +156,11 @@ const STAGES_5 = [
 function RailFeedbackShellPreview({
   themeMode = "light",
   breakpoint = "desktop",
+  latestReply = null,
 }: {
   themeMode?: "light" | "dark"
   breakpoint?: Breakpoint
+  latestReply?: UserFeedbackReply | null
 }) {
   const [activeChannel, setActiveChannel] = useState("demo-general")
   const shellThemeScope = useMemo(
@@ -192,6 +204,9 @@ function RailFeedbackShellPreview({
                 onHome={fn()}
                 onServer={fn()}
                 onServerNavigate={fn()}
+                feedbackSlot={latestReply
+                  ? <FeedbackRailTriggerView latestReply={latestReply} />
+                  : undefined}
                 footer={(
                   <RailStatusDockView
                     snapshot={DEMO_SNAPSHOT}
@@ -459,5 +474,53 @@ export const MobileDark: Story = {
   render: () => <RailFeedbackShellPreview themeMode="dark" breakpoint="mobile" />,
   play: async () => {
     await openFeedbackWithDraft(FULL_DRAFT_EXAMPLE)
+  },
+}
+
+async function openFeedbackPopover() {
+  const trigger = await waitFor(() => {
+    const el = document.querySelector<HTMLButtonElement>('[data-testid="community-server-rail-feedback"]')
+    if (!el) throw new Error("feedback trigger not mounted")
+    return el
+  })
+  await userEvent.click(trigger)
+  await waitFor(() => {
+    const el = document.querySelector('[data-slot="feedback-team-reply"]')
+    if (!el) throw new Error("feedback team reply not mounted")
+    return el
+  })
+}
+
+export const ReplyDesktopLight: Story = {
+  globals: { theme: "light" },
+  render: () => <RailFeedbackShellPreview themeMode="light" latestReply={SAMPLE_TEAM_REPLY} />,
+  play: async () => {
+    await openFeedbackPopover()
+  },
+}
+
+export const ReplyDesktopDark: Story = {
+  globals: { theme: "dark" },
+  render: () => <RailFeedbackShellPreview themeMode="dark" latestReply={SAMPLE_TEAM_REPLY} />,
+  play: async () => {
+    await openFeedbackPopover()
+  },
+}
+
+export const ReplyMobileLight: Story = {
+  globals: { theme: "light", viewport: { value: "mobile1" } },
+  render: () => <RailFeedbackShellPreview themeMode="light" breakpoint="mobile" latestReply={SAMPLE_TEAM_REPLY} />,
+  play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+    await openFeedbackPopover()
+  },
+}
+
+export const ReplyMobileDark: Story = {
+  globals: { theme: "dark", viewport: { value: "mobile1" } },
+  render: () => <RailFeedbackShellPreview themeMode="dark" breakpoint="mobile" latestReply={SAMPLE_TEAM_REPLY} />,
+  play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+    await openFeedbackPopover()
   },
 }

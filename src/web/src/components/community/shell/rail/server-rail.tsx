@@ -232,6 +232,7 @@ function ServerRailContent({
   view,
   bottomInset,
   footer,
+  feedbackSlot,
   renderLowerSection,
   onHome,
   onServer,
@@ -257,6 +258,7 @@ function ServerRailContent({
   view: View
   bottomInset?: number
   footer?: ReactNode
+  feedbackSlot?: ReactNode
   renderLowerSection?: (content: ReactNode) => ReactNode
   onHome: () => void
   onServer?: () => void
@@ -868,7 +870,7 @@ function ServerRailContent({
               onClick={openQuickSwitcher}
             />
           )}
-          {!isPreview && <FeedbackRailTrigger />}
+          {!isPreview && (feedbackSlot ?? <FeedbackRailTrigger />)}
           {showDownload && (
             <RailIcon
               label={<Download className="size-5" />}

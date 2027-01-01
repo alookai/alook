@@ -1,6 +1,7 @@
 "use client"
 
-import { useEffect, type RefObject } from "react"
+import { useCallback, useEffect, useRef, type RefObject } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   community_shell_feedback_error_fallback,
 } from "#paraglide/messages/community_shell_feedback_error_fallback"
@@ -10,14 +11,16 @@ import {
 import {
   community_shell_feedback_error_too_long,
 } from "#paraglide/messages/community_shell_feedback_error_too_long"
-import { USER_FEEDBACK_MAX_BYTES } from "@alook/shared"
+import { USER_FEEDBACK_MAX_BYTES, type UserFeedbackReply } from "@alook/shared"
 import { webInternalTransport } from "@/lib/alook-sdk"
 import {
   analyticsNowMs,
   classifyOperationError,
   trackAnalyticsEvent,
 } from "@/lib/analytics-foundation"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { ApiError, getErrorMessage, type FeatureErrorMap } from "@/lib/errors"
+import { communityKeys } from "@/lib/query-keys"
 
 export type FeedbackChargeTier = 0 | 1 | 2 | 3
 
@@ -70,6 +73,17 @@ export function trackFeedbackOpened(): void {
   })
 }
 
+function trackFeedbackReplyAction(action: "read" | "dismiss"): void {
+  try {
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: action === "read" ? "feedback.reply_read" : "feedback.reply_dismiss",
+      surface: "server_rail",
+      target: "user_feedback",
+    })
+  } catch {}
+}
+
 type SubmitOutcome = "ok" | ReturnType<typeof classifyOperationError>["outcome"]
 
 function trackFeedbackSubmit(startedAt: number, outcome: SubmitOutcome, errorCode?: string): void {
@@ -101,6 +115,19 @@ export function useFeedbackAutoClose(active: boolean, onClose?: () => void): voi
   }, [active, onClose])
 }
 
+export function useFeedbackReplyAutoRead(
+  active: boolean,
+  replyKey: string | null,
+  onMarkRead: () => void,
+): void {
+  const lastKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!active || !replyKey || lastKeyRef.current === replyKey) return
+    lastKeyRef.current = replyKey
+    onMarkRead()
+  }, [active, onMarkRead, replyKey])
+}
+
 export function submitUserFeedbackInBackground({
   text,
   onError,
@@ -118,4 +145,59 @@ export function submitUserFeedbackInBackground({
       toastFeedbackError(resolveFeedbackErrorMessage(error))
     },
   )
+}
+
+export function useLatestUserFeedbackReply(enabled = true) {
+  const registry = useOptionalCommunityDbRegistry()
+  const queryClient = useQueryClient()
+  const active = Boolean(enabled && registry?.accountId)
+
+  const query = useQuery<{ reply: UserFeedbackReply | null }>({
+    enabled: active,
+    queryKey: communityKeys.userFeedbackLatestReply(),
+    queryFn: async ({ signal }) => {
+      try {
+        return (await webInternalTransport.getLatestUserFeedbackReply({ signal })) ?? { reply: null }
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return { reply: null }
+        throw error
+      }
+    },
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  })
+
+  const markRead = useCallback((id: string) => {
+    const key = communityKeys.userFeedbackLatestReply()
+    trackFeedbackReplyAction("read")
+    void queryClient.cancelQueries({ queryKey: key }).then(() => {
+      queryClient.setQueryData<{ reply: UserFeedbackReply | null }>(key, (prev) =>
+        prev?.reply?.id === id ? { reply: { ...prev.reply, unread: false } } : prev,
+      )
+      return webInternalTransport.updateUserFeedbackReplyState({ id, action: "read" })
+    }).catch(() => undefined)
+  }, [queryClient])
+
+  const dismiss = useCallback((id: string) => {
+    const key = communityKeys.userFeedbackLatestReply()
+    trackFeedbackReplyAction("dismiss")
+    void queryClient.cancelQueries({ queryKey: key }).then(() => {
+      const previous = queryClient.getQueryData<{ reply: UserFeedbackReply | null }>(key)
+      queryClient.setQueryData<{ reply: UserFeedbackReply | null }>(key, { reply: null })
+      return webInternalTransport
+        .updateUserFeedbackReplyState({ id, action: "dismiss" })
+        .catch((error: unknown) => {
+          queryClient.setQueryData<{ reply: UserFeedbackReply | null }>(key, (cur) => (cur?.reply ? cur : previous))
+          toastFeedbackError(resolveFeedbackErrorMessage(error))
+        })
+    })
+  }, [queryClient])
+
+  return {
+    latestReply: active ? (query.data?.reply ?? null) : null,
+    markRead,
+    dismiss,
+  }
 }

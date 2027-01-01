@@ -20,7 +20,17 @@
 }
 
 .card[data-feedback-popover] {
-  width: min(calc(100vw - 1.5rem), 372px);
+  width: min(calc(100vw - 1.5rem), 384px);
+}
+
+.replySlip {
+  background: rgba(61, 103, 168, 0.055);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+:global(:is(.dark, [data-tn-mode="dark"], [data-color-mode="dark"])) .replySlip {
+  background: rgba(91, 124, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 :global(:is(.dark, [data-tn-mode="dark"], [data-color-mode="dark"])) .card.card.card {

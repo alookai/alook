@@ -2,9 +2,15 @@
 
 import { useCallback, useRef, type CSSProperties, type KeyboardEvent } from "react"
 import * as m from "#paraglide/messages"
+import type { UserFeedbackReply } from "@alook/shared"
+import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
+import { X } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { PopoverContent } from "@/components/ui/popover"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { formatRelativeTime } from "@/lib/community/format-time"
 import {
   FEEDBACK_MATRIX_COLS,
   FEEDBACK_MATRIX_ROWS,
@@ -144,6 +150,8 @@ export type ZenFeedbackBodyProps = {
   sent?: boolean
   autoFocus?: boolean
   staticSparks?: boolean
+  latestReply?: UserFeedbackReply | null
+  onDismissReply?: () => void
   onDraftChange?: (draft: string) => void
   onSent?: () => void
   onSendError?: (draft: string) => void
@@ -151,7 +159,16 @@ export type ZenFeedbackBodyProps = {
 }
 
 export function ZenFeedbackCardBody({
-  draft, sent = false, autoFocus = true, staticSparks = false, onDraftChange, onSent, onSendError, onAutoClose,
+  draft,
+  sent = false,
+  autoFocus = true,
+  staticSparks = false,
+  latestReply = null,
+  onDismissReply,
+  onDraftChange,
+  onSent,
+  onSendError,
+  onAutoClose,
 }: ZenFeedbackBodyProps) {
   const composingRef = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -232,9 +249,62 @@ export function ZenFeedbackCardBody({
         <div
           data-slot="zen-feedback-composer"
           className="relative z-1 flex flex-col justify-between"
-          style={{ minHeight: 214 }}
+          style={latestReply ? undefined : { minHeight: 214 }}
         >
-          <h2 className="font-brand leading-none font-medium text-foreground" style={{ fontSize: 23 }}>
+          {latestReply && (
+            <div
+              data-slot="feedback-team-reply"
+              className={cn(styles.replySlip, "mb-4 rounded-2xl px-3.5 py-3")}
+            >
+              <div className="flex items-center gap-1.5">
+                <AlookLogoMark className="size-4 shrink-0" />
+                <span className="text-xs font-semibold text-foreground">
+                  {m.community_shell_feedback_reply_from()}
+                </span>
+                <span className="text-2xs tabular-nums text-muted-foreground">
+                  {formatRelativeTime(latestReply.repliedAt)}
+                </span>
+                {onDismissReply && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={(
+                        <button
+                          type="button"
+                          data-slot="feedback-reply-dismiss"
+                          onClick={onDismissReply}
+                          aria-label={m.community_shell_feedback_reply_dismiss()}
+                          className={cn(
+                            "ml-auto -mr-1 grid size-6 shrink-0 place-items-center rounded-full",
+                            "text-muted-foreground transition-colors duration-150",
+                            "hover:bg-foreground/5 hover:text-foreground",
+                            "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                            "motion-reduce:transition-none",
+                          )}
+                        >
+                          <X className="size-3.5" isAnimated={false} aria-hidden="true" />
+                        </button>
+                      )}
+                    />
+                    <TooltipContent side="top">
+                      {m.community_shell_feedback_reply_dismiss()}
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+              </div>
+              <p className="mt-1.5 line-clamp-2 text-xs leading-snug text-muted-foreground">
+                {m.community_shell_feedback_reply_quote({ text: latestReply.feedbackText })}
+              </p>
+              <ScrollArea className="mt-2" viewportClassName="max-h-40">
+                <p
+                  data-slot="feedback-reply-body"
+                  className="whitespace-pre-wrap wrap-break-word text-13 leading-relaxed text-foreground"
+                >
+                  {latestReply.replyText}
+                </p>
+              </ScrollArea>
+            </div>
+          )}
+          <h2 className="font-brand text-2xl leading-tight font-medium text-foreground">
             <span>{m.community_shell_feedback_header_lead()}</span>{" "}
             <span className="text-muted-foreground opacity-75">{m.community_shell_feedback_header_to()}</span>
           </h2>
@@ -243,7 +313,7 @@ export function ZenFeedbackCardBody({
             value={draft}
             aria-label={m.community_shell_feedback_input_aria()}
             placeholder={m.community_shell_feedback_placeholder()}
-            rows={4}
+            rows={latestReply ? 3 : 4}
             onCompositionStart={() => { composingRef.current = true }}
             onCompositionEnd={(e) => {
               composingRef.current = false
@@ -251,7 +321,9 @@ export function ZenFeedbackCardBody({
             }}
             onChange={(e) => onDraftChange?.(e.currentTarget.value)}
             onKeyDown={handleKeyDown}
-            style={{ minHeight: 118, maxHeight: 240, margin: "14px 0 20px" }}
+            style={latestReply
+              ? { minHeight: 84, maxHeight: 180, margin: "10px 0 14px" }
+              : { minHeight: 118, maxHeight: 240, margin: "14px 0 20px" }}
             className={cn(
               styles.paperField,
               "w-full resize-none border-0 leading-relaxed text-foreground sm:text-base",

@@ -466,6 +466,11 @@ export const communityWsEventFixtures = {
     protectionEnabled: true,
     updatedAt: 1_760_000_020_000,
   },
+  "community:user.feedback_reply": {
+    type: "community:user.feedback_reply",
+    id: "fb-1",
+    repliedAt: "2026-01-01T00:00:00.000Z",
+  },
   "community:channel_pin.changed": {
     type: "community:channel_pin.changed",
     channelId: "dm-1",
@@ -553,6 +558,7 @@ export const requiredFixturePaths = {
   "community:owner.security_block": ["item"],
   "community:owner.security_blocks_cleared": ["clearedBefore"],
   "community:owner.security_changed": ["rootKeyId"],
+  "community:user.feedback_reply": ["id"],
   "community:channel_pin.changed": ["channelId"],
   "community:message_mark.changed": ["messageId"],
 } satisfies Record<CommunityWsEvent["type"], readonly [] | readonly [string, ...string[]]>

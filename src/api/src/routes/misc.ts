@@ -7,6 +7,7 @@ import {
   RecordUserAttributionSchema,
   USER_FEEDBACK_BODY_MAX_BYTES,
   USER_FEEDBACK_MAX_BYTES,
+  UserFeedbackReplyStateSchema,
   UserFeedbackSchema,
   readBoundedJsonRequest,
   type BotFeedbackInput,
@@ -21,6 +22,7 @@ import {
   requireHumanAuth,
 } from "../middleware/auth"
 import { getDb, getPrimaryDb } from "../services/db"
+import { apiErrorResponse } from "../services/api-error"
 import {
   allowedExternalAvatarUrl,
   fetchExternalAvatarImage,
@@ -209,7 +211,7 @@ export const diagnosticsRoutes = new Hono<AppEnv>().get(
   },
 )
 
-async function parseFeedbackRequestBody(
+export async function parseFeedbackRequestBody(
   request: Request,
   bodyMaxBytes: number,
   textMaxBytes: number,
@@ -326,5 +328,46 @@ export const platformRoutes = new Hono<AppEnv>().post(
       parsed.data,
     )
     return c.json({ kind: "user_feedback", createdAt: result.createdAt }, 201)
+  },
+).get(
+  "/user-feedback/latest-reply",
+  requireCommunityActor(),
+  async (c) => {
+    const gate = requireHumanActor(c.get("actor")!)
+    if (!gate.ok) return gate.response
+
+    const reply = await queries.communityFeedback.getLatestUserFeedbackReply(
+      getDb(c.env.DB),
+      gate.human.userId,
+    )
+    return Response.json({ reply }, { status: 200, headers: { "Cache-Control": "no-store" } })
+  },
+).post(
+  "/user-feedback/reply-state",
+  requireCommunityActor(),
+  async (c) => {
+    const gate = requireHumanActor(c.get("actor")!)
+    if (!gate.ok) return gate.response
+
+    const raw = await readBoundedJsonRequest(c.req.raw, 512)
+    if (!raw.ok) {
+      return apiErrorResponse(
+        raw.reason === "oversized" ? 413 : 400,
+        raw.reason === "oversized" ? "payload_too_large" : "invalid_request",
+        "Invalid feedback reply state request",
+      )
+    }
+    const parsed = UserFeedbackReplyStateSchema.safeParse(raw.value)
+    if (!parsed.success) {
+      return apiErrorResponse(400, "invalid_request", "Invalid feedback reply state request")
+    }
+
+    const result = await queries.communityFeedback.updateUserFeedbackReplyState(
+      getPrimaryDb(c.env.DB),
+      gate.human.userId,
+      parsed.data.id,
+      parsed.data.action,
+    )
+    return c.json({ ok: true, updated: result.updated }, 200)
   },
 )

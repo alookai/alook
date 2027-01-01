@@ -1,3 +1,4 @@
+import type { UserFeedbackReply } from "@alook/shared"
 import { createAlookClient } from "@alook/sdk/client"
 import {
   bindTransportMethods,
@@ -93,6 +94,17 @@ export const webInternalTransport = {
     rawFor(fetchImpl).fetchRaw(avatarPath, opts),
   submitUserFeedback: (payload: { text: string }, opts?: AlookRequestOptions) =>
     lazyApiFetch<{ kind: "user_feedback"; createdAt: string }>("/api/community/platform/user-feedback", {
+      ...opts,
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getLatestUserFeedbackReply: (opts?: AlookRequestOptions) =>
+    lazyApiFetch<{ reply: UserFeedbackReply | null }>("/api/community/platform/user-feedback/latest-reply", opts),
+  updateUserFeedbackReplyState: (
+    payload: { id: string; action: "read" | "dismiss" },
+    opts?: AlookRequestOptions,
+  ) =>
+    lazyApiFetch<{ ok: true; updated: boolean }>("/api/community/platform/user-feedback/reply-state", {
       ...opts,
       method: "POST",
       body: JSON.stringify(payload),

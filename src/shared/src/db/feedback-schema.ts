@@ -23,10 +23,27 @@ export const communityUserFeedback = sqliteTable("community_user_feedback", {
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   text: text("text").notNull(),
   createdAt: text("created_at").notNull(),
+  replyText: text("reply_text"),
+  repliedAt: text("replied_at"),
+  replyReadAt: text("reply_read_at"),
+  replyDismissedAt: text("reply_dismissed_at"),
 }, (t) => [
   index("idx_user_feedback_user_created").on(t.userId, t.createdAt),
+  index("idx_user_feedback_user_replied")
+    .on(t.userId, t.repliedAt, t.id)
+    .where(sql`${t.replyText} is not null`),
+  index("idx_user_feedback_created").on(t.createdAt, t.id),
+  index("idx_user_feedback_unreplied_created")
+    .on(t.createdAt, t.id)
+    .where(sql`${t.replyText} is null`),
   check(
     "user_feedback_text_bytes",
     sql`length(cast(${t.text} as blob)) between 1 and ${sql.raw(String(USER_FEEDBACK_MAX_BYTES))}`,
+  ),
+  check(
+    "user_feedback_reply_text_bytes",
+    sql`${t.replyText} is null or length(cast(${t.replyText} as blob)) between 1 and ${
+      sql.raw(String(USER_FEEDBACK_MAX_BYTES))
+    }`,
   ),
 ]);

@@ -806,6 +806,7 @@ function policyExecutors(
       )
       const isStatusSurfaceQuery = (query: Query) => (
         (query.queryKey[0] === "community" && query.queryKey[1] === "self-profile")
+        || (query.queryKey[0] === "community" && query.queryKey[1] === "user-feedback")
         || (isProfileCardKey(query.queryKey)
           && (!viewerUserId || query.queryKey[2] !== viewerUserId)
           && (!canFetchFocusedDmPeer || query.queryKey.length !== 3 || query.queryKey[2] !== focusedDmPeerId))

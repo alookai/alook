@@ -153,6 +153,15 @@ export const communityWsRegistry = {
   "community:owner.security_block": { reconnectPolicies: ["status-overlay"] },
   "community:owner.security_blocks_cleared": { reconnectPolicies: ["status-overlay"] },
   "community:owner.security_changed": { reconnectPolicies: ["status-overlay"] },
+  "community:user.feedback_reply": {
+    handler: (_event, context) => {
+      void context.queryClient.invalidateQueries({
+        queryKey: communityKeys.userFeedbackLatestReply(),
+        refetchType: "active",
+      })
+    },
+    reconnectPolicies: ["status-overlay"],
+  },
   "community:bot_task.update": { handler: handleBotTaskUpdate, reconnectPolicies: ["bot-tasks"] },
 } satisfies CommunityWsRegistry
 

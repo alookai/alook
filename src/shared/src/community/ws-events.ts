@@ -33,6 +33,7 @@ import { BotContextUsageSchema, CommunityMachineSummarySchema, RuntimeModelDisco
 import { ProviderQuotaSnapshotSchema } from "../models/provider-telemetry"
 import { FriendApprovalPayloadSchema } from "./friend-approval"
 import { BotCreationPayloadSchema } from "./bot-creation"
+import { communityUserFeedbackReplySchema } from "./feedback"
 import { ServerSetupPayloadSchema } from "./server-setup"
 import { V26BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
 import { CommunityServerResourceSchema, CommunityCategoryResourceSchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, CommunityMemberRelationSchema, CommunityResourceProfileSchema, validateMessageProfileGraph } from "./resources"
@@ -687,6 +688,7 @@ const commonCommunityEventSchemas = [
   communityOwnerSecurityBlockSchema,
   communityOwnerSecurityBlocksClearedSchema,
   communityOwnerSecurityChangedSchema,
+  communityUserFeedbackReplySchema,
 ] as const
 
 export const CommunityWsEventSchema = z.discriminatedUnion("type", [
@@ -884,6 +886,7 @@ export const WS_EVENTS = {
   OWNER_SECURITY_BLOCK: "community:owner.security_block",
   OWNER_SECURITY_BLOCKS_CLEARED: "community:owner.security_blocks_cleared",
   OWNER_SECURITY_CHANGED: "community:owner.security_changed",
+  USER_FEEDBACK_REPLY: "community:user.feedback_reply",
 } as const satisfies Record<string, CommunityWsEvent["type"]>
 
 type DeclaredCommunityEventType = (typeof WS_EVENTS)[keyof typeof WS_EVENTS]

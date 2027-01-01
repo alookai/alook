@@ -2519,6 +2519,31 @@ describe("current socket frame version admission", () => {
       })), 200)
       expect(sdkWs.send).not.toHaveBeenCalled()
 
+      // Direct community-broadcast of USER_FEEDBACK_REPLY delivers to browser socket only, never SDK sockets
+      ws.send.mockClear()
+      sdkWs.send.mockClear()
+      await expectStatus(durable.fetch(new Request("http://internal/community-broadcast", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          [INTERNAL_USER_TARGET_HEADER]: OWNER_IDENTITY.userId,
+        },
+        body: JSON.stringify({
+          type: "community:user.feedback_reply",
+          id: "fb_1",
+          repliedAt: "2027-01-01T12:00:00.000Z",
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
+      })), 200)
+      expect(readSentFrames(ws).filter((f) => f.type === "community:user.feedback_reply")).toEqual([{
+        type: "community:user.feedback_reply",
+        id: "fb_1",
+        repliedAt: "2027-01-01T12:00:00.000Z",
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }])
+      expect(sdkWs.send).not.toHaveBeenCalled()
+
       // Live DO auth + resync send atomic BOT_CONTEXT_USAGE snapshot with in-memory values
       ws.send.mockClear()
       await sendRuntimeResync(durable, ws)
