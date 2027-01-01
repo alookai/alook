@@ -170,7 +170,7 @@ test("warm-cached stale tail with delayed +40 entry, cursor inversion, and shrin
   const alice = await asUser("alice")
   await alice.page.setViewportSize(VIEWPORT)
   let dropWarmChannelWs = false
-  await proxyCommunityWebSockets(alice.page.context(), {
+  const wsProxy = await proxyCommunityWebSockets(alice.page.context(), {
     decide: (frame) => (
       dropWarmChannelWs
       && (frame.channelId === warmChannelId || frame.events?.some((ev) => ev.channelId === warmChannelId))
@@ -205,6 +205,7 @@ test("warm-cached stale tail with delayed +40 entry, cursor inversion, and shrin
   const entryGate = new Promise<void>((resolve) => { releaseEntry = resolve })
   let entryMatched!: () => void
   const matchedEntry = new Promise<void>((resolve) => { entryMatched = resolve })
+  let entryMatchTimer: ReturnType<typeof setTimeout> | undefined
   let intercepted = false
   let allowEntryIntercept = false
   let disposed = false
@@ -244,6 +245,8 @@ test("warm-cached stale tail with delayed +40 entry, cursor inversion, and shrin
   await alice.page.route(routePattern, routeHandler)
   actors.onCleanup(async () => {
     disposed = true
+    if (entryMatchTimer) clearTimeout(entryMatchTimer)
+    entryMatchTimer = undefined
     releaseEntry()
     if (!alice.page.isClosed()) await alice.page.unroute(routePattern, routeHandler)
   })
@@ -251,11 +254,40 @@ test("warm-cached stale tail with delayed +40 entry, cursor inversion, and shrin
   // Seed 40 new messages while Alice's cached warmChannelId stays stale at seq 25.
   const newerProfile = await seedProfile(actors, warmChannelId, 40)
   const latestId = newerProfile.ids.at(-1)!
+
+  // Trigger a brief WS reconnect while away so disconnectEpoch advances (0 -> 1) and
+  // conversationEntryOptions.staleTime deterministically evaluates to 0 on re-entry.
+  await expect.poll(
+    () => wsProxy.connectionFrames.some((frame) =>
+      frame.direction === "server-to-client" && frame.type === "auth.ok",
+    ),
+    { timeout: 20_000 },
+  ).toBe(true)
+  const connectionBaseline = wsProxy.connectionCount()
+  await wsProxy.disconnect()
+  await expect.poll(
+    () => wsProxy.connectionFrames.some((frame) =>
+      frame.connectionId > connectionBaseline
+      && frame.direction === "server-to-client"
+      && frame.type === "auth.ok",
+    ),
+    { timeout: 20_000 },
+  ).toBe(true)
   allowEntryIntercept = true
 
   await alice.page.getByTestId(tid.channelRow(warmChannelId)).click()
   await alice.page.waitForURL(new RegExp(warmChannelId), { waitUntil: "commit" })
-  await matchedEntry
+  await new Promise<void>((resolve, reject) => {
+    entryMatchTimer = setTimeout(
+      () => reject(new Error(`warm-cache ?entry=1 request did not fire for ${warmChannelId} within 20s`)),
+      20_000,
+    )
+    void matchedEntry.then(() => {
+      if (entryMatchTimer) clearTimeout(entryMatchTimer)
+      entryMatchTimer = undefined
+      resolve()
+    })
+  })
   await expect(alice.page.getByTestId(tid.message(staleTailId))).toBeVisible({ timeout: 20_000 })
 
   // Trigger a real DOM shrink on a rendered message row right before ?entry=1 grows by +40 messages.
