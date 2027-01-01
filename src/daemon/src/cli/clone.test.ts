@@ -211,7 +211,7 @@ describe("alook clone CLI commands (black-box)", () => {
     });
   });
 
-  it("allows 16 KiB UTF-8 briefs in /.local/clones/#1 side threads while keeping cloud channels capped at 1 KiB", async () => {
+  it("allows 16 KiB UTF-8 briefs in /.local/clones/#1 side threads without warning while hard-capping cloud channels at 1.5 KiB", async () => {
     const sentPayloads: Array<{ channel: string; text: string }> = [];
     await setupMockProxy((req, res) => {
       const chunks: Buffer[] = [];
@@ -229,8 +229,12 @@ describe("alook clone CLI commands (black-box)", () => {
       });
     });
 
+    const stdoutChunks: string[] = [];
     const origWrite = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (() => true) as typeof process.stdout.write;
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      stdoutChunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+      return true;
+    }) as typeof process.stdout.write;
     cleanups.push(() => {
       process.stdout.write = origWrite;
     });
@@ -241,14 +245,15 @@ describe("alook clone CLI commands (black-box)", () => {
     registerMessageSendCommand(localProg.command("message"), localProg, localStdin);
     await localProg.parseAsync(["node", "alook", "message", "send", "--target", "/.local/clones/#1", "--stdin"]);
     expect(sentPayloads).toEqual([{ channel: "/.local/clones/#1", text: localBrief16k }]);
+    expect(JSON.parse(stdoutChunks.join(""))).toEqual({ success: { sent: "/.local/clones/#1#2" } });
 
-    const cloudOver1k = "c".repeat(1025);
-    const cloudStdin = Object.assign(Readable.from([cloudOver1k]), { isTTY: false });
+    const cloudOverCap = "c".repeat(1537);
+    const cloudStdin = Object.assign(Readable.from([cloudOverCap]), { isTTY: false });
     const cloudProg = new Command().exitOverride();
     registerMessageSendCommand(cloudProg.command("message"), cloudProg, cloudStdin);
     await expect(
       cloudProg.parseAsync(["node", "alook", "message", "send", "--target", "/demo#1234/general", "--stdin"]),
-    ).rejects.toThrow("max 1024");
+    ).rejects.toThrow("max 1536");
     expect(sentPayloads).toHaveLength(1);
   });
 

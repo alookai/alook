@@ -31,8 +31,17 @@ import {
   stripMalformedAlookHeredocTail,
 } from "./cli-runtime.js";
 
-const CLIENT_MAX_MESSAGE_BODY_BYTES = 1024;
+const CLIENT_WARN_MESSAGE_BODY_BYTES = 1024;
+const CLIENT_MAX_MESSAGE_BODY_BYTES = 1536;
 const CLIENT_MAX_STDIN_READ_BYTES = 64 * 1024;
+
+function formatMessageBodyLengthWarning(textBytes: number): string {
+  return (
+    `Warning: message body is ${textBytes} bytes (over the 1 KiB / ${CLIENT_WARN_MESSAGE_BODY_BYTES}-byte norm — `
+    + "too long). Sent this time; keep future chat messages <= 1 KiB and move long prose/logs to a .md "
+    + "attachment, Interactive UI (--ui), or Alook Page."
+  );
+}
 
 function parseReplySeqOption(command: string, replyFlag: unknown, targetChannel?: string): number | undefined {
   if (replyFlag === undefined || replyFlag === "") return undefined;
@@ -71,6 +80,7 @@ export async function dispatchCommunitySend(
   channel: string,
   ack: string | undefined,
   run: () => Promise<SendResponse>,
+  extraHint?: string,
 ): Promise<unknown> {
   let res: SendResponse;
   try {
@@ -93,19 +103,21 @@ export async function dispatchCommunitySend(
     );
   }
   const sent = `${res.message.channel}${res.message.seq}`;
+  const hint = [res.hint, extraHint].filter(Boolean).join(" ");
   const pii = {
     ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}),
     ...(res.message.content.pages?.length ? { pages: res.message.content.pages } : {}),
   };
-  return { sent, ...(res.hint ? { hint: res.hint } : {}), ...pii };
+  return { sent, ...(hint ? { hint } : {}), ...pii };
 }
 
 function dispatchSend(
   api: ServerApi,
   channel: string,
   req: Parameters<ServerApi["send"]>[0],
+  extraHint?: string,
 ): Promise<unknown> {
-  return dispatchCommunitySend(channel, req.ack, () => api.send(req));
+  return dispatchCommunitySend(channel, req.ack, () => api.send(req), extraHint);
 }
 
 async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStream): Promise<unknown> {
@@ -326,6 +338,9 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
         + `(${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes) for local clone chat.`,
     );
   }
+  const bodyLengthWarning = !isLocalTarget && textBytes > CLIENT_WARN_MESSAGE_BODY_BYTES
+    ? formatMessageBodyLengthWarning(textBytes)
+    : undefined;
 
   const hasText = text.trim().length > 0;
   if (!hasText && attachmentIds.length === 0 && !uiFile) {
@@ -394,7 +409,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     nonce,
     ...(ack ? { ack } : {}),
     ...(opts.force === true ? { force: true } : {}),
-  });
+  }, bodyLengthWarning);
   return uiAttachmentId && result && typeof result === "object"
     ? { ...(result as Record<string, unknown>), uiAttachmentId }
     : result;
