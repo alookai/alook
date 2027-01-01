@@ -174,10 +174,9 @@ export const BOT_WAKE_SITE_ALLOWLIST: Readonly<Record<string, BotWakeAllowlistEn
     "fanOutBotActivation#pushBotEventToMachine": s(["call:getUserPublic"]),
     "fanOutBotDeactivation#pushBotEventToMachine": s(["cond:isActive"]),
   }),
-  ...sites("src/api/src/services/bot-lifecycle.ts", {
-    "completeBotCreation#pushBotEventToMachine": s(["call:getBotWakeContext", "cmp:state=ready"]),
-    "notifyBotTriggerDecision#pushBotEventToMachine": s(["call:getBotWakeContext", "cmp:state=ready"]),
-  }),
+  "src/api/src/services/bot-lifecycle.ts#completeBotCreation#pushBotEventToMachine": s([
+    "call:getBotWakeContext", "cmp:state=ready",
+  ]),
   ...sites("src/api/src/services/bot-push.ts", {
     "pushBotEventsBatchToMachine#pushBotEventToMachine": s([]),
     "pushBotEventsBatchToMachine#postMachinePath:push": s([]),
@@ -196,7 +195,7 @@ export const BOT_WAKE_SITE_ALLOWLIST: Readonly<Record<string, BotWakeAllowlistEn
     "dispatchDirectBotWakes#enqueueQueueTasks:bot-wake": s(["call:buildWakeCommandsForCandidates"]),
     "dispatchDirectBotWakes#sendDirectMachineWakes": s(["call:buildWakeCommandsForCandidates"]),
   }),
-  "src/api/src/services/server-domain.ts#completeServerSetupApproval#pushBotEventToMachine": s([
+  "src/api/src/services/owner-approval.ts#wakeBotWithPrompt#pushBotEventToMachine": s([
     "call:getBotWakeContext", "cmp:state=ready",
   ]),
   "src/api/src/services/wake-delivery-transport.ts#sendDirectMachineWakes#sendWakeBatchToMachine": s([]),
