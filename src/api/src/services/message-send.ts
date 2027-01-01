@@ -260,6 +260,14 @@ export async function handleHumanSend(
       if (rateLimited) return rateLimited
       return Response.json({ error: "Pages cannot be posted directly to a forum" }, { status: 400 })
     }
+    if (parsedOwnerMessageAuth && attachmentIds.length > 0) {
+      const rateLimited = await ensureRateLimitAllowed()
+      if (rateLimited) return rateLimited
+      return Response.json(
+        { error: "forum openers cannot include attachments; attach files in the forum reply" },
+        { status: 400 },
+      )
+    }
     const forumBody = raw as { content?: unknown; mentionType?: unknown; initialReply?: unknown }
     const content = typeof forumBody.content === "string" ? forumBody.content : ""
     if (!content.trim()) {

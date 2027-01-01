@@ -312,29 +312,23 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
       nonce: "b_dm_1",
     })).status).toBe(200)
 
-    // 8. Forum opener with attachment + idempotent nonce replay preserving attachments
+    // 8. Forum opener (title only) succeeds and verifies cleanly
     const forumCreateRes = await sendSignedBot(h.tokens.botRwBearer, "BotRW#1001", {
       channel: "/Kernel#0001/ideas",
-      content: { text: "Forum proposal with file" },
-      attachments: ["att_bot_forum"],
+      content: { text: "Forum proposal title" },
       nonce: "b_forum_1",
     })
     expect(forumCreateRes.status).toBe(200)
-    const forumReplayRes = await sendSignedBot(h.tokens.botRwBearer, "BotRW#1001", {
-      channel: "/Kernel#0001/ideas",
-      content: { text: "Forum proposal with file" },
-      attachments: ["att_bot_forum"],
-      nonce: "b_forum_1",
-    })
-    expect(forumReplayRes.status).toBe(200)
-    const forumReplayJson = (await forumReplayRes.json()) as {
-      deduped?: boolean
-      message?: { content?: { attachments?: Array<{ id: string }> } }
-    }
-    expect(forumReplayJson.deduped).toBe(true)
-    expect(forumReplayJson.message?.content?.attachments?.map((a) => a.id)).toEqual(["att_bot_forum"])
 
-    // 9. Forum opener with replyToSeq must fail 400 (never silently drop signed replyToRef)
+    // 9. Forum opener with unsupported signed fields (attachments, replyToSeq, question) must fail 400
+    const badForumAtt = await sendSignedBot(h.tokens.botRwBearer, "BotRW#1001", {
+      channel: "/Kernel#0001/ideas",
+      content: { text: "Forum opener with file" },
+      attachments: ["att_bot_forum"],
+      nonce: "b_forum_bad_att",
+    })
+    expect(badForumAtt.status).toBe(400)
+
     const badForumReply = await sendSignedBot(h.tokens.botRwBearer, "BotRW#1001", {
       channel: "/Kernel#0001/ideas",
       content: { text: "Forum reply invalid" },
@@ -342,6 +336,24 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
       nonce: "b_forum_bad_reply",
     })
     expect(badForumReply.status).toBe(400)
+
+    const badForumQuestion = await sendSignedBot(h.tokens.botRwBearer, "BotRW#1001", {
+      channel: "/Kernel#0001/ideas",
+      content: { text: "" },
+      question: {
+        summary: "Forum decision",
+        questions: [{
+          id: "fq1",
+          header: "Vote",
+          question: "Approve?",
+          multiSelect: false,
+          allowOther: false,
+          options: [{ id: "fo1", label: "Yes" }, { id: "fo2", label: "No" }],
+        }],
+      },
+      nonce: "b_forum_bad_q",
+    })
+    expect(badForumQuestion.status).toBe(400)
 
     const pulled = await pullAndVerify(h.tokens.botRoBearer, "bot-ro", "BotRO#1002")
     expect(pulled.drops).toEqual([])
@@ -360,7 +372,7 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
     expect(askMsg?.content.replyTo).toEqual({ seq: "#1", sender: "" })
 
     const forumMsg = pulled.verified.find((m) => m.channel === "/Kernel#0001/ideas")
-    expect(forumMsg?.content.attachments?.map((a) => a.id)).toEqual(["att_bot_forum"])
+    expect(forumMsg?.content.text).toBe("Forum proposal title")
 
     const dmMsg = pulled.verified.find((m) => m.channel === "/.dm/BotRW#1001")
     expect(dmMsg?.content.text).toBe("Private bot sync")
@@ -373,7 +385,15 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
     const postOwner = async (
       channelId: string,
       conversationRef: string,
-      body: { content: string; replyToId?: string; replyToRef?: string | null; attachments?: string[]; page?: { id: string }; dmRecipientHandle?: string; nonce: string },
+      body: {
+        content: string
+        replyToId?: string
+        replyToRef?: string | null
+        attachments?: string[]
+        page?: { id: string }
+        dmRecipientHandle?: string
+        nonce: string
+      },
     ) => {
       const ownerMessageAuth = signOwnerWireAuth(root, {
         type: "message:send",
@@ -458,6 +478,28 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
       content: "Signed forum topic",
       nonce: "o_forum_1",
     })
+
+    // 7. Signed owner forum opener carrying attachments must fail 400
+    const badOwnerForumAuth = signOwnerWireAuth(root, {
+      type: "message:send",
+      conversationRef: "/Kernel#0001/ideas",
+      senderUserId: "alice",
+      clientMsgId: "o_forum_bad_att",
+      textHash: computeSha256HexSync("Bad signed forum opener"),
+      attachmentIds: ["att_owner_1"],
+      replyToRef: null,
+    }, nowMs)
+    const badOwnerForumRes = await h.callApi("/api/community/channels/ch-forum/messages", {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+      body: JSON.stringify({
+        content: "Bad signed forum opener",
+        attachments: ["att_owner_1"],
+        nonce: "o_forum_bad_att",
+        ownerMessageAuth: badOwnerForumAuth,
+      }),
+    })
+    expect(badOwnerForumRes.status).toBe(400)
 
     const pulled = await pullAndVerify(h.tokens.botRwBearer, "bot-rw", "BotRW#1001")
     expect(pulled.drops).toEqual([])

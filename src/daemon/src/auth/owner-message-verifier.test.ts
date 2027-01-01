@@ -1050,7 +1050,10 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
         }],
       },
     }, "#107");
-    const malformedAsk = makeAskIncoming({ question: { bad: true } as unknown as Message["content"]["question"] }, "#108");
+    const malformedAsk = makeAskIncoming(
+      { question: { bad: true } as unknown as Message["content"]["question"] },
+      "#108",
+    );
     const attAsk = makeAskIncoming({
       attachments: [{ id: "att_1", filename: "a.txt", contentType: "text/plain", size: 1 }],
     }, "#109");
