@@ -28,7 +28,7 @@ import {
   community_settings_notif_human_mentions_hint,
 } from "#paraglide/messages/community_settings_notif_human_mentions_hint"
 import { community_settings_notif_this_bot } from "#paraglide/messages/community_settings_notif_this_bot"
-import { community_bots_pii_status_off } from "#paraglide/messages/community_bots_pii_status_off"
+import { community_settings_notif_off } from "#paraglide/messages/community_settings_notif_off"
 import {
   community_settings_notif_use_server_default,
 } from "#paraglide/messages/community_settings_notif_use_server_default"
@@ -126,7 +126,7 @@ export function SettingsNotifications({
       hint: community_settings_notif_bot_mentions_hint(),
     },
     nothing: {
-      label: community_bots_pii_status_off(),
+      label: community_settings_notif_off(),
       hint: community_settings_notif_bot_off_hint(),
     },
   } as const

@@ -5,7 +5,7 @@ import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_channels_create_channel } from "#paraglide/messages/community_channels_create_channel"
 import { community_members_bot_permissions } from "#paraglide/messages/community_members_bot_permissions"
 import { community_members_perm_read_only } from "#paraglide/messages/community_members_perm_read_only"
-import { community_pages_doc_editor_hint_prefix } from "#paraglide/messages/community_pages_doc_editor_hint_prefix"
+import { community_settings_channel_type_label } from "#paraglide/messages/community_settings_channel_type_label"
 import { community_pages_slides_text } from "#paraglide/messages/community_pages_slides_text"
 import { community_settings_advanced_label } from "#paraglide/messages/community_settings_advanced_label"
 import { community_settings_channel_bot_permissions_info_aria } from "#paraglide/messages/community_settings_channel_bot_permissions_info_aria"
@@ -16,7 +16,7 @@ import { community_settings_channel_read_only_aria } from "#paraglide/messages/c
 import { community_settings_channel_read_only_desc } from "#paraglide/messages/community_settings_channel_read_only_desc"
 import { community_settings_channel_type_aria } from "#paraglide/messages/community_settings_channel_type_aria"
 import { community_settings_channel_type_forum } from "#paraglide/messages/community_settings_channel_type_forum"
-import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
+import { common_action_save } from "#paraglide/messages/common_action_save"
 import { useId } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
@@ -288,7 +288,7 @@ export function CreateChannelDialog({
             onClick={submit}
             disabled={!namePreview.slug || (editing && !dirty)}
           >
-            {editing ? tools_codex_save_prefix().trim() : community_channels_create_channel()}
+            {editing ? common_action_save() : community_channels_create_channel()}
           </Button>
         </>
       )}
@@ -321,7 +321,7 @@ export function CreateChannelDialog({
           {!editing && (
             <div>
               <div className="mb-1 text-xs text-muted-foreground">
-                {community_pages_doc_editor_hint_prefix()}
+                {community_settings_channel_type_label()}
               </div>
               <RadioGroup
                 value={type}

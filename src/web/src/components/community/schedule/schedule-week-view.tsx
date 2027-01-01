@@ -265,7 +265,7 @@ function MobileDayPane({
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col bg-background", slideClassName)}>
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/45 px-4 py-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2.5">
         <h2 className="text-xs font-semibold text-foreground">{heading}</h2>
         <span className="font-mono text-xs tabular-nums text-muted-foreground">{countLabel}</span>
       </div>
@@ -522,7 +522,7 @@ export function ScheduleWeekView({
   return (
     <div data-testid={tid.scheduleWeekGrid} className="flex min-h-0 flex-1 flex-col">
       <div className={cn("flex flex-col sm:hidden", !showEmptyWeekState && "min-h-0 flex-1")}>
-        <div className="shrink-0 overflow-hidden border-b border-border/50 bg-background px-4 py-3">
+        <div className="shrink-0 overflow-hidden bg-background px-4 py-3">
           <div className={styles.dayStrip}>
             <div
               role="tablist"
@@ -659,7 +659,7 @@ export function ScheduleWeekView({
       </div>
 
       <div className={cn("hidden flex-col bg-background sm:flex", !showEmptyWeekState && "min-h-0 flex-1")}>
-        <div className="grid shrink-0 grid-cols-[4rem_minmax(0,1fr)] overflow-hidden border-b border-border/65 bg-background">
+        <div className="grid shrink-0 grid-cols-[4rem_minmax(0,1fr)] overflow-hidden bg-background">
           <div className="flex items-end justify-end border-r border-border/45 pr-2.5 pb-2 select-none">
             <span
               title={tzFull}

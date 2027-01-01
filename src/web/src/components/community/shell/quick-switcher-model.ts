@@ -1,4 +1,3 @@
-import { agents_detail_badge_group_chat } from "#paraglide/messages/agents_detail_badge_group_chat"
 import { agents_preview_my_bots } from "#paraglide/messages/agents_preview_my_bots"
 import { community_bots_privacy_heading } from "#paraglide/messages/community_bots_privacy_heading"
 import {
@@ -121,7 +120,7 @@ export function getKindLabel(kind: QuickSwitcherItemKind): string {
 export function formatQuickSwitcherGroupMeta(memberCount?: number): string {
   return memberCount && memberCount > 0
     ? community_shell_quick_switcher_group_members({ count: String(memberCount) })
-    : agents_detail_badge_group_chat()
+    : community_shell_quick_switcher_kind_group()
 }
 
 const FALLBACK_KIND_PRIORITY: Record<QuickSwitcherItemKind, number> = {

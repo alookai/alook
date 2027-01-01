@@ -17,7 +17,7 @@ import { community_channels_forum_tags_hint } from "#paraglide/messages/communit
 import { community_channels_forum_tags_max } from "#paraglide/messages/community_channels_forum_tags_max"
 import { community_messages_annotate_action_add } from "#paraglide/messages/community_messages_annotate_action_add"
 import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
-import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
+import { common_action_save } from "#paraglide/messages/common_action_save"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import {
@@ -412,7 +412,7 @@ export function PostTagDialog({
               disabled={busy}
               onClick={() => void saveMobile()}
             >
-              {busy ? community_settings_saving() : tools_codex_save_prefix().trim()}
+              {busy ? community_settings_saving() : common_action_save()}
             </Button>
           </div>
 

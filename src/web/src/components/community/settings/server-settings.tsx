@@ -765,7 +765,7 @@ export function SettingsMembers({
               data-testid={tid.serverMembersTab}
               className="gap-1.5 text-xs sm:text-sm"
             >
-              {msg.community_bots_tasks_active()}
+              {msg.community_settings_server_tab_active_members()}
             </TabsTrigger>
             <TabsTrigger
               value="banned"

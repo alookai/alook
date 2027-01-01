@@ -884,37 +884,27 @@ function Step1({
             </Button>
             {terminalHelpOpen ? (
               <ul className="space-y-1 pl-4 list-disc text-xs leading-relaxed text-muted-foreground">
-                <li>
-                  <span className="font-medium text-foreground">
-                    {`${m.download_platform_macos()}:`}
-                  </span>{" "}
-                  {m.community_machines_pair_terminal_press()}{" "}
-                  <kbd className="font-mono text-xs">⌘ + Space</kbd>
-                  {m.community_machines_pair_terminal_type_comma()}{" "}
-                  <span className="font-mono text-xs">{m.community_machines_pair_terminal_app()}</span>
-                  {m.community_machines_pair_terminal_return_suffix()}
-                </li>
-                <li>
-                  <span className="font-medium text-foreground">
-                    {`${m.download_platform_windows()}:`}
-                  </span>{" "}
-                  {m.community_machines_pair_terminal_press_the()}{" "}
-                  <kbd className="font-mono text-xs">Win</kbd>{" "}
-                  {m.community_machines_pair_terminal_key_type()}{" "}
-                  <span className="font-mono text-xs">{m.community_machines_pair_terminal_app()}</span>{" "}
-                  {m.common_or()}{" "}
-                  <span className="font-mono text-xs">
-                    {m.community_machines_pair_terminal_powershell_app()}
-                  </span>
-                  {m.community_machines_pair_terminal_enter_suffix()}
-                </li>
-                <li>
-                  <span className="font-medium text-foreground">
-                    {`${m.download_platform_linux()}:`}
-                  </span>{" "}
-                  {m.community_machines_pair_terminal_press()}{" "}
-                  <kbd className="font-mono text-xs">Ctrl + Alt + T</kbd>.
-                </li>
+                {([
+                  [m.community_machines_pair_terminal_step_macos({ shortcut: "\u00001\u0000", terminal: "\u00002\u0000" }), ["⌘ + Space", "Terminal"]],
+                  [m.community_machines_pair_terminal_step_windows({ shortcut: "\u00001\u0000", terminal: "\u00002\u0000", powershell: "\u00003\u0000" }), ["Win", "Terminal", "PowerShell"]],
+                  [m.community_machines_pair_terminal_step_linux({ shortcut: "\u00001\u0000" }), ["Ctrl + Alt + T"]],
+                ] as const).map(([sentence, list], rowIdx) => {
+                  const prefix = /^([^:：]+[:：])/.exec(sentence)?.[1] ?? ""
+                  const rest = prefix ? sentence.slice(prefix.length) : sentence
+                  return (
+                    <li key={rowIdx}>
+                      {prefix ? <span className="font-medium text-foreground">{prefix}</span> : null}
+                      {rest.split(/(\u0000\d\u0000)/).map((part, i) => {
+                        const slot = /^\u0000(\d)\u0000$/.exec(part)
+                        if (!slot) return part
+                        const text = list[Number(slot[1]) - 1]
+                        return slot[1] === "1"
+                          ? <kbd key={i} className="font-mono text-xs">{text}</kbd>
+                          : <code key={i} className="font-mono text-xs">{text}</code>
+                      })}
+                    </li>
+                  )
+                })}
               </ul>
             ) : null}
           </div>

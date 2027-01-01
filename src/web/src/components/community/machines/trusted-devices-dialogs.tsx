@@ -37,7 +37,8 @@ const DEVICE_GLYPHS = {
 } as const
 
 const PANEL_SURFACE = "rounded-2xl bg-muted/45 p-3.5"
-const GHOST_FOOTER_BTN_CLASS = "h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
+const GHOST_FOOTER_BTN_CLASS =
+  "h-auto min-h-8 max-w-full px-1.5 py-1 text-xs leading-snug text-muted-foreground hover:text-foreground"
 const OTP_GROUPS = [[0, 1, 2], [3, 4, 5]] as const
 
 function SecurityCodeBox({
@@ -239,7 +240,18 @@ export function DeviceApprovalRequestDialog({
           <div role="status" className="inline-flex min-w-0 max-w-full items-center gap-2 text-xs">
             <Spinner size="sm" className="shrink-0" />
             <span className="min-w-0 wrap-break-word text-muted-foreground">
-              {m.community_machines_approve_waiting_status({ computer: mainComputerName })}
+              {(() => {
+                const [before, after = ""] = m
+                  .community_machines_approve_waiting_status({ computer: "\u0000" })
+                  .split("\u0000")
+                return (
+                  <>
+                    {before}
+                    <strong className="font-medium text-foreground">{mainComputerName}</strong>
+                    {after}
+                  </>
+                )
+              })()}
             </span>
           </div>
         </div>
@@ -250,7 +262,7 @@ export function DeviceApprovalRequestDialog({
       title: m.community_machines_approve_code_title(),
       description: m.community_machines_approve_code_desc({ computer: mainComputerName }),
       body: (
-        <div className={cn(PANEL_SURFACE, "flex flex-col items-center gap-3 px-2.5 py-4 sm:px-4")}>
+        <div className={cn(PANEL_SURFACE, "flex min-w-0 flex-col items-center gap-3 px-2.5 py-4 sm:px-4")}>
           <InputOTP
             ref={codeInputRef}
             maxLength={6}
@@ -277,7 +289,7 @@ export function DeviceApprovalRequestDialog({
                     index={index}
                     aria-invalid={Boolean(codeError)}
                     className={cn(
-                      "h-11 w-10 max-sm:w-9! max-sm:mx-px! bg-background",
+                      "h-11 w-10 max-sm:w-[min(2.25rem,36px)]! max-sm:mx-px! bg-background",
                       "font-mono text-lg font-semibold tabular-nums sm:size-11",
                     )}
                   />
@@ -423,16 +435,16 @@ export function DeviceApprovalRequestDialog({
               <DialogDescription>{current.description}</DialogDescription>
             </DialogHeader>
             {current.body}
-            <DialogFooter className="flex-col gap-2 pt-2 sm:flex-col sm:items-stretch">
+            <DialogFooter className="min-w-0 flex-col gap-2 pt-2 sm:flex-col sm:items-stretch">
               {current.action ? <div className="flex justify-end">{current.action}</div> : null}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex min-w-0 items-center justify-between gap-2 pt-1">
                 {onSignOut ? (
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
                     disabled={signingOut || switchingComputer}
-                    className={GHOST_FOOTER_BTN_CLASS}
+                    className={cn(GHOST_FOOTER_BTN_CLASS, "shrink-0 whitespace-nowrap text-left")}
                     onClick={onSignOut}
                   >
                     {m.community_machines_approve_sign_out()}
@@ -443,7 +455,7 @@ export function DeviceApprovalRequestDialog({
                   variant="ghost"
                   size="sm"
                   disabled={signingOut || switchingComputer}
-                  className={GHOST_FOOTER_BTN_CLASS}
+                  className={cn(GHOST_FOOTER_BTN_CLASS, "min-w-0 shrink whitespace-normal text-right")}
                   onClick={() => setConfirmingReplace(true)}
                 >
                   {m.community_machines_approve_lost_link()}

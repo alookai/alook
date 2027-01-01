@@ -18,7 +18,7 @@ import { parseRetryAfterSeconds } from "@/lib/retry-after"
 import { publicTid } from "@/lib/public-testids"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Field, FieldError, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field"
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   LazySignInMobileCode,
@@ -661,9 +661,9 @@ function SignInForm({
                   ) : null}
 
                   {(!selfHosted || githubEnabled || googleEnabled || appleEnabled) ? (
-                    <FieldSeparator className="*:data-[slot=field-separator-content]:text-xs">
+                    <p className="py-1 text-center text-xs text-muted-foreground">
                       {m.common_or()}
-                    </FieldSeparator>
+                    </p>
                   ) : null}
 
                 <div className="relative">

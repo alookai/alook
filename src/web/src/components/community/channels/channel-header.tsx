@@ -31,7 +31,7 @@ import { community_channels_unmute_group } from "#paraglide/messages/community_c
 import { community_channels_unmute_thread } from "#paraglide/messages/community_channels_unmute_thread"
 import { community_machines_accounts_rename } from "#paraglide/messages/community_machines_accounts_rename"
 import { community_members_leave } from "#paraglide/messages/community_members_leave"
-import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
+import { common_action_save } from "#paraglide/messages/common_action_save"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
@@ -784,7 +784,7 @@ function HeaderRenameDialog({
             onClick={() => void save()}
             disabled={!validDraft || !dirty || saving}
           >
-            {tools_codex_save_prefix().trim()}
+            {common_action_save()}
           </Button>
         </>
       )}

@@ -1258,8 +1258,8 @@ describe("ImageLightbox", () => {
     expect(mobile.getByTestId(tid.lightboxShare)).toHaveAttribute("aria-label", "Share pic.png")
     expect(mobile.queryByRole("button", { name: /^(Save file|Download) pic\.png$/ })).not.toBeInTheDocument()
     const closeBtn = mobile.getByRole("button", { name: "Close image preview" })
-    expect(closeBtn.previousElementSibling).toHaveAttribute("data-slot", "separator")
-    expect(closeBtn.previousElementSibling).toHaveAttribute("data-orientation", "vertical")
+    expect(closeBtn).toBeInTheDocument()
+    expect(mobile.container.querySelector('[data-slot="separator"]')).toBeNull()
     mobile.unmount()
 
     setTransferCapabilitiesOverrideForTest({

@@ -1476,7 +1476,7 @@ function ProviderScene({ snapshot }: { snapshot: SceneSnapshot }) {
             data-motion-target="save-provider"
             className={targetClass(snapshot, "save-provider")}
           >
-            {m.tools_codex_save_prefix().trim()}
+            {m.common_action_save()}
           </Button>
         </SheetFooter>
       </PrototypeSheet>

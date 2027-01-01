@@ -83,7 +83,7 @@ import {
 } from "#paraglide/messages/community_onboarding_no_agents_refreshing"
 import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { community_social_bot_trigger_app_id } from "#paraglide/messages/community_social_bot_trigger_app_id"
-import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
+import { common_action_save } from "#paraglide/messages/common_action_save"
 import {
   community_bots_trigger_err_key_min_length,
 } from "#paraglide/messages/community_bots_trigger_err_key_min_length"
@@ -228,7 +228,7 @@ export function ExternalSecretSaveForm({
           data-testid={saveTestId}
           disabled={saving || value.trim().length === 0}
         >
-          {saving ? community_settings_saving() : tools_codex_save_prefix().trim()}
+          {saving ? community_settings_saving() : common_action_save()}
         </Button>
       </div>
       {error ? (

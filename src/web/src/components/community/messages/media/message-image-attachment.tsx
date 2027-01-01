@@ -7,7 +7,7 @@ import {
 import { community_messages_memes_save_item_aria } from "#paraglide/messages/community_messages_memes_save_item_aria"
 import { community_messages_memes_saved_item_aria } from "#paraglide/messages/community_messages_memes_saved_item_aria"
 import { community_settings_saved_label } from "#paraglide/messages/community_settings_saved_label"
-import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
+import { common_action_save } from "#paraglide/messages/common_action_save"
 import { toast } from "sonner"
 import { Check, Heart, ImageOff, LoaderCircle } from "@/components/icons/lucide"
 import { RemoteContentImage } from "@/components/remote-image/remote-image"
@@ -155,7 +155,7 @@ export function MessageImageAttachment({
         className="pointer-events-none absolute top-1 right-1 z-2 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground opacity-0 shadow-(--e1) transition-opacity duration-150 group-hover/media:pointer-events-auto group-hover/media:opacity-100 group-focus-within/media:pointer-events-auto group-focus-within/media:opacity-100 hover:bg-muted focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:text-muted-foreground motion-reduce:transition-none"
       >
         {saveMeme.saving ? <LoaderCircle aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" /> : saveMeme.saved ? <Check aria-hidden="true" className="size-3" /> : <Heart aria-hidden="true" className="size-3" />}
-        <span>{saveMeme.saved ? community_settings_saved_label() : tools_codex_save_prefix().trim()}</span>
+        <span>{saveMeme.saved ? community_settings_saved_label() : common_action_save()}</span>
       </button>
     </div>
   )

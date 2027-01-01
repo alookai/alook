@@ -273,7 +273,7 @@ describe("ImageCropDialog zoom slider inside overlay Dialog", () => {
           onCropped={vi.fn()}
         />,
       )
-      const saveBtn = view.getByRole("button", { name: m.tools_codex_save_prefix().trim() })
+      const saveBtn = view.getByRole("button", { name: m.common_action_save() })
 
       blobSpy.mockResolvedValueOnce(null)
       fireEvent.click(saveBtn)

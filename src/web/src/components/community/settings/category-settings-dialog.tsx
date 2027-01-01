@@ -6,7 +6,7 @@ import { community_settings_category_name_aria } from "#paraglide/messages/commu
 import {
   community_settings_category_name_placeholder,
 } from "#paraglide/messages/community_settings_category_name_placeholder"
-import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
+import { common_action_save } from "#paraglide/messages/common_action_save"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { Button } from "@/components/ui/button"
@@ -44,7 +44,7 @@ export function CategorySettingsDialog({ name, isPrivate, onClose, onSave }: {
             {common_action_cancel()}
           </Button>
           <Button size="sm" onClick={save} disabled={!trimmedName || !dirty}>
-            {tools_codex_save_prefix().trim()}
+            {common_action_save()}
           </Button>
         </>
       )}

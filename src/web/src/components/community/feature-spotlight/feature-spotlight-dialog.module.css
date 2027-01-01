@@ -7,7 +7,6 @@
   position: relative;
   width: 100%;
   overflow: hidden;
-  border-bottom: 1px solid color-mix(in oklch, var(--foreground) 9%, transparent);
   touch-action: pan-y;
 }
 
@@ -68,7 +67,7 @@
 }
 
 .headline {
-  font-size: 20px;
+  font-size: 1.25rem;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.02em;
@@ -76,7 +75,7 @@
 }
 
 .bodyCopy {
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1.52;
   color: var(--muted-foreground);
   max-width: 48ch;
@@ -86,18 +85,18 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 20px 18px;
-  border-top: 1px solid color-mix(in oklch, var(--foreground) 7%, transparent);
+  gap: 8px;
+  padding: 12px 16px 18px;
 }
 
 @media (min-width: 640px) {
   .splitFooter {
+    gap: 12px;
     padding: 12px 24px 20px;
   }
 }
 
-.paginationCluster { display: inline-flex; align-items: center; gap: 4px; }
+.paginationCluster { display: inline-flex; min-width: 0; align-items: center; gap: 2px; }
 .paginationArrow { color: var(--muted-foreground); opacity: 0.78; transition: opacity 150ms ease; }
 @media (hover: hover) { .paginationArrow:hover:not(:disabled) { opacity: 1; } }
 
@@ -111,7 +110,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
+  width: 18px;
   height: 22px;
   padding: 0;
   border: 0;

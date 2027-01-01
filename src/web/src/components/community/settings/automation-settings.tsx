@@ -110,7 +110,7 @@ import { community_settings_automation_permissions_desc } from "#paraglide/messa
 import { community_settings_automation_request_limits } from "#paraglide/messages/community_settings_automation_request_limits"
 import { community_settings_automation_setup_badge } from "#paraglide/messages/community_settings_automation_setup_badge"
 import { common_label_name } from "#paraglide/messages/common_label_name"
-import { tools_guardrails_mode_permissions } from "#paraglide/messages/tools_guardrails_mode_permissions"
+import { community_settings_automation_permissions_label } from "#paraglide/messages/community_settings_automation_permissions_label"
 import type { CSSProperties } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import {
@@ -337,7 +337,7 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
         </div>
       </div>
       <fieldset className="space-y-4" disabled={pending}>
-        <legend className="mb-2 text-sm font-medium">{tools_guardrails_mode_permissions()}</legend>
+        <legend className="mb-2 text-sm font-medium">{community_settings_automation_permissions_label()}</legend>
         <p className="text-sm text-muted-foreground">{community_settings_automation_permissions_desc()}</p>
         {(["Read", "Write"] as const).map((group) => <fieldset key={group} className="space-y-2">
           <legend className="mb-2 text-xs font-medium text-muted-foreground">

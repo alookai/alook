@@ -303,6 +303,28 @@ export const MachinesMobileDark: Story = {
     await waitFor(async () => {
       await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark")
     })
+    const prevFontSize = document.documentElement.style.fontSize
+    document.documentElement.style.fontSize = "125%"
+    try {
+      await waitFor(async () => {
+        const hdr = canvasElement.querySelector<HTMLElement>('header[data-slot="community-machines-heading"]')
+        await expect(hdr).not.toBeNull()
+        await expect(hdr!.scrollWidth - hdr!.clientWidth).toBeLessThanOrEqual(0)
+        const usageBtn = hdr!.querySelector<HTMLElement>('[data-slot="community-machines-heading-copy"] button')
+        const actionBtns = [...hdr!.querySelectorAll<HTMLElement>('[data-slot="community-machines-heading-action"] button')]
+        await expect(usageBtn).not.toBeNull()
+        await expect(actionBtns.length).toBeGreaterThanOrEqual(2)
+        const heights = actionBtns.map((b) => b.getBoundingClientRect().height)
+        await expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1)
+        const centers = [usageBtn!, ...actionBtns].map((el) => {
+          const r = el.getBoundingClientRect()
+          return r.top + r.height / 2
+        })
+        await expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1.5)
+      })
+    } finally {
+      document.documentElement.style.fontSize = prevFontSize
+    }
     const chip = await waitFor(async () => {
       const el = canvasElement.querySelector<HTMLElement>(
         `[data-testid="${tid.machineRuntimeChip(WORK_MACBOOK.id, "claude")}"]`,

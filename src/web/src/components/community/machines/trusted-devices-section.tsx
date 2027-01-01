@@ -229,7 +229,18 @@ export function TrustedDevicesSection({
 
             {!isMain ? (
               <p className="min-w-0 wrap-break-word px-3.5 pt-1 text-xs leading-relaxed text-muted-foreground">
-                {m.community_machines_trusted_managed_on({ computer: primaryDevice.deviceLabel })}
+                {(() => {
+                  const [before, after = ""] = m
+                    .community_machines_trusted_managed_on({ computer: "\u0000" })
+                    .split("\u0000")
+                  return (
+                    <>
+                      {before}
+                      <span className="font-medium text-foreground">{primaryDevice.deviceLabel}</span>
+                      {after}
+                    </>
+                  )
+                })()}
               </p>
             ) : null}
 
@@ -243,7 +254,18 @@ export function TrustedDevicesSection({
                     {m.community_machines_trusted_switch_title()}
                   </span>
                   <p className="min-w-0 wrap-break-word text-xs leading-relaxed text-muted-foreground">
-                    {m.community_machines_trusted_switch_desc({ computer: primaryDevice.deviceLabel })}
+                    {(() => {
+                      const [before, after = ""] = m
+                        .community_machines_trusted_switch_desc({ computer: "\u0000" })
+                        .split("\u0000")
+                      return (
+                        <>
+                          {before}
+                          <span className="font-medium text-foreground">{primaryDevice.deviceLabel}</span>
+                          {after}
+                        </>
+                      )
+                    })()}
                   </p>
                 </div>
                 <Button

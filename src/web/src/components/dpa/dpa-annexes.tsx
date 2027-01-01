@@ -118,6 +118,12 @@ const INLINE_HREFS: Readonly<Record<string, InlineHrefSpec>> = {
   "附件一": { href: "#annex-i", strong: true }, // cjk-fixture
   "附件二": { href: "#annex-ii", strong: true }, // cjk-fixture
   "附件三": { href: "#annex-iii", strong: true }, // cjk-fixture
+  "別紙 I": { href: "#annex-i", strong: true }, // cjk-fixture
+  "別紙 II": { href: "#annex-ii", strong: true }, // cjk-fixture
+  "別紙 III": { href: "#annex-iii", strong: true }, // cjk-fixture
+  "부록 I": { href: "#annex-i", strong: true }, // cjk-fixture
+  "부록 II": { href: "#annex-ii", strong: true }, // cjk-fixture
+  "부록 III": { href: "#annex-iii", strong: true }, // cjk-fixture
 }
 
 const TOKEN_RE = new RegExp(
@@ -127,6 +133,8 @@ const TOKEN_RE = new RegExp(
     "security@alook\\.ai",
     "\\bAnnex (?:III|II|I)(?!\\.)\\b",
     "附件(?:三|二|一)", // cjk-fixture
+    "別紙 (?:III|II|I)(?!\\.)", // cjk-fixture
+    "부록 (?:III|II|I)(?!\\.)", // cjk-fixture
   ].join("|")})`,
   "g",
 )
@@ -145,8 +153,8 @@ export function DpaRichText({ text, lead = "none" }: {
       return <><strong>{text.slice(0, zhIdx + 1)}</strong><DpaRichText text={text.slice(zhIdx + 1)} /></>
     }
   } else if (lead === "def") {
-    // cjk-fixture: matches English ("means"/"have") and Chinese definition verbs
-    const match = /\s+(?:means|have)\s+|(?:均具有|指)/.exec(text) // cjk-fixture
+    // cjk-fixture: matches English, zh-CN/zh-TW, ja, and ko definition verbs/particles
+    const match = /\s+(?:means|have)\s+|(?:係指|均具有?|指|とは、|は、)|(?<=["」])(?:은|는)\s+/.exec(text) // cjk-fixture
     if (match && match.index > 0) {
       return <><strong>{text.slice(0, match.index)}</strong><DpaRichText text={text.slice(match.index)} /></>
     }
@@ -181,7 +189,7 @@ export function DpaEntityValue() {
       {legal_dpa_meta_importer_dba_prefix()}
       <strong translate="no">Alook</strong>
       {legal_dpa_meta_importer_dba_suffix()}
-      <code className="font-mono text-xs">{DATA_PROCESSING_ADDENDUM.uen}</code>
+      <code className="font-mono text-sm">{DATA_PROCESSING_ADDENDUM.uen}</code>
     </>
   )
 }

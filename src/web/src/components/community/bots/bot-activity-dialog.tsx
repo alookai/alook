@@ -22,9 +22,7 @@ import { community_bots_privacy_bot_label } from "#paraglide/messages/community_
 import {
   community_shell_daemon_update_status_offline,
 } from "#paraglide/messages/community_shell_daemon_update_status_offline"
-import {
-  community_shell_rail_active_sessions_title,
-} from "#paraglide/messages/community_shell_rail_active_sessions_title"
+import { common_status_online } from "#paraglide/messages/common_status_online"
 import { tools_breadcrumb_label } from "#paraglide/messages/tools_breadcrumb_label"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -210,7 +208,7 @@ export function BotActivityModal({
           />
           <span>
             {online
-              ? community_shell_rail_active_sessions_title()
+              ? common_status_online()
               : community_shell_daemon_update_status_offline()}
           </span>
           <span aria-hidden className="text-muted-foreground/40">·</span>

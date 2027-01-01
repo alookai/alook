@@ -79,8 +79,7 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 .heroBackendBadge {
   display: inline-flex;
   align-items: center;
-  block-size: 1.24em;
-  padding-block: 0;
+  min-block-size: 1.44em;
   padding-inline: 0.36em;
   border-width: 1.5px;
   border-color: var(--landing-border);

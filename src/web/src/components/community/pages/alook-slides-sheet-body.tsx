@@ -3,6 +3,7 @@
 import * as m from "#paraglide/messages"
 
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_action_save } from "#paraglide/messages/common_action_save"
 import {
   community_machines_accounts_move_down,
 } from "#paraglide/messages/community_machines_accounts_move_down"
@@ -53,7 +54,6 @@ import { community_pages_slides_upload_image } from "#paraglide/messages/communi
 import { community_pages_slides_uploading } from "#paraglide/messages/community_pages_slides_uploading"
 import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { home_demo_edit } from "#paraglide/messages/home_demo_edit"
-import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useDesktopPaneGuard, useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -439,7 +439,15 @@ export function AlookSlidesSheetSurface({
                     </p>
                     <Tabs value={deck.font} onValueChange={(v) => { if (SLIDE_FONTS.includes(v as (typeof SLIDE_FONTS)[number])) commitDeck((p) => ({ ...p, font: v as (typeof SLIDE_FONTS)[number] })) }}>
                       <TabsList scrollable size="sm" aria-labelledby={`${scopeId}-font-label`}>
-                        {SLIDE_FONTS.map((f) => <TabsTrigger key={f} value={f} className="capitalize">{f}</TabsTrigger>)}
+                        {SLIDE_FONTS.map((f) => (
+                          <TabsTrigger key={f} value={f}>
+                            {f === "serif"
+                              ? m.community_pages_slides_font_serif()
+                              : f === "sans"
+                                ? m.community_pages_slides_font_sans()
+                                : m.community_pages_slides_font_mono()}
+                          </TabsTrigger>
+                        ))}
                       </TabsList>
                     </Tabs>
                   </div>
@@ -552,7 +560,7 @@ export function AlookSlidesSheetSurface({
                   onClick={() => { void performSave() }}
                   className={ARTIFACT_TOOLBAR_PRIMARY_BTN_CLASS}
                 >
-                  {saving ? community_settings_saving() : tools_codex_save_prefix()}
+                  {saving ? community_settings_saving() : common_action_save()}
                 </Button>
               </>
             )}
@@ -604,7 +612,7 @@ export function AlookSlidesSheetSurface({
         <div className={styles.workspace}>
           {editing && !showGrid && (
             <SideTag className={`${styles.filmstrip} text-foreground`} aria-label={community_pages_slides_list_aria()}>
-              <div className="flex items-center justify-between border-b border-border px-2.5 py-2">
+              <div className="flex items-center justify-between px-2.5 py-2">
                 <span className="text-xs font-medium text-muted-foreground">
                   {community_onboarding_gallery_slides()}
                 </span>
@@ -708,7 +716,7 @@ export function AlookSlidesSheetSurface({
 
           {showMd && (
             <SideTag className="flex w-72 shrink-0 flex-col border-l border-border bg-card sm:w-80">
-              <div className="flex items-center justify-between border-b border-border px-3 py-2">
+              <div className="flex items-center justify-between px-3 py-2">
                 <span className="font-mono text-xs font-medium text-foreground">
                   {community_pages_slides_markdown_heading()}
                 </span>

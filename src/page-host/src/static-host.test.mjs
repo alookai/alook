@@ -1056,7 +1056,9 @@ describe("static HTML page host", () => {
 
     const unavailableRes = renderPublicShareUnavailableResponse(404);
     expect(unavailableRes.status).toBe(404);
-    const unavailableScripts = extractScripts(await unavailableRes.text());
+    const unavailableHtml = await unavailableRes.text();
+    expect(unavailableHtml).toContain("@media (max-width: 639px), (pointer: coarse) { .btn { min-height: 2.75rem; } }");
+    const unavailableScripts = extractScripts(unavailableHtml);
     expect(unavailableScripts).toHaveLength(1);
     expect(() => new vm.Script(unavailableScripts[0])).not.toThrow();
 
@@ -1067,7 +1069,9 @@ describe("static HTML page host", () => {
       directUrl: "https://art-vmcheck12345.alook.page/_pub/v1/sig/index.html",
     });
     expect(shellRes.status).toBe(200);
-    const shellScripts = extractScripts(await shellRes.text());
+    const shellHtml = await shellRes.text();
+    expect(shellHtml).toContain('<div><p class="loading-title">VM Check</p><p class="loading-label">Opening page…</p></div>');
+    const shellScripts = extractScripts(shellHtml);
     expect(shellScripts).toHaveLength(2);
 
     const els = {

@@ -39,11 +39,6 @@
       "count": 1
     }
   },
-  "src/components/community/channels/forum/forum-post-list.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/components/community/channels/forum/forum-view.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 3

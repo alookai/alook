@@ -134,13 +134,20 @@ export function DaemonUpdatePanel({
   )
   const description = retry
     ? updatingCount > 0
-      ? `${updatingCopy(updatingCount)} ${retryCopy}`
+      ? m.community_shell_daemon_update_desc_updating_and_retry({
+          updating: updatingCopy(updatingCount),
+          retry: retryCopy,
+        })
       : retryCopy
     : updating
       ? availableCount > 0
-        ? `${updatingCopy(updatingCount)} ${readyCopy(availableCount)}`
-        : `${updatingCopy(updatingCount || initialCount)} `
-          + m.community_shell_daemon_update_disappear_note()
+        ? m.community_shell_daemon_update_desc_updating_and_ready({
+            updating: updatingCopy(updatingCount),
+            ready: readyCopy(availableCount),
+          })
+        : (updatingCount || initialCount) === 1
+          ? m.community_shell_daemon_update_desc_updating_one({ count: updatingCount || initialCount })
+          : m.community_shell_daemon_update_desc_updating_other({ count: updatingCount || initialCount })
       : initialCount === 1
         ? m.community_shell_daemon_update_desc_available_one()
         : m.community_shell_daemon_update_desc_available_other()

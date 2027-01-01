@@ -585,7 +585,7 @@ function OpenArtifactSheetSurface({
                 role="region"
                 aria-label={community_messages_artifact_confirm_aria()}
                 data-testid={tid.openArtifactSendBar}
-                className="flex flex-col gap-2.5 border-t border-border bg-card/95 px-4 py-3 backdrop-blur-xs"
+                className="flex flex-col gap-2.5 bg-card/95 px-4 py-3 backdrop-blur-xs"
               >
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-foreground">

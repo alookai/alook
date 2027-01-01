@@ -1,7 +1,7 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import type { FeatureSpotlightCatalogEntry } from "@alook/shared/feature-spotlight"
-import { fn } from "storybook/test"
+import { expect, fn, waitFor } from "storybook/test"
 import { RotateCcw } from "@/components/icons/lucide"
 import { Button } from "../../../web/src/components/ui/button"
 import {
@@ -238,6 +238,23 @@ export const MobileCompactLight: Story = {
 export const MobileCompactDark: Story = {
   globals: { theme: "dark", viewport: { value: "mobile2" } },
   args: { initialSlideIndex: 0, locale: "en", reducedMotion: true },
+  play: async () => {
+    const prevFontSize = document.documentElement.style.fontSize
+    document.documentElement.style.fontSize = "125%"
+    try {
+      await waitFor(async () => {
+        const footer = document.querySelector<HTMLElement>('[data-slot="spotlight-split-footer"]')
+        const headline = document.querySelector<HTMLElement>('[data-slot="spotlight-copy-block"] h2')
+        await expect(footer).not.toBeNull()
+        await expect(headline).not.toBeNull()
+        await expect(footer!.scrollWidth - footer!.clientWidth).toBeLessThanOrEqual(0)
+        await expect(getComputedStyle(footer!).borderTopWidth).toBe("0px")
+        await expect(parseFloat(getComputedStyle(headline!).fontSize)).toBeGreaterThanOrEqual(24)
+      })
+    } finally {
+      document.documentElement.style.fontSize = prevFontSize
+    }
+  },
 }
 
 export const DesktopZhCnLight: Story = {

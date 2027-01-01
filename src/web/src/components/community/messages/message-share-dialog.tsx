@@ -10,7 +10,7 @@ import { community_messages_share_count_title } from "#paraglide/messages/commun
 import { community_messages_share_preparing } from "#paraglide/messages/community_messages_share_preparing"
 import { community_messages_share_reset_highlight } from "#paraglide/messages/community_messages_share_reset_highlight"
 import { nav_download } from "#paraglide/messages/nav_download"
-import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
+import { common_action_save } from "#paraglide/messages/common_action_save"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -474,7 +474,7 @@ export function MessageShareDialog({ m, open, onClose }: {
                 : transferCaps.saveImageToPhotos ? <ImageDown /> : <Download />}
               <span>
                 {transferCaps.saveImageToPhotos
-                  ? tools_codex_save_prefix().trim()
+                  ? common_action_save()
                   : nav_download()}
               </span>
             </Button>

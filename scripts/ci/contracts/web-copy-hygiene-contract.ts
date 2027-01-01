@@ -45,6 +45,22 @@ const ENGLISH_HOMOGRAPH_ALLOWLIST: ReadonlySet<string> = new Set([
   "pricing_action_scheduled",
   "community_machines_accounts_agents_aria", // aria label vs pricing_limit_agents_suffix (unit)
   "pricing_limit_agents_suffix",
+  "community_pages_doc_editor_hint_prefix", // verb "Type" ("输入") vs noun channel type ("类型")
+  "community_settings_channel_type_label",
+  "community_bots_tasks_active", // running tasks ("进行中") vs active members / enabled filter / selected account
+  "community_settings_server_tab_active_members",
+  "community_bots_pii_status_on",
+  "community_machines_accounts_badge_active",
+  "community_shell_rail_active_sessions_title", // active sessions ("运行中") vs real-time quota ("实时")
+  "community_bots_quota_live_button",
+  "common_label_to", // chat forward target ("发送给") vs email recipient header ("收件人")
+  "community_social_email_to",
+  "tools_guardrails_mode_permissions", // guardrail rules ("权限规则") vs access code permissions ("权限")
+  "community_settings_automation_permissions_label",
+  "community_bots_pii_status_off", // filter status pill ("已关闭") vs notification option ("关闭")
+  "community_settings_notif_off",
+  "common_action_save", // standalone save button ("保存") vs inline prefix ("保存：")
+  "tools_codex_save_prefix",
 ])
 const EXPECTED_SCHEMA_URL = "https://inlang.com/schema/inlang-message-format"
 const MESSAGE_KEY_RE =

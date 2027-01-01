@@ -184,7 +184,7 @@ export function WorkspaceHome({ page, onBack, onDm, onOpenProfile, onMachines }:
               <p className="text-sm text-muted-foreground">
                 {runtimeLabel(editingBot?.runtime ?? BOTS[0].runtime)} · {MACHINE.displayName}
               </p>
-              <Button onClick={saveBot}>{m.tools_codex_save_prefix().trim()}</Button>
+              <Button onClick={saveBot}>{m.common_action_save()}</Button>
             </>
           ) : panel === "Delete bot" ? (
             <>
