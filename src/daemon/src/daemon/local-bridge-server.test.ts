@@ -9,8 +9,10 @@ import {
   MAX_LOCAL_BRIDGE_BODY_BYTES,
   MAX_LOCAL_BRIDGE_WAKE_FRAMES,
 } from "@alook/shared";
+import { parseAnalyticsEvent } from "@alook/shared/analytics";
 import { resolveLocalBridgePath, LOCAL_BRIDGE_PATH_ENV } from "../credentials/local-paths.js";
 import { LOCAL_BRIDGE_EXPECTED_OWNER_HEADER, startLocalBridgeServer } from "./local-bridge-server.js";
+import { OpTelemetryBuffer, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import type { HostCommand, WebSocketLike } from "../server/contract.js";
 
@@ -159,6 +161,7 @@ async function startTestBridge(
     authTokenPath?: BridgeStartOpts["authTokenPath"];
     socketTimeoutMs?: number;
     reprobeTimeoutMs?: number;
+    onOpTelemetry?: BridgeStartOpts["onOpTelemetry"];
     localServices?: Partial<BridgeStartOpts["localServices"]>;
   },
 ) {
@@ -171,6 +174,7 @@ async function startTestBridge(
   const bridge = await startLocalBridgeServer({
     socketPath,
     ...(opts.authTokenPath !== undefined ? { authTokenPath: opts.authTokenPath } : {}),
+    ...(opts.onOpTelemetry ? { onOpTelemetry: opts.onOpTelemetry } : {}),
     ...(opts.socketTimeoutMs !== undefined ? { socketTimeoutMs: opts.socketTimeoutMs } : {}),
     ...(opts.reprobeTimeoutMs !== undefined ? { reprobeTimeoutMs: opts.reprobeTimeoutMs } : {}),
     localServices: {
@@ -620,14 +624,41 @@ describe("LocalBridgeServer (real IPC transport)", () => {
   });
 
   it("handles /v1/owner-trust/* 404 when ownerIngress is absent and drains GET requests when present", async () => {
+    const bridgeEvents: DaemonOpEvent[] = [];
+    const buf = new OpTelemetryBuffer();
     const noTrust = await startTestBridge("owner-trust-absent", {
       machineId: "cm_no_trust",
       authTokenPath: null,
       localServices: {},
+      onOpTelemetry: (ev) => {
+        bridgeEvents.push(ev);
+        buf.record(ev);
+      },
     });
     const missing = await noTrust.request("GET", "/v1/owner-trust/status");
     expect(missing.status).toBe(404);
     expect(missing.json).toEqual({ error: "owner trust store unavailable" });
+
+    const secretPath = await noTrust.request("POST", "/v1/owner-trust/secret-path", { body: {} });
+    expect(secretPath.status).toBe(404);
+    expect(secretPath.json).toEqual({ error: "owner trust store unavailable" });
+
+    expect(bridgeEvents).toEqual([
+      {
+        kind: "operation", name: "owner_auth.bridge_reject",
+        target: "/v1/owner-trust/status", outcome: "error", errorCode: "store_unavailable",
+      },
+      {
+        kind: "operation", name: "owner_auth.bridge_reject",
+        target: "unknown_route", outcome: "error", errorCode: "store_unavailable",
+      },
+    ]);
+    const drained = buf.drain();
+    expect(drained).toHaveLength(2);
+    for (const ev of drained) {
+      expect(parseAnalyticsEvent(ev)).not.toBeNull();
+      expect(JSON.stringify(ev)).not.toContain("secret-path");
+    }
 
     const onChanged = vi.fn();
     const handleLocalTrustRequest = vi.fn(() => ({

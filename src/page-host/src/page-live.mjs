@@ -10,7 +10,7 @@ const safeParse = (t) => { try { return JSON.parse(t); } catch { return null; } 
 const stripProto = (k, v) => (BAD_KEYS.has(k) ? undefined : v);
 const quotaResp = (q) => Response.json(
   { error: "Daily live quota exceeded", code: "QUOTA_EXCEEDED", opensAt: q.opensAt, retryAfterSec: q.retryAfterSec },
-  { status: 429, headers: { "retry-after": String(q.retryAfterSec) } },
+  { status: 429, headers: { "retry-after": String(q.retryAfterSec), "x-alook-live-code": "quota_exceeded" } },
 );
 
 export class PageLiveObject {
@@ -111,7 +111,7 @@ export class PageLiveObject {
       server.accept?.();
       safeSend(server, { t: "quota", code: "QUOTA_EXCEEDED", opensAt: q.opensAt, retryAfterSec: q.retryAfterSec });
       safeClose(server, 4002, q.opensAt);
-      return new Response(null, { status: 101, webSocket: client, headers: { "x-alook-quota-hit": "1" } });
+      return new Response(null, { status: 101, webSocket: client, headers: { "x-alook-live-code": "quota_exceeded" } });
     }
     if (this.sockets("kv").length >= LIM.obs) return errJson("Too many KV observers", 429, "KV_OBSERVER_LIMIT");
     const [client, server] = Object.values(new WebSocketPair());

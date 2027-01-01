@@ -149,7 +149,8 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
       (await post({ op: "set", key: "k_0", value: 2 }, mH)).status,
     ]).toEqual([429, 200]);
     const qWs = await call("/kv/ws", { headers: pH });
-    expect([qWs.status, qWs.headers.get("x-alook-quota-hit"), qWs.webSocket.closed.code]).toEqual([101, "1", 4002]);
+    expect([qWs.status, qWs.headers.get("x-alook-live-code"), qWs.webSocket.closed.code])
+      .toEqual([101, "quota_exceeded", 4002]);
 
     h.db.exec("DELETE FROM quota");
     const defPub = deferredPost("https://internal/kv", { op: "set", key: "k_0", value: 9 }, pH);
@@ -245,7 +246,7 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     db.prepare("INSERT OR REPLACE INTO quota (day, k, n) VALUES (?, 'pub:ws', 2000)")
       .run(new Date().toISOString().slice(0, 10));
     const qWs = await req(`/_alook/live/kv/ws?ticket=${pub.liveTicket}`, { headers: wsHdr });
-    expect([qWs.status, qWs.headers.get("x-alook-quota-hit"), qWs.webSocket.closed.code]).toEqual([101, null, 4002]);
+    expect([qWs.status, qWs.headers.get("x-alook-live-code"), qWs.webSocket.closed.code]).toEqual([101, null, 4002]);
     expect(wae.map((p) => p.blobs[1])).toEqual(expect.arrayContaining(["page_host.live_kv", "page_host.quota_hit"]));
 
     const origDo = env.PAGE_LIVE;
@@ -414,5 +415,131 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     restoreGlobals = null;
     expect("WebSocketPair" in globalThis).toBe(false);
     expect("WebSocketRequestResponsePair" in globalThis).toBe(false);
+  });
+
+  it("emits 0-PII page_host.live_kv telemetry on pre-DO rejects and DO sub-codes and strips headers", async () => {
+    const bucket = createMemoryR2(), wae = [], token = "T".repeat(43);
+    const tokHash = createHash("sha256").update(token).digest("hex").slice(0, 24);
+    const env = createLiveEnv(bucket, {
+      ANALYTICS: { writeDataPoint: (pt) => wae.push(pt) },
+      ALOOK_WEB: {
+        fetch: async () => Response.json({ artifactId: "art_telpage1234", title: "Tel", publicTokenHash: tokHash }),
+      },
+    });
+    const aid = "art_telpage1234", origin = "https://art-telpage1234.alook.page";
+    const apiBase = "https://page.alook.ai/alook";
+    const run = (r, e = env) => handleStaticPageHostRequest(r, e);
+    const req = (p, init, e = env) => run(new Request(`${origin}${p}`, init), e);
+    const liveZip = makeZip([{ name: "index.html", data: "<script>alook.kv.get('x')</script>" }]);
+    await run(new Request(`${apiBase}/import/${aid}`, { method: "POST", headers: AUTH, body: liveZip }));
+    await run(new Request(`https://alook.page/${token}`));
+    const memRes = await run(postJson(`${apiBase}/direct-open/${aid}`, { subject: "u_1" }, AUTH));
+    const mem = await memRes.json();
+    const pubUrl = `https://alook.page/api/public/pages/${token}/viewer-token`;
+    const pub = await (await run(new Request(pubUrl, { method: "POST" }))).json();
+    const mHdr = { authorization: `Bearer ${mem.liveTicket}`, origin };
+    const pHdr = { authorization: `Bearer ${pub.liveTicket}`, origin };
+    const expEv = (surface, errorCode) => ({ surface, target: "live", outcome: "error", errorCode });
+    const lastLiveEvent = () => {
+      const pt = [...wae].reverse().find((p) => p.blobs[1] === "page_host.live_kv");
+      return { surface: pt?.blobs[6], target: pt?.blobs[7], outcome: pt?.blobs[8], errorCode: pt?.blobs[9] };
+    };
+
+    // 1. Pre-DO early rejections
+    const badOrigin = { method: "POST", headers: { ...mHdr, origin: "https://evil.test" }, body: "{}" };
+    expect((await req("/_alook/live/kv", badOrigin)).status).toBe(403);
+    expect(lastLiveEvent()).toEqual(expEv("pre_auth", "forbidden_origin"));
+
+    const badTicket = { headers: { origin, authorization: "Bearer bad.ticket" } };
+    expect((await req("/_alook/live/kv", badTicket)).status).toBe(401);
+    expect(lastLiveEvent()).toEqual(expEv("pre_auth", "invalid_ticket"));
+
+    expect((await req("/_alook/live/kv", { method: "POST", headers: mHdr })).status).toBe(400);
+    expect(lastLiveEvent()).toEqual(expEv("member", "invalid_body"));
+
+    const hugeBody = { method: "POST", headers: mHdr, body: "x".repeat(20_000) };
+    expect((await req("/_alook/live/kv", hugeBody)).status).toBe(413);
+    expect(lastLiveEvent()).toEqual(expEv("member", "payload_too_large"));
+
+    expect((await req("/_alook/live/kv", { headers: mHdr }, { ...env, PAGE_LIVE: undefined })).status).toBe(503);
+    expect(lastLiveEvent()).toEqual(expEv("member", "live_unavailable"));
+
+    // 2. Granular DO error & quota sub-codes + header stripping
+    const postKv = (body, hdrs = mHdr) =>
+      req("/_alook/live/kv", { method: "POST", headers: hdrs, body: JSON.stringify(body) });
+    await postKv({ op: "set", key: "str", value: "abc" });
+    const notNum = await postKv({ op: "inc", key: "str", delta: 1 });
+    expect([notNum.status, notNum.headers.get("x-alook-live-code")]).toEqual([400, null]);
+    expect(lastLiveEvent()).toEqual(expEv("member", "not_numeric"));
+
+    const tooLarge = await postKv({ op: "set", key: "big", value: "x".repeat(4200) });
+    expect([tooLarge.status, tooLarge.headers.get("x-alook-live-code")]).toEqual([413, null]);
+    expect(lastLiveEvent()).toEqual(expEv("member", "value_too_large"));
+
+    const inst = env.PAGE_LIVE.instances.get(aid);
+    const ins = inst.harness.db.prepare("INSERT OR REPLACE INTO kv (k, v, at) VALUES (?, ?, 1)");
+    for (let i = 0; i < 65; i += 1) ins.run(`b_${i}`, JSON.stringify("x".repeat(4000)));
+    const totalLim = await postKv({ op: "set", key: "over", value: "y".repeat(3000) });
+    expect([totalLim.status, totalLim.headers.get("x-alook-live-code")]).toEqual([413, null]);
+    expect(lastLiveEvent()).toEqual(expEv("member", "kv_total_limit"));
+
+    inst.harness.db.exec("DELETE FROM kv");
+    for (let i = 0; i < 500; i += 1) ins.run(`k_${i}`, "1");
+    const kvLim = await postKv({ op: "set", key: "k_500", value: 1 });
+    expect([kvLim.status, kvLim.headers.get("x-alook-live-code")]).toEqual([409, null]);
+    expect(lastLiveEvent()).toEqual(expEv("member", "kv_limit"));
+
+    const extras = Array.from({ length: 200 }, () => new MockSocket());
+    for (const s of extras) inst.harness.sockets.set(s, new Set(["kv", "member"]));
+    const wsUp = { headers: { origin, upgrade: "websocket" } };
+    const obsLim = await req(`/_alook/live/kv/ws?ticket=${mem.liveTicket}`, wsUp);
+    expect([obsLim.status, obsLim.headers.get("x-alook-live-code")]).toEqual([429, null]);
+    expect(lastLiveEvent()).toEqual(expEv("member", "kv_observer_limit"));
+    for (const s of extras) inst.harness.sockets.delete(s);
+
+    const day = new Date().toISOString().slice(0, 10);
+    inst.harness.db.prepare("INSERT OR REPLACE INTO quota (day, k, n) VALUES (?, 'pub:writes', 200)").run(day);
+    const qHttp = await postKv({ op: "set", key: "k_0", value: 1 }, pHdr);
+    expect([qHttp.status, qHttp.headers.get("x-alook-live-code")]).toEqual([429, null]);
+    expect(lastLiveEvent()).toEqual(expEv("pub", "quota_exceeded"));
+
+    inst.harness.db.prepare("INSERT OR REPLACE INTO quota (day, k, n) VALUES (?, 'pub:ws', 2000)").run(day);
+    const qWs = await req(`/_alook/live/kv/ws?ticket=${pub.liveTicket}`, wsUp);
+    expect([qWs.status, qWs.headers.get("x-alook-live-code")]).toEqual([101, null]);
+    expect(lastLiveEvent()).toEqual(expEv("pub", "quota_exceeded"));
+
+    // 3. Pre-DO not_live / public_revoked & DO purged
+    await run(new Request(`${apiBase}/invalidate/${aid}`, { method: "POST", headers: AUTH }));
+    expect((await req("/_alook/live/kv", { headers: pHdr })).status).toBe(403);
+    expect(lastLiveEvent()).toEqual(expEv("pub", "public_revoked"));
+
+    const realDo = env.PAGE_LIVE.get(env.PAGE_LIVE.idFromName(aid));
+    const raceEnv = {
+      ...env,
+      PAGE_LIVE: {
+        idFromName: (n) => env.PAGE_LIVE.idFromName(n),
+        get: () => ({
+          async fetch(doReq) {
+            const doHdrs = Object.fromEntries(doReq.headers);
+            const slow = deferredPost(doReq.url, { op: "set", key: "k_0", value: 2 }, doHdrs);
+            const pending = realDo.fetch(slow.req);
+            await Promise.resolve();
+            await run(new Request(`${apiBase}/resources/${aid}`, { method: "DELETE", headers: AUTH }));
+            slow.release();
+            return pending;
+          },
+        }),
+      },
+    };
+    const purgedRes = await req(
+      "/_alook/live/kv",
+      { method: "POST", headers: mHdr, body: JSON.stringify({ op: "set", key: "k_0", value: 2 }) },
+      raceEnv,
+    );
+    expect([purgedRes.status, purgedRes.headers.get("x-alook-live-code")]).toEqual([403, null]);
+    expect(lastLiveEvent()).toEqual(expEv("member", "purged"));
+
+    expect((await req("/_alook/live/kv", { headers: mHdr })).status).toBe(403);
+    expect(lastLiveEvent()).toEqual(expEv("member", "not_live"));
   });
 });

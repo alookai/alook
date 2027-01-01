@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { Command } from "commander";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OWNER_REVOCATION_MAX_TTL_MS } from "@alook/shared/owner-auth";
-import { OwnerTrustStore } from "../auth/owner-trust-store.js";
+import { computeOwnerKeyIdSync, OwnerTrustStore } from "../auth/owner-trust-store.js";
 import {
   generateEd25519KeyPair,
   makeDeviceCert,
@@ -15,6 +15,8 @@ import {
 import { registerDaemonCommands } from "./cli-daemon-commands.js";
 import { daemonRunFromIpc } from "./daemon-ipc-run.js";
 import { daemonDirById, pidfilePathById } from "./daemon-state.js";
+import { main as runCliMain } from "./index.js";
+import { readDaemonVersion } from "../version.js";
 
 const tmp = makeTempDirFactory("alook-cli-owner-cov-");
 const OWNER_ID = "owner_cli_1";
@@ -144,6 +146,45 @@ describe("cli-daemon-commands owner security subcommands coverage", () => {
       "daemon", "trust-owner", "-z", "--base-dir", baseDir1,
     ]);
     expect(unknownShort.error).toMatchObject({ code: "commander.unknownOption" });
+  });
+
+  it("parses -V-prefixed Ed25519 pubkeys through root main() without breaking -V or unknown flags", async () => {
+    const vPrefixedPubKey = "-VqJT2uZZnetaXhZoJkQdG-vL5GBOWOPnI31QxvR8Zo";
+    const vPrefixedKeyId = computeOwnerKeyIdSync(Buffer.from(vPrefixedPubKey, "base64url"));
+    const runMain = async (argv: string[]): Promise<string> => {
+      const chunks: string[] = [];
+      const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as never);
+      try {
+        await runCliMain(argv);
+        return chunks.join("");
+      } finally {
+        writeSpy.mockRestore();
+      }
+    };
+
+    expect((await runMain(["-V"])).trim()).toBe(readDaemonVersion());
+    expect(JSON.parse(await runMain(["-Vx"]))).toMatchObject({ error: expect.stringContaining("unknown option") });
+
+    const baseDir1 = tmp.mkDir();
+    seedMachineCredentialFile(baseDir1, MACHINE_ID, { ownerUserId: OWNER_ID });
+    expect(JSON.parse(await runMain([
+      "daemon", "trust-owner", vPrefixedPubKey, `--id=${MACHINE_ID}`, "--base-dir", baseDir1,
+    ]))).toMatchObject({ success: { machineId: MACHINE_ID, rootKeyId: vPrefixedKeyId } });
+    expect(JSON.parse(await runMain([
+      "--agent", "-Vfoo", "daemon", "trust-owner", vPrefixedPubKey, "--id", MACHINE_ID, "--base-dir", baseDir1,
+    ]))).toMatchObject({ success: { machineId: MACHINE_ID, rootKeyId: vPrefixedKeyId } });
+
+    const baseDir2 = tmp.mkDir();
+    seedMachineCredentialFile(baseDir2, MACHINE_ID, { ownerUserId: OWNER_ID });
+    expect(JSON.parse(await runMain([
+      "daemon", "trust-owner", "--id", MACHINE_ID, "--base-dir", baseDir2, vPrefixedPubKey,
+    ]))).toMatchObject({ success: { machineId: MACHINE_ID, rootKeyId: vPrefixedKeyId } });
+    expect(JSON.parse(await runMain([
+      "daemon", "trust-owner", "--id", MACHINE_ID, "--base-dir", baseDir2, "--", vPrefixedPubKey,
+    ]))).toMatchObject({ success: { machineId: MACHINE_ID, rootKeyId: vPrefixedKeyId } });
   });
 });
 

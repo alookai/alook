@@ -6,6 +6,10 @@ import {
 } from "./host-utils.mjs";
 
 const LIVE_EXTS = new Set([".html", ".htm", ".js", ".mjs"]);
+const LIVE_ERROR_CODES = new Set([
+  "quota_exceeded", "kv_observer_limit", "value_too_large",
+  "kv_limit", "kv_total_limit", "not_numeric", "purged", "public_revoked", "not_live",
+]);
 const isIdent = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
 const isSpace = (c) => c === 32 || c === 9 || c === 10 || c === 13 || c === 12;
 const liveJson = (val, status = 200) => Response.json(val, { status, headers: PRIVATE_HEADERS });
@@ -87,21 +91,35 @@ export async function handleLiveContentRequest(request, url, env, artifactId) {
   if (isWs && request.method !== "GET") return liveJson({ error: "Not allowed" }, 405);
   if (isWs && !isUpgrade) return liveJson({ error: "WebSocket upgrade required" }, 426);
   if (!isWs && request.method !== "GET" && request.method !== "POST") return liveJson({ error: "Not allowed" }, 405);
-  if (!hasValidLiveOrigin(request, url, isWs)) return liveJson({ error: "Forbidden", code: "FORBIDDEN_ORIGIN" }, 403);
+  const emit = (name, surface, target, outc, errorCode, durationMs) => recordPageHostAnalytics(
+    env, { name, surface, target, outcome: outc, errorCode, durationMs },
+  );
+  const reject = (val, status, errorCode, surface = "pre_auth") => {
+    emit("page_host.live_kv", surface, "live", "error", errorCode, Date.now() - startedAt);
+    return liveJson(val, status);
+  };
+  if (!hasValidLiveOrigin(request, url, isWs)) {
+    return reject({ error: "Forbidden", code: "FORBIDDEN_ORIGIN" }, 403, "forbidden_origin");
+  }
   const auth = request.headers.get("authorization");
   const raw = auth?.startsWith("Bearer ") ? auth.slice(7).trim() : (url.searchParams.get("ticket") ?? "");
   const ticket = verifyLiveTicket(env.ALOOK_PAGE_SERVICE_KEY, raw, artifactId);
-  if (!ticket) return liveJson({ error: "Invalid live ticket", code: "INVALID_TICKET" }, 401);
+  if (!ticket) return reject({ error: "Invalid live ticket", code: "INVALID_TICKET" }, 401, "invalid_ticket");
   let body;
   if (!isWs && request.method === "POST") {
     try { body = await readBodyBytes(request, 16_384); }
-    catch (err) { return liveJson({ error: err?.message ?? "Invalid body" }, err?.status ?? 400); }
+    catch (err) {
+      const st = err?.status ?? 400;
+      const errCode = st === 413 ? "payload_too_large" : "invalid_body";
+      return reject({ error: err?.message ?? "Invalid body" }, st, errCode, ticket.s);
+    }
   }
   const isPub = ticket.s === "pub";
   if (!(await isLiveAuthorizedInR2(env.PAGES_BUCKET, artifactId, ticket.s, ticket.h))) {
-    return liveJson({ error: "Live disabled", code: isPub ? "PUBLIC_REVOKED" : "NOT_LIVE" }, 403);
+    const code = isPub ? "PUBLIC_REVOKED" : "NOT_LIVE";
+    return reject({ error: "Live disabled", code }, 403, code.toLowerCase(), ticket.s);
   }
-  if (!env?.PAGE_LIVE) return liveJson({ error: "Live unavailable" }, 503);
+  if (!env?.PAGE_LIVE) return reject({ error: "Live unavailable" }, 503, "live_unavailable", ticket.s);
   const headers = new Headers({
     "x-alook-artifact-id": ticket.a, "x-alook-scope": ticket.s,
     ...(isPub && ticket.h ? { "x-alook-token-hash": ticket.h } : {}),
@@ -111,17 +129,17 @@ export async function handleLiveContentRequest(request, url, env, artifactId) {
     `https://internal${isWs ? "/kv/ws" : `/kv${url.search}`}`,
     { method: isWs ? "GET" : request.method, headers, ...(body !== undefined ? { body } : {}) },
   ));
-  const quotaHit = res.status === 429 || res.headers.get("x-alook-quota-hit") === "1";
-  const errCode = quotaHit ? "http_429" : res.status >= 400 ? `http_${res.status}` : "";
-  const emit = (name, target, dur, outc) => recordPageHostAnalytics(
-    env, { name, surface: ticket.s, target, outcome: outc, errorCode: errCode, durationMs: dur },
-  );
-  emit("page_host.live_kv", "live", Date.now() - startedAt, res.status >= 500 ? "error" : "ok");
-  if (quotaHit) emit("page_host.quota_hit", "page_host.live_kv", 0, "ok");
+  const rawCode = res.headers.get("x-alook-live-code") ?? "";
+  const liveCode = LIVE_ERROR_CODES.has(rawCode) ? rawCode : "";
+  const quotaHit = res.status === 429 || liveCode === "quota_exceeded";
+  const errCode = liveCode || (quotaHit ? "quota_exceeded" : res.status >= 400 ? `http_${res.status}` : "");
+  emit("page_host.live_kv", ticket.s, "live", errCode ? "error" : "ok", errCode, Date.now() - startedAt);
+  if (quotaHit) emit("page_host.quota_hit", ticket.s, "page_host.live_kv", "ok", errCode, 0);
   const out = new Headers(res.headers);
+  const hadLiveCode = out.has("x-alook-live-code");
+  out.delete("x-alook-live-code");
   if (res.status === 101) {
-    if (!out.has("x-alook-quota-hit") || !res.webSocket) return res;
-    out.delete("x-alook-quota-hit");
+    if (!hadLiveCode || !res.webSocket) return res;
     return new Response(null, { status: 101, webSocket: res.webSocket, headers: out });
   }
   for (const [k, v] of Object.entries(PRIVATE_HEADERS)) out.set(k, v);

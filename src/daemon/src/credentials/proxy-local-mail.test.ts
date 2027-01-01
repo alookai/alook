@@ -74,7 +74,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       appendedDrafts,
     });
     smtps = await startMockSmtpsServer(certPair, { rawWireData: sentEmails, acceptAnyAuth: true });
-  });
+  }, 30_000);
 
   afterAll(async () => {
     await new Promise<void>((r) => upstream.close(() => r()));

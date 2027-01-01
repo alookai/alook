@@ -10,7 +10,7 @@ import {
   MAX_LOCAL_BRIDGE_WAKE_FRAMES,
 } from "@alook/shared";
 import { mapWithConcurrency } from "@alook/shared/concurrency";
-import { LOCAL_BRIDGE_NATIVE_REBIND_HEADER } from "../auth/daemon-gateway.js";
+import { emitLocalTrustBridgeReject, LOCAL_BRIDGE_NATIVE_REBIND_HEADER } from "../auth/daemon-gateway.js";
 import { ensurePrivateDir } from "../cli/private-json-file.js";
 import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import { resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
@@ -573,6 +573,7 @@ export async function startLocalBridgeServer(
       if (pathname.startsWith("/v1/owner-trust/")) {
         if (!localServices.ownerIngress) {
           req.resume();
+          emitLocalTrustBridgeReject(options.onOpTelemetry, pathname, "store_unavailable");
           writeJson(res, 404, { error: "owner trust store unavailable" });
           return;
         }

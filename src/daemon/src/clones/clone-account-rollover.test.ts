@@ -94,8 +94,8 @@ function makeRolloverRuntime(opts: {
     ...(opts.activeSessionScopeFor ? { activeSessionScopeFor: opts.activeSessionScopeFor } : {}),
     ...(opts.onRuntimeError ? { onRuntimeError: opts.onRuntimeError } : {}),
     activeAccountIdFor: (_b, o) => (o?.hasCustomEndpoint ? null : opts.getAcct()),
-    resolveMainAgent: opts.resolveMainAgent ?? (() => ({
-      handle: "Maia#6751",
+    resolveMainAgent: opts.resolveMainAgent ?? ((agentId) => ({
+      handle: `${agentId}#6751`,
       name: "Maia",
       workingDirectory: mainDir,
       runnerKey: "rk",
@@ -1205,9 +1205,9 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         prefix: "clone-timer-clean",
         getAcct: () => acct,
         accountRolloverGraceMs: 200,
-        resolveMainAgent: () => (mainAvailable
+        resolveMainAgent: (agentId) => (mainAvailable
           ? {
-              handle: "Maia#6751",
+              handle: `${agentId}#6751`,
               name: "Maia",
               workingDirectory: mainDir,
               runnerKey: "rk",
