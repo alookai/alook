@@ -71,6 +71,7 @@ const OwnerImPolicyCeilingSchema = z.strictObject({
   accountEmail: z.string().max(254).nullable().optional(),
   folderOrLabel: z.string().max(128).optional(),
   outboundPolicy: z.enum(["approval_required", "auto_send"]).optional(),
+  replyMode: z.enum(["ask_first", "draft_only", "read_only"]).optional(),
   readScope: z.enum(["allowed_senders", "folder"]).optional(),
 });
 export type OwnerImPolicyCeiling = z.infer<typeof OwnerImPolicyCeilingSchema>;
@@ -194,7 +195,7 @@ export function pickImCeilingFields(
   t: Pick<
     OwnerImPolicyCeiling,
     "provider" | "enabled" | "name" | "accessPolicy" | "allowedSenders" | "instruction"
-    | "accountEmail" | "folderOrLabel" | "outboundPolicy" | "readScope"
+    | "accountEmail" | "folderOrLabel" | "outboundPolicy" | "replyMode" | "readScope"
   >,
 ): OwnerImPolicyCeiling {
   return {
@@ -203,6 +204,7 @@ export function pickImCeilingFields(
     ...(t.accountEmail !== undefined ? { accountEmail: t.accountEmail } : {}),
     ...(t.folderOrLabel !== undefined ? { folderOrLabel: t.folderOrLabel } : {}),
     ...(t.outboundPolicy !== undefined ? { outboundPolicy: t.outboundPolicy } : {}),
+    ...(t.replyMode !== undefined ? { replyMode: t.replyMode } : {}),
     ...(t.readScope !== undefined ? { readScope: t.readScope } : {}),
   };
 }
@@ -225,12 +227,19 @@ interface OwnerTrustSeedBase {
   seedImTriggers?: readonly DaemonImTriggerConfig[];
 }
 
+export const REPLY_MODE_RANK = { read_only: 0, draft_only: 1, ask_first: 2 } as const;
+
 function clampTriggerWithCeiling(t: DaemonImTriggerConfig, c: OwnerImPolicyCeiling): DaemonImTriggerConfig | null {
   if (t.provider !== c.provider) return null;
   const allowedSet = new Set(c.allowedSenders.map(normSender));
   const readScope = c.readScope === "folder"
     ? t.readScope
     : (t.readScope !== undefined ? "allowed_senders" : undefined);
+  const clampedReplyMode = c.replyMode !== undefined
+    ? (REPLY_MODE_RANK[t.replyMode ?? "ask_first"] > REPLY_MODE_RANK[c.replyMode]
+        ? c.replyMode
+        : (t.replyMode ?? "ask_first"))
+    : t.replyMode;
   return {
     ...t,
     name: c.name, enabled: c.enabled ? t.enabled : false, instruction: c.instruction,
@@ -243,6 +252,7 @@ function clampTriggerWithCeiling(t: DaemonImTriggerConfig, c: OwnerImPolicyCeili
     ...(t.outboundPolicy !== undefined
       ? { outboundPolicy: c.outboundPolicy === "auto_send" ? t.outboundPolicy : "approval_required" }
       : {}),
+    ...(clampedReplyMode !== undefined ? { replyMode: clampedReplyMode } : {}),
     ...(readScope !== undefined ? { readScope } : {}),
   };
 }

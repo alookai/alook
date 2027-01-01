@@ -1,15 +1,25 @@
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
-import { createElement, type PropsWithChildren } from "react"
+import { StrictMode, createElement, type PropsWithChildren } from "react"
 import { QueryClient } from "@tanstack/react-query"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
-import { useBotImQrStatus, useBotWebhookDeliveries, useBotWebhooks } from "./use-bot-webhooks"
+import {
+  resetGmailOAuthHandoffForTests,
+  useBotImQrStatus,
+  useBotWebhookDeliveries,
+  useBotWebhooks,
+  useGmailOAuthBootHandoff,
+  useGmailOAuthReturnHandoff,
+} from "./use-bot-webhooks"
 import { useBotTriggerStartImQr } from "./mutations/bot-trigger-request"
 import { communityKeys } from "@/lib/query-keys"
 import type { BotImQrStatusResponse, BotWebhookDelivery, BotWebhookSummary } from "@alook/shared"
 
 const apiFetch = vi.fn()
-vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }))
+vi.mock("@/lib/api/client", () => ({
+  apiFetch: (...args: unknown[]) => apiFetch(...args),
+  getErrorMessage: (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback),
+}))
 
 const sampleWebhook = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSummary => ({
   id: "wh_1",
@@ -97,7 +107,7 @@ describe("useBotWebhooks", () => {
     view.rerender({ botId: "bot_1", open: true })
     await waitFor(() => expect(view.result.current.isSuccess).toBe(true))
     expect(apiFetch).toHaveBeenCalledWith(
-      "/api/community/bots/bot_1/webhooks",
+      "/api/community/bots/bot_1/webhooks?emailMeta=1",
       expect.objectContaining({ authenticationAccount: "viewer" }),
     )
     expect(view.result.current.webhooks).toHaveLength(1)
@@ -111,17 +121,17 @@ describe("useBotWebhooks", () => {
     const testDelivery = sampleDelivery({ id: "whd_test", webhookId: "wh_2" })
 
     apiFetch.mockImplementation((path: string, options: RequestInit = {}) => {
-      if (path === "/api/community/bots/bot_1/webhooks" && !options.method) {
+      if (path === "/api/community/bots/bot_1/webhooks?emailMeta=1" && !options.method) {
         return Promise.resolve({ webhooks: [initial] })
       }
-      if (path === "/api/community/bots/bot_1/webhooks" && options.method === "POST") {
+      if (path === "/api/community/bots/bot_1/webhooks?emailMeta=1" && options.method === "POST") {
         return Promise.resolve({
           webhook: created,
           webhookUrl: "https://alook.ai/api/webhooks/bot/tok_created",
           signingSecret: null,
         })
       }
-      if (path === "/api/community/bots/bot_1/webhooks/wh_2" && options.method === "PATCH") {
+      if (path === "/api/community/bots/bot_1/webhooks/wh_2?emailMeta=1" && options.method === "PATCH") {
         return Promise.resolve({
           webhook: rotated,
           webhookUrl: "https://alook.ai/api/webhooks/bot/tok_rotated",
@@ -164,7 +174,7 @@ describe("useBotWebhooks", () => {
   it("connects Gmail triggers via POST /triggers/:triggerId/email/connect and invalidates list", async () => {
     let listFetches = 0
     apiFetch.mockImplementation((path: string, options: RequestInit = {}) => {
-      if (path === "/api/community/bots/bot_1/webhooks" && !options.method) {
+      if (path === "/api/community/bots/bot_1/webhooks?emailMeta=1" && !options.method) {
         listFetches += 1
         return Promise.resolve({ webhooks: [sampleWebhook({ id: "wh_gm_1", provider: "gmail", category: "email", transport: "daemon_poll" })] })
       }
@@ -192,7 +202,7 @@ describe("useBotWebhooks", () => {
     let resolveStaleGet!: (value: BotImQrStatusResponse) => void
     let staleGetSignal: AbortSignal | undefined
     apiFetch.mockImplementation((path: string, options: RequestInit = {}) => {
-      if (path === "/api/community/bots/bot_1/webhooks" && !options.method) {
+      if (path === "/api/community/bots/bot_1/webhooks?emailMeta=1" && !options.method) {
         return Promise.resolve({ webhooks: [] })
       }
       if (path === "/api/community/bots/bot_1/webhooks/im_wx_1/im-qr" && !options.method) {
@@ -326,5 +336,91 @@ describe("useBotWebhookDeliveries", () => {
       expect.objectContaining({ authenticationAccount: "viewer" }),
     )
     expect(view.result.current.deliveries[0]?.id).toBe("whd_1")
+  })
+})
+
+describe("Gmail OAuth handoff hooks (P0-1 StrictMode + P1-2 botsResolved)", () => {
+  beforeEach(() => {
+    apiFetch.mockReset()
+    resetGmailOAuthHandoffForTests()
+    window.history.replaceState(null, "", "/c/me/bots")
+  })
+  afterEach(() => {
+    resetGmailOAuthHandoffForTests()
+    window.history.replaceState(null, "", "/c/me/bots")
+  })
+
+  it("completes unmocked useBotWebhooks OAuth connect cleanly under React StrictMode double-mount (P0-1)", async () => {
+    let connectCalls = 0
+    apiFetch.mockImplementation((path: string, options: RequestInit = {}) => {
+      if (path === "/api/community/bots" && !options.method) {
+        return Promise.resolve({ bots: [{ id: "bot_1", name: "Evan", machineId: null }] })
+      }
+      if (path === "/api/community/bots/bot_1/webhooks?emailMeta=1" && !options.method) {
+        return Promise.resolve({ webhooks: [] })
+      }
+      if (path === "/api/community/bots/bot_1/triggers/em_1/email/connect" && options.method === "POST") {
+        connectCalls += 1
+        return new Promise((resolve) =>
+          setTimeout(
+            () => resolve({ ok: true, accountEmail: "owner@gmail.com", status: "connected", authType: "oauth" }),
+            15,
+          ),
+        )
+      }
+      return Promise.reject(new Error(`Unexpected request: ${options.method ?? "GET"} ${path}`))
+    })
+    const frag = encodeURIComponent(JSON.stringify({
+      handoffToken: "tok_strict_real_hook", botId: "bot_1", webhookId: "em_1",
+      intent: "connect", accountEmail: "owner@gmail.com",
+    }))
+    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${frag}`)
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 60_000 } } })
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(StrictMode, null, createElement(CommunityTestProvider, { client }, children))
+    const onConnected = vi.fn()
+    const onError = vi.fn()
+
+    renderHook(
+      () => {
+        const api = useBotWebhooks("bot_1", true)
+        useGmailOAuthReturnHandoff({
+          botId: "bot_1", enabled: true, onConnect: api.connectEmail, onConnected, onError,
+        })
+      },
+      { wrapper },
+    )
+
+    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("owner@gmail.com"))
+    expect(connectCalls).toBe(1)
+    expect(onError).not.toHaveBeenCalled()
+    expect(window.location.hash).toBe("")
+  })
+
+  it("clears pendingGmailOAuth and shows error when botsResolved is true and bot is missing", async () => {
+    const frag = encodeURIComponent(JSON.stringify({
+      handoffToken: "tok_deleted_bot", botId: "bot_gone", webhookId: "em_1",
+      intent: "connect", accountEmail: "owner@gmail.com",
+    }))
+    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${frag}`)
+    const openWebhooks = vi.fn()
+    const onError = vi.fn()
+
+    const view = renderHook(
+      ({ bots, botsResolved }: { bots: Array<{ id: string }>; botsResolved: boolean }) =>
+        useGmailOAuthBootHandoff({ bots, botsResolved, openWebhooks, onError }),
+      { initialProps: { bots: [] as Array<{ id: string }>, botsResolved: false } },
+    )
+    expect(onError).not.toHaveBeenCalled()
+    expect(window.location.hash).toBe("")
+
+    view.rerender({ bots: [{ id: "bot_other" }], botsResolved: true })
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(1))
+    expect(openWebhooks).not.toHaveBeenCalled()
+
+    // Re-rendering with the deleted bot ID later must not re-open stale cleared handoff
+    view.rerender({ bots: [{ id: "bot_gone" }], botsResolved: true })
+    expect(openWebhooks).not.toHaveBeenCalled()
   })
 })

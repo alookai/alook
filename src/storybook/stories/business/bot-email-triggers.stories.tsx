@@ -55,7 +55,7 @@ const EMAIL_DELIVERIES: BotWebhookDelivery[] = [
 
 const EMAIL_MSW_HANDLERS = [
   http.get("*/api/community/bots/:botId/webhooks", () =>
-    communityJson({ webhooks: [BASE_TRIGGER, GMAIL_TRIGGER, GITHUB_TRIGGER, STRIPE_TRIGGER] }),
+    communityJson({ webhooks: [BASE_TRIGGER, GMAIL_TRIGGER, GITHUB_TRIGGER, STRIPE_TRIGGER], gmailOAuthEnabled: true }),
   ),
   http.get("*/api/community/bots/:botId/webhooks/:webhookId/deliveries", () => communityJson({ deliveries: EMAIL_DELIVERIES })),
   http.post("*/api/community/bots/:botId/webhooks/:webhookId/allow-sender", () => communityJson({ webhook: { ...GMAIL_TRIGGER, allowedSenders: [...GMAIL_TRIGGER.allowedSenders, "billing@vendor.io"] } })),
@@ -289,7 +289,68 @@ export const BotEmailRequestCardsLight: Story = { render: () => <BotEmailRequest
 export const BotEmailRequestCardsDark: Story = { globals: { theme: "dark" }, render: () => <BotEmailRequestCardsShowcase /> }
 export const EmailSendApprovalCardsLight: Story = { render: () => <EmailSendApprovalCardsShowcase /> }
 export const EmailSendApprovalCardsDark: Story = { globals: { theme: "dark" }, render: () => <EmailSendApprovalCardsShowcase /> }
+const GMAIL_ALEX_CONNECTED: BotWebhookSummary = {
+  ...GMAIL_TRIGGER,
+  id: "wh_gmail_alex",
+  name: "Gmail",
+  accountEmail: "alex@gmail.com",
+  botAccountLabel: "alex@gmail.com",
+  allowedSenders: [],
+  folderOrLabel: "INBOX",
+  readScope: "folder",
+  connectionStatus: "connected",
+  authType: "oauth",
+}
+
+const GMAIL_ALEX_EXPIRED: BotWebhookSummary = {
+  ...GMAIL_ALEX_CONNECTED,
+  id: "wh_gmail_alex_expired",
+  connectionStatus: "session_expired",
+}
+
+const GMAIL_ALEX_LEGACY: BotWebhookSummary = {
+  ...GMAIL_ALEX_CONNECTED,
+  id: "wh_gmail_alex_legacy",
+  authType: "app_password",
+}
+
 export const InteractiveSheet: Story = { render: () => <InteractiveEmailSheetDemo /> }
+export const GmailState1FirstConnect: Story = {
+  render: () => <InteractiveEmailSheetDemo initialView={{ kind: "create", provider: "gmail" }} />,
+}
+export const GmailState2Connected: Story = {
+  render: () => (
+    <InteractiveEmailSheetDemo
+      initialView={{ kind: "edit", webhook: GMAIL_ALEX_CONNECTED, emailConnectionState: "connected" }}
+    />
+  ),
+}
+export const GmailState2ConnectedExpandedFilters: Story = {
+  render: () => (
+    <InteractiveEmailSheetDemo
+      initialView={{
+        kind: "edit",
+        webhook: GMAIL_ALEX_CONNECTED,
+        emailConnectionState: "connected",
+        defaultFiltersOpen: true,
+      }}
+    />
+  ),
+}
+export const GmailState3SignInExpired: Story = {
+  render: () => (
+    <InteractiveEmailSheetDemo
+      initialView={{ kind: "edit", webhook: GMAIL_ALEX_EXPIRED, emailConnectionState: "expired" }}
+    />
+  ),
+}
+export const GmailState4LegacyAppPassword: Story = {
+  render: () => (
+    <InteractiveEmailSheetDemo
+      initialView={{ kind: "edit", webhook: GMAIL_ALEX_LEGACY, emailConnectionState: "legacy_connected" }}
+    />
+  ),
+}
 export const GmailEditConnected: Story = {
   render: () => <InteractiveEmailSheetDemo initialView={{ kind: "edit", webhook: GMAIL_TRIGGER }} />,
 }

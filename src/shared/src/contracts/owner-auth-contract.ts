@@ -319,6 +319,7 @@ export type OwnerSignedPayload =
     accessPolicy?: string;
     allowedSenders?: readonly string[];
     outboundPolicy?: string;
+    replyMode?: string;
     readScope?: string;
     folderOrLabel?: string;
     accountEmail?: string | null;

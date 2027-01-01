@@ -39,7 +39,7 @@ import { community_bots_trigger_reset_link } from "#paraglide/messages/community
 import { community_bots_trigger_scan_qr } from "#paraglide/messages/community_bots_trigger_scan_qr"
 import { community_bots_trigger_send_test } from "#paraglide/messages/community_bots_trigger_send_test"
 import { community_bots_trigger_sender_allowed } from "#paraglide/messages/community_bots_trigger_sender_allowed"
-import { community_bots_trigger_status_expired } from "#paraglide/messages/community_bots_trigger_status_expired"
+import { community_bots_email_signin_expired } from "#paraglide/messages/community_bots_email_signin_expired"
 import {
   community_bots_trigger_status_finish_setup,
 } from "#paraglide/messages/community_bots_trigger_status_finish_setup"
@@ -131,7 +131,7 @@ const CONNECTION_STATUS_BADGE: Record<
   setup_required: { get label() { return community_bots_trigger_status_finish_setup() } },
   pairing_required: { get label() { return community_bots_trigger_status_pair_account() } },
   scan_required: { get label() { return community_bots_trigger_status_scan() } },
-  session_expired: { get label() { return community_bots_trigger_status_expired() }, tone: "warning" },
+  session_expired: { get label() { return community_bots_email_signin_expired() }, tone: "warning" },
   machine_offline: { get label() { return community_bots_trigger_status_offline() }, tone: "warning" },
   error: { get label() { return tools_audit_error() }, tone: "destructive" },
 }
@@ -224,6 +224,7 @@ export type BotTriggerDisplayItem = Pick<
     | "accountEmail"
     | "folderOrLabel"
     | "outboundPolicy"
+    | "replyMode"
     | "readScope"
   >
 >
@@ -257,7 +258,11 @@ function triggerSubtitle(webhook: BotTriggerDisplayItem): string {
   } else if (webhook.category === "email") {
     if (webhook.accountEmail) parts.push(webhook.accountEmail)
     if (webhook.machineName) parts.push(m.community_bots_trigger_subtitle_via_machine({ machine: webhook.machineName }))
-    if (webhook.outboundPolicy) {
+    if (webhook.replyMode === "draft_only") {
+      parts.push(m.community_bots_email_reply_draft_label())
+    } else if (webhook.replyMode === "read_only") {
+      parts.push(m.community_bots_email_reply_readonly_label())
+    } else if (webhook.outboundPolicy) {
       parts.push(
         webhook.outboundPolicy === "auto_send"
           ? m.community_bots_email_outbound_auto_label()

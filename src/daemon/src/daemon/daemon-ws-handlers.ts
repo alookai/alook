@@ -23,6 +23,7 @@ import {
 } from "../credentials/proxy-local-computer.js";
 import type { TransferProtectedDirs } from "../credentials/remote-transfer.js";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
+import { requestWithSystemProxy } from "../im/email/gmail-rest-client.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
 import { UnknownBotError } from "../manager/agent-router.js";
@@ -63,10 +64,36 @@ export interface DaemonImConnectorDeps {
 }
 
 export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImConnectorManager {
+  const baseUrl = deps.serverUrl.replace(/\/+$/, "");
   return new ImConnectorManager({
     stateRootDir: deps.stateRootDir,
     onOpTelemetry: deps.onOpTelemetry,
     logger: deps.log.child("im"),
+    refreshGmailOAuth: async ({ botId, triggerId, refreshToken }) => {
+      try {
+        const res = await requestWithSystemProxy({
+          url: `${baseUrl}/api/community/email/oauth/refresh`, method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${deps.machineKey}` },
+          body: JSON.stringify({ botId, triggerId, refreshToken }),
+          maxBytes: 64 * 1024, timeoutMs: 15_000, signal: deps.stopSignal,
+        });
+        const body = res.body.byteLength > 0
+          ? (JSON.parse(res.body.toString("utf8")) as Record<string, unknown>)
+          : null;
+        if (res.status >= 200 && res.status < 300 && body?.ok && typeof body.accessToken === "string"
+          && typeof body.expiresAtMs === "number") {
+          return { ok: true, accessToken: body.accessToken, expiresAtMs: body.expiresAtMs };
+        }
+        const expired = body?.code === "token_expired";
+        const errText = typeof body?.error === "string" && body.error ? body.error : undefined;
+        return {
+          ok: false, code: expired ? "token_expired" : "connection_failed",
+          error: errText ?? (expired ? "Gmail sign-in expired." : `Token refresh failed (HTTP ${res.status})`),
+        };
+      } catch (err) {
+        return { ok: false, code: "connection_failed", error: err instanceof Error ? err.message : "Refresh failed" };
+      }
+    },
     onStatus: (frame) => {
       deps.getChannel()?.reportImStatus?.(frame);
     },
@@ -503,6 +530,7 @@ export function registerDaemonWsHandlers(
           type: "email:connect_result", requestId: command.requestId, botId: command.botId,
           triggerId: command.triggerId, provider: command.provider, ok: false, code: "machine_offline",
           error: status === "removed" ? "Bot is no longer bound to this computer." : "Computer daemon is stopping.",
+          ...(command.authType === "oauth" ? { authType: "oauth" as const } : {}),
         });
       } else if (command.type === "email:approve_send") {
         channel.reportEmailApproveSendResult({

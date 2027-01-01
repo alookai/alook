@@ -1,21 +1,23 @@
 "use client"
 
 import * as m from "#paraglide/messages"
-import { useCallback } from "react"
+import { useCallback, useRef } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import {
   BOT_WEBHOOK_MAX_PER_BOT, BOT_WEBHOOK_PROVIDER_META,
   type BotTriggerCategory, type BotWebhookProvider, type BotWebhookSummary,
 } from "@alook/shared"
+import { isTauri } from "@alook/shared/mode"
 import { toast } from "sonner"
 import { AgentAvatar } from "@/components/avatar"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useBotWebhooks } from "@/hooks/community/use-bot-webhooks"
+import { useBotWebhooks, useGmailOAuthReturnHandoff } from "@/hooks/community/use-bot-webhooks"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { getErrorMessage } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
 import { ApiError, isAbortError } from "@/lib/errors"
+import { openExternalLink } from "@/lib/external-link"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { CommunitySheet } from "../shell/community-sheet"
 import { ImPairingPanel } from "./bot-im-pairing-panel"
@@ -28,14 +30,24 @@ import { BotTriggerHistoryPanel } from "./bot-trigger-history-panel"
 import { BotTriggerProviderChooser } from "./bot-trigger-provider-chooser"
 import { BotTriggersListPanel, formatDeliveryError } from "./bot-triggers-list-panel"
 import { BotWebhookFilterBadges } from "./bot-webhook-filter-fields"
-import { runEmailConnectSafely } from "./bot-email-trigger-fields"
+import {
+  runEmailConnectSafely,
+  type EmailConnectionAuthType, type EmailConnectionState, type EmailGoogleAuthIntent,
+} from "./bot-email-trigger-fields"
 
 export type BotWebhooksSheetInitialView =
   | { kind: "list" }
   | { kind: "choose"; category: BotTriggerCategory }
   | { kind: "local" }
   | { kind: "create"; provider: BotWebhookProvider }
-  | { kind: "edit"; webhook: BotWebhookSummary; initialError?: string; defaultFiltersOpen?: boolean }
+  | {
+      kind: "edit"
+      webhook: BotWebhookSummary
+      initialError?: string
+      emailConnectionAuthType?: EmailConnectionAuthType
+      emailConnectionState?: EmailConnectionState
+      defaultFiltersOpen?: boolean
+    }
   | { kind: "pair"; webhookId: string; fallbackWebhook: BotWebhookSummary }
   | { kind: "qr"; webhookId: string; fallbackWebhook: BotWebhookSummary }
 
@@ -60,18 +72,25 @@ function describeWebhookConfirmAction(
     ? m.community_bots_webhooks_rotate_external_desc() : m.community_bots_webhook_rotate_link_desc()
 }
 
+const buildGmailOAuthStartUrl = (
+  botId: string, webhookId: string, intent: EmailGoogleAuthIntent, returnTo: string,
+) => `/api/community/email/oauth/start?${new URLSearchParams({ botId, webhookId, intent, returnTo })}`
+
 type BotWebhooksSheetProps = {
   bot: { id: string; name: string; image?: string | null }
   open: boolean
   onOpenChange: (open: boolean) => void
   initialView?: BotWebhooksSheetInitialView
+  onGmailGoogleAuth?: (intent: EmailGoogleAuthIntent, webhook?: BotWebhookSummary) => void
 }
 
 export function BotWebhooksSheet(props: BotWebhooksSheetProps) {
   return <BotWebhooksSheetContent key={`${props.bot.id}:${props.open ? "open" : "closed"}`} {...props} />
 }
 
-function BotWebhooksSheetContent({ bot, open, onOpenChange, initialView }: BotWebhooksSheetProps) {
+function BotWebhooksSheetContent({
+  bot, open, onOpenChange, initialView, onGmailGoogleAuth,
+}: BotWebhooksSheetProps) {
   const [state, setState] = useAtom(useCreateAtom({
     selectedTab: null as BotTriggerCategory | null,
     view: (initialView ?? { kind: "list" }) as SheetView,
@@ -80,8 +99,12 @@ function BotWebhooksSheetContent({ bot, open, onOpenChange, initialView }: BotWe
     expandedDeliveriesId: null as string | null,
     confirmAction: { open: false, kind: "delete", webhook: null } as ConfirmWebhookActionState,
     actionError: null as string | null,
+    tauriOAuthNotice: false,
+    oauthStarting: false,
     formDirty: false,
   }))
+  const oauthStartingRef = useRef(false)
+  const oauthPlaceholderIdRef = useRef<string | null>(null)
   const patch = <K extends keyof typeof state>(key: K, value: (typeof state)[K]) =>
     setState((cur) => (Object.is(cur[key], value) ? cur : { ...cur, [key]: value }))
   const handleFormDirtyChange = useCallback(
@@ -89,7 +112,8 @@ function BotWebhooksSheetContent({ bot, open, onOpenChange, initialView }: BotWe
     [setState],
   )
   const {
-    selectedTab, view, revealed, confirmDone, expandedDeliveriesId, confirmAction, actionError, formDirty,
+    selectedTab, view, revealed, confirmDone, expandedDeliveriesId,
+    confirmAction, actionError, tauriOAuthNotice, oauthStarting, formDirty,
   } = state
 
   const pollForPairing = view.kind === "pair" || Boolean(
@@ -97,6 +121,23 @@ function BotWebhooksSheetContent({ bot, open, onOpenChange, initialView }: BotWe
     && revealed.webhook.transport === "cloud_webhook" && revealed.webhook.accessPolicy === "allowlist",
   )
   const webhooksApi = useBotWebhooks(bot.id, open, { pollWhile: pollForPairing })
+
+  useGmailOAuthReturnHandoff({
+    botId: bot.id, enabled: open, onConnect: webhooksApi.connectEmail,
+    onConnected: (accountEmail) => {
+      oauthPlaceholderIdRef.current = null
+      setState((cur) => ({ ...cur, selectedTab: "email", view: { kind: "list" } }))
+      toast.success(m.community_bots_webhook_toast_connected_name({ name: accountEmail }))
+    },
+    onError: (message) => {
+      setState((cur) => ({ ...cur, selectedTab: "email", actionError: message }))
+      toast.error(message)
+    },
+    onBfcacheRestore: () => {
+      oauthStartingRef.current = false
+      setState((cur) => (cur.oauthStarting ? { ...cur, oauthStarting: false } : cur))
+    },
+  })
 
   const imTriggers = webhooksApi.webhooks.filter((item) => item.category === "im")
   const emailTriggers = webhooksApi.webhooks.filter((item) => item.category === "email")
@@ -122,8 +163,48 @@ function BotWebhooksSheetContent({ bot, open, onOpenChange, initialView }: BotWe
     }
   }
 
-  const openView = (next: SheetView) => setState((cur) => ({ ...cur, actionError: null, view: next }))
-  const toList = () => patch("view", { kind: "list" })
+  const handleGmailGoogleAuth = (intent: EmailGoogleAuthIntent, webhook?: BotWebhookSummary) => {
+    if (onGmailGoogleAuth) return onGmailGoogleAuth(intent, webhook)
+    if (!webhooksApi.gmailOAuthEnabled) return
+    if (webhook && !webhook.enabled) {
+      patch("actionError", m.community_bots_email_enable_before_connect())
+      return
+    }
+    if (isTauri()) {
+      setState((cur) => ({ ...cur, actionError: null, tauriOAuthNotice: true }))
+      if (typeof window !== "undefined") void openExternalLink(`${window.location.origin}/c/me/bots`)
+      return
+    }
+    if (oauthStartingRef.current) return
+    oauthStartingRef.current = true
+    patch("oauthStarting", true)
+    void runWebhookAction(m.community_bots_webhook_err_create_trigger(), async () => {
+      try {
+        const targetId = webhook?.id ?? oauthPlaceholderIdRef.current ?? (await webhooksApi.createWebhook({
+          name: "Gmail", provider: "gmail", instruction: "",
+        })).webhook.id
+        if (!webhook?.id) oauthPlaceholderIdRef.current = targetId
+        const returnTo = typeof window !== "undefined"
+          ? `${window.location.pathname}${window.location.search}` : "/c/me/bots"
+        if (typeof window !== "undefined") {
+          window.location.assign(buildGmailOAuthStartUrl(bot.id, targetId, intent, returnTo))
+        }
+      } catch (err) {
+        oauthStartingRef.current = false
+        patch("oauthStarting", false)
+        throw err
+      }
+    })
+  }
+
+  const openView = (next: SheetView) => {
+    oauthPlaceholderIdRef.current = null
+    setState((cur) => ({ ...cur, actionError: null, tauriOAuthNotice: false, view: next }))
+  }
+  const toList = () => {
+    oauthPlaceholderIdRef.current = null
+    setState((cur) => ({ ...cur, tauriOAuthNotice: false, view: { kind: "list" } }))
+  }
   const openLocalTrigger = () => {
     trackAnalyticsEvent({
       kind: "interaction", name: "bot_triggers.local_option_open",
@@ -260,12 +341,19 @@ function BotWebhooksSheetContent({ bot, open, onOpenChange, initialView }: BotWe
         ) : view.kind === "create" ? (
           <BotTriggerForm
             key={`create:${view.provider}`} botName={bot.name} provider={view.provider}
-            pending={webhooksApi.creating || webhooksApi.connectingEmail}
+            gmailOAuthEnabled={webhooksApi.gmailOAuthEnabled}
+            onGmailGoogleAuth={handleGmailGoogleAuth}
+            pending={webhooksApi.creating || webhooksApi.connectingEmail || oauthStarting}
             onDirtyChange={handleFormDirtyChange}
             onChangeProvider={() => returnToChooser(BOT_WEBHOOK_PROVIDER_META[view.provider].category)}
             onCancel={toList}
             onSubmitCreate={async (input, emailConnect) => {
-              const created = await webhooksApi.createWebhook(input)
+              const placeholderId = input.provider === "gmail" ? oauthPlaceholderIdRef.current : null
+              const { provider: _provider, ...updateInput } = input
+              const created = placeholderId
+                ? await webhooksApi.updateWebhook(placeholderId, updateInput)
+                : await webhooksApi.createWebhook(input)
+              if (placeholderId) oauthPlaceholderIdRef.current = null
               const w = created.webhook
               patch("selectedTab", w.category)
               if (w.category === "email") {
@@ -274,7 +362,13 @@ function BotWebhooksSheetContent({ bot, open, onOpenChange, initialView }: BotWe
                     webhooksApi.connectEmail, w.id, emailConnect, m.community_bots_webhook_err_saved_verify_gmail(),
                   )
                   if (!res.ok) {
-                    if (!res.aborted) patch("view", { kind: "edit", webhook: w, initialError: res.error })
+                    if (!res.aborted) {
+                      patch("view", {
+                        kind: "edit", webhook: w, initialError: res.error,
+                        ...(emailConnect.authType !== "oauth"
+                          ? { emailConnectionAuthType: "app_password" as const } : {}),
+                      })
+                    }
                     return
                   }
                 }
@@ -304,9 +398,13 @@ function BotWebhooksSheetContent({ bot, open, onOpenChange, initialView }: BotWe
           <BotTriggerForm
             key={`edit:${view.webhook.id}`} botName={bot.name} provider={view.webhook.provider}
             webhook={view.webhook} initialError={view.initialError ?? null}
+            gmailOAuthEnabled={webhooksApi.gmailOAuthEnabled}
+            emailConnectionAuthType={view.emailConnectionAuthType}
+            emailConnectionState={view.emailConnectionState}
             liveStatus={{ connectionStatus: liveEditWebhook.connectionStatus, enabled: liveEditWebhook.enabled }}
             defaultEmailFiltersOpen={view.defaultFiltersOpen}
-            pending={webhooksApi.updating || webhooksApi.connectingEmail}
+            onGmailGoogleAuth={handleGmailGoogleAuth}
+            pending={webhooksApi.updating || webhooksApi.connectingEmail || oauthStarting}
             onDirtyChange={handleFormDirtyChange} onCancel={toList}
             onSubmitUpdate={async (webhookId, input, emailConnect) => {
               const updated = await webhooksApi.updateWebhook(webhookId, input)
@@ -336,6 +434,10 @@ function BotWebhooksSheetContent({ bot, open, onOpenChange, initialView }: BotWe
                   ? m.community_bots_webhook_refresh_error() : m.community_bots_webhook_load_error()}
                 retrying={webhooksApi.isFetching} onRetry={() => { void webhooksApi.refetch() }}
               />
+            ) : null}
+
+            {webhooksApi.connectingEmail ? (
+              <p role="status" className="text-xs text-muted-foreground">{m.community_machines_state_connecting()}</p>
             ) : null}
 
             {webhooksApi.isPending && !webhooksApi.data ? (
@@ -387,6 +489,11 @@ function BotWebhooksSheetContent({ bot, open, onOpenChange, initialView }: BotWe
             ) : null}
           </>
         )}
+        {tauriOAuthNotice && !revealed && (view.kind === "create" || view.kind === "edit") ? (
+          <p role="status" className="text-xs leading-relaxed text-muted-foreground">
+            {m.community_bots_email_tauri_browser_notice()}
+          </p>
+        ) : null}
         {actionError && !revealed && (view.kind === "list" || view.kind === "create" || view.kind === "edit") ? (
           <p role="alert" className="text-sm text-destructive">{actionError}</p>
         ) : null}

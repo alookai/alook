@@ -163,6 +163,26 @@ async function wsDoImPost(
   )
 }
 
+export async function checkMachineEmailOAuthCapability(
+  env: ApiWsDoEnv,
+  machineId: string | null | undefined,
+): Promise<"supported" | "offline" | "unsupported"> {
+  if (!machineId) return "offline"
+  try {
+    const res = await wsDoFetch(
+      env, `/community-machine/by-id/${encodeURIComponent(machineId)}/capabilities`,
+      { method: "GET" }, { label: machineId, type: "machine:capabilities" },
+    )
+    if (res.status === 404 || res.status === 400) return "unsupported"
+    if (!res.ok) return "offline"
+    const data = (await res.json().catch(() => null)) as { online?: unknown; emailOAuth?: unknown } | null
+    if (data?.emailOAuth === true) return "supported"
+    return data?.online === false ? "offline" : "unsupported"
+  } catch {
+    return "offline"
+  }
+}
+
 export async function pushImConfigSyncToMachine(
   env: ApiWsDoEnv,
   machineId: string,

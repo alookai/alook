@@ -1,6 +1,6 @@
 import { PiiResultSchema } from "../contracts/pii-contract"
 import { MachineAccountsErrorSchema, MachineAccountsEventSchema, MachineAccountsSnapshotSchema } from "../contracts/machine-accounts-contract"
-import { BotDaemonImProviderSchema, BotImStatusFrameStatusSchema } from "../contracts/im-contract"
+import { BotDaemonTriggerProviderSchema, BotImStatusFrameStatusSchema } from "../contracts/im-contract"
 import {
   DaemonUpdateStatusCodeSchema,
   DaemonUpdateStatusPhaseSchema,
@@ -558,7 +558,7 @@ const communityBotImStatusSchema = z.strictObject({
   machineId: z.string().min(1),
   botId: z.string().min(1),
   triggerId: z.string().min(1),
-  provider: BotDaemonImProviderSchema,
+  provider: BotDaemonTriggerProviderSchema,
   status: BotImStatusFrameStatusSchema,
   sessionId: nullableString.optional(),
   qrUrl: nullableString.optional(),

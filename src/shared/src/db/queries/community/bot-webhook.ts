@@ -21,6 +21,7 @@ import { createMessage } from "./message"
 import {
   EmailSendApprovalEmbedSchema,
   normalizeStrictEmailAddress,
+  type EmailAuthType,
   type EmailSendApprovalEmbed,
   type EmailSendApprovalStatus,
 } from "../../../contracts/email-trigger-contract"
@@ -512,6 +513,7 @@ export async function updateBotImDaemonStatus(
     daemonStatus: BotImDaemonStatus
     botAccountLabel?: string | null
     accountEmail?: string | null
+    authType?: EmailAuthType | null
     daemonLastError?: string | null
     nowMs?: number
   },
@@ -524,6 +526,7 @@ export async function updateBotImDaemonStatus(
     daemonStatus: patch.daemonStatus,
     ...(patch.botAccountLabel !== undefined ? { botAccountLabel: patch.botAccountLabel } : {}),
     ...(patch.accountEmail !== undefined ? { accountEmail: patch.accountEmail } : {}),
+    ...(patch.authType !== undefined ? { authType: patch.authType } : {}),
     daemonLastError: patch.daemonLastError ?? null,
     daemonUpdatedAtMs: nowMs,
   }

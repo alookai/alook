@@ -2,7 +2,10 @@ import {
   DEFAULT_EMAIL_FOLDER_OR_LABEL,
   DEFAULT_EMAIL_OUTBOUND_POLICY,
   DEFAULT_EMAIL_READ_SCOPE,
+  DEFAULT_EMAIL_REPLY_MODE,
+  mapReplyModeToOutboundPolicy,
   normalizeStrictEmailAddress,
+  type EmailReplyMode,
 } from "@alook/shared/email-trigger-contract"
 import type { OwnerSignSpec } from "@/lib/owner-auth/egress-stub"
 
@@ -49,7 +52,7 @@ export function buildEmailConnectSignSpec(
 
 const IM_MERGE_KEYS = [
   "name", "enabled", "accessPolicy", "allowedSenders", "instruction",
-  "accountEmail", "folderOrLabel", "outboundPolicy", "readScope",
+  "accountEmail", "folderOrLabel", "outboundPolicy", "replyMode", "readScope",
 ] as const
 
 export function isToggleOnlyImPatch(patch: Record<string, unknown> | undefined): boolean {
@@ -136,8 +139,13 @@ export function buildImPolicyControlSpec(input: {
   }
   const readScope = f.readScope === "folder" || f.readScope === "allowed_senders"
     ? f.readScope : DEFAULT_EMAIL_READ_SCOPE
-  const outboundPolicy = f.outboundPolicy === "auto_send" || f.outboundPolicy === "approval_required"
+  const replyMode: EmailReplyMode =
+    f.replyMode === "ask_first" || f.replyMode === "draft_only" || f.replyMode === "read_only"
+      ? f.replyMode
+      : DEFAULT_EMAIL_REPLY_MODE
+  const rawOutbound = f.outboundPolicy === "auto_send" || f.outboundPolicy === "approval_required"
     ? f.outboundPolicy : DEFAULT_EMAIL_OUTBOUND_POLICY
+  const outboundPolicy = mapReplyModeToOutboundPolicy(replyMode, rawOutbound)
   const accountEmail = f.accountEmail === null
     ? null
     : typeof f.accountEmail === "string" ? normalizeStrictEmailAddress(f.accountEmail) : null
@@ -160,6 +168,7 @@ export function buildImPolicyControlSpec(input: {
       ...(input.provider === "gmail" ? {
         accountEmail,
         outboundPolicy,
+        ...(replyMode !== DEFAULT_EMAIL_REPLY_MODE ? { replyMode } : {}),
         readScope,
         folderOrLabel: asStr(f.folderOrLabel) ?? DEFAULT_EMAIL_FOLDER_OR_LABEL,
       } : {}),

@@ -56,5 +56,27 @@ export async function handleMachineIm({ request, env, url }: RouterContext): Pro
     }
   }
 
+  const capMatch = url.pathname.match(/^\/community-machine\/by-id\/([^/]+)\/capabilities$/)
+  if (capMatch && request.method === "GET") {
+    const machineId = decodePathSegment(capMatch[1])
+    if (!machineId) return Response.json({ error: "invalid machineId" }, { status: 400 })
+    try {
+      const doNames = await queries.communityMachine.getActiveDoNamesForMachine(createDb(env.DB), machineId)
+      let online = false
+      let emailOAuth = false
+      for (const name of doNames) {
+        const stub = env.WS_DO.get(env.WS_DO.idFromName("community-machine:" + name))
+        const res = await stub.fetch(new Request("http://internal/capabilities"))
+        if (!res.ok) continue
+        const body = (await res.json()) as { online?: unknown; emailOAuth?: unknown }
+        online = online || Boolean(body.online)
+        emailOAuth = emailOAuth || Boolean(body.emailOAuth)
+      }
+      return Response.json({ online, emailOAuth })
+    } catch {
+      return Response.json({ error: "machine capabilities unavailable" }, { status: 503 })
+    }
+  }
+
   return null
 }

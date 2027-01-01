@@ -4,8 +4,9 @@ import {
   BOT_WEBHOOK_PROVIDER_META,
   DEFAULT_BOT_IM_CONFIG,
   DEFAULT_EMAIL_FOLDER_OR_LABEL,
-  DEFAULT_EMAIL_OUTBOUND_POLICY,
   DEFAULT_EMAIL_READ_SCOPE,
+  DEFAULT_EMAIL_REPLY_MODE,
+  mapReplyModeToOutboundPolicy,
   defaultBotImAccessPolicy,
   isFeishuFamilyProvider,
   normalizeStrictEmailAddress,
@@ -21,6 +22,7 @@ import { queries, type Database } from "@alook/shared/db"
 import type { OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import type { ApiCommunityActor } from "../types"
 import {
+  checkMachineEmailOAuthCapability,
   decryptOutboundImCreds,
   deleteTelegramWebhook,
   encryptOutboundImCreds,
@@ -187,7 +189,13 @@ async function syncBotTriggerToMachine(
       ? {
           accountEmail: webhook.config.accountEmail ?? null,
           folderOrLabel: webhook.config.folderOrLabel ?? DEFAULT_EMAIL_FOLDER_OR_LABEL,
-          outboundPolicy: webhook.config.outboundPolicy ?? DEFAULT_EMAIL_OUTBOUND_POLICY,
+          outboundPolicy: mapReplyModeToOutboundPolicy(
+            webhook.config.replyMode ?? DEFAULT_EMAIL_REPLY_MODE,
+            webhook.config.outboundPolicy,
+          ),
+          ...(webhook.config.replyMode && webhook.config.replyMode !== DEFAULT_EMAIL_REPLY_MODE
+            ? { replyMode: webhook.config.replyMode }
+            : {}),
           readScope: webhook.config.readScope ?? DEFAULT_EMAIL_READ_SCOPE,
         }
       : {}),
@@ -251,6 +259,21 @@ function buildValidatedFeishuCreds(
   }
 }
 
+async function checkEmailReplyModeCapability(
+  env: ApiWsDoEnv, category: string, machineId: string | null, replyMode: BotImConfig["replyMode"],
+): Promise<{ ok: false; status: 409; error: string } | null> {
+  if (category !== "email" || !replyMode || replyMode === DEFAULT_EMAIL_REPLY_MODE) return null
+  const cap = await checkMachineEmailOAuthCapability(env, machineId)
+  if (cap === "supported") return null
+  return {
+    ok: false,
+    status: 409,
+    error: cap === "offline"
+      ? "This computer is offline."
+      : "Update Alook on this computer to use this reply mode.",
+  }
+}
+
 export async function executeCreateBotWebhook(
   env: ApiWebhookMutationEnv,
   db: Database,
@@ -258,18 +281,16 @@ export async function executeCreateBotWebhook(
   ownerUserId: string,
   bot: ApiOwnedTriggerBot,
   body: BotWebhookCreateInput,
+  options?: { includeEmailMeta?: boolean },
 ): Promise<
-  | {
-      ok: true
-      webhook: BotWebhookSummary
-      webhookUrl?: string
-      signingSecret: string | null
-    }
-  | { ok: false; status: 400 | 503; error: string }
+  | { ok: true; webhook: BotWebhookSummary; webhookUrl?: string; signingSecret: string | null }
+  | { ok: false; status: 400 | 409 | 503; error: string }
 > {
   const meta = BOT_WEBHOOK_PROVIDER_META[body.provider]
   const secretErr = checkWebhookSecretFlags(meta, body)
   if (secretErr) return { ok: false, status: 400, error: secretErr }
+  const capErr = await checkEmailReplyModeCapability(env, meta.category, bot.machineId, body.replyMode)
+  if (capErr) return capErr
 
   const { token: rawToken, tokenHash } = await rotateWebhookToken()
   const webhookUrl =
@@ -290,7 +311,8 @@ export async function executeCreateBotWebhook(
     config.allowedSenders = checked.senders
     config.accountEmail = body.accountEmail ?? null
     config.folderOrLabel = body.folderOrLabel ?? DEFAULT_EMAIL_FOLDER_OR_LABEL
-    config.outboundPolicy = body.outboundPolicy ?? DEFAULT_EMAIL_OUTBOUND_POLICY
+    config.replyMode = body.replyMode ?? DEFAULT_EMAIL_REPLY_MODE
+    config.outboundPolicy = mapReplyModeToOutboundPolicy(config.replyMode, body.outboundPolicy)
     config.readScope = body.readScope ?? DEFAULT_EMAIL_READ_SCOPE
     config.accessPolicy = deriveEmailAccessPolicy(config.readScope)
     config.requireMentionInGroups = false
@@ -400,7 +422,7 @@ export async function executeCreateBotWebhook(
   const machineContext = await getBotMachineContext(db, ownerUserId, bot.machineId)
   return {
     ok: true,
-    webhook: toBotWebhookSummary(created.webhook, null, machineContext),
+    webhook: toBotWebhookSummary(created.webhook, null, machineContext, options),
     ...(webhookUrl !== undefined ? { webhookUrl } : {}),
     signingSecret: returnedSigningSecret,
   }
@@ -414,26 +436,21 @@ export async function executeUpdateBotWebhook(
   bot: ApiOwnedTriggerBot,
   webhookId: string,
   body: BotWebhookUpdateInput,
+  options?: { includeEmailMeta?: boolean },
 ): Promise<
-  | {
-      ok: true
-      webhook: BotWebhookSummary
-      webhookUrl?: string
-      signingSecret?: string | null
-    }
-  | { ok: false; status: 400 | 404 | 503; error: string }
+  | { ok: true; webhook: BotWebhookSummary; webhookUrl?: string; signingSecret?: string | null }
+  | { ok: false; status: 400 | 404 | 409 | 503; error: string }
 > {
-  const existing = await queries.communityBotWebhook.getBotWebhookById(
-    db,
-    ownerUserId,
-    bot.id,
-    webhookId,
-  )
+  const existing = await queries.communityBotWebhook.getBotWebhookById(db, ownerUserId, bot.id, webhookId)
   if (!existing) return { ok: false, status: 404, error: "webhook not found" }
 
   const meta = BOT_WEBHOOK_PROVIDER_META[existing.provider]
   const secretErr = checkWebhookSecretFlags(meta, body)
   if (secretErr) return { ok: false, status: 400, error: secretErr }
+  if (body.replyMode !== existing.config.replyMode) {
+    const capErr = await checkEmailReplyModeCapability(env, meta.category, bot.machineId, body.replyMode)
+    if (capErr) return capErr
+  }
 
   let newToken: string | undefined
   let newTokenHash: string | undefined
@@ -462,7 +479,14 @@ export async function executeUpdateBotWebhook(
   if (meta.category === "email") {
     if (assignDefined(nextConfig, "accountEmail", body.accountEmail)) hasConfig = true
     if (assignDefined(nextConfig, "folderOrLabel", body.folderOrLabel)) hasConfig = true
+    if (assignDefined(nextConfig, "replyMode", body.replyMode)) hasConfig = true
     if (assignDefined(nextConfig, "outboundPolicy", body.outboundPolicy)) hasConfig = true
+    const effectiveReplyMode = nextConfig.replyMode ?? DEFAULT_EMAIL_REPLY_MODE
+    const enforcedOutbound = mapReplyModeToOutboundPolicy(effectiveReplyMode, nextConfig.outboundPolicy)
+    if (nextConfig.outboundPolicy !== enforcedOutbound) {
+      nextConfig.outboundPolicy = enforcedOutbound
+      hasConfig = true
+    }
     if (assignDefined(nextConfig, "readScope", body.readScope)) hasConfig = true
     const derivedPolicy = deriveEmailAccessPolicy(nextConfig.readScope)
     if (nextConfig.accessPolicy !== derivedPolicy) {
@@ -733,7 +757,7 @@ export async function executeUpdateBotWebhook(
     signingSecret?: string | null
   } = {
     ok: true,
-    webhook: toBotWebhookSummary(updated, lastDelivery, machineContext),
+    webhook: toBotWebhookSummary(updated, lastDelivery, machineContext, options),
   }
 
   if (
@@ -801,6 +825,7 @@ export async function executeAllowBotImSender(
   webhookId: string,
   senderId: string,
   ownerAuth?: OwnerAuthEnvelope,
+  options?: { includeEmailMeta?: boolean },
 ): Promise<
   | { ok: true; webhook: BotWebhookSummary; added: boolean }
   | { ok: false; status: 400 | 404; error: string }
@@ -841,7 +866,7 @@ export async function executeAllowBotImSender(
   ])
   return {
     ok: true,
-    webhook: toBotWebhookSummary(result.webhook, lastDelivery, machineContext),
+    webhook: toBotWebhookSummary(result.webhook, lastDelivery, machineContext, options),
     added: result.added,
   }
 }

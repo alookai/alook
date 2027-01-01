@@ -1,5 +1,7 @@
 "use client"
 
+import * as m from "#paraglide/messages"
+import { useEffect, useRef } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   BotImAllowSenderResponseSchema,
@@ -24,6 +26,8 @@ import {
   type EmailConnectRequest,
   type EmailConnectResult,
 } from "@alook/shared"
+import { getErrorMessage } from "@/lib/api/client"
+import { isAbortError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import {
@@ -53,6 +57,10 @@ function toLastDelivery(delivery: BotWebhookDelivery): BotWebhookSummary["lastDe
   }
 }
 
+const withEmailMeta = <T extends { query?: Record<string, string | number | boolean | null | undefined> }>(
+  opts?: T,
+) => ({ ...opts, query: { ...opts?.query, emailMeta: "1" } })
+
 export function useBotWebhooks(
   botId: string,
   open: boolean,
@@ -67,7 +75,10 @@ export function useBotWebhooks(
     const [existing, machineId] = await Promise.all([
       resolveBotWebhookForOwnerSign(
         client, botId, webhookId,
-        () => origin.run((opts) => webSdk.bots.listWebhooks(botId, opts), { signal: view.signal, assertActive: view }),
+        () => origin.run(
+          (opts) => webSdk.bots.listWebhooks(botId, withEmailMeta(opts)),
+          { signal: view.signal, assertActive: view },
+        ),
       ),
       resolveMachineId(),
     ])
@@ -75,7 +86,7 @@ export function useBotWebhooks(
     return { existing, machineId, provider: asImProvider(existing?.provider) }
   }
 
-  const query = useQuery<{ webhooks: BotWebhookSummary[] }>({
+  const query = useQuery<{ webhooks: BotWebhookSummary[]; gmailOAuthEnabled?: boolean }>({
     queryKey,
     enabled: open && Boolean(botId),
     staleTime: 0,
@@ -85,7 +96,7 @@ export function useBotWebhooks(
       const view = source.capture()
       view()
       const raw = await origin.run(
-        (options) => webSdk.bots.listWebhooks(botId, options),
+        (options) => webSdk.bots.listWebhooks(botId, withEmailMeta(options)),
         { signal: AbortSignal.any([signal, view.signal]), assertActive: view },
       )
       view()
@@ -109,14 +120,15 @@ export function useBotWebhooks(
         })
         : null
       const raw = await origin.run(
-        (options) => webSdk.bots.createWebhook(botId, input, withOwnerSign(options, spec)),
+        (options) => webSdk.bots.createWebhook(botId, input, withEmailMeta(withOwnerSign(options, spec))),
         { signal: view.signal, assertActive: view },
       )
       view()
       return BotWebhookCreateResponseSchema.parse(raw)
     },
     onSuccess: (created) => {
-      client.setQueryData<{ webhooks: BotWebhookSummary[] }>(queryKey, (current) => ({
+      client.setQueryData<{ webhooks: BotWebhookSummary[]; gmailOAuthEnabled?: boolean }>(queryKey, (current) => ({
+        ...current,
         webhooks: [
           created.webhook,
           ...(current?.webhooks.filter((item) => item.id !== created.webhook.id) ?? []),
@@ -144,16 +156,17 @@ export function useBotWebhooks(
         })
         : null
       const raw = await origin.run(
-        (options) => webSdk.bots.updateWebhook(botId, webhookId, input, withOwnerSign(options, spec)),
+        (options) => webSdk.bots.updateWebhook(botId, webhookId, input, withEmailMeta(withOwnerSign(options, spec))),
         { signal: view.signal, assertActive: view },
       )
       view()
       return BotWebhookUpdateResponseSchema.parse(raw)
     },
     onSuccess: (updated) => {
-      client.setQueryData<{ webhooks: BotWebhookSummary[] }>(queryKey, (current) => {
+      client.setQueryData<{ webhooks: BotWebhookSummary[]; gmailOAuthEnabled?: boolean }>(queryKey, (current) => {
         if (!current) return { webhooks: [updated.webhook] }
         return {
+          ...current,
           webhooks: current.webhooks.map((item) =>
             item.id === updated.webhook.id ? updated.webhook : item,
           ),
@@ -182,9 +195,9 @@ export function useBotWebhooks(
       view()
     },
     onSuccess: (_, webhookId) => {
-      client.setQueryData<{ webhooks: BotWebhookSummary[] }>(queryKey, (current) =>
+      client.setQueryData<{ webhooks: BotWebhookSummary[]; gmailOAuthEnabled?: boolean }>(queryKey, (current) =>
         current
-          ? { webhooks: current.webhooks.filter((item) => item.id !== webhookId) }
+          ? { ...current, webhooks: current.webhooks.filter((item) => item.id !== webhookId) }
           : current,
       )
       client.removeQueries({
@@ -213,9 +226,10 @@ export function useBotWebhooks(
       return BotWebhookTestResponseSchema.parse(raw)
     },
     onSuccess: ({ delivery }, webhookId) => {
-      client.setQueryData<{ webhooks: BotWebhookSummary[] }>(queryKey, (current) =>
+      client.setQueryData<{ webhooks: BotWebhookSummary[]; gmailOAuthEnabled?: boolean }>(queryKey, (current) =>
         current
           ? {
+              ...current,
               webhooks: current.webhooks.map((item) =>
                 item.id === webhookId
                   ? {
@@ -262,16 +276,18 @@ export function useBotWebhooks(
         })
         : null
       const raw = await origin.run(
-        (options) => webSdk.bots.allowWebhookSender(botId, webhookId, senderId, withOwnerSign(options, spec)),
+        (options) =>
+          webSdk.bots.allowWebhookSender(botId, webhookId, senderId, withEmailMeta(withOwnerSign(options, spec))),
         { signal: view.signal, assertActive: view },
       )
       view()
       return BotImAllowSenderResponseSchema.parse(raw)
     },
     onSuccess: ({ webhook }) => {
-      client.setQueryData<{ webhooks: BotWebhookSummary[] }>(queryKey, (current) => {
+      client.setQueryData<{ webhooks: BotWebhookSummary[]; gmailOAuthEnabled?: boolean }>(queryKey, (current) => {
         if (!current) return { webhooks: [webhook] }
         return {
+          ...current,
           webhooks: current.webhooks.map((item) => (item.id === webhook.id ? webhook : item)),
         }
       })
@@ -325,16 +341,17 @@ export function useBotWebhooks(
     mutationKey: [...queryKey, "email-connect"],
     retry: false,
     mutationFn: async ({ triggerId, input }) => {
-      const view = source.capture()
-      view()
+      const isOAuth = input.authType === "oauth"
+      const view = isOAuth ? null : source.capture()
+      view?.()
       const machineId = await resolveMachineId()
-      view()
+      view?.()
       const spec = buildEmailConnectSignSpec(botId, triggerId, machineId, input.accountEmail)
       const raw = await origin.run(
         (options) => webSdk.bots.connectEmailTrigger(botId, triggerId, input, withOwnerSign(options, spec)),
-        { signal: view.signal, assertActive: view },
+        view ? { signal: view.signal, assertActive: view } : undefined,
       )
-      view()
+      view?.()
       return EmailConnectResultSchema.parse(raw)
     },
     onSuccess: () => {
@@ -345,6 +362,7 @@ export function useBotWebhooks(
   return {
     ...query,
     webhooks: query.data?.webhooks ?? [],
+    gmailOAuthEnabled: query.data?.gmailOAuthEnabled ?? false,
     createWebhook: createMutation.mutateAsync,
     updateWebhook: (webhookId: string, input: BotWebhookUpdateInput) =>
       updateMutation.mutateAsync({ webhookId, input }),
@@ -379,6 +397,131 @@ export function useBotWebhooks(
       connectEmailMutation.isPending,
     capture: source.capture,
   }
+}
+
+type PendingGmailOAuth =
+  | { kind: "handoff"; handoffToken: string; botId: string; webhookId: string; accountEmail: string }
+  | { kind: "error"; code: string }
+
+let pendingGmailOAuth: PendingGmailOAuth | null = null
+const inFlightGmailOAuth = new Map<string, Promise<EmailConnectResult>>()
+
+export function resetGmailOAuthHandoffForTests(): void {
+  pendingGmailOAuth = null
+  inFlightGmailOAuth.clear()
+}
+
+function captureGmailOAuthHash(): PendingGmailOAuth | null {
+  if (typeof window === "undefined") return pendingGmailOAuth
+  const hash = window.location.hash
+  if (!hash) return pendingGmailOAuth
+  const isErr = hash.startsWith("#gmail_oauth_error=")
+  if (!isErr && !hash.startsWith("#gmail_oauth=")) return pendingGmailOAuth
+  window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`)
+  if (isErr) {
+    try {
+      return (pendingGmailOAuth = { kind: "error", code: decodeURIComponent(hash.slice(19)) || "failed" })
+    } catch {
+      return (pendingGmailOAuth = { kind: "error", code: "failed" })
+    }
+  }
+  try {
+    const p = JSON.parse(decodeURIComponent(hash.slice(13))) as Partial<
+      Extract<PendingGmailOAuth, { kind: "handoff" }>
+    >
+    if (p?.handoffToken && p.botId && p.webhookId && p.accountEmail) {
+      return (pendingGmailOAuth = {
+        kind: "handoff", handoffToken: p.handoffToken, botId: p.botId,
+        webhookId: p.webhookId, accountEmail: p.accountEmail,
+      })
+    }
+  } catch { /* invalid payload */ }
+  return (pendingGmailOAuth = { kind: "error", code: "invalid_handoff" })
+}
+
+function consumePendingOAuthError(
+  pending: PendingGmailOAuth,
+  onError: (msg: string) => void,
+): pending is Extract<PendingGmailOAuth, { kind: "error" }> {
+  if (pending.kind !== "error") return false
+  pendingGmailOAuth = null
+  if (pending.code !== "cancelled") onError(m.community_bots_webhook_err_saved_verify_gmail())
+  return true
+}
+
+export function useGmailOAuthBootHandoff<T extends { id: string }>(opts: {
+  bots: readonly T[]; botsResolved?: boolean
+  openWebhooks: (bot: T) => void; onError: (message: string) => void
+}): void {
+  const openedRef = useRef<string | null>(null)
+  const optsRef = useRef(opts)
+  useEffect(() => { optsRef.current = opts }, [opts])
+  useEffect(() => {
+    const pending = captureGmailOAuthHash()
+    if (!pending || consumePendingOAuthError(pending, optsRef.current.onError)) return
+    if (openedRef.current === pending.handoffToken) return
+    const bot = optsRef.current.bots.find((b) => b.id === pending.botId)
+    if (!bot) {
+      if (opts.botsResolved) {
+        pendingGmailOAuth = null
+        optsRef.current.onError(m.community_bots_webhook_err_saved_verify_gmail())
+      }
+      return
+    }
+    openedRef.current = pending.handoffToken
+    optsRef.current.openWebhooks(bot)
+  }, [opts.bots, opts.botsResolved])
+}
+
+export function useGmailOAuthReturnHandoff(opts: {
+  botId: string; enabled: boolean
+  onConnect: (triggerId: string, input: EmailConnectRequest) => Promise<EmailConnectResult>
+  onConnected: (accountEmail: string) => void; onError: (message: string) => void
+  onBfcacheRestore?: () => void
+}): void {
+  const optsRef = useRef(opts)
+  useEffect(() => { optsRef.current = opts }, [opts])
+  useEffect(() => {
+    if (!opts.enabled || typeof window === "undefined") return
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) optsRef.current.onBfcacheRestore?.()
+    }
+    window.addEventListener("pageshow", onPageShow)
+    return () => window.removeEventListener("pageshow", onPageShow)
+  }, [opts.enabled])
+  useEffect(() => {
+    if (!opts.enabled) return
+    const pending = captureGmailOAuthHash()
+    if (!pending || consumePendingOAuthError(pending, optsRef.current.onError)) return
+    if (pending.botId !== opts.botId) return
+    const key = `${pending.botId}:${pending.webhookId}:${pending.handoffToken}`
+    const promise = inFlightGmailOAuth.get(key) ?? optsRef.current.onConnect(pending.webhookId, {
+      authType: "oauth", accountEmail: pending.accountEmail, handoffToken: pending.handoffToken,
+    })
+    inFlightGmailOAuth.set(key, promise)
+    let active = true
+    const fallbackErr = m.community_bots_webhook_err_saved_verify_gmail()
+    const clear = () => {
+      if (pendingGmailOAuth?.kind === "handoff" && pendingGmailOAuth.handoffToken === pending.handoffToken) {
+        pendingGmailOAuth = null
+      }
+      inFlightGmailOAuth.delete(key)
+    }
+    void promise.then(
+      (res) => {
+        clear()
+        if (!active) return
+        if (res.ok) optsRef.current.onConnected(res.accountEmail)
+        else optsRef.current.onError(res.error || fallbackErr)
+      },
+      (err) => {
+        clear()
+        if (!active || isAbortError(err)) return
+        optsRef.current.onError(getErrorMessage(err, fallbackErr))
+      },
+    )
+    return () => { active = false }
+  }, [opts.botId, opts.enabled])
 }
 
 export function useBotWebhookDeliveries(

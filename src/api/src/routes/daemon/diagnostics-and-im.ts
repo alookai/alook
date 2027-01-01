@@ -2,10 +2,12 @@ import {
   DEFAULT_EMAIL_FOLDER_OR_LABEL,
   DEFAULT_EMAIL_OUTBOUND_POLICY,
   DEFAULT_EMAIL_READ_SCOPE,
+  DEFAULT_EMAIL_REPLY_MODE,
   DIAGNOSTIC_GZIP_MAX_BYTES,
   DaemonImDeliveryReportSchema,
   DiagnosticReportIdSchema,
   createLogger,
+  mapReplyModeToOutboundPolicy,
   mapWithConcurrency,
   type BotDaemonTriggerProvider,
   type DaemonImTriggerConfig,
@@ -213,12 +215,19 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
         allowedSenders: row.config.allowedSenders,
         instruction: row.instruction,
         ...(row.category === "email"
-          ? {
-              accountEmail: row.config.accountEmail ?? null,
-              folderOrLabel: row.config.folderOrLabel ?? DEFAULT_EMAIL_FOLDER_OR_LABEL,
-              outboundPolicy: row.config.outboundPolicy ?? DEFAULT_EMAIL_OUTBOUND_POLICY,
-              readScope: row.config.readScope ?? DEFAULT_EMAIL_READ_SCOPE,
-            }
+          ? (() => {
+              const replyMode = row.config.replyMode ?? DEFAULT_EMAIL_REPLY_MODE
+              const outboundPolicy = mapReplyModeToOutboundPolicy(
+                replyMode, row.config.outboundPolicy ?? DEFAULT_EMAIL_OUTBOUND_POLICY,
+              )
+              return {
+                accountEmail: row.config.accountEmail ?? null,
+                folderOrLabel: row.config.folderOrLabel ?? DEFAULT_EMAIL_FOLDER_OR_LABEL,
+                outboundPolicy,
+                ...(replyMode !== DEFAULT_EMAIL_REPLY_MODE ? { replyMode } : {}),
+                readScope: row.config.readScope ?? DEFAULT_EMAIL_READ_SCOPE,
+              }
+            })()
           : {}),
       }))
     return c.json({ triggers }, 200)

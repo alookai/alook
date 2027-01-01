@@ -365,6 +365,7 @@ export const tid = {
   botEmailAddressInput: "bot-email-address-input",
   botEmailAppPasswordInput: "bot-email-app-password-input",
   botEmailOutboundPolicy: (policy: "approval_required" | "auto_send") => `bot-email-outbound-policy-${policy}`,
+  botEmailReplyMode: (mode: "ask_first" | "draft_only" | "read_only") => `bot-email-reply-mode-${mode}`,
   botEmailAllowedSendersInput: "bot-email-allowed-senders-input",
   botEmailFolderInput: "bot-email-folder-input",
   botEmailReadScope: (scope: "allowed_senders" | "folder") => `bot-email-read-scope-${scope}`,

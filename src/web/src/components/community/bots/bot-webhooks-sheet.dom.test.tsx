@@ -1,8 +1,12 @@
-import React from "react"
+import React, { StrictMode, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as m from "#paraglide/messages"
 import { setLocale } from "#paraglide/runtime"
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import {
+  resetGmailOAuthHandoffForTests,
+  useGmailOAuthBootHandoff,
+} from "@/hooks/community/use-bot-webhooks"
 import { privacyHref } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
 import {
@@ -40,7 +44,20 @@ const mocks = vi.hoisted(() => ({
   routerPush: vi.fn(),
   cancelPendingNavigation: vi.fn(),
   trackAnalyticsEvent: vi.fn(),
+  isTauri: false,
+  gmailOAuthEnabled: true,
+  openExternalLink: vi.fn(),
 }))
+
+vi.mock("@alook/shared/mode", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared/mode")>()
+  return { ...actual, isTauri: () => mocks.isTauri }
+})
+
+vi.mock("@/lib/external-link", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/external-link")>()
+  return { ...actual, openExternalLink: (...args: unknown[]) => mocks.openExternalLink(...args) }
+})
 
 vi.mock("sonner", () => ({
   toast: {
@@ -49,10 +66,16 @@ vi.mock("sonner", () => ({
   },
 }))
 
-vi.mock("@/hooks/community/use-bot-webhooks", () => ({
-  useBotWebhooks: () => ({
-    data: (mocks.isPending || mocks.isError) && mocks.webhooks.length === 0 ? undefined : { webhooks: mocks.webhooks },
-    webhooks: mocks.webhooks,
+vi.mock("@/hooks/community/use-bot-webhooks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/community/use-bot-webhooks")>()
+  return {
+    ...actual,
+    useBotWebhooks: () => ({
+      data: (mocks.isPending || mocks.isError) && mocks.webhooks.length === 0
+        ? undefined
+        : { webhooks: mocks.webhooks, gmailOAuthEnabled: mocks.gmailOAuthEnabled },
+      webhooks: mocks.webhooks,
+      gmailOAuthEnabled: mocks.gmailOAuthEnabled,
     isPending: mocks.isPending,
     isError: mocks.isError,
     isFetching: mocks.isFetching,
@@ -95,7 +118,8 @@ vi.mock("@/hooks/community/use-bot-webhooks", () => ({
       refetch: vi.fn(),
     }
   },
-}))
+  }
+})
 
 vi.mock("@/hooks/community/use-community-view-source", () => ({
   useCommunityViewSource: () => ({
@@ -304,6 +328,8 @@ describe("BotWebhooksSheet", () => {
     mocks.deliveriesPending = false
     mocks.deliveriesError = false
     mocks.startBotChatPending = false
+    mocks.isTauri = false
+    mocks.gmailOAuthEnabled = true
   })
 
   it("renders Triggers dual tabs (IM | Webhooks), separates Slack into IM, and supports GitHub webhook creation", async () => {
@@ -1186,9 +1212,10 @@ describe("BotWebhooksSheet", () => {
 
     const view = renderSheet()
 
-    // Switch to empty Email tab -> shows Email provider chooser -> click Gmail
+    // Switch to empty Email tab -> shows Email provider chooser -> click Gmail -> switch to App Password
     fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    fireEvent.click(view.getByRole("button", { name: m.community_bots_email_use_app_password() }))
 
     // Setup instructions are collapsed by default on new Gmail setup and expand/collapse via DisclosureToggle
     const guideToggle = view.getByRole("button", { name: /How to get a 16-letter Google App Password/ })
@@ -1229,62 +1256,65 @@ describe("BotWebhooksSheet", () => {
     submitForm()
     expect(view.getByText(/Google App Password must be 16 letters/)).toBeInTheDocument()
 
-    // Overlong folder name -> inline error
-    fireEvent.click(view.getByRole("button", { name: /Mail filters & name/i }))
+    // Valid App Password create -> connect fails -> transitions to edit mode with initialError (no duplicate trigger!)
     fireEvent.change(pwdInput, { target: { value: "abcd efgh ijkl mnop" } })
-    fireEvent.change(view.getByTestId(tid.botEmailFolderInput), { target: { value: "a".repeat(200) } })
-    submitForm()
-    expect(view.getByText(/Mailbox folder or label must be/)).toBeInTheDocument()
-    fireEvent.change(view.getByTestId(tid.botEmailFolderInput), { target: { value: "" } })
-
-    // Invalid allowed sender -> inline error
-    fireEvent.change(pwdInput, { target: { value: "abcd efgh ijkl mnop" } })
-    fireEvent.change(view.getByTestId(tid.botEmailAllowedSendersInput), { target: { value: "bad-sender" } })
-    submitForm()
-    expect(view.getByText(/is not a valid email address/)).toBeInTheDocument()
-
-    // Valid inputs + switch outbound policy & read scope + custom folder -> create succeeds, connect fails -> transitions to edit mode with initialError (no duplicate trigger!)
-    fireEvent.change(view.getByTestId(tid.botEmailAllowedSendersInput), { target: { value: "owner@gmail.com\nboss@example.com" } })
-    fireEvent.change(view.getByTestId(tid.botEmailFolderInput), { target: { value: "Work" } })
-    fireEvent.click(view.getByTestId(tid.botEmailOutboundPolicy("auto_send")))
-    fireEvent.click(view.getByTestId(tid.botEmailReadScope("folder")))
     fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
 
     await waitFor(() => expect(mocks.createWebhook).toHaveBeenCalledWith(expect.objectContaining({
       provider: "gmail",
       accountEmail: "owner@gmail.com",
-      folderOrLabel: "Work",
-      outboundPolicy: "auto_send",
-      readScope: "folder",
-      accessPolicy: "anyone",
+      folderOrLabel: "INBOX",
+      outboundPolicy: "approval_required",
+      readScope: "allowed_senders",
+      accessPolicy: "allowlist",
     })))
     await waitFor(() => expect(view.getByText("Gmail rejected the App Password.")).toBeInTheDocument())
 
-    // Failed retry from edit mode preserves the Gmail verification error instead of swallowing it behind fallback copy
+    // Overlong folder & invalid sender validation in edit mode (with valid password so folder/sender rules run)
     fireEvent.change(view.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "aaaa bbbb cccc dddd" } })
+    fireEvent.click(view.getByRole("button", { name: /Mail filters & name/i }))
+    fireEvent.change(view.getByTestId(tid.botEmailFolderInput), { target: { value: "a".repeat(200) } })
+    submitForm()
+    expect(view.getByText(/Mailbox folder or label must be/)).toBeInTheDocument()
+    fireEvent.change(view.getByTestId(tid.botEmailFolderInput), { target: { value: "" } })
+    fireEvent.change(view.getByTestId(tid.botEmailAllowedSendersInput), { target: { value: "bad-sender" } })
+    submitForm()
+    expect(view.getByText(/is not a valid email address/)).toBeInTheDocument()
+    fireEvent.change(view.getByTestId(tid.botEmailAllowedSendersInput), {
+      target: { value: "owner@gmail.com\nboss@example.com" },
+    })
+
+    // Failed retry from edit mode preserves the Gmail verification error instead of swallowing it behind fallback copy
     fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
     await waitFor(() => expect(view.getByText("App Password revoked in Google.")).toBeInTheDocument())
 
     // Retry from edit mode with fixed password -> calls updateWebhook + connectEmail -> returns to list with toast
     fireEvent.change(view.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "wxyz wxyz wxyz wxyz" } })
-    fireEvent.click(view.getByRole("button", { name: /Mail filters & name/i }))
     fireEvent.change(view.getByTestId(tid.botEmailFolderInput), { target: { value: "Inbox" } })
+    fireEvent.click(view.getByTestId(tid.botEmailReadScope("folder")))
     fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
 
     await waitFor(() => expect(mocks.updateWebhook).toHaveBeenCalledWith("em_new_1", expect.objectContaining({ folderOrLabel: "INBOX" })))
     await waitFor(() => expect(mocks.connectEmail).toHaveBeenLastCalledWith("em_new_1", { accountEmail: "owner@gmail.com", appPassword: "wxyzwxyzwxyzwxyz" }))
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Trigger updated")
 
-    // Edit connected Gmail: Update App Password + guide work and save without password
+    // Edit connected Gmail: Update App Password + guide work and save replyMode without password
     mocks.webhooks = [{ ...createdGmail, connectionStatus: "connected", machineName: "MacBook Pro", machineOnline: true }]
-    mocks.updateWebhook.mockResolvedValueOnce({ webhook: { ...createdGmail, connectionStatus: "connected", outboundPolicy: "approval_required" } })
+    mocks.updateWebhook.mockResolvedValueOnce({
+      webhook: { ...createdGmail, connectionStatus: "connected", replyMode: "draft_only" },
+    })
     view.rerenderSheet()
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_new_1")))
     fireEvent.click(view.getByRole("button", { name: m.community_bots_email_update_app_password() }))
     fireEvent.click(view.getByRole("button", { name: /How to get a 16-letter Google App Password/ }))
-    fireEvent.click(view.getByTestId(tid.botEmailOutboundPolicy("approval_required")))
+    fireEvent.click(view.getByTestId(tid.botEmailReplyMode("draft_only")))
     fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() => expect(mocks.updateWebhook).toHaveBeenLastCalledWith("em_new_1", expect.objectContaining({ outboundPolicy: "approval_required" })))
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenLastCalledWith(
+        "em_new_1",
+        expect.objectContaining({ replyMode: "draft_only", outboundPolicy: "approval_required" }),
+      ),
+    )
 
     // Create + immediate connect success path -> returns to list with "<name> connected" toast
     view.unmount()
@@ -1296,6 +1326,7 @@ describe("BotWebhooksSheet", () => {
     )
     fireEvent.click(view2.getByTestId(tid.botTriggersTab("email")))
     fireEvent.click(view2.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    fireEvent.click(view2.getByRole("button", { name: m.community_bots_email_use_app_password() }))
     fireEvent.change(view2.getByTestId(tid.botEmailAddressInput), { target: { value: "owner@gmail.com" } })
     fireEvent.change(view2.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "abcd efgh ijkl mnop" } })
     fireEvent.click(view2.getByTestId(tid.botWebhookSubmit))
@@ -1796,36 +1827,37 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_paused")))
     expect(view.getByText("paused@gmail.com")).toBeInTheDocument()
-    fireEvent.click(view.getByTestId(tid.botEmailOutboundPolicy("auto_send")))
+    fireEvent.click(view.getByTestId(tid.botEmailReplyMode("draft_only")))
     fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
     await waitFor(() =>
       expect(mocks.updateWebhook).toHaveBeenCalledWith(
         "em_paused",
-        expect.objectContaining({ outboundPolicy: "auto_send" }),
+        expect.objectContaining({ replyMode: "draft_only" }),
       ),
     )
     expect(mocks.connectEmail).not.toHaveBeenCalled()
 
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_offline")))
-    fireEvent.click(view.getByTestId(tid.botEmailOutboundPolicy("auto_send")))
+    fireEvent.click(view.getByTestId(tid.botEmailReplyMode("read_only")))
     fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
     await waitFor(() =>
       expect(mocks.updateWebhook).toHaveBeenCalledWith(
         "em_offline",
-        expect.objectContaining({ outboundPolicy: "auto_send" }),
+        expect.objectContaining({ replyMode: "read_only" }),
       ),
     )
     expect(mocks.connectEmail).not.toHaveBeenCalled()
 
-    // session_expired auto-expands App Password inputs with Expired status badge
+    // session_expired auto-expands App Password inputs with Sign-in expired status badge
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_expired")))
-    expect(view.getByText(m.community_bots_trigger_status_expired())).toBeInTheDocument()
+    expect(view.getByText(m.community_bots_email_signin_expired())).toBeInTheDocument()
     expect(view.getByTestId(tid.botEmailAppPasswordInput)).toBeInTheDocument()
     fireEvent.click(view.getByRole("button", { name: "Cancel" }))
 
     // Dirty change-provider guard on create view
     fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    fireEvent.click(view.getByRole("button", { name: m.community_bots_email_use_app_password() }))
     fireEvent.change(view.getByTestId(tid.botEmailAddressInput), { target: { value: "draft@gmail.com" } })
     fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
     expect(view.getByText("Discard unsaved changes?")).toBeInTheDocument()
@@ -1995,11 +2027,24 @@ describe("BotWebhooksSheet", () => {
     zhView.unmount()
     setLocale("en", { reload: false })
 
-    // 2. P1-2: default Gmail create & empty-allowlist edit never say "All senders"
-    mocks.webhooks = []
-    const scopeView = renderSheet()
-    fireEvent.click(scopeView.getByTestId(tid.botTriggersTab("email")))
-    fireEvent.click(scopeView.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    // 2. P1-2: empty-allowlist Gmail edit never says "All senders" when readScope is allowed_senders
+    const emptyAllowlistGmail = webhookItem({
+      id: "em_empty_allow",
+      name: "Gmail",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      connectionStatus: "connected",
+      accountEmail: "empty@gmail.com",
+      allowedSenders: [],
+      readScope: "allowed_senders",
+    })
+    mocks.webhooks = [emptyAllowlistGmail]
+    const scopeView = render(
+      <BotWebhooksSheet
+        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: emptyAllowlistGmail }}
+      />,
+    )
     const createFiltersBtn = scopeView.getByRole("button", { name: /Mail filters & name/i })
     expect(createFiltersBtn).toHaveTextContent(m.community_bots_trigger_allowed_senders_only())
     expect(createFiltersBtn).not.toHaveTextContent(m.community_bots_email_summary_all_senders())
@@ -2134,5 +2179,485 @@ describe("BotWebhooksSheet", () => {
     expect(liveView.queryByText("Discard unsaved changes?")).toBeNull()
     expect(liveView.queryByTestId(tid.botWebhookSubmit)).toBeNull()
     liveView.unmount()
+  })
+
+  it("renders actionError on Google auth failure and first-connect on placeholder", async () => {
+    mocks.webhooks = []
+    mocks.createWebhook.mockRejectedValueOnce(new Error("Trigger creation rate limited"))
+    const view = renderSheet()
+
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    fireEvent.click(view.getByRole("button", { name: /Continue with Google/i }))
+
+    await waitFor(() =>
+      expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_create_trigger()),
+    )
+
+    const placeholder = webhookItem({
+      id: "em_placeholder_1",
+      name: "Gmail",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      connectionStatus: "setup_required",
+      accountEmail: null,
+    })
+    mocks.webhooks = [placeholder]
+    view.unmount()
+    const onGmailGoogleAuth = vi.fn()
+    const editView = render(
+      <BotWebhooksSheet
+        bot={{ id: "bot_1", name: "Evan", image: null }}
+        open
+        onOpenChange={() => {}}
+        initialView={{ kind: "edit", webhook: placeholder }}
+        onGmailGoogleAuth={onGmailGoogleAuth}
+      />,
+    )
+    const continueBtn = editView.getByRole("button", { name: /Continue with Google/i })
+    expect(continueBtn).toBeInTheDocument()
+    expect(editView.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
+    fireEvent.click(continueBtn)
+    expect(onGmailGoogleAuth).toHaveBeenCalledWith("connect", placeholder)
+    editView.unmount()
+  })
+
+  it("keeps placeholder App Password form mounted while typing and shows replyMode", async () => {
+    const placeholder = webhookItem({
+      id: "em_ph_ap",
+      name: "Gmail",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      connectionStatus: "setup_required",
+      authType: null,
+      accountEmail: null,
+    })
+    mocks.webhooks = [placeholder]
+    mocks.updateWebhook.mockResolvedValueOnce({ webhook: { ...placeholder, accountEmail: "owner@gmail.com" } })
+    mocks.connectEmail.mockResolvedValueOnce({
+      ok: true, accountEmail: "owner@gmail.com", status: "connected", authType: "app_password",
+    })
+    const phView = render(
+      <BotWebhooksSheet
+        bot={EVAN_BOT}
+        open
+        onOpenChange={() => {}}
+        initialView={{ kind: "edit", webhook: placeholder }}
+      />,
+    )
+    fireEvent.click(phView.getByRole("button", { name: /Use an App Password instead/i }))
+    const emailInput = phView.getByTestId(tid.botEmailAddressInput)
+    fireEvent.change(emailInput, { target: { value: "o" } })
+    expect(phView.getByTestId(tid.botEmailAddressInput)).toHaveValue("o")
+    expect(phView.getByTestId(tid.botEmailAppPasswordInput)).toBeInTheDocument()
+    expect(phView.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
+
+    fireEvent.change(emailInput, { target: { value: "owner@gmail.com" } })
+    fireEvent.submit(phView.getByTestId(tid.botWebhookSubmit).closest("form")!)
+    expect(phView.getByRole("alert")).toHaveTextContent(m.community_bots_email_trigger_err_password_required())
+    expect(mocks.updateWebhook).not.toHaveBeenCalled()
+
+    fireEvent.change(phView.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "abcd efgh ijkl mnop" } })
+    fireEvent.click(phView.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() =>
+      expect(mocks.connectEmail).toHaveBeenCalledWith("em_ph_ap", {
+        accountEmail: "owner@gmail.com",
+        appPassword: "abcdefghijklmnop",
+      }),
+    )
+    phView.unmount()
+
+    mocks.webhooks = []
+    mocks.createWebhook.mockResolvedValueOnce({
+      webhook: webhookItem({
+        id: "em_fail_ap",
+        name: "Gmail",
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+        connectionStatus: "setup_required",
+        authType: null,
+        accountEmail: "owner@gmail.com",
+      }),
+    })
+    mocks.connectEmail.mockResolvedValueOnce({
+      ok: false,
+      code: "invalid_credentials",
+      error: "Gmail rejected the email address or App Password.",
+    })
+    const createView = renderSheet()
+    fireEvent.click(createView.getByTestId(tid.botTriggersTab("email")))
+    fireEvent.click(createView.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    fireEvent.click(createView.getByRole("button", { name: /Use an App Password instead/i }))
+    fireEvent.change(createView.getByTestId(tid.botEmailAddressInput), { target: { value: "owner@gmail.com" } })
+    fireEvent.change(createView.getByTestId(tid.botEmailAppPasswordInput), {
+      target: { value: "abcd efgh ijkl mnop" },
+    })
+    fireEvent.click(createView.getByTestId(tid.botWebhookSubmit))
+
+    await waitFor(() =>
+      expect(createView.getByRole("alert")).toHaveTextContent("Gmail rejected the email address or App Password."),
+    )
+    expect(createView.getByTestId(tid.botEmailAddressInput)).toHaveValue("owner@gmail.com")
+    expect(createView.getByTestId(tid.botEmailAppPasswordInput)).toBeInTheDocument()
+    expect(createView.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
+    createView.unmount()
+
+    const errAppPassword = webhookItem({
+      id: "em_err_ap",
+      name: "Legacy Gmail",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      connectionStatus: "error",
+      authType: "app_password",
+      accountEmail: "legacy@gmail.com",
+      outboundPolicy: "approval_required",
+      replyMode: "draft_only",
+    })
+    const readOnlyEmail = webhookItem({
+      id: "em_ro_1",
+      name: "Read-only Gmail",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      connectionStatus: "connected",
+      authType: "oauth",
+      accountEmail: "ro@gmail.com",
+      outboundPolicy: "approval_required",
+      replyMode: "read_only",
+    })
+    mocks.webhooks = [errAppPassword, readOnlyEmail]
+    const listView = renderSheet()
+    expect(listView.getByTestId(tid.botWebhookCard("em_err_ap"))).toHaveTextContent(
+      m.community_bots_email_reply_draft_label(),
+    )
+    expect(listView.getByTestId(tid.botWebhookCard("em_ro_1"))).toHaveTextContent(
+      m.community_bots_email_reply_readonly_label(),
+    )
+
+    fireEvent.click(listView.getByTestId(tid.botWebhookEdit("em_err_ap")))
+    expect(listView.getByRole("button", { name: /Update App Password/i })).toBeInTheDocument()
+    expect(listView.getByTestId(tid.botEmailAppPasswordInput)).toBeInTheDocument()
+    expect(listView.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
+    listView.unmount()
+  })
+
+  it("handles legacy authType:null, Tauri handoff, paused App Password edits, and live OAuth status", async () => {
+    for (const status of ["connected", "error"] as const) {
+      const legacyNull = webhookItem({
+        id: `em_legacy_${status}`,
+        name: "Legacy Gmail",
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+        connectionStatus: status,
+        authType: null,
+        accountEmail: "legacy@gmail.com",
+      })
+      mocks.webhooks = [legacyNull]
+      const v = render(
+        <BotWebhooksSheet
+          bot={EVAN_BOT}
+          open
+          onOpenChange={() => {}}
+          initialView={{ kind: "edit", webhook: legacyNull }}
+        />,
+      )
+      expect(v.getByRole("button", { name: /Switch to Google sign-in/i })).toBeInTheDocument()
+      expect(v.getByRole("button", { name: /Update App Password/i })).toBeInTheDocument()
+      expect(v.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
+      v.unmount()
+    }
+
+    for (const status of ["paused", "machine_offline"] as const) {
+      const hook = webhookItem({
+        id: `em_${status}`,
+        name: "Gmail",
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+        connectionStatus: status,
+        authType: "app_password",
+        accountEmail: "owner@gmail.com",
+        replyMode: "ask_first",
+        enabled: status !== "paused",
+      })
+      mocks.webhooks = [hook]
+      mocks.updateWebhook.mockResolvedValueOnce({ webhook: { ...hook, replyMode: "draft_only" } })
+      const v = render(
+        <BotWebhooksSheet
+          bot={EVAN_BOT}
+          open
+          onOpenChange={() => {}}
+          initialView={{ kind: "edit", webhook: hook }}
+        />,
+      )
+      fireEvent.click(v.getByTestId(tid.botEmailReplyMode("draft_only")))
+      fireEvent.click(v.getByTestId(tid.botWebhookSubmit))
+      await waitFor(() =>
+        expect(mocks.updateWebhook).toHaveBeenCalledWith(
+          `em_${status}`,
+          expect.objectContaining({ replyMode: "draft_only" }),
+        ),
+      )
+      expect(v.queryByRole("alert")).toBeNull()
+      v.unmount()
+    }
+
+    mocks.isTauri = true
+    mocks.webhooks = []
+    mocks.createWebhook.mockClear()
+    mocks.openExternalLink.mockClear()
+    const tauriView = renderSheet()
+    fireEvent.click(tauriView.getByTestId(tid.botTriggersTab("email")))
+    fireEvent.click(tauriView.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    fireEvent.click(tauriView.getByRole("button", { name: /Continue with Google/i }))
+    expect(mocks.createWebhook).not.toHaveBeenCalled()
+    expect(mocks.openExternalLink).toHaveBeenCalledWith(`${window.location.origin}/c/me/bots`)
+    expect(tauriView.getByRole("status")).toHaveTextContent(m.community_bots_email_tauri_browser_notice())
+    tauriView.unmount()
+    mocks.isTauri = false
+
+    mocks.webhooks = []
+    mocks.createWebhook.mockClear()
+    let resolveCreate!: (val: { webhook: BotWebhookSummary }) => void
+    mocks.createWebhook.mockImplementation(
+      () => new Promise<{ webhook: BotWebhookSummary }>((r) => { resolveCreate = r }),
+    )
+    const dtView = renderSheet()
+    fireEvent.click(dtView.getByTestId(tid.botTriggersTab("email")))
+    fireEvent.click(dtView.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    const googleBtn = dtView.getByRole("button", { name: /Continue with Google/i })
+    fireEvent.click(googleBtn)
+    fireEvent.click(googleBtn)
+    expect(mocks.createWebhook).toHaveBeenCalledTimes(1)
+    resolveCreate({ webhook: webhookItem({ id: "em_dt_1", provider: "gmail", category: "email" }) })
+    dtView.unmount()
+
+    const liveOAuth = webhookItem({
+      id: "em_live_1",
+      name: "OAuth Gmail",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      connectionStatus: "connected",
+      authType: "oauth",
+      accountEmail: "live@gmail.com",
+    })
+    mocks.webhooks = [liveOAuth]
+    const liveView = render(
+      <BotWebhooksSheet
+        bot={EVAN_BOT}
+        open
+        onOpenChange={() => {}}
+        initialView={{ kind: "edit", webhook: liveOAuth }}
+      />,
+    )
+    expect(liveView.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
+    mocks.webhooks = [{ ...liveOAuth, connectionStatus: "session_expired" }]
+    liveView.rerender(
+      <BotWebhooksSheet
+        bot={EVAN_BOT}
+        open
+        onOpenChange={() => {}}
+        initialView={{ kind: "edit", webhook: liveOAuth }}
+      />,
+    )
+    expect(liveView.getByRole("button", { name: /Reconnect with Google/i })).toBeInTheDocument()
+    liveView.unmount()
+
+    resetGmailOAuthHandoffForTests()
+    mocks.webhooks = [imItem({ id: "im_only_1" })]
+    window.history.replaceState(null, "", "/c/me/bots#gmail_oauth_error=token_exchange_failed")
+    const errTabView = renderSheet()
+    await waitFor(() =>
+      expect(errTabView.getByTestId(tid.botTriggersTab("email"))).toHaveAttribute("aria-selected", "true"),
+    )
+    expect(errTabView.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_saved_verify_gmail())
+    errTabView.unmount()
+  })
+
+  it("omits default ask_first replyMode, reuses bfcache placeholders, and guards paused Gmail OAuth", async () => {
+    mocks.webhooks = []
+    mocks.createWebhook.mockReset()
+    mocks.createWebhook.mockResolvedValue({
+      webhook: webhookItem({
+        id: "em_oa_ph", provider: "gmail", category: "email", connectionStatus: "setup_required",
+      }),
+    })
+    const createOAuthView = renderSheet()
+    fireEvent.click(createOAuthView.getByTestId(tid.botTriggersTab("email")))
+    fireEvent.click(createOAuthView.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    const googleStartBtn = createOAuthView.getByRole("button", { name: /Continue with Google/i })
+    fireEvent.click(googleStartBtn)
+    await waitFor(() => expect(mocks.createWebhook).toHaveBeenCalledTimes(1))
+    expect("replyMode" in (mocks.createWebhook.mock.calls[0]?.[0] as Record<string, unknown>)).toBe(false)
+
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }))
+    await waitFor(() => expect(googleStartBtn).toBeEnabled())
+    fireEvent.click(googleStartBtn)
+    await waitFor(() => expect(googleStartBtn).toBeDisabled())
+    expect(mocks.createWebhook).toHaveBeenCalledTimes(1)
+
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }))
+    await waitFor(() => expect(googleStartBtn).toBeEnabled())
+    mocks.updateWebhook.mockReset()
+    mocks.updateWebhook.mockResolvedValueOnce({
+      webhook: webhookItem({
+        id: "em_oa_ph", name: "Gmail", provider: "gmail", category: "email",
+        connectionStatus: "setup_required", accountEmail: "bf@gmail.com",
+      }),
+    })
+    mocks.connectEmail.mockResolvedValueOnce({
+      ok: true, accountEmail: "bf@gmail.com", status: "connected",
+    })
+    fireEvent.click(createOAuthView.getByRole("button", { name: /Use an App Password instead/i }))
+    fireEvent.change(createOAuthView.getByTestId(tid.botEmailAddressInput), { target: { value: "bf@gmail.com" } })
+    fireEvent.change(createOAuthView.getByTestId(tid.botEmailAppPasswordInput), {
+      target: { value: "abcd efgh ijkl mnop" },
+    })
+    fireEvent.click(createOAuthView.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenCalledWith(
+        "em_oa_ph",
+        expect.objectContaining({ accountEmail: "bf@gmail.com" }),
+      ),
+    )
+    expect(mocks.createWebhook).toHaveBeenCalledTimes(1)
+    createOAuthView.unmount()
+
+    const phBackHook = webhookItem({
+      id: "em_ph_back", name: "Gmail", provider: "gmail", category: "email",
+      transport: "daemon_poll", connectionStatus: "setup_required", authType: null, accountEmail: null,
+    })
+    mocks.webhooks = [phBackHook]
+    const phBackView = render(
+      <BotWebhooksSheet
+        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: phBackHook }}
+      />,
+    )
+    fireEvent.click(phBackView.getByRole("button", { name: m.common_action_back() }))
+    expect(phBackView.getByTestId(tid.botWebhookCard("em_ph_back"))).toBeInTheDocument()
+    phBackView.unmount()
+
+    const askHook = webhookItem({
+      id: "em_ask_edit", name: "Gmail", provider: "gmail", category: "email", transport: "daemon_poll",
+      connectionStatus: "connected", authType: "oauth", accountEmail: "a@gmail.com", replyMode: "ask_first",
+    })
+    mocks.webhooks = [askHook]
+    mocks.updateWebhook.mockReset()
+    mocks.updateWebhook.mockResolvedValueOnce({ webhook: { ...askHook, folderOrLabel: "Work" } })
+    const askView = render(
+      <BotWebhooksSheet
+        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: askHook }}
+      />,
+    )
+    fireEvent.click(askView.getByRole("button", { name: /Mail filters & name/i }))
+    fireEvent.change(askView.getByTestId(tid.botEmailFolderInput), { target: { value: "Work" } })
+    fireEvent.click(askView.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() => expect(mocks.updateWebhook).toHaveBeenCalledTimes(1))
+    expect("replyMode" in (mocks.updateWebhook.mock.calls[0]?.[1] as Record<string, unknown>)).toBe(false)
+    askView.unmount()
+
+    const draftHook = { ...askHook, id: "em_draft_edit", replyMode: "draft_only" as const }
+    mocks.webhooks = [draftHook]
+    mocks.updateWebhook.mockReset()
+    mocks.updateWebhook.mockResolvedValueOnce({ webhook: { ...draftHook, replyMode: "ask_first" } })
+    const draftView = render(
+      <BotWebhooksSheet
+        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: draftHook }}
+      />,
+    )
+    fireEvent.click(draftView.getByTestId(tid.botEmailReplyMode("ask_first")))
+    fireEvent.click(draftView.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenCalledWith(
+        "em_draft_edit",
+        expect.objectContaining({ replyMode: "ask_first" }),
+      ),
+    )
+    draftView.unmount()
+
+    const pausedHook = webhookItem({
+      id: "em_paused_oa", name: "Paused Gmail", provider: "gmail", category: "email", transport: "daemon_poll",
+      connectionStatus: "paused", enabled: false, authType: "app_password", accountEmail: "p@gmail.com",
+    })
+    mocks.webhooks = [pausedHook]
+    mocks.createWebhook.mockClear()
+    const pausedView = render(
+      <BotWebhooksSheet
+        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: pausedHook }}
+      />,
+    )
+    fireEvent.click(pausedView.getByRole("button", { name: /Switch to Google sign-in/i }))
+    expect(pausedView.getByRole("alert")).toHaveTextContent(m.community_bots_email_enable_before_connect())
+    expect(mocks.createWebhook).not.toHaveBeenCalled()
+    pausedView.unmount()
+
+    for (const status of ["paused", "machine_offline"] as const) {
+      const ph = webhookItem({
+        id: `em_ph_${status}`, name: "Gmail", provider: "gmail", category: "email", transport: "daemon_poll",
+        connectionStatus: status, enabled: status !== "paused", authType: null, accountEmail: null,
+      })
+      mocks.webhooks = [ph]
+      const v = render(
+        <BotWebhooksSheet
+          bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: ph }}
+        />,
+      )
+      expect(v.getByRole("button", { name: /Continue with Google/i })).toBeInTheDocument()
+      expect(v.queryByText(m.community_bots_trigger_connected())).toBeNull()
+      v.unmount()
+    }
+  })
+
+  it("hides Google OAuth buttons and defaults straight to App Password when gmailOAuthEnabled is false", async () => {
+    mocks.gmailOAuthEnabled = false
+    mocks.webhooks = []
+    mocks.createWebhook.mockResolvedValueOnce({
+      webhook: webhookItem({
+        id: "em_ap_only", name: "Gmail", provider: "gmail", category: "email", transport: "daemon_poll",
+        connectionStatus: "setup_required", authType: "app_password", accountEmail: "ap@gmail.com",
+      }),
+    })
+    mocks.connectEmail.mockResolvedValueOnce({ ok: true, accountEmail: "ap@gmail.com", status: "connected" })
+
+    const createView = render(
+      <BotWebhooksSheet
+        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "create", provider: "gmail" }}
+      />,
+    )
+    expect(createView.queryByRole("button", { name: /Continue with Google/i })).toBeNull()
+    expect(createView.queryByRole("button", { name: /Use Google sign-in instead/i })).toBeNull()
+    expect(createView.getByTestId(tid.botEmailAddressInput)).toBeInTheDocument()
+    expect(createView.getByTestId(tid.botEmailAppPasswordInput)).toBeInTheDocument()
+    expect(createView.getByTestId(tid.botWebhookSubmit)).toBeInTheDocument()
+
+    fireEvent.change(createView.getByTestId(tid.botEmailAddressInput), { target: { value: "ap@gmail.com" } })
+    fireEvent.change(createView.getByTestId(tid.botEmailAppPasswordInput), {
+      target: { value: "abcd efgh ijkl mnop" },
+    })
+    fireEvent.click(createView.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() => expect(mocks.connectEmail).toHaveBeenCalledWith("em_ap_only", {
+      accountEmail: "ap@gmail.com", appPassword: "abcdefghijklmnop",
+    }))
+    createView.unmount()
+
+    const legacyHook = webhookItem({
+      id: "em_ap_legacy", name: "Legacy Gmail", provider: "gmail", category: "email", transport: "daemon_poll",
+      connectionStatus: "connected", authType: null, accountEmail: "legacy@gmail.com",
+    })
+    mocks.webhooks = [legacyHook]
+    const editView = render(
+      <BotWebhooksSheet
+        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: legacyHook }}
+      />,
+    )
+    expect(editView.queryByRole("button", { name: /Switch to Google sign-in/i })).toBeNull()
+    expect(editView.getByRole("button", { name: /Update App Password/i })).toBeInTheDocument()
+    editView.unmount()
   })
 })

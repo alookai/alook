@@ -38,6 +38,7 @@ import {
   type BotsResourceResponse,
 } from "@/hooks/community/use-bots"
 import { useCreateOrGetDm } from "@/hooks/community/mutations"
+import { useGmailOAuthBootHandoff } from "@/hooks/community/use-bot-webhooks"
 import { useUiHandlers } from "@/stores/community"
 import { resolveOwnedBotOnlineState } from "@/lib/community/bots/bot-activity-status"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -130,6 +131,12 @@ export function useBotListController(): BotListController {
     setWebhooksGeneration((generation) => generation + 1)
     setWebhooksOpen(true)
   }
+  useGmailOAuthBootHandoff({
+    bots,
+    botsResolved,
+    openWebhooks,
+    onError: (message) => toast.error(message),
+  })
   const [activityBotId, setActivityBotId] = useAtom(useCreateAtom<string | null>(null))
   const activityBot = bots.find((bot) => bot.id === activityBotId) ?? null
   const setActivityBot = useCallback((bot: BotSummary | null) => setActivityBotId(bot?.id ?? null), [setActivityBotId])

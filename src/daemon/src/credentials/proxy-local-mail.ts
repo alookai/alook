@@ -108,6 +108,7 @@ interface MailOutboundDeps {
   reportPiiError?: (error: unknown) => void;
   sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
+  onConnector?: (connector: GmailConnector) => void;
   log?: PiiLogSink;
   assertWriteAlive?: () => boolean;
   isWriteAlive?: () => boolean;
@@ -261,9 +262,16 @@ async function prepareEmailOutbound(
   if (!ctx.imConnectorManager) return { ok: false, status: 503, code: "email_unavailable", error: "Email connector is unavailable" };
   const connector = ctx.imConnectorManager.resolveGmailConnector(ctx.reg.agentId, { account: input.account, mailRef: input.replyRef });
   if (!connector) return { ok: false, status: 404, code: "account_not_found", error: "No connected Gmail account found" };
+  ctx.onConnector?.(connector);
   if (!connector.triggerConfig.enabled) return { ok: false, status: 409, code: "trigger_paused", error: "This email trigger is paused." };
   const accountEmail = connector.getAccountEmail();
   if (!accountEmail) return { ok: false, status: 409, code: "account_not_connected", error: "Gmail account is not connected yet" };
+  if (connector.replyMode === "read_only") {
+    return { ok: false, status: 403, code: "email_read_only", error: "This Gmail trigger is set to read-only." };
+  }
+  if (connector.replyMode === "draft_only" && input.requireRecipient) {
+    return { ok: false, status: 403, code: "email_draft_only", error: "This Gmail trigger is set to drafts only." };
+  }
 
   const targetRes = connector.resolveOutboundTarget(input);
   if (!targetRes.ok) return targetRes;
@@ -447,8 +455,10 @@ export async function executeEmailApproveSendCommand(
     if (status === "stopped" || connector.isStopped) {
       return fail("trigger_paused", "Bot or email trigger is stopped.");
     }
-    if (requireEnabled && !connector.triggerConfig.enabled) {
-      return fail("trigger_paused", "This email trigger is paused.");
+    if (requireEnabled) {
+      if (!connector.triggerConfig.enabled) return fail("trigger_paused", "This email trigger is paused.");
+      if (connector.replyMode === "read_only") return fail("send_failed", "This Gmail trigger is set to read-only.");
+      if (connector.replyMode === "draft_only") return fail("send_failed", "This Gmail trigger is set to drafts only.");
     }
     return null;
   };
@@ -500,6 +510,7 @@ export async function executeEmailApproveSendCommand(
         {
           to: payload.to, cc: payload.cc, bcc: payload.bcc, subject: payload.subject, text: payload.body,
           inReplyTo: targetRes.target.inReplyTo, references: targetRes.target.references,
+          ...(targetRes.target.replyRef?.gmailMessageId ? { threadId: targetRes.target.replyRef.threadId } : {}),
           attachments: verified.attachments.map(({ filename, contentType, data }) => ({
             filename, contentType, data,
           })),
@@ -519,7 +530,7 @@ export async function executeEmailApproveSendCommand(
     } catch (err) {
       const catchFenced = fenceFailure(true);
       if (catchFenced) return catchFenced;
-      const safeError = sanitizeEmailTransportError(err);
+      const safeError = sanitizeEmailTransportError(err, undefined, connector.store?.loadCredentials?.()?.authType);
       manager.reportEmailOutboundDelivery({
         botId: command.botId, triggerId: connector.triggerConfig.triggerId, ok: false,
         summary: `Approved email send failed: ${payload.subject || "(no subject)"}`, lastError: safeError,
@@ -566,8 +577,10 @@ async function executeEmailDraft(
   } catch (err) {
     const fenced = checkMailOutboundFence(ctx, prep.connector);
     if (fenced) return fenced;
-    const { outcome, errorCode } = classifyImError(err, { protocol: "imap" });
-    emitOpError(ctx.onOpTelemetry, "daemon.im", "gmail", "send", errorCode, outcome);
+    if (prep.connector.store?.loadCredentials?.()?.authType !== "oauth") {
+      const { outcome, errorCode } = classifyImError(err, { protocol: "imap" });
+      emitOpError(ctx.onOpTelemetry, "daemon.im", "gmail", "send", errorCode, outcome);
+    }
     throw err;
   }
   const postDraftFenced = checkMailOutboundFence(ctx, prep.connector);
@@ -597,12 +610,13 @@ function buildMailOutboundDeps(
   deps: MailDeps,
   rateLimiter: EmailOutboundRateLimiter,
   ctx: LocalRouteContext,
+  onConnector?: (connector: GmailConnector) => void,
 ): MailOutboundDeps {
   return {
     reg: ctx.reg, broker: ctx.broker, imConnectorManager: deps.imConnectorManager,
     piiProxy: deps.piiProxy, selfUploads: deps.selfUploads, rateLimiter,
     reportPiiError: ctx.reportPiiError, sendOwnerApprovalCard: deps.sendOwnerApprovalCard,
-    onOpTelemetry: ctx.onOpTelemetry, log: ctx.log,
+    onOpTelemetry: ctx.onOpTelemetry, onConnector, log: ctx.log,
     assertWriteAlive: ctx.assertWriteAlive, isWriteAlive: ctx.isWriteAlive,
   };
 }
@@ -612,21 +626,32 @@ export function createMailRoutes(deps: MailDeps): LocalRouteHandlerDef[] {
   const route = (
     id: string,
     body: LocalRouteHandlerDef["body"],
-    fn: (mgr: ImConnectorManager, ctx: LocalRouteContext) => Promise<LocalRouteResult> | LocalRouteResult,
+    fn: (
+      mgr: ImConnectorManager, ctx: LocalRouteContext, setConnector: (connector: GmailConnector) => void,
+    ) => Promise<LocalRouteResult> | LocalRouteResult,
   ): LocalRouteHandlerDef => ({
     id,
     body,
     preCheck: () => (deps.imConnectorManager ? undefined : MAIL_UNAVAILABLE),
     handler: async (ctx) => {
+      let activeConnector: GmailConnector | undefined;
       try {
-        return await fn(deps.imConnectorManager!, ctx);
+        return await fn(deps.imConnectorManager!, ctx, (c) => { activeConnector = c; });
       } catch (err) {
         if (!ctx.assertWriteAlive()) return { handled: true };
+        const authType = activeConnector?.store?.loadCredentials?.()?.authType;
         if (ctx.method === "GET") {
-          const { outcome, errorCode } = classifyImError(err, { protocol: "imap" });
+          const status = (err as { status?: unknown } | null)?.status;
+          const { outcome, errorCode } = classifyImError(err, {
+            protocol: authType === "oauth" ? "http" : "imap",
+            ...(typeof status === "number" ? { httpStatus: status } : {}),
+          });
           emitOpError(ctx.onOpTelemetry, "daemon.im", "gmail", "poll", errorCode, outcome);
         }
-        return { status: 502, body: { error: sanitizeEmailTransportError(err), code: "mail_operation_failed" } };
+        return {
+          status: 502,
+          body: { error: sanitizeEmailTransportError(err, undefined, authType), code: "mail_operation_failed" },
+        };
       }
     },
   });
@@ -639,22 +664,24 @@ export function createMailRoutes(deps: MailDeps): LocalRouteHandlerDef[] {
     fallbackMsg: string,
     exec: (d: MailOutboundDeps, data: T) => Promise<{ ok: true; response: unknown } | OutboundFailure>,
   ) =>
-    route(id, { kind: "json", maxBytes: MAIL_BODY_MAX_BYTES, rejectEncoded: true }, async (_mgr, ctx) => {
+    route(id, { kind: "json", maxBytes: MAIL_BODY_MAX_BYTES, rejectEncoded: true }, async (_mgr, ctx, setConnector) => {
       const parsed = schema.safeParse(ctx.body);
       if (!parsed.success) {
         const error = parsed.error.issues[0]?.message ?? fallbackMsg;
         return { status: 400, body: { error, code: "invalid_request" } };
       }
-      const res = await exec(buildMailOutboundDeps(deps, rateLimiter, ctx), parsed.data);
+      const res = await exec(buildMailOutboundDeps(deps, rateLimiter, ctx, setConnector), parsed.data);
       return res.ok ? { status: 200, body: res.response } : outboundFailureResult(ctx.res, res);
     });
 
   const resolveConn = (
     mgr: ImConnectorManager, agentId: string, query: { account?: string; mailRef?: string },
     notFound: { code: string; error: string },
+    setConnector: (connector: GmailConnector) => void,
   ): GmailConnector | { status: number; body: unknown } => {
     const conn = mgr.resolveGmailConnector(agentId, query);
     if (!conn) return { status: 404, body: notFound };
+    setConnector(conn);
     if (!conn.triggerConfig.enabled) {
       return { status: 409, body: { error: "This email trigger is paused.", code: "trigger_paused" } };
     }
@@ -665,19 +692,19 @@ export function createMailRoutes(deps: MailDeps): LocalRouteHandlerDef[] {
     route("local.mail.accounts", { kind: "none" }, (mgr, ctx) => ({
       status: 200, body: { accounts: mgr.listEmailAccounts(ctx.reg.agentId) },
     })),
-    route("local.mail.messages", { kind: "none" }, async (mgr, ctx) => {
+    route("local.mail.messages", { kind: "none" }, async (mgr, ctx, setConnector) => {
       const parsed = parseMailMessagesSearchParams(ctx.requestUrl.searchParams);
       if (!parsed.ok) return { status: 400, body: { error: parsed.error, code: "invalid_request" } };
       const conn = resolveConn(mgr, ctx.reg.agentId, { account: parsed.query.account }, {
         error: "No connected Gmail account found", code: "account_not_found",
-      });
+      }, setConnector);
       return "status" in conn ? conn : { status: 200, body: await conn.listMessages(parsed.query) };
     }),
-    route("local.mail.message", { kind: "none" }, async (mgr, ctx) => {
+    route("local.mail.message", { kind: "none" }, async (mgr, ctx, setConnector) => {
       const mailRef = ctx.params.mailRef ?? "";
       const conn = resolveConn(mgr, ctx.reg.agentId, { mailRef }, {
         error: "Email message not found", code: "not_found",
-      });
+      }, setConnector);
       if ("status" in conn) return conn;
       const detail = await conn.getMessageDetail(mailRef);
       return detail
@@ -710,9 +737,10 @@ export function createExternalSendRoute(deps: MailDeps & {
       const { assertWriteAlive, isWriteAlive } = ctx;
       if (!assertWriteAlive()) return { handled: true };
       if (isEmailReplyRef(ext.externalRef)) {
+        let activeConnector: GmailConnector | undefined;
         try {
           const mailRes = await handleLocalMailExternalSend(
-            buildMailOutboundDeps(deps, rateLimiter, ctx),
+            buildMailOutboundDeps(deps, rateLimiter, ctx, (c) => { activeConnector = c; }),
             {
               externalRef: ext.externalRef, text: ext.text,
               ...(ext.attachments.length > 0 ? { attachmentIds: ext.attachments } : {}),
@@ -722,7 +750,11 @@ export function createExternalSendRoute(deps: MailDeps & {
           return mailRes.ok ? { status: 200, body: mailRes.response } : outboundFailureResult(ctx.res, mailRes);
         } catch (err) {
           if (!assertWriteAlive()) return { handled: true };
-          return { status: 502, body: { error: sanitizeEmailTransportError(err, "Local email send failed") } };
+          const authType = activeConnector?.store?.loadCredentials?.()?.authType;
+          return {
+            status: 502,
+            body: { error: sanitizeEmailTransportError(err, "Local email send failed", authType) },
+          };
         }
       }
       const { localExternalSend, fetchUpstream } = deps;

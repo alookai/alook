@@ -199,7 +199,7 @@ async function runNextWithVary(c: Context<AppEnv>, next: Next, endAuthTiming?: (
   }
 }
 
-async function authenticateHumanRequest(
+export async function authenticateHumanRequest(
   request: Request,
   env: ApiRateLimitEnv & { DB: D1Database; BETTER_AUTH_SECRET?: string },
 ): Promise<

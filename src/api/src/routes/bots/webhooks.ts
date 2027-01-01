@@ -5,7 +5,7 @@ import {
   BotWebhookUpdateSchema,
   EMAIL_APPROVE_SEND_COMMAND_TYPE,
   EMAIL_CONNECT_COMMAND_TYPE,
-  EMAIL_CONNECT_ERROR_MESSAGES,
+  getEmailConnectErrorMessage,
   EmailConnectRequestSchema,
   EmailSendApprovalDecideRequestSchema,
   WS_EVENTS,
@@ -39,6 +39,7 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import type { AppEnv } from "../../types"
+import { consumeEmailOAuthHandoff } from "./email-oauth"
 import {
   makeFanoutDeps,
   parseOptionalValidatedJsonBody,
@@ -81,6 +82,10 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
 
     const isSdk = actor.kind === "human" && Boolean(actor.isSdk)
     const includePairingCode = actor.kind === "human" && !isSdk
+    const includeEmailMeta = c.req.query("emailMeta") === "1"
+    const gmailOAuthEnabled = Boolean(
+      c.env.GOOGLE_GMAIL_CLIENT_ID?.trim() && c.env.GOOGLE_GMAIL_CLIENT_SECRET?.trim(),
+    )
     return c.json(
       {
         webhooks: webhooks.map((webhook) =>
@@ -88,9 +93,10 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
             webhook,
             isSdk ? null : (lastDeliveryByWebhookId[webhook.id] ?? null),
             machineContext,
-            { includePairingCode },
+            { includePairingCode, includeEmailMeta },
           ),
         ),
+        ...(includeEmailMeta ? { gmailOAuthEnabled } : {}),
       },
       200,
     )
@@ -110,6 +116,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       userId,
       { id: bot.id, machineId: bot.machineId ?? null },
       data,
+      { includeEmailMeta: c.req.query("emailMeta") === "1" },
     )
     if (!result.ok) return c.json({ error: result.error }, result.status)
 
@@ -139,6 +146,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       { id: bot.id, machineId: bot.machineId ?? null },
       webhookId,
       data,
+      { includeEmailMeta: c.req.query("emailMeta") === "1" },
     )
     if (!result.ok) return c.json({ error: result.error }, result.status)
 
@@ -203,6 +211,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       webhookId,
       data.senderId,
       data.ownerAuth,
+      { includeEmailMeta: c.req.query("emailMeta") === "1" },
     )
     if (!result.ok) return c.json({ error: result.error }, result.status)
 
@@ -421,7 +430,10 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     const trigger = await queries.communityBotWebhook.getBotWebhookById(db, userId, botId, c.req.param("triggerId"))
     if (!trigger) return c.json({ error: "trigger not found" }, 404)
     if (trigger.category !== "email" || trigger.provider !== "gmail") {
-      return c.json({ ok: false, code: "invalid_request", error: "App Password connect is only supported for Gmail triggers." }, 400)
+      return c.json(
+        { ok: false, code: "invalid_request", error: "Gmail connect is only supported for Gmail triggers." },
+        400,
+      )
     }
     if (!trigger.enabled) {
       return c.json(
@@ -434,6 +446,26 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       return c.json({ ok: false, code: "machine_offline", error: "This computer is offline." }, 409)
     }
 
+    const authType = data.authType ?? "app_password"
+    let oauthPayload: {
+      refreshToken: string
+      accessToken?: string
+      expiresAtMs?: number
+      scopes?: string[]
+    } | undefined
+    if (authType === "oauth") {
+      const handoff = await consumeEmailOAuthHandoff(c.env, data.handoffToken!, {
+        userId,
+        botId,
+        triggerId: trigger.id,
+        accountEmail: data.accountEmail,
+      })
+      if (!handoff.ok) {
+        return c.json({ ok: false, code: "token_expired", error: handoff.error }, 401)
+      }
+      oauthPayload = handoff.oauth
+    }
+
     const connected = await connectEmailOnMachine(c.env, machineId, {
       type: EMAIL_CONNECT_COMMAND_TYPE,
       requestId: `emcn_${generateApiId(12)}`,
@@ -441,7 +473,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       triggerId: trigger.id,
       provider: "gmail",
       accountEmail: data.accountEmail,
-      appPassword: data.appPassword,
+      ...(authType === "oauth" ? { authType: "oauth", oauth: oauthPayload } : { appPassword: data.appPassword }),
       ...(data.ownerAuth ? { ownerAuth: data.ownerAuth } : {}),
     })
     if (!connected.ok) {
@@ -452,15 +484,25 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
           : connected.code === "timeout"
             ? "Timed out waiting for this computer to verify Gmail credentials."
             : "This computer is offline."
-      return c.json({ ok: false, code: connected.code === "unavailable" ? "connection_failed" : connected.code, error }, status)
+      const code = connected.code === "unavailable" ? "connection_failed" : connected.code
+      return c.json({ ok: false, code, error }, status)
     }
     if (!connected.frame.ok) {
       const code = connected.frame.code
       const status =
-        code === "invalid_credentials" ? 401 : code === "timeout" ? 504 : code === "invalid_request" ? 400 : 502
-      return c.json({ ok: false, code, error: EMAIL_CONNECT_ERROR_MESSAGES[code] }, status)
+        code === "invalid_credentials" || code === "token_expired"
+          ? 401 : code === "timeout" ? 504 : code === "invalid_request" ? 400 : 502
+      return c.json({ ok: false, code, error: getEmailConnectErrorMessage(code, authType) }, status)
     }
-    return c.json({ ok: true, accountEmail: connected.frame.accountEmail, status: "connected" }, 200)
+    return c.json(
+      {
+        ok: true,
+        accountEmail: connected.frame.accountEmail,
+        status: "connected",
+        ...(data.authType ? { authType: connected.frame.authType ?? authType } : {}),
+      },
+      200,
+    )
   })
   .post("/:id/email-approvals/:approvalId/decide", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!

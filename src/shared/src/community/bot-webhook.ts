@@ -55,8 +55,10 @@ import {
 import {
   EMAIL_FOLDER_MAX_LENGTH,
   EMAIL_REPLY_REF_PREFIX,
+  EmailAuthTypeSchema,
   EmailOutboundPolicySchema,
   EmailReadScopeSchema,
+  EmailReplyModeSchema,
   SafeEmailHeaderStringSchema,
   StrictEmailAddressSchema,
   parseEmailReplyRefPlatform,
@@ -154,8 +156,10 @@ export const BotImConfigSchema = z.object({
   daemonLastError: z.string().max(512).nullable().optional(),
   daemonUpdatedAtMs: z.number().int().nonnegative().nullable().optional(),
   accountEmail: StrictEmailAddressSchema.nullable().optional(),
+  authType: EmailAuthTypeSchema.nullable().optional(),
   folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).nullable().optional(),
   outboundPolicy: EmailOutboundPolicySchema.nullable().optional(),
+  replyMode: EmailReplyModeSchema.nullable().optional(),
   readScope: EmailReadScopeSchema.nullable().optional(),
 })
 export type BotImConfig = z.infer<typeof BotImConfigSchema>
@@ -299,8 +303,10 @@ export const BotWebhookSummarySchema = z.strictObject({
   machineOnline: z.boolean().nullable(),
   daemonLastError: z.string().nullable(),
   accountEmail: StrictEmailAddressSchema.nullable().optional(),
+  authType: EmailAuthTypeSchema.nullable().optional(),
   folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).nullable().optional(),
   outboundPolicy: EmailOutboundPolicySchema.nullable().optional(),
+  replyMode: EmailReplyModeSchema.nullable().optional(),
   readScope: EmailReadScopeSchema.nullable().optional(),
   eventFilter: z.array(z.string()).nullable(),
   payloadFilter: BotWebhookPayloadFilterSchema.nullable().default(null),
@@ -319,6 +325,7 @@ const EMAIL_TRIGGER_OPTIONAL_FIELDS = {
   accountEmail: StrictEmailAddressSchema.optional(),
   folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
   outboundPolicy: EmailOutboundPolicySchema.optional(),
+  replyMode: EmailReplyModeSchema.optional(),
   readScope: EmailReadScopeSchema.optional(),
 }
 
@@ -388,6 +395,7 @@ export type BotWebhookUpdateResponse = z.infer<typeof BotWebhookUpdateResponseSc
 
 export const BotWebhookListResponseSchema = z.strictObject({
   webhooks: z.array(BotWebhookSummarySchema),
+  gmailOAuthEnabled: z.boolean().optional(),
 })
 
 export const BotWebhookDeliveriesResponseSchema = z.strictObject({

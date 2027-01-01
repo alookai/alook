@@ -6,6 +6,7 @@ import {
 } from "./machine-presence"
 import {
   EMAIL_CONNECTOR_CAPABILITY,
+  EMAIL_OAUTH_CAPABILITY,
   IM_CONNECTOR_CAPABILITY,
   LOCAL_TRIGGERS_CAPABILITY,
   MACHINE_ACCOUNTS_CAPABILITY,
@@ -269,6 +270,7 @@ export async function handleReadyFrame(
       accountsReactive: ready.capabilities.includes(MACHINE_ACCOUNTS_REACTIVE_CAPABILITY),
       imConnector: ready.capabilities.includes(IM_CONNECTOR_CAPABILITY),
       emailConnector: ready.capabilities.includes(EMAIL_CONNECTOR_CAPABILITY),
+      emailOAuth: ready.capabilities.includes(EMAIL_OAUTH_CAPABILITY),
       modelDiscovery: ready.capabilities.includes(RUNTIME_MODEL_DISCOVERY_CAPABILITY),
       runtimeUpdate: ready.capabilities.includes(RUNTIME_UPDATE_CAPABILITY),
       machineStop: ready.capabilities.includes(MACHINE_STOP_CAPABILITY),

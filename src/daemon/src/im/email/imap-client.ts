@@ -8,6 +8,8 @@ import {
   connectHardcodedTls,
   encodeImapModifiedUtf7,
   formatImapLiteral,
+  reconcileImapCursor,
+  type EmailImapSyncCursor,
 } from "./email-protocol.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
@@ -18,8 +20,8 @@ const IMAP_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
 export interface ImapTransportOverride { connect: () => Promise<Duplex>; }
 export interface ImapSelectInfo { mailbox: string; uidValidity: number; uidNext: number; exists: number; }
-export interface ImapFetchedHeader { uid: number; flags: string[]; size: number; threadId?: string; rawHeaders: string; }
-export interface ImapFetchedMessage { uid: number; flags: string[]; size: number; threadId?: string; raw: string; }
+interface ImapFetchedHeader { uid: number; flags: string[]; size: number; threadId?: string; rawHeaders: string; }
+interface ImapFetchedMessage { uid: number; flags: string[]; size: number; threadId?: string; raw: string; }
 
 function parseFetchMeta(line: string, fallbackUid: number) {
   const uid = Number.parseInt(line.match(/\bUID\s+(\d+)/i)?.[1] ?? "", 10) || fallbackUid;
@@ -245,4 +247,194 @@ export class GmailImapClient {
     this.socket = null;
     this.reader = null;
   }
+}
+
+export async function runImapPollSession<TBlocked, TReady>(opts: {
+  client: GmailImapClient; info: ImapSelectInfo; cursor: EmailImapSyncCursor | null;
+  saveCursor: (cursor: EmailImapSyncCursor) => void;
+  windowUids: number; maxWindows: number; batchMaxCount: number; batchMaxBytes: number;
+  isStopped: () => boolean;
+  classifyHeader: (hdr: ImapFetchedHeader) => ImapClassRes<TBlocked>;
+  prepareMessage: (fetched: ImapFetchedMessage, threadId?: string) => ImapPrepRes<TBlocked, TReady>;
+  flushReplyRefs: () => void;
+  onBlocked: (value: TBlocked, uid: number) => Promise<void>;
+  onReady: (value: TReady, uid: number) => Promise<void>;
+  advanceCursor: (uid: number) => void;
+}): Promise<{ reanchored: boolean; delivered: number; blocked: number }> {
+  const zero = { reanchored: false, delivered: 0, blocked: 0 };
+  if (opts.isStopped()) return zero;
+  const maxUid = Math.max(0, opts.info.uidNext - 1);
+  const rec = reconcileImapCursor(opts.cursor, opts.info.uidValidity, maxUid, new Date().toISOString());
+  if (rec.reanchored) {
+    if (!opts.isStopped()) opts.saveCursor(rec.cursor);
+    return { reanchored: true, delivered: 0, blocked: 0 };
+  }
+  const lastUid = rec.cursor.lastUid;
+  if (lastUid >= maxUid) return zero;
+  const newUids: number[] = [];
+  let highest = lastUid;
+  for (
+    let lo = lastUid + 1, win = 0;
+    lo <= maxUid && newUids.length < opts.windowUids && win < opts.maxWindows;
+    lo += opts.windowUids, win += 1
+  ) {
+    if (opts.isStopped()) return zero;
+    const hi = Math.min(maxUid, lo + opts.windowUids - 1);
+    highest = hi;
+    for (const u of await opts.client.searchUids(`UID ${lo}:${hi}`)) {
+      if (u > lastUid && u <= hi) newUids.push(u);
+    }
+  }
+  if (opts.isStopped()) return zero;
+  const batchUids = [...new Set(newUids)].sort((a, b) => a - b).slice(0, opts.windowUids);
+  if (!batchUids.length) {
+    if (highest > lastUid) opts.advanceCursor(highest);
+    return zero;
+  }
+  const headers = (await opts.client.fetchHeaders(batchUids)).sort((a, b) => a.uid - b.uid);
+  if (opts.isStopped()) return zero;
+  return { reanchored: false, ...(await runImapBatchPoll({ ...opts, headers })) };
+}
+
+export async function scanImapListHeaders(opts: {
+  client: GmailImapClient; maxMailboxUid: number; beforeUid: number | null; unread?: boolean;
+  limit: number; windowUids: number; maxWindows: number;
+  isStopped: () => boolean; onHeader: (hdr: ImapFetchedHeader) => boolean;
+}): Promise<{ stopped: boolean; nextCursor?: string }> {
+  let hi = opts.beforeUid !== null ? Math.min(opts.beforeUid - 1, opts.maxMailboxUid) : opts.maxMailboxUid;
+  if (hi < 1) return { stopped: false };
+  let scanned = 0;
+  let lowest = hi;
+  let count = 0;
+  for (let win = 0; hi >= 1 && count < opts.limit && scanned < opts.windowUids && win < opts.maxWindows; win += 1) {
+    if (opts.isStopped()) return { stopped: true };
+    const lo = Math.max(1, hi - opts.windowUids + 1);
+    const uids = (await opts.client.searchUids(opts.unread ? `UID ${lo}:${hi} UNSEEN` : `UID ${lo}:${hi}`))
+      .filter((u) => u >= lo && u <= hi)
+      .sort((a, b) => b - a);
+    if (opts.isStopped()) return { stopped: true };
+    lowest = lo;
+    if (uids.length > 0) {
+      const toFetch = uids.slice(0, opts.windowUids - scanned);
+      scanned += toFetch.length;
+      const fetched = (await opts.client.fetchHeaders(toFetch)).sort((a, b) => b.uid - a.uid);
+      if (opts.isStopped()) return { stopped: true };
+      for (const hdr of fetched) {
+        lowest = hdr.uid;
+        if (opts.onHeader(hdr) && ++count >= opts.limit) break;
+      }
+    }
+    hi = lo - 1;
+  }
+  return { stopped: false, ...(lowest > 1 ? { nextCursor: `uid:${lowest}` } : {}) };
+}
+
+type ImapClassRes<T> = { kind: "skip" } | { kind: "blocked"; value: T } | { kind: "fetch" };
+type ImapPrepRes<TB, TR> = { kind: "skip" } | { kind: "blocked"; value: TB } | { kind: "ready"; value: TR };
+
+async function runImapBatchPoll<TBlocked, TReady>(opts: {
+  client: GmailImapClient;
+  headers: readonly ImapFetchedHeader[];
+  batchMaxCount: number;
+  batchMaxBytes: number;
+  isStopped: () => boolean;
+  classifyHeader: (hdr: ImapFetchedHeader) => ImapClassRes<TBlocked>;
+  prepareMessage: (fetched: ImapFetchedMessage, threadId?: string) => ImapPrepRes<TBlocked, TReady>;
+  flushReplyRefs: () => void;
+  onBlocked: (value: TBlocked, uid: number) => Promise<void>;
+  onReady: (value: TReady, uid: number) => Promise<void>;
+  advanceCursor: (uid: number) => void;
+}): Promise<{ delivered: number; blocked: number }> {
+  const headerCache = new Array<ImapClassRes<TBlocked> | undefined>(opts.headers.length);
+  const classifyAt = (idx: number) => (headerCache[idx] ??= opts.classifyHeader(opts.headers[idx]!));
+  const preparedMap = new Map<number, ImapPrepRes<TBlocked, TReady>>();
+
+  const prepareChunk = async (idx: number): Promise<ImapPrepRes<TBlocked, TReady>> => {
+    const cur = opts.headers[idx]!;
+    const cached = preparedMap.get(cur.uid);
+    if (cached) return cached;
+    const chunk = [{ uid: cur.uid, threadId: cur.threadId }];
+    let bytes = cur.size;
+    if (cur.size > 0) {
+      for (let j = idx + 1; j < opts.headers.length && chunk.length < opts.batchMaxCount; j += 1) {
+        const cls = classifyAt(j);
+        if (cls.kind === "blocked") break;
+        if (cls.kind !== "fetch") continue;
+        const cand = opts.headers[j]!;
+        if (cand.size <= 0 || bytes + cand.size > opts.batchMaxBytes) break;
+        chunk.push({ uid: cand.uid, threadId: cand.threadId });
+        bytes += cand.size;
+      }
+    }
+    const batch = chunk.length === 1
+      ? { byUid: new Map([[cur.uid, await opts.client.fetchMessage(cur.uid)]]), hadUnkeyed: false }
+      : await opts.client.fetchMessages(chunk.map((e) => e.uid));
+    for (const entry of chunk) {
+      if (opts.isStopped()) return { kind: "skip" };
+      let fetched = batch.byUid.get(entry.uid) ?? null;
+      if (!fetched && batch.hadUnkeyed) fetched = await opts.client.fetchMessage(entry.uid);
+      preparedMap.set(
+        entry.uid,
+        opts.isStopped() || !fetched ? { kind: "skip" } : opts.prepareMessage(fetched, entry.threadId),
+      );
+    }
+    if (opts.isStopped()) return { kind: "skip" };
+    opts.flushReplyRefs();
+    return preparedMap.get(cur.uid) ?? { kind: "skip" };
+  };
+
+  let delivered = 0;
+  let blocked = 0;
+  let pendingSkippedUid: number | null = null;
+  let loopFailed = false;
+  const handleBlocked = async (val: TBlocked, uid: number) => {
+    await opts.onBlocked(val, uid);
+    if (opts.isStopped()) return false;
+    blocked += 1;
+    opts.advanceCursor(uid);
+    pendingSkippedUid = null;
+    return true;
+  };
+  try {
+    for (let idx = 0; idx < opts.headers.length; idx += 1) {
+      if (opts.isStopped()) break;
+      const hdr = opts.headers[idx]!;
+      const cls = classifyAt(idx);
+      if (cls.kind === "skip") {
+        pendingSkippedUid = hdr.uid;
+        continue;
+      }
+      if (cls.kind === "blocked") {
+        if (!(await handleBlocked(cls.value, hdr.uid))) break;
+        continue;
+      }
+      const prep = await prepareChunk(idx);
+      if (opts.isStopped()) break;
+      if (prep.kind === "skip") {
+        pendingSkippedUid = hdr.uid;
+        continue;
+      }
+      if (prep.kind === "blocked") {
+        if (!(await handleBlocked(prep.value, hdr.uid))) break;
+        continue;
+      }
+      await opts.onReady(prep.value, hdr.uid);
+      if (opts.isStopped()) break;
+      delivered += 1;
+      opts.advanceCursor(hdr.uid);
+      pendingSkippedUid = null;
+    }
+  } catch (err) {
+    loopFailed = true;
+    throw err;
+  } finally {
+    if (pendingSkippedUid !== null && !opts.isStopped()) {
+      if (loopFailed) {
+        try { opts.advanceCursor(pendingSkippedUid); } catch { /* keep primary error */ }
+      } else {
+        opts.advanceCursor(pendingSkippedUid);
+      }
+    }
+  }
+  return { delivered, blocked };
 }

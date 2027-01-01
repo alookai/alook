@@ -40,6 +40,7 @@ import {
   extractEmailSendApprovalEmbed,
   findForbiddenBotSecretField,
   getBotTriggerProviderCatalog,
+  getEmailConnectErrorMessage,
   isEmailReplyRef,
   normalizeGmailAppPassword,
   normalizeStrictEmailAddress,
@@ -64,6 +65,9 @@ describe("email-trigger-contract", () => {
     expect(LOCAL_MAIL_PROXY_ROUTES.message("ext_gm_abc")).toBe("/__alook/local/mail/messages/ext_gm_abc");
     expect(LOCAL_MAIL_PROXY_ROUTES.drafts).toBe("/__alook/local/mail/drafts");
     expect(LOCAL_MAIL_PROXY_ROUTES.send).toBe("/__alook/local/mail/send");
+    expect(getEmailConnectErrorMessage("timeout", "oauth")).not.toContain("993/465");
+    expect(getEmailConnectErrorMessage("connection_failed", "oauth")).toContain("HTTPS");
+    expect(getEmailConnectErrorMessage("timeout", "app_password")).toContain("993/465");
   });
 
   it("uses user-facing language with zero daemon jargon in provider catalog", () => {
@@ -121,6 +125,17 @@ describe("email-trigger-contract", () => {
       code: "invalid_credentials",
       error: "Rejected",
     }).ok).toBe(false);
+    expect(EmailConnectResultFrameSchema.parse({
+      type: EMAIL_CONNECT_RESULT_FRAME_TYPE,
+      requestId: "req_1b",
+      botId: "bot_1",
+      triggerId: "tr_1",
+      provider: "gmail",
+      ok: false,
+      code: "timeout",
+      error: "Timed out",
+      authType: "oauth",
+    })).toMatchObject({ ok: false, code: "timeout", authType: "oauth" });
 
     const cardCreate = EmailSendApprovalCardCreateSchema.parse({
       approvalId: "emap_1",
