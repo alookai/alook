@@ -605,8 +605,13 @@ export async function startCredentialProxy(
         fallbackOwnerHandle: options.resolveOwnerHandle?.(reg.agentId),
         ...(clonesService
           ? {
-              onChannelRenamed: (agentId: string, channelId: string, name: string) => {
-                clonesService.syncOwnerDmThreadTitle?.(agentId, channelId, name);
+              onChannelRenamed: (
+                agentId: string,
+                channelId: string,
+                name: string,
+                expectedOwnerDmRef?: string,
+              ) => {
+                clonesService.syncOwnerDmThreadTitle?.(agentId, channelId, name, expectedOwnerDmRef);
               },
             }
           : {}),

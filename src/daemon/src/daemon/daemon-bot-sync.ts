@@ -571,7 +571,12 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       if (!prev?.runtime) botReconciler.request("bot:updated");
       if (changed) stopBotForIdentityChange(cmd.botId, updatedEpoch);
     } else {
-      deps.ownerIngress?.removeSyncedBot(cmd.botId, { deleted: cmd.reason === "deleted" });
+      const deleted = cmd.reason === "deleted";
+      const deletedAtMs = deleted && typeof cmd.ownerAuth?.iat === "number" ? cmd.ownerAuth.iat : undefined;
+      deps.ownerIngress?.removeSyncedBot(cmd.botId, {
+        deleted,
+        ...(deletedAtMs !== undefined ? { deletedAtMs } : {}),
+      });
       bump(botMutationEpochs, cmd.botId);
       log.debug("bot:removed", { botId: cmd.botId, ...(cmd.reason ? { reason: cmd.reason } : {}) });
       teardownRemovedBot(cmd.botId, { deleted: cmd.reason === "deleted", fromCacheSync: false });

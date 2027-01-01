@@ -456,8 +456,11 @@ export class DaemonGateway {
     }
     return outcome;
   }
-  removeSyncedBot(botId: string, opts?: { deleted?: boolean }): void {
-    if (!this.store?.isPinned() || opts?.deleted) this.store?.removeAuthorizedBot(botId);
+  removeSyncedBot(botId: string, opts?: { deleted?: boolean; deletedAtMs?: number }): void {
+    if (!this.store?.isPinned() || opts?.deleted) {
+      const deletedAtMs = opts?.deleted ? Math.max(opts.deletedAtMs ?? 0, this.nowFn()) : undefined;
+      this.store?.removeAuthorizedBot(botId, deletedAtMs);
+    }
   }
 
   createRevocationSyncController(
@@ -899,11 +902,16 @@ export class DaemonGateway {
           return { ok: true, policy, command, mode: "enforced", destructiveAllowed: false };
         }
         if (command.ownerAuth !== undefined) {
-          return verifyControl(
+          const verdict = verifyControl(
             ctrl("bot:delete", { type: "bot:delete", botId: command.botId }),
             command.ownerAuth,
             { destructiveAllowed: true },
           );
+          if (verdict.ok && verdict.mode === "enforced") {
+            const envIat = typeof command.ownerAuth.iat === "number" ? command.ownerAuth.iat : 0;
+            this.store.removeAuthorizedBot(command.botId, Math.max(envIat, this.nowFn()));
+          }
+          return verdict;
         }
         return {
           ok: true,
@@ -925,6 +933,13 @@ export class DaemonGateway {
     }
     if (command.type === "machine:update" && opts?.managedSlotUpdate === true) {
       return { ok: true, policy, command, mode: pinned ? "enforced" : "unpinned" };
+    }
+    if (command.type === "bot:added" && pinned) {
+      const deletedAt = this.store.getDeletedBotTombstone(command.botId);
+      const envIat = typeof command.ownerAuth?.iat === "number" ? command.ownerAuth.iat : undefined;
+      if (deletedAt !== undefined && envIat !== undefined && envIat <= deletedAt) {
+        return reject(policy, "OWNER_SIG_REPLAYED", "bot:added predates verified bot:delete tombstone.", cmdType);
+      }
     }
     const specBuilder = CONTROL_SPECS[command.type];
     if (!specBuilder) return reject(policy, "OWNER_SIG_REQUIRED", "Unhandled owner_signed_control command.", cmdType);

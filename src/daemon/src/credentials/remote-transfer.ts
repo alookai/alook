@@ -28,6 +28,10 @@ const PROTECTED_ALOOK_FILE_RE = new RegExp(
 const normPath = (p: string): string => (CASE_INSENSITIVE_FS ? path.resolve(p).toLowerCase() : path.resolve(p));
 const isWithinDir = (target: string, dir: string): boolean =>
   target === dir || target.startsWith(dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`);
+const hasAlookControlSegment = (target: string, root: string): boolean =>
+  isWithinDir(target, root)
+  && target !== root
+  && path.relative(root, target).split(path.sep).some((seg) => seg.toLowerCase() === ".alook");
 const isAllowedCloneWorkspace = (target: string, dDir: string): boolean => {
   const segs = path.relative(dDir, target).split(path.sep);
   return segs.length >= 4 && Boolean(segs[0]) && segs[1] === "local-clones" && segs[2] === "workspaces";
@@ -106,6 +110,13 @@ export async function assertTransferPathAllowed(
         path.join(h, "vouchers"),
         path.join(h, "vouchers-clones"),
       ]),
+      ...daemonBases.flatMap((b) => [
+        path.join(b, "pii"),
+        path.join(b, "local-triggers"),
+        path.join(b, "vouchers"),
+        path.join(b, "vouchers-clones"),
+        path.join(b, "accounts"),
+      ]),
       ...bridgePaths,
     ]),
     resolveAll(daemonBases),
@@ -120,11 +131,31 @@ export async function assertTransferPathAllowed(
     throw transferError("permission_denied", `${opLabel}: refusing transfer targeting protected Alook directory.`);
   }
   const parent = path.dirname(resolved);
-  if (daemonTopDirs.some((dir) => resolved === dir || parent === dir)) {
+  const targetParentReal = normPath(
+    await resolveRealPathWithAncestors(path.dirname(path.resolve(targetPath)), opLabel),
+  );
+  const allowDirectDir = async (): Promise<boolean> => {
+    if (opLabel !== "listDir" && opLabel !== "stat") return false;
+    const [lexSt, realSt] = await Promise.all([
+      fs.promises.lstat(path.resolve(targetPath)).catch(() => null),
+      fs.promises.lstat(realTarget).catch(() => null),
+    ]);
+    return Boolean(lexSt?.isDirectory() && realSt?.isDirectory());
+  };
+  if (
+    daemonTopDirs.some((dir) => resolved === dir)
+    || (daemonTopDirs.some((dir) => parent === dir || targetParentReal === dir) && !(await allowDirectDir()))
+  ) {
     throw transferError("permission_denied", `${opLabel}: refusing transfer targeting Alook daemon root.`);
   }
   const dataRoots = [...resolvedHomes, ...daemonTopDirs, ...machineDirs];
-  if (PROTECTED_ALOOK_FILE_RE.test(path.basename(resolved)) && dataRoots.some((r) => isWithinDir(resolved, r))) {
+  if (
+    dataRoots.some(
+      (r) =>
+        hasAlookControlSegment(resolved, r)
+        || (PROTECTED_ALOOK_FILE_RE.test(path.basename(resolved)) && isWithinDir(resolved, r)),
+    )
+  ) {
     throw transferError("permission_denied", `${opLabel}: refusing transfer targeting protected Alook control file.`);
   }
   return realTarget;

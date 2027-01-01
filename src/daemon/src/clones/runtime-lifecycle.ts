@@ -12,6 +12,7 @@ import type { LocalCloneRuntimeOptions } from "./runtime.js";
 import type { RuntimeConfig } from "../runtime-config.js";
 import { clearTimerMapByPrefix, computeCloneExpiryAt } from "./clone-snapshots.js";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
+import { canonicalChannelRef } from "../credentials/proxy-local-clones.js";
 import type { DeliveryBatchPreparer } from "../manager/manager-trace-types.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import { LocalClonesError, normalizeHandle, type LocalCloneRecord, type LocalClonesStore } from "./store.js";
@@ -382,10 +383,15 @@ export function syncOwnerDmThreadTitleInHost(
   agentId: string,
   channelId: string,
   title: string,
+  expectedOwnerDmRef?: string,
 ): boolean {
   if (host.isClosing() || !channelId) return false;
   const found = host.store.findByOwnerDmChannelId(agentId, channelId);
   if (!found || found.deleted) return false;
+  if (expectedOwnerDmRef !== undefined) {
+    const boundRef = found.record.ownerDmRef ? canonicalChannelRef(found.record.ownerDmRef) : null;
+    if (!boundRef || canonicalChannelRef(expectedOwnerDmRef) !== boundRef) return false;
+  }
   if (!host.store.setClonePurpose(agentId, found.record.handle, title)) return false;
   host.onClonesChanged?.(agentId);
   return true;

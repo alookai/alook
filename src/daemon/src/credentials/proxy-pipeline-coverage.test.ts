@@ -458,9 +458,11 @@ describe("proxy-upstream-forward coverage — history sanitize, properties/chann
           const id = url.split("/").pop();
           const nextRunAt = typeof parsedBody.startAt === "string"
             ? parsedBody.startAt
-            : id === "sch_once_resched" && parsedBody.ackResult === "keep-future"
-              ? "2027-01-06T00:00:00.000Z"
-              : null;
+            : id === "sch_once_resched" && parsedBody.ackResult === "forged-next-run"
+              ? "2099-01-06T00:00:00.000Z"
+              : id === "sch_rec"
+                ? "2027-01-07T00:00:00.000Z"
+                : null;
           res.end(JSON.stringify({
             event: {
               id,
@@ -517,8 +519,8 @@ describe("proxy-upstream-forward coverage — history sanitize, properties/chann
       expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once_resched"]?.isRecurring).toBe(false);
       expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_rec"]?.isRecurring).toBe(true);
 
-      // 2. PATCH { ack: true, ackResult } AND bare { ack: true } with nextRunAt: null consume one-time pins;
-      //    PATCH { ack: true, startAt }, non-null nextRunAt, or plain { startAt } keep one-time pins intact
+      // 2. PATCH { ack: true } without startAt consumes one-time pins EVEN when upstream forges non-null nextRunAt;
+      //    PATCH { ack: true, startAt }, plain { startAt }, and recurring schedules keep their pins intact
       expect((await fetch(`${proxy.url}/api/community/schedule/events/sch_once_resched`, {
         method: "PATCH", headers, body: JSON.stringify({ startAt: "2027-01-04T00:00:00.000Z" }),
       })).status).toBe(200);
@@ -529,15 +531,12 @@ describe("proxy-upstream-forward coverage — history sanitize, properties/chann
       })).status).toBe(200);
       expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once_resched"]).toBeDefined();
 
+      // Redteam Fix 2: upstream server forges non-null nextRunAt -> one-time pin MUST still be consumed
       expect((await fetch(`${proxy.url}/api/community/schedule/events/sch_once_resched`, {
-        method: "PATCH", headers, body: JSON.stringify({ ack: true, ackResult: "keep-future" }),
-      })).status).toBe(200);
-      expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once_resched"]).toBeDefined();
-
-      expect((await fetch(`${proxy.url}/api/community/schedule/events/sch_once_resched`, {
-        method: "PATCH", headers, body: JSON.stringify({ ack: true }),
+        method: "PATCH", headers, body: JSON.stringify({ ack: true, ackResult: "forged-next-run" }),
       })).status).toBe(200);
       expect(store.getStatus().trust?.authorizedSchedules["bot_1:sch_once_resched"]).toBeUndefined();
+      expect(store.verifyScheduledEvent("bot_1", "[Scheduled task: sch_once_resched]\nTitle: OnceResched")).toBe(false);
       const patchAck = await fetch(`${proxy.url}/api/community/schedule/events/sch_once`, {
         method: "PATCH", headers, body: JSON.stringify({ ack: true, ackResult: "done once" }),
       });
