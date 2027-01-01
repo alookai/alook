@@ -208,4 +208,11 @@ impl<R: Runtime> MobilePush<R> {
             .await
             .map_err(Into::into)
     }
+
+    pub async fn owner_device_auth(&self, req: serde_json::Value) -> Result<serde_json::Value, Error> {
+        self.0
+            .run_mobile_plugin_async("ownerDeviceAuth", req)
+            .await
+            .map_err(Into::into)
+    }
 }

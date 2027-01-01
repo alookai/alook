@@ -1,20 +1,25 @@
 import {
-  OWNER_ALL_DELEGATABLE_SCOPES, OWNER_AUTH_CTRL_DOMAIN, OWNER_AUTH_EPHEMERAL_MAX_TTL_MS,
-  OWNER_AUTH_MSG_DOMAIN, OWNER_AUTH_RENEW_DOMAIN, OWNER_ED25519_PUBKEY_RE,
-  OWNER_PAIR_SESSION_TTL_MS,
-  OwnerAuthEnvelopeSchema, OwnerDeviceCertSchema, base64UrlToBytes, buildOwnerSigningInput, bytesToBase64Url,
+  OWNER_ALL_DELEGATABLE_SCOPES, OWNER_AUTH_CTRL_DOMAIN,
+  OWNER_AUTH_EPHEMERAL_MAX_TTL_MS, OWNER_AUTH_MSG_DOMAIN, OWNER_AUTH_RENEW_DOMAIN,
+  OWNER_ED25519_PUBKEY_RE, OWNER_PAIR_SESSION_TTL_MS, OwnerAuthEnvelopeSchema,
+  OwnerDeviceCertSchema, base64UrlToBytes, buildOwnerSigningInput, bytesToBase64Url,
   computeOwnerKeyId, computeOwnerPayloadHash, computeQrCertRespMac, createSpake2Submit,
-  isBotMessageCertScopes, isScopeAllowedByCert, verifyOwnerDeviceCert, verifyQrCertMac, verifySpake2ConfirmA,
-  type OwnerAuthEnvelope, type OwnerAuthScope, type OwnerCertAllowedScopes,
-  type OwnerDeviceCert, type OwnerDeviceWsFrame,
+  isBotMessageCertScopes, isScopeAllowedByCert, verifyOwnerDeviceCert, verifyQrCertMac,
+  verifySpake2ConfirmA, type OwnerAuthEnvelope, type OwnerAuthScope,
+  type OwnerCertAllowedScopes, type OwnerDeviceCert, type OwnerDeviceWsFrame,
 } from "@alook/shared/owner-auth"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { readSessionOwnerHandle } from "@/lib/community/messages/owner-message-sign-context"
 import {
   clearStoredCertHints, emitOwnerAuthRequired, getActiveOwnerUserId, getOwnerAccountEpoch,
   hasAuthorizedDeviceCertHint, registerOwnerCacheClearer, rememberActiveOwnerUserId,
   resetOwnerStubForTest, setDeviceCertHint,
 } from "./egress-stub"
+import {
+  clearMobileNativeDevice, isMobileNativeOwnerAuthAvailable, loadOrCreateMobileNativeDevice,
+  resetMobileNativeStoreForTest, saveMobileNativeDeviceCert, signWithMobileNativeDevice,
+} from "./mobile-native-store"
 
 type ApproveFrame = Extract<OwnerDeviceWsFrame, { type: "owner_device:approve" }>
 type ChallengeFrame = Extract<OwnerDeviceWsFrame, { type: "owner_device:challenge" }>
@@ -31,11 +36,11 @@ export const OWNER_DEVICE_AUTH_BROADCAST_CHANNEL = "alook:owner-device-auth"
 
 type StoredDeviceAuthRecord = {
   deviceId: string; deviceKeyId: string; devicePubKey: string; deviceLabel: string
-  privateKey: CryptoKey; publicKey: CryptoKey
+  privateKey?: CryptoKey; publicKey?: CryptoKey; storageKind?: "idb" | "native"
   ownerUserId?: string; ownerRootPubKey?: string; cert?: OwnerDeviceCert; minRevocationRev: number
   createdAt?: number
 }
-export type StoredDeviceAuthSummary = Omit<StoredDeviceAuthRecord, "privateKey" | "publicKey">
+export type StoredDeviceAuthSummary = Omit<StoredDeviceAuthRecord, "privateKey" | "publicKey" | "storageKind">
 type DeviceChallengeInfo = {
   requestId: string; ownerRootPubKey: string; rootKeyId: string; pakeA: string; desktopLabel?: string
 }
@@ -57,7 +62,7 @@ export const isStoredDeviceCertUnexpired = (
 
 type PendingRequest = {
   kind: "pair" | "renew"; ownerUserId?: string; deviceLabel: string
-  devicePubKey: string; deviceKeyId: string; privateKey: CryptoKey
+  devicePubKey: string; deviceKeyId: string; privateKey?: CryptoKey; storageKind?: "idb" | "native"
   requestedScopes: OwnerCertAllowedScopes; pinnedRootPubKey?: string; challengeReceived?: boolean
   sendWs?: (frame: OwnerDeviceWsFrame) => void
   challenge?: { ownerRootPubKey: string; rootKeyId: string; pakeA: string }
@@ -84,6 +89,18 @@ export function randomBase64Url(byteLength = 16): string {
 
 const signEd25519 = async (key: CryptoKey, input: string): Promise<string> =>
   bytesToBase64Url(new Uint8Array(await crypto.subtle.sign("Ed25519", key, new TextEncoder().encode(input))))
+
+async function signWithRecord(
+  rec: Pick<StoredDeviceAuthRecord, "privateKey" | "storageKind" | "ownerUserId">, input: string,
+): Promise<string> {
+  if (rec.storageKind === "native" && rec.ownerUserId) {
+    const sig = await signWithMobileNativeDevice(rec.ownerUserId, input)
+    if (sig) return sig
+    throw new Error("Mobile native keystore signing failed")
+  }
+  if (!rec.privateKey) throw new Error("Local device signing key unavailable")
+  return signEd25519(rec.privateKey, input)
+}
 
 const recordKey = (owner?: string | null): string => {
   const clean = owner?.trim() || getActiveOwnerUserId()
@@ -149,15 +166,32 @@ async function idbWrite(op: (store: IDBObjectStore) => void): Promise<void> {
   })
 }
 
+const loadNative = (ownerUserId: string, create: boolean, deviceLabel?: string) => loadOrCreateMobileNativeDevice({
+  ownerUserId, ownerHandle: readSessionOwnerHandle(ownerUserId) ?? undefined, create,
+  ...(deviceLabel ? { deviceLabel } : {}),
+})
+
 async function readStoredDeviceRecord(ownerUserId?: string | null): Promise<StoredDeviceAuthRecord | null> {
   const epoch = getOwnerAccountEpoch()
-  const key = recordKey(ownerUserId)
+  const cleanOwner = ownerUserId?.trim() || getActiveOwnerUserId() || ""
+  const key = recordKey(cleanOwner)
   if (cachedRecordsByKey.has(key)) {
     const hit = cachedRecordsByKey.get(key) ?? null
-    if (hit !== null || !hasAuthorizedDeviceCertHint(ownerUserId)) return hit
+    if (hit !== null || !hasAuthorizedDeviceCertHint(cleanOwner)) return hit
   }
-  const rec = await idbGet(key)
-  if (epoch !== getOwnerAccountEpoch()) return null
+  let rec: StoredDeviceAuthRecord | null = null
+  if (cleanOwner && isMobileNativeOwnerAuthAvailable()) {
+    const native = await loadNative(cleanOwner, false)
+    if (epoch !== getOwnerAccountEpoch()) return null
+    const legacy = native?.cert ? null : await idbGet(key).catch(() => null)
+    if (epoch !== getOwnerAccountEpoch()) return null
+    rec = native?.cert ? { ...native, storageKind: "native" }
+      : legacy?.cert && isStoredDeviceCertUnexpired(legacy) ? { ...legacy, storageKind: "idb" }
+        : native ? { ...native, storageKind: "native" } : legacy
+  } else {
+    rec = await idbGet(key)
+    if (epoch !== getOwnerAccountEpoch()) return null
+  }
   cachedRecordsByKey.set(key, rec)
   if (rec?.ownerUserId) setDeviceCertHint(rec.ownerUserId, Boolean(rec.cert && rec.ownerRootPubKey))
   return rec
@@ -184,7 +218,13 @@ async function writeStoredDeviceRecord(rec: StoredDeviceAuthRecord, ownerUserId?
   const epoch = getOwnerAccountEpoch()
   const targetOwner = rec.ownerUserId?.trim() || ownerUserId?.trim() || getActiveOwnerUserId()
   const key = recordKey(targetOwner)
-  await idbWrite((s) => s.put(rec, key))
+  if (rec.storageKind === "native" && targetOwner) {
+    if (rec.cert && rec.ownerRootPubKey && !(await saveMobileNativeDeviceCert({
+      ownerUserId: targetOwner, ownerRootPubKey: rec.ownerRootPubKey, cert: rec.cert,
+      minRevocationRev: rec.minRevocationRev, deviceLabel: rec.deviceLabel,
+      ownerHandle: readSessionOwnerHandle(targetOwner) ?? undefined,
+    }))) throw new Error("Failed persisting mobile native device certificate")
+  } else await idbWrite((s) => s.put(rec, key))
   if (epoch !== getOwnerAccountEpoch()) return
   cachedRecordsByKey.set(key, rec)
   if (targetOwner) {
@@ -199,31 +239,35 @@ export async function clearAllStoredDeviceAuth(expectedEpoch?: number): Promise<
   if (expectedEpoch !== undefined && getOwnerAccountEpoch() !== expectedEpoch) return
   cachedRecordsByKey.clear()
   clearStoredCertHints()
-  if (typeof indexedDB === "undefined") return
-  await idbWrite((s) => s.clear()).catch(() => undefined)
+  await clearMobileNativeDevice(undefined, false)
+  if (typeof indexedDB !== "undefined") await idbWrite((s) => s.clear()).catch(() => undefined)
 }
 
 export async function clearStoredDeviceCert(ownerUserId?: string | null): Promise<void> {
   const targetOwner = ownerUserId?.trim() || getActiveOwnerUserId()
   const key = recordKey(targetOwner)
   const existing = await readStoredDeviceRecord(targetOwner).catch(() => null)
-  if (targetOwner) setDeviceCertHint(targetOwner, false)
+  if (targetOwner) {
+    setDeviceCertHint(targetOwner, false)
+    await clearMobileNativeDevice(targetOwner, true)
+  }
+  const legacy = typeof indexedDB !== "undefined" ? await idbGet(key).catch(() => null) : null
+  if (legacy) {
+    const { cert: _c, ownerRootPubKey: _r, storageKind: _k, ...idbRest } = legacy
+    await idbWrite((s) => s.put({ ...idbRest, minRevocationRev: 0 }, key)).catch(() => undefined)
+  }
   if (!existing) {
     cachedRecordsByKey.delete(key)
     return
   }
   const { cert: _cert, ownerRootPubKey: _root, ...rest } = existing
-  const cleaned: StoredDeviceAuthRecord = { ...rest, minRevocationRev: 0 }
-  cachedRecordsByKey.set(key, cleaned)
-  if (typeof indexedDB !== "undefined") {
-    await idbWrite((s) => s.put(cleaned, key)).catch(() => undefined)
-  }
+  cachedRecordsByKey.set(key, { ...rest, minRevocationRev: 0 })
 }
 
 export async function getStoredDeviceAuth(ownerUserId?: string | null): Promise<StoredDeviceAuthSummary | null> {
   const rec = await readStoredDeviceRecord(ownerUserId)
   if (!rec) return null
-  const { privateKey: _priv, publicKey: _pub, ...summary } = rec
+  const { privateKey: _priv, publicKey: _pub, storageKind: _kind, ...summary } = rec
   return summary
 }
 
@@ -240,6 +284,7 @@ async function generateDeviceIdentityRecord(
     deviceLabel,
     privateKey: kp.privateKey,
     publicKey: kp.publicKey,
+    storageKind: "idb",
     ...(ownerUserId ? { ownerUserId } : {}),
     minRevocationRev: 0,
   }
@@ -382,11 +427,24 @@ async function ensureLocalDeviceIdentity(
   if (!trimmedLabel) throw new Error("Device label is required")
   const cleanOwner = ownerUserId?.trim() || getActiveOwnerUserId() || undefined
   const existing = await readStoredDeviceRecord(cleanOwner)
-  if (existing) {
+  const useNative = Boolean(cleanOwner && isMobileNativeOwnerAuthAvailable())
+  if (existing && (existing.storageKind === "native" || !useNative || isStoredDeviceCertUnexpired(existing))) {
     if (existing.deviceLabel === trimmedLabel) return existing
     const updated = { ...existing, deviceLabel: trimmedLabel }
-    await writeStoredDeviceRecord(updated, cleanOwner)
+    if (updated.storageKind === "native" && cleanOwner) {
+      await loadNative(cleanOwner, false, trimmedLabel)
+      cachedRecordsByKey.set(recordKey(cleanOwner), updated)
+    } else await writeStoredDeviceRecord(updated, cleanOwner)
     return updated
+  }
+  if (useNative && cleanOwner) {
+    const native = await loadNative(cleanOwner, true, trimmedLabel)
+    if (native) {
+      const rec: StoredDeviceAuthRecord = { ...native, storageKind: "native" }
+      cachedRecordsByKey.set(recordKey(cleanOwner), rec)
+      rememberActiveOwnerUserId(cleanOwner)
+      return rec
+    }
   }
   if (!(await isWebCryptoEd25519Supported())) throw new Error("WebCrypto Ed25519 is not supported in this browser")
   const rec = await generateDeviceIdentityRecord(trimmedLabel, cleanOwner)
@@ -468,7 +526,7 @@ export function requestDeviceApproval(
           {
             kind: "pair", ownerUserId: expectedOwner, deviceLabel: rec.deviceLabel,
             devicePubKey: rec.devicePubKey, deviceKeyId: rec.deviceKeyId,
-            privateKey: rec.privateKey, requestedScopes, sendWs,
+            privateKey: rec.privateKey, storageKind: rec.storageKind, requestedScopes, sendWs,
             onChallenge: options.onChallenge, onWrongCode: options.onWrongCode, onStatus: options.onStatus,
           },
           ok, fail,
@@ -575,7 +633,7 @@ async function handleApproveFrame(frame: ApproveFrame, req: PendingRequest): Pro
     )
     if (!matched) return req.reject(new Error("OWNER_PAIR_CONFIRM_INVALID"))
   }
-  const wrongUser = req.kind === "renew"
+  const wrongUser = req.kind !== "pair"
     ? (!req.ownerUserId || frame.cert.ownerUserId !== req.ownerUserId)
     : Boolean(req.ownerUserId && frame.cert.ownerUserId !== req.ownerUserId)
   if (wrongUser) return req.reject(new Error("OWNER_CERT_USER_MISMATCH"))
@@ -593,7 +651,10 @@ async function handleApproveFrame(frame: ApproveFrame, req: PendingRequest): Pro
   if (req.kind === "renew" && rec.ownerUserId !== frame.cert.ownerUserId) {
     return req.reject(new Error("OWNER_CERT_USER_MISMATCH"))
   }
-  const minRevocationRev = Math.max(rec.minRevocationRev, frame.minRevocationRev ?? 0)
+  const incomingRev = frame.minRevocationRev ?? 0
+  const minRevocationRev = rec.ownerRootPubKey === expectedRoot
+    ? Math.max(rec.minRevocationRev, incomingRev)
+    : incomingRev
   await writeStoredDeviceRecord(
     { ...rec, ownerUserId: frame.cert.ownerUserId, ownerRootPubKey: expectedRoot, cert: frame.cert, minRevocationRev },
     frame.cert.ownerUserId,
@@ -620,7 +681,7 @@ export async function handleOwnerDeviceWsFrame(frame: OwnerDeviceWsFrame): Promi
     req.reject(new Error(`Device request rejected (${frame.reason ?? "denied"})`))
   } else if (frame.type === "owner_device:status") {
     req.onStatus?.(frame.status)
-    if (frame.status === "desktop_offline" || frame.status === "expired" || frame.status === "rate_limited") {
+    if (frame.status !== "pending") {
       req.reject(new Error(`Device request status: ${frame.status}`))
     }
   } else return false
@@ -647,7 +708,7 @@ export async function maybeSilentRenewCert(
 
   const requestId = `ren_${randomBase64Url(12)}`
   const nonce = randomBase64Url(16)
-  const renewPopSig = await signEd25519(rec.privateKey, buildOwnerSigningInput(OWNER_AUTH_RENEW_DOMAIN, {
+  const renewPopSig = await signWithRecord(rec, buildOwnerSigningInput(OWNER_AUTH_RENEW_DOMAIN, {
     v: 1, ownerUserId: rec.cert.ownerUserId, deviceKeyId: rec.deviceKeyId, iat: nowMs, nonce,
   }))
   try {
@@ -657,7 +718,7 @@ export async function maybeSilentRenewCert(
         {
           kind: "renew", ownerUserId: targetOwner, deviceLabel: rec.deviceLabel,
           devicePubKey: rec.devicePubKey, deviceKeyId: rec.deviceKeyId,
-          privateKey: rec.privateKey, requestedScopes: rec.cert!.allowedScopes,
+          privateKey: rec.privateKey, storageKind: rec.storageKind, requestedScopes: rec.cert!.allowedScopes,
           pinnedRootPubKey: rec.ownerRootPubKey,
         },
         resolve, reject,
@@ -697,7 +758,7 @@ export async function signEnvelopeWithDeviceCert(input: {
   const payloadHash = await computeOwnerPayloadHash(input.payload)
   const minRev = input.minRevocationRev ?? (rec.minRevocationRev > 0 ? rec.minRevocationRev : undefined)
   const domain = isMsg ? OWNER_AUTH_MSG_DOMAIN : OWNER_AUTH_CTRL_DOMAIN
-  const sig = await signEd25519(rec.privateKey, buildOwnerSigningInput(domain, {
+  const sig = await signWithRecord(rec, buildOwnerSigningInput(domain, {
     v: 1, keyId: rec.deviceKeyId, ownerUserId: expectedOwner,
     ...(input.machineId ? { machineId: input.machineId } : {}), scope: input.scope, nonce, iat: nowMs,
     ...(exp !== undefined ? { exp } : {}), payloadHash, ...(minRev !== undefined ? { minRevocationRev: minRev } : {}),
@@ -713,6 +774,7 @@ export async function signEnvelopeWithDeviceCert(input: {
 
 export function resetDeviceAuthForTest(): void {
   ed25519SupportCache = null
+  resetMobileNativeStoreForTest()
   for (const req of pendingRequests.values()) clearTimeout(req.timer)
   pendingRequests.clear()
   cachedRecordsByKey.clear()

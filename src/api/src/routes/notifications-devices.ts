@@ -6,6 +6,7 @@ import { Hono } from "hono"
 import { apiError } from "../middleware/api-error"
 import { requireCommunityActor, requireCookieHumanAuth } from "../middleware/auth"
 import { validateJson } from "../middleware/validation"
+import { recordAnalyticsEvent } from "../services/analytics"
 import { getPrimaryDb } from "../services/db"
 import { handleHumanSend } from "../services/message-send"
 import { enqueueMobilePushDismissBestEffort } from "../services/mobile-push-dismiss"
@@ -177,19 +178,21 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
       return apiError(c, 400, "invalid_request_body", "invalid request body", undefined, NO_STORE_HEADERS)
     }
 
+    const hasOwnerMessageAuth = parsedBody.data.ownerMessageAuth !== undefined
+    const emitMetric = (outcome: "ok" | "error", errorCode?: string) => recordAnalyticsEvent(c.env, {
+      kind: "operation", name: "direct_reply.send", actorId: authedDevice.userId,
+      surface: "android_direct_reply", target: hasOwnerMessageAuth ? "signed" : "unsigned",
+      outcome, ...(errorCode ? { errorCode } : {}),
+    })
     if (
-      await queries.communityNotificationTarget.isOwnedBotDmChannel(
-        db,
-        parsedBody.data.targetId,
-        authedDevice.userId,
-      )
+      !hasOwnerMessageAuth
+      && (await queries.communityNotificationTarget.isOwnedBotDmChannel(
+        db, parsedBody.data.targetId, authedDevice.userId,
+      ))
     ) {
-      const fetched = await fetchUserOwnerSecurity<unknown>(
-        c.env,
-        authedDevice.userId,
-        "inventory",
-      )
+      const fetched = await fetchUserOwnerSecurity<unknown>(c.env, authedDevice.userId, "inventory")
       if (!fetched.ok || isOwnerSecurityInventoryProtected(fetched.data)) {
+        emitMetric("error", "owner_auth_required")
         return c.json(
           { error: "open app to reply when device protection is enabled", code: "OWNER_AUTH_REQUIRED" },
           428,
@@ -205,14 +208,17 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
       {
         content: parsedBody.data.content,
         ...(parsedBody.data.clientNonce ? { nonce: parsedBody.data.clientNonce } : {}),
+        ...(parsedBody.data.ownerMessageAuth ? { ownerMessageAuth: parsedBody.data.ownerMessageAuth } : {}),
       },
       COMMUNITY_RESOURCE_CONTRACT_VERSION,
     )
     if (!sendRes.ok) {
+      emitMetric("error", `http_${sendRes.status}`)
       const errorRes = new Response(sendRes.body, sendRes)
       errorRes.headers.set("Cache-Control", "private, no-store")
       return errorRes
     }
+    emitMetric("ok")
 
     const posted = (await sendRes.clone().json().catch(() => null)) as {
       message?: { id?: string; seq?: number }

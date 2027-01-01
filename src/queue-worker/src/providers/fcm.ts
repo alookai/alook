@@ -273,6 +273,7 @@ export async function sendFcmNotification(
 
   if (input.directReply) {
     const rich = input.payload.rich
+    const signTarget = rich?.directReplySignTarget
     return sendFcmMessage({
       accessToken: input.accessToken,
       config: input.config,
@@ -286,6 +287,13 @@ export async function sendFcmNotification(
           senderName: rich?.senderName ?? input.payload.title,
           conversationTitle: rich?.conversationTitle ?? input.payload.title,
           canDirectReply: String(Boolean(rich?.canDirectReply)),
+          ...(rich?.requiresOwnerSig ? { requiresOwnerSig: "true" } : {}),
+          ...(signTarget?.conversationKind ? { conversationKind: signTarget.conversationKind } : {}),
+          ...(signTarget?.conversationRef ? { conversationRef: signTarget.conversationRef } : {}),
+          ...(signTarget?.dmRecipientHandle ? { dmRecipientHandle: signTarget.dmRecipientHandle } : {}),
+          ...(signTarget?.threadRootSeq !== undefined
+            ? { threadRootSeq: String(signTarget.threadRootSeq) }
+            : {}),
           ...(rich?.senderAvatarUrl ? { senderAvatarUrl: rich.senderAvatarUrl } : {}),
           ...(rich?.mediaThumbUrl ? { mediaThumbUrl: rich.mediaThumbUrl } : {}),
           ...routeData,

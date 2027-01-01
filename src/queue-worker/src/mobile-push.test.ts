@@ -1384,5 +1384,89 @@ describe("desktop-active mobile push deferral and suppression", () => {
       wsFetchImpl: wsWithInventory(() => Response.json({ inventory: { rootKeyId: "rk_1234567890123456789012" } })),
     })
     expect(iosOnly.inventoryCalls).toHaveLength(0)
+
+    // 7. New Android APK with direct_reply_signed_android capability keeps canDirectReply=true
+    //    AND sets requiresOwnerSig=true + signTarget metadata on protected bot DMs!
+    const signedAndroidDevice: queries.communityPushDevice.ActivePushDevice = {
+      ...androidDirectReplyDevice,
+      capabilities:
+        (androidDirectReplyDevice.capabilities ?? 0)
+        | queries.communityPushDevice.PUSH_CAPABILITY_DIRECT_REPLY_SIGNED_ANDROID,
+    }
+    const sendFcmSigned = vi.fn(async (_input: unknown) => ({ outcome: "sent" as const }))
+    const wsFetchSigned = vi.fn(
+      wsWithInventory(() => Response.json({ inventory: { rootKeyId: "rk_1234567890123456789012" } })),
+    )
+    const signedEnv = {
+      ...env,
+      ALOOK_INTERNAL_TOKEN: "internal-tok",
+      WS_DO_WORKER: { fetch: wsFetchSigned } as unknown as Fetcher,
+    } as Env
+    await processMobilePush(
+      {} as never,
+      signedEnv,
+      { version: 1, kind: "mobile-push", messageId: "message-1", userId: "user-1" },
+      {
+        ...dependencies(),
+        buildPayload: buildPushNotificationPayload,
+        listDevicesForUsers: vi.fn(async () => new Map([["user-1", [signedAndroidDevice]]])),
+        getTarget: vi.fn(async () => ({
+          ...baseTarget,
+          directReplyProtectedOwnerId: "user-1",
+          directReplySignTarget: {
+            conversationKind: "dm_thread" as const,
+            dmRecipientHandle: "elwira#8700",
+            threadRootSeq: 42,
+          },
+        })),
+        sendFcm: sendFcmSigned as unknown as NonNullable<Parameters<typeof processMobilePush>[3]>["sendFcm"],
+      },
+    )
+    const signedPayload = (sendFcmSigned.mock.calls[0]?.[0] as {
+      payload?: {
+        rich?: {
+          canDirectReply?: boolean
+          requiresOwnerSig?: boolean
+          directReplySignTarget?: {
+            conversationKind?: string
+            dmRecipientHandle?: string
+            threadRootSeq?: number
+          }
+        }
+      }
+    })?.payload
+    expect(signedPayload?.rich?.canDirectReply).toBe(true)
+    expect(signedPayload?.rich?.requiresOwnerSig).toBe(true)
+    expect(signedPayload?.rich?.directReplySignTarget).toEqual({
+      conversationKind: "dm_thread",
+      dmRecipientHandle: "elwira#8700",
+      threadRootSeq: 42,
+    })
+
+    // 8. Pure-owned-bot group_dm (no directReplySignTarget) stays suppressed even on new APK (P0-1).
+    const sendFcmGroup = vi.fn(async (_input: unknown) => ({ outcome: "sent" as const }))
+    await processMobilePush(
+      {} as never,
+      signedEnv,
+      { version: 1, kind: "mobile-push", messageId: "message-2", userId: "user-1" },
+      {
+        ...dependencies(),
+        buildPayload: buildPushNotificationPayload,
+        listDevicesForUsers: vi.fn(async () => new Map([["user-1", [signedAndroidDevice]]])),
+        getTarget: vi.fn(async () => ({
+          ...baseTarget,
+          messageId: "message-2",
+          conversationKind: "group_dm" as const,
+          directReplyProtectedOwnerId: "user-1",
+          directReplySignTarget: undefined,
+        })),
+        sendFcm: sendFcmGroup as unknown as NonNullable<Parameters<typeof processMobilePush>[3]>["sendFcm"],
+      },
+    )
+    const groupPayload = (sendFcmGroup.mock.calls[0]?.[0] as {
+      payload?: { rich?: { canDirectReply?: boolean; requiresOwnerSig?: boolean } }
+    })?.payload
+    expect(groupPayload?.rich?.canDirectReply).toBe(false)
+    expect(groupPayload?.rich?.requiresOwnerSig).toBeUndefined()
   })
 })

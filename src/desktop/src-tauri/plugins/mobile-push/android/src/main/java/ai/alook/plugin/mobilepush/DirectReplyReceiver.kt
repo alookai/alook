@@ -27,6 +27,7 @@ internal data class DirectReplyMeta(
     val conversationTitle: String,
     val notificationTag: String,
     val requestCode: Int,
+    val signMeta: DirectReplySignMeta? = null,
 )
 
 internal data class DirectReplyRequestInput(
@@ -35,6 +36,8 @@ internal data class DirectReplyRequestInput(
     val viewerUserId: String?,
     val replyText: String,
     val providedSecret: String?,
+    val signTarget: DirectReplySignTarget? = null,
+    val requiresOwnerSig: Boolean = false,
 )
 
 internal data class DirectReplyHttpResult(val statusCode: Int, val seq: Long? = null)
@@ -74,6 +77,7 @@ internal fun buildDirectReplyAction(
         putExtra("drConversationTitle", meta.conversationTitle)
         putExtra("drNotificationTag", meta.notificationTag)
         putExtra("drRequestCode", meta.requestCode)
+        meta.signMeta?.let { putExtra("drSignMeta", OwnerDeviceAuthStore.toJson(it)) }
     }
     val pi = PendingIntent.getBroadcast(
         context,
@@ -109,6 +113,7 @@ internal fun applyDirectReplyOutcomeToStackedMessages(
                 text = meta.originalBody,
                 timestampMs = (nowMs - 1_000L).coerceAtLeast(1L),
                 isSelf = false,
+                signMeta = meta.signMeta,
             ),
         )
     } else {
@@ -138,6 +143,8 @@ internal class DirectReplyProcessor(
     private val tokenStore: DirectReplyTokenStore,
     private val expectedSecretProvider: () -> String,
     private val postReply: (String, String, String, String) -> DirectReplyHttpResult,
+    private val ownerDeviceAuthStore: OwnerDeviceAuthStore? = null,
+    private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
 ) {
     fun process(input: DirectReplyRequestInput): DirectReplyOutcome {
         val expected = expectedSecretProvider()
@@ -148,16 +155,33 @@ internal class DirectReplyProcessor(
             return DirectReplyOutcome.Rejected
         }
         if (!validMobilePushTargetId(input.targetId)) return DirectReplyOutcome.Rejected
-        val trimmed = input.replyText.trim()
+        val trimmed = trimJsWhitespace(input.replyText)
         if (trimmed.isEmpty() || trimmed.length > MAX_DIRECT_REPLY_CHARS) {
             return DirectReplyOutcome.Rejected
         }
         val record = tokenStore.readForViewer(input.viewerUserId)
             ?: return DirectReplyOutcome.Unauthorized
         val nonce = buildDirectReplyClientNonce(input.notificationId, trimmed)
-        val payload = MAPPER.writeValueAsString(
-            mapOf("targetId" to input.targetId, "content" to trimmed, "clientNonce" to nonce),
-        )
+        val ownerAuth = if (input.requiresOwnerSig) {
+            val authStore = ownerDeviceAuthStore
+            val viewer = input.viewerUserId
+            val signTarget = input.signTarget
+            if (authStore == null || viewer == null || signTarget == null) {
+                return DirectReplyOutcome.AppRequired
+            }
+            runCatching {
+                authStore.buildSignedDirectReplyAuth(
+                    viewer, trimmed, nonce, signTarget, nowMsProvider(),
+                )
+            }.getOrNull() ?: return DirectReplyOutcome.AppRequired
+        } else null
+        val bodyMap = buildMap<String, Any> {
+            put("targetId", input.targetId)
+            put("content", trimmed)
+            put("clientNonce", nonce)
+            if (ownerAuth != null) put("ownerMessageAuth", ownerAuth)
+        }
+        val payload = MAPPER.writeValueAsString(bodyMap)
         val url = "${normalizeTrustedApiBaseUrl(record.apiBaseUrl)}/api/community/notifications/direct-reply"
         val res = runCatching {
             postReply(url, record.token, record.installationId, payload)
@@ -165,7 +189,11 @@ internal class DirectReplyProcessor(
         return when (res.statusCode) {
             200, 201 -> DirectReplyOutcome.Sent(res.seq)
             401, 403 -> {
-                tokenStore.clear()
+                if (input.viewerUserId != null) {
+                    tokenStore.clearIfOwnerMatches(input.viewerUserId)
+                } else {
+                    tokenStore.clear()
+                }
                 DirectReplyOutcome.Unauthorized
             }
             428 -> DirectReplyOutcome.AppRequired
@@ -182,7 +210,7 @@ class DirectReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_DIRECT_REPLY) return
         val replyText = RemoteInput.getResultsFromIntent(intent)
-            ?.getCharSequence(KEY_TEXT_REPLY)?.toString()?.trim() ?: return
+            ?.getCharSequence(KEY_TEXT_REPLY)?.toString()?.let(::trimJsWhitespace) ?: return
         val route = MobilePushRoute.create(
             intent.getStringExtra("notificationId"),
             intent.getStringExtra("messageId"),
@@ -200,12 +228,9 @@ class DirectReplyReceiver : BroadcastReceiver() {
             mobilePushConversationNotificationId(route.viewerUserId, route.targetId),
         )
         val meta = DirectReplyMeta(
-            route = route,
-            senderName = senderName,
-            originalBody = intent.getStringExtra("drOriginalBody") ?: "",
-            conversationTitle = intent.getStringExtra("drConversationTitle") ?: senderName,
-            notificationTag = tag,
-            requestCode = reqCode,
+            route, senderName, intent.getStringExtra("drOriginalBody") ?: "",
+            intent.getStringExtra("drConversationTitle") ?: senderName, tag, reqCode,
+            OwnerDeviceAuthStore.parseSignMeta(intent.getStringExtra("drSignMeta")),
         )
         val providedSecret = intent.getStringExtra(EXTRA_INTENT_SECRET)
         val appContext = context.applicationContext
@@ -217,9 +242,12 @@ class DirectReplyReceiver : BroadcastReceiver() {
                     tokenStore = DirectReplyTokenStore(appContext),
                     expectedSecretProvider = { runCatching { store.intentSecret() }.getOrDefault("") },
                     postReply = ::executeHttpDirectReply,
+                    ownerDeviceAuthStore = OwnerDeviceAuthStore(appContext),
                 )
                 val req = DirectReplyRequestInput(
                     route.notificationId, route.targetId, route.viewerUserId, replyText, providedSecret,
+                    meta.signMeta?.toSignTarget(meta.senderName, meta.conversationTitle),
+                    meta.signMeta?.requiresOwnerSig == true,
                 )
                 val outcome = processor.process(req)
                 if (outcome is DirectReplyOutcome.Rejected) return@execute
@@ -290,6 +318,7 @@ class DirectReplyReceiver : BroadcastReceiver() {
                     timestampMs = (nowMs - 1_000L).coerceAtLeast(1L),
                     isSelf = false,
                     canDirectReply = if (outcome is DirectReplyOutcome.AppRequired) false else null,
+                    signMeta = meta.signMeta,
                 ),
             )
         }

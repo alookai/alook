@@ -1758,6 +1758,16 @@ jobs:
             src/desktop/src-tauri/plugins/mobile-push/ios/Tests/LiveActivityAttributesCheck/main.swift \
             -o "$out_bin"
           "$out_bin"
+      - name: Run iOS owner device store behavioral checks
+        run: |
+          set -euo pipefail
+          out_bin="$(mktemp -t alook-owner-device-store-check)"
+          trap 'rm -f "$out_bin"' EXIT
+          swiftc -O \
+            src/desktop/src-tauri/plugins/mobile-push/ios/Sources/MobileOwnerDeviceStore.swift \
+            src/desktop/src-tauri/plugins/mobile-push/ios/Tests/OwnerDeviceStoreCheck/main.swift \
+            -o "$out_bin"
+          "$out_bin"
       - name: Generate iOS Xcode project
         working-directory: src/desktop
         run: pnpm tauri ios init --ci --skip-targets-install
@@ -1894,6 +1904,35 @@ jobs:
           print(f"Android app tests: {executed=}, {skipped=}, {failures=}, {errors=}")
           if executed < 1 or failures or errors:
               raise SystemExit("Expected executed Android app tests without failures or errors")
+          PY
+      - name: Run Android mobile-push plugin unit tests
+        working-directory: src/desktop/src-tauri/gen/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :tauri-plugin-mobile-push:testDebugUnitTest
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          report_dir = Path("../../plugins/mobile-push/android/build/test-results/testDebugUnitTest")
+          executed = skipped = failures = errors = 0
+          for report in sorted(report_dir.glob("TEST-*.xml")):
+              suite = ET.parse(report).getroot()
+              cases = suite.findall("testcase")
+              counts = [len(cases), len(suite.findall("testcase/skipped")),
+                        len(suite.findall("testcase/failure")), len(suite.findall("testcase/error"))]
+              if suite.tag != "testsuite" or not cases or counts != [
+                  int(suite.attrib[key]) for key in ("tests", "skipped", "failures", "errors")
+              ]:
+                  raise SystemExit(f"Invalid Android mobile-push plugin test report: {report}")
+              executed += counts[0] - counts[1]
+              skipped += counts[1]
+              failures += counts[2]
+              errors += counts[3]
+          print(f"Android mobile-push plugin tests: {executed=}, {skipped=}, {failures=}, {errors=}")
+          if executed < 1 or failures or errors:
+              raise SystemExit("Expected executed Android mobile-push plugin tests without failures or errors")
           PY
       - name: Prepare Gradle cache for save
         if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'

@@ -1131,4 +1131,31 @@ final class MobilePushPluginTests: XCTestCase {
     cache.clearAll()
     XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
   }
+
+  func testMobileOwnerDeviceStorePersistsIsolatesSignsAndClears() {
+    final class MemoryKC: MobileOwnerKeychainBridge {
+      var map: [String: Data] = [:]
+      func load(account: String) -> Data? { map[account] }
+      func save(account: String, data: Data) -> Bool { map[account] = data; return true }
+      func delete(account: String?) -> Bool {
+        if let account { map.removeValue(forKey: account) } else { map.removeAll() }
+        return true
+      }
+    }
+    let kc = MemoryKC()
+    let store = MobileOwnerDeviceStore(keychain: kc)
+    XCTAssertNil(store.loadOrCreate(ownerUserId: "u_alice", deviceLabel: "iPhone", ownerHandle: nil, create: false))
+    let created = store.loadOrCreate(ownerUserId: "u_alice", deviceLabel: "iPhone", ownerHandle: "@alice#1234", create: true)
+    XCTAssertNotNil(created)
+    XCTAssertEqual(created?.ownerHandle, "alice#1234")
+    XCTAssertEqual(created?.devicePubKey.count, 43)
+    XCTAssertNotNil(store.sign(ownerUserId: "u_alice", signingInput: "alook-owner-msg-v1\n{\"v\":1}"))
+    XCTAssertNil(store.sign(ownerUserId: "u_alice", signingInput: "alook-owner-root-v1\n{\"v\":1}"))
+    let goodCert = "{\"v\":1,\"ownerUserId\":\"u_alice\",\"deviceKeyId\":\"\(created!.deviceKeyId)\",\"devicePubKey\":\"\(created!.devicePubKey)\"}"
+    XCTAssertTrue(store.saveCert(ownerUserId: "u_alice", ownerRootPubKey: String(repeating: "A", count: 43), certJson: goodCert, minRevocationRev: 3, deviceLabel: nil, ownerHandle: nil))
+    XCTAssertTrue(store.clear(ownerUserId: "u_alice", certOnly: true))
+    XCTAssertNil(store.loadOrCreate(ownerUserId: "u_alice", deviceLabel: nil, ownerHandle: nil, create: false)?.certJson)
+    XCTAssertTrue(store.clear(ownerUserId: nil, certOnly: false))
+    XCTAssertTrue(kc.map.isEmpty)
+  }
 }

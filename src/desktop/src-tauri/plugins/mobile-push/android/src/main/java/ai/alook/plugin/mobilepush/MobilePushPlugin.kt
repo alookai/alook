@@ -99,6 +99,20 @@ class CacheLiveStatusAvatarArgs {
     var dataBase64: String = ""
 }
 
+@InvokeArg
+class OwnerDeviceAuthArgs {
+    var action: String = ""
+    var ownerUserId: String? = null
+    var deviceLabel: String? = null
+    var ownerHandle: String? = null
+    var create: Boolean = false
+    var ownerRootPubKey: String? = null
+    var certJson: String? = null
+    var minRevocationRev: Long = 0L
+    var signingInput: String? = null
+    var certOnly: Boolean = false
+}
+
 // HapticFeedbackConstants.CONFIRM (16) and REJECT (17) were added in API 30 (Android 11).
 private const val MOBILE_PUSH_HAPTIC_CONFIRM_API30 = 16
 private const val MOBILE_PUSH_HAPTIC_REJECT_API30 = 17
@@ -158,6 +172,7 @@ internal fun mobilePushPermissionState(
 class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
     private val store = MobilePushStore(activity.applicationContext)
     private val directReplyStore = DirectReplyTokenStore(activity.applicationContext)
+    private val ownerDeviceStore = OwnerDeviceAuthStore(activity.applicationContext)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val listenerLock = Any()
     private var listener: Channel? = null
@@ -214,6 +229,9 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             val registration = store.registration()
             val capabilities = JSArray().apply {
                 put("direct_reply_android")
+                if (runCatching { ownerDeviceStore.hasAnyCert() }.getOrDefault(false)) {
+                    put("direct_reply_signed_android")
+                }
                 put("live_updates_android")
             }
             val promotedEnabled = if (Build.VERSION.SDK_INT >= 36) {
@@ -580,6 +598,48 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             } finally {
                 invoke.resolve()
             }
+        }
+    }
+
+    @Command
+    fun ownerDeviceAuth(invoke: Invoke) {
+        val a = runCatching { invoke.parseArgs(OwnerDeviceAuthArgs::class.java) }.getOrNull()
+            ?: return invoke.reject("Owner device auth payload is invalid", "invalid_request")
+        val uid = a.ownerUserId
+        when (a.action) {
+            "load" -> if (uid == null) invoke.reject("Owner user id is required", "invalid_request") else {
+                val hadCert = runCatching { ownerDeviceStore.hasAnyCert() }.getOrDefault(false)
+                val rec = runCatching {
+                    ownerDeviceStore.loadOrCreate(uid, a.deviceLabel, a.ownerHandle, a.create)
+                }.getOrNull()
+                if (!hadCert && runCatching { ownerDeviceStore.hasAnyCert() }.getOrDefault(false)) {
+                    scheduleSignal()
+                }
+                if (rec != null) invoke.resolve(JSObject(OwnerDeviceAuthStore.toJson(rec))) else invoke.resolve()
+            }
+            "saveCert" -> {
+                val ok = uid != null && a.ownerRootPubKey != null && a.certJson != null && runCatching {
+                    ownerDeviceStore.saveCert(
+                        uid, a.ownerRootPubKey!!, a.certJson!!, a.minRevocationRev, a.deviceLabel, a.ownerHandle,
+                    )
+                }.getOrDefault(false)
+                if (!ok) return invoke.reject("Owner device cert could not be stored", "store_unavailable")
+                scheduleSignal()
+                invoke.resolve()
+            }
+            "sign" -> {
+                val sig = if (uid != null && a.signingInput != null) {
+                    runCatching { ownerDeviceStore.sign(uid, a.signingInput!!) }.getOrNull()
+                } else null
+                if (sig == null) invoke.reject("Owner device signing failed", "sign_failed")
+                else invoke.resolve(JSObject().put("signature", sig))
+            }
+            "clear" -> {
+                runCatching { ownerDeviceStore.clear(uid, a.certOnly) }
+                scheduleSignal()
+                invoke.resolve()
+            }
+            else -> invoke.reject("Unknown owner device action", "invalid_request")
         }
     }
 

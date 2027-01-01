@@ -551,7 +551,7 @@ export async function processMobilePush(
   const target = await ctx.getTarget(task.messageId)
   if (!target) return { outcome: "skip", reason: "message_missing" }
 
-  const hasAndroidDirectReplyDevice = devices.some(
+  const androidDirectReplyDevices = devices.filter(
     (device) =>
       device.platform === "android"
       && queries.communityPushDevice.hasPushDeviceCapability(
@@ -559,11 +559,22 @@ export async function processMobilePush(
         queries.communityPushDevice.PUSH_CAPABILITY_DIRECT_REPLY_ANDROID,
       ),
   )
-  const disableDirectReply =
+  const allSupportSignedDirectReply =
+    Boolean(target.directReplySignTarget)
+    && androidDirectReplyDevices.length > 0
+    && androidDirectReplyDevices.every((device) =>
+      queries.communityPushDevice.hasPushDeviceCapability(
+        device.capabilities,
+        queries.communityPushDevice.PUSH_CAPABILITY_DIRECT_REPLY_SIGNED_ANDROID,
+      ),
+    )
+  const ownerProtectedBotDirectReply =
     Boolean(target.canDirectReply)
     && target.directReplyProtectedOwnerId === task.userId
-    && hasAndroidDirectReplyDevice
+    && androidDirectReplyDevices.length > 0
     && (await ctx.isOwnerProtectionEnabled(task.userId))
+  const disableDirectReply = ownerProtectedBotDirectReply && !allSupportSignedDirectReply
+  const requiresOwnerSig = ownerProtectedBotDirectReply && allSupportSignedDirectReply
 
   const payload = dependencies.buildPayload === defaultDependencies.buildPayload
     ? await buildPushNotificationPayload(
@@ -574,6 +585,7 @@ export async function processMobilePush(
           mediaSigningSecret: env.MEDIA_SIGNING_SECRET,
           publicUrl: env.ALOOK_PUBLIC_URL,
           ...(disableDirectReply ? { disableDirectReply: true } : {}),
+          ...(requiresOwnerSig ? { requiresOwnerSig: true } : {}),
         },
       )
     : await dependencies.buildPayload(target, task.userId)

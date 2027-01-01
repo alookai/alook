@@ -679,5 +679,63 @@ describe("mobile rich notification API routes & signed push avatars", () => {
       ),
       "invalid_request_body",
     )
+
+    // Owner-Auth enabled WITH valid ownerMessageAuth -> forwards ownerMessageAuth to handleHumanSend & succeeds (201).
+    mockHandleHumanSend.mockClear()
+    mockHandleHumanSend.mockResolvedValueOnce(Response.json(
+      { message: { id: "msg_89", seq: 5 }, deduped: false },
+      { status: 201 },
+    ))
+    const ownerMessageAuth = {
+      clientMsgId: "dr_signed_001",
+      envelope: {
+        v: 1,
+        alg: "ed25519",
+        keyId: "A".repeat(22),
+        pubKey: "B".repeat(43),
+        cert: {
+          v: 1,
+          ownerUserId: "user-1",
+          deviceKeyId: "A".repeat(22),
+          devicePubKey: "B".repeat(43),
+          deviceLabel: "Pixel 9",
+          allowedScopes: "all_delegatable",
+          issuedAt: 1_750_000_000_000,
+          enrolledAt: 1_750_000_000_000,
+          maxLifetimeExp: 4_102_444_800_000,
+          expiresAt: 4_102_444_800_000,
+          issuerKeyId: "C".repeat(22),
+          issuerSig: "D".repeat(86),
+        },
+        ownerUserId: "user-1",
+        scope: "message:send",
+        nonce: "nonce_signed_direct_reply_1",
+        iat: 1_750_000_001_000,
+        payloadHash: "a".repeat(64),
+        sig: "E".repeat(86),
+      },
+    }
+    const signedRes = await app.request(
+      "https://alook.test/api/community/notifications/direct-reply",
+      {
+        method: "POST",
+        headers: drHeaders,
+        body: JSON.stringify({
+          targetId: "dm_bot_1",
+          content: "deploy now",
+          clientNonce: "dr_signed_001",
+          ownerMessageAuth,
+        }),
+      },
+      makeDirectReplyEnv(() => Response.json({ inventory: { rootKeyId: "rk_1234567890123456789012" } })),
+    )
+    expect(signedRes.status).toBe(201)
+    expect(mockHandleHumanSend).toHaveBeenCalledWith(
+      expect.anything(),
+      "user-1",
+      { id: "dm_bot_1" },
+      { content: "deploy now", nonce: "dr_signed_001", ownerMessageAuth },
+      expect.any(Number),
+    )
   })
 })

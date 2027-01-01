@@ -44,9 +44,9 @@ internal interface DirectReplyCipherBridge {
 
 internal class AndroidKeyStoreDirectReplyCipher(private val alias: String = "alook_direct_reply_v1") :
     DirectReplyCipherBridge {
-    private fun key(): SecretKey {
+    private fun key(): SecretKey = synchronized(KEY_GEN_LOCK) {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+        (ks.getKey(alias, null) as? SecretKey)?.let { return@synchronized it }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(
             KeyGenParameterSpec.Builder(
@@ -58,7 +58,7 @@ internal class AndroidKeyStoreDirectReplyCipher(private val alias: String = "alo
                 .setKeySize(256)
                 .build(),
         )
-        return gen.generateKey()
+        gen.generateKey()
     }
 
     override fun encrypt(plaintext: ByteArray): Pair<ByteArray, ByteArray> {
@@ -72,12 +72,18 @@ internal class AndroidKeyStoreDirectReplyCipher(private val alias: String = "alo
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
         return cipher.doFinal(ciphertext)
     }
+
+    companion object {
+        private val KEY_GEN_LOCK = Any()
+    }
 }
 
 internal interface KeyValueStorage {
     fun getString(key: String): String?
     fun putString(key: String, value: String): Boolean
     fun remove(key: String): Boolean
+    fun clearAll(): Boolean
+    fun allKeys(): Set<String> = emptySet()
 }
 
 internal class SharedPrefsKeyValueStorage(private val prefs: SharedPreferences) : KeyValueStorage {
@@ -90,6 +96,78 @@ internal class SharedPrefsKeyValueStorage(private val prefs: SharedPreferences) 
         prefs.edit(commit = true) { remove(key) }
         return true
     }
+    override fun clearAll(): Boolean {
+        prefs.edit(commit = true) { clear() }
+        return true
+    }
+    override fun allKeys(): Set<String> = prefs.all.keys.toSet()
+}
+
+internal class EncryptedJsonPrefs(
+    private val storage: KeyValueStorage,
+    private val cipher: DirectReplyCipherBridge,
+    private val base64Encode: (ByteArray) -> String = { Base64.encodeToString(it, Base64.NO_WRAP) },
+    private val base64Decode: (String) -> ByteArray = { Base64.decode(it, Base64.NO_WRAP) },
+    private val mapper: ObjectMapper = ObjectMapper(),
+) {
+    fun writeJson(key: String, value: Any): Boolean = runCatching {
+        val (iv, ct) = cipher.encrypt(mapper.writeValueAsBytes(value))
+        storage.putString(key, "${base64Encode(iv)}.${base64Encode(ct)}")
+    }.getOrDefault(false)
+
+    fun readJson(key: String): com.fasterxml.jackson.databind.JsonNode? {
+        val blob = storage.getString(key) ?: return null
+        val dot = blob.indexOf('.')
+        if (dot <= 0 || dot != blob.lastIndexOf('.')) {
+            storage.remove(key)
+            return null
+        }
+        val iv = try {
+            base64Decode(blob.substring(0, dot))
+        } catch (_: IllegalArgumentException) {
+            storage.remove(key)
+            return null
+        }
+        val ct = try {
+            base64Decode(blob.substring(dot + 1))
+        } catch (_: IllegalArgumentException) {
+            storage.remove(key)
+            return null
+        }
+        val pt = try {
+            cipher.decrypt(iv, ct)
+        } catch (_: javax.crypto.AEADBadTagException) {
+            storage.remove(key)
+            return null
+        } catch (_: javax.crypto.BadPaddingException) {
+            storage.remove(key)
+            return null
+        } catch (_: javax.crypto.IllegalBlockSizeException) {
+            storage.remove(key)
+            return null
+        } catch (_: IllegalArgumentException) {
+            storage.remove(key)
+            return null
+        } catch (_: Throwable) {
+            // Preserve stored key+cert across transient AndroidKeyStore / Keymaster errors.
+            return null
+        }
+        val node = try {
+            mapper.readTree(pt)
+        } catch (_: Throwable) {
+            storage.remove(key)
+            return null
+        }
+        if (node == null || !node.isObject) {
+            storage.remove(key)
+            return null
+        }
+        return node
+    }
+
+    fun remove(key: String) = storage.remove(key)
+    fun clearAll() = storage.clearAll()
+    fun allKeys() = storage.allKeys()
 }
 
 internal class DirectReplyTokenStore(
@@ -98,7 +176,7 @@ internal class DirectReplyTokenStore(
     private val base64Encode: (ByteArray) -> String = { Base64.encodeToString(it, Base64.NO_WRAP) },
     private val base64Decode: (String) -> ByteArray = { Base64.decode(it, Base64.NO_WRAP) },
 ) {
-    private val lock = Any()
+    private val prefs = EncryptedJsonPrefs(storage, cipher, base64Encode, base64Decode, MAPPER)
 
     constructor(context: Context) : this(
         storage = SharedPrefsKeyValueStorage(
@@ -107,12 +185,13 @@ internal class DirectReplyTokenStore(
         cipher = AndroidKeyStoreDirectReplyCipher(),
     )
 
-    fun save(record: DirectReplyRecord): Boolean = synchronized(lock) {
+    fun save(record: DirectReplyRecord): Boolean = synchronized(LOCK) {
         if (!validDirectReplyToken(record.token) || record.installationId.isBlank()) return@synchronized false
         if (record.ownerUserId != null && !validMobilePushTargetId(record.ownerUserId)) {
             return@synchronized false
         }
-        val payload = MAPPER.writeValueAsBytes(
+        prefs.writeJson(
+            KEY_RECORD,
             mapOf(
                 "token" to record.token,
                 "ownerUserId" to record.ownerUserId,
@@ -120,34 +199,17 @@ internal class DirectReplyTokenStore(
                 "apiBaseUrl" to normalizeTrustedApiBaseUrl(record.apiBaseUrl),
             ),
         )
-        runCatching {
-            val (iv, ct) = cipher.encrypt(payload)
-            storage.putString(KEY_RECORD, "${base64Encode(iv)}.${base64Encode(ct)}")
-        }.getOrDefault(false)
     }
 
-    fun read(): DirectReplyRecord? = synchronized(lock) {
-        val blob = storage.getString(KEY_RECORD) ?: return@synchronized null
-        val dot = blob.indexOf('.')
-        if (dot <= 0 || dot != blob.lastIndexOf('.')) {
-            storage.remove(KEY_RECORD)
-            return@synchronized null
-        }
-        val decoded = runCatching {
-            val iv = base64Decode(blob.substring(0, dot))
-            val ct = base64Decode(blob.substring(dot + 1))
-            MAPPER.readTree(cipher.decrypt(iv, ct))
-        }.getOrNull()?.takeIf { it.isObject } ?: run {
-            storage.remove(KEY_RECORD)
-            return@synchronized null
-        }
+    fun read(): DirectReplyRecord? = synchronized(LOCK) {
+        val decoded = prefs.readJson(KEY_RECORD) ?: return@synchronized null
         val token = decoded.path("token").asText("")
         val owner = decoded.get("ownerUserId")?.takeIf { !it.isNull }?.asText("")?.takeIf { it.isNotEmpty() }
         val instId = decoded.path("installationId").asText("")
         if (!validDirectReplyToken(token) || instId.isBlank()
             || (owner != null && !validMobilePushTargetId(owner))
         ) {
-            storage.remove(KEY_RECORD)
+            prefs.remove(KEY_RECORD)
             return@synchronized null
         }
         DirectReplyRecord(token, owner, instId, normalizeTrustedApiBaseUrl(decoded.path("apiBaseUrl").asText("")))
@@ -159,15 +221,16 @@ internal class DirectReplyTokenStore(
         return record
     }
 
-    fun clear() = synchronized(lock) { storage.remove(KEY_RECORD) }
+    fun clear() = synchronized(LOCK) { storage.remove(KEY_RECORD) }
 
-    fun clearIfOwnerMatches(viewerUserId: String) = synchronized(lock) {
+    fun clearIfOwnerMatches(viewerUserId: String) = synchronized(LOCK) {
         val existing = read() ?: return@synchronized
         if (existing.ownerUserId == null || existing.ownerUserId == viewerUserId) storage.remove(KEY_RECORD)
     }
 
     companion object {
         private const val KEY_RECORD = "recordV1"
+        private val LOCK = Any()
         private val MAPPER = ObjectMapper()
     }
 }

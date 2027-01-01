@@ -25,6 +25,7 @@ internal data class StackedPushMessage(
     val isSelf: Boolean = false,
     val deepLinkPath: String? = null,
     val canDirectReply: Boolean? = null,
+    val signMeta: DirectReplySignMeta? = null,
 )
 
 internal data class ActiveConversationSummaryLine(
@@ -78,13 +79,19 @@ internal fun formatStackedMessageText(entries: List<StackedPushMessage>, index: 
 internal fun shouldUseBigPictureForConversation(
     hasMediaThumb: Boolean,
     stackedCount: Int,
-): Boolean = hasMediaThumb && stackedCount == 1
+    suppressForSignedReply: Boolean = false,
+): Boolean = hasMediaThumb && stackedCount == 1 && !suppressForSignedReply
 
 internal fun shouldEnableDirectReply(
     isRichMessage: Boolean,
     payloadCanDirectReply: String?,
     hasDirectReplyToken: Boolean,
-): Boolean = isRichMessage && payloadCanDirectReply == "true" && hasDirectReplyToken
+    requiresOwnerSig: Boolean = false,
+    canSignOwnerAuth: Boolean = true,
+): Boolean = isRichMessage
+    && payloadCanDirectReply == "true"
+    && hasDirectReplyToken
+    && (!requiresOwnerSig || canSignOwnerAuth)
 
 internal fun resolveStackedCanDirectReply(
     entries: List<StackedPushMessage>,
@@ -190,6 +197,7 @@ internal fun encodeStackedPushMessages(entries: List<StackedPushMessage>): Strin
             if (e.isSelf) put("self", true)
             e.deepLinkPath?.takeIf(::validMobilePushDeepLinkPath)?.let { put("dl", it) }
             e.canDirectReply?.let { put("dr", it) }
+            e.signMeta?.let { put("sm", it) }
         }
     }
     return STACKED_MAPPER.writeValueAsString(bounded)
@@ -211,6 +219,8 @@ internal fun decodeStackedPushMessages(raw: String?): List<StackedPushMessage> {
         val self = node.path("self").asBoolean(false)
         val dl = node.get("dl")?.takeIf { it.isTextual }?.asText()?.takeIf(::validMobilePushDeepLinkPath)
         val dr = node.get("dr")?.takeIf { it.isBoolean }?.asBoolean()
-        StackedPushMessage(nid, mid, seq, sid, sn, txt, ts, self, dl, dr)
+        val sm = node.get("sm")?.takeIf { it.isObject }
+            ?.let { runCatching { STACKED_MAPPER.treeToValue(it, DirectReplySignMeta::class.java) }.getOrNull() }
+        StackedPushMessage(nid, mid, seq, sid, sn, txt, ts, self, dl, dr, sm)
     }.takeLast(MAX_CONVERSATION_MESSAGES)
 }

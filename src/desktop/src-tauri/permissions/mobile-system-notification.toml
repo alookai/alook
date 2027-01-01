@@ -15,6 +15,7 @@ commands.allow = [
   "mobile_system_notification_unlisten",
   "mobile_direct_reply_set_token",
   "mobile_direct_reply_clear_token",
+  "mobile_owner_auth",
   "mobile_live_status_sync",
   "mobile_live_status_cache_avatar",
   "mobile_live_status_open_settings",

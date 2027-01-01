@@ -4,6 +4,7 @@ import {
   type DiagnosticReportFailureCode,
   type OwnerDiagnosticReport,
 } from "@alook/shared"
+import { OwnerMessageAuthInputSchema } from "@alook/shared/owner-auth"
 import {
   readAnalyticsConsentCookie,
   type AnalyticsConsentDecision,
@@ -18,6 +19,7 @@ const PUSH_CAPABILITY_FLAGS = [
   "direct_reply_android",
   "live_activity_ios",
   "live_updates_android",
+  "direct_reply_signed_android",
 ] as const
 
 export const DIRECT_REPLY_BEARER_RE = /^\s*Bearer\s+(adr_[0-9a-f]{64})\s*$/i
@@ -59,6 +61,7 @@ export const notificationDirectReplySchema = z
     targetId: z.string().min(1).max(128),
     content: z.string().trim().min(1).max(MAX_MESSAGE_CONTENT_LENGTH),
     clientNonce: z.string().min(1).max(128).optional(),
+    ownerMessageAuth: OwnerMessageAuthInputSchema.optional(),
   })
   .strict()
 
@@ -70,7 +73,7 @@ export const notificationDeviceRegistrationSchema = z
     providerToken: z.string().min(16).max(512),
     previousProviderToken: z.string().min(16).max(512).optional(),
     appVersion: z.string().min(1).max(128).optional(),
-    capabilities: z.array(z.enum(PUSH_CAPABILITY_FLAGS)).max(4).optional(),
+    capabilities: z.array(z.enum(PUSH_CAPABILITY_FLAGS)).max(5).optional(),
   })
   .strict()
   .superRefine(({ platform, providerEnvironment, providerToken, previousProviderToken }, ctx) => {

@@ -183,6 +183,9 @@ internal fun buildConversationNotification(
         putBoolean(EXTRA_NOTIFICATION_CAN_DIRECT_REPLY, canDirectReply)
     }
 
+    val latestInbound = entries.lastOrNull { !it.isSelf }
+    val activeRequiresOwnerSig = latestInbound?.signMeta?.requiresOwnerSig == true
+
     val builder = createAlookNotificationBuilder(context, AlookFirebaseMessagingService.CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_alook_notification)
         .setContentTitle(conversationTitle)
@@ -199,7 +202,9 @@ internal fun buildConversationNotification(
         builder.setOnlyAlertOnce(true).setSilent(true)
     }
 
-    if (shouldUseBigPictureForConversation(mediaThumb != null, entries.size) && transientNotice == null) {
+    if (shouldUseBigPictureForConversation(mediaThumb != null, entries.size, canDirectReply && activeRequiresOwnerSig)
+        && transientNotice == null
+    ) {
         builder.setLargeIcon(mediaThumb)
         builder.setStyle(
             NotificationCompat.BigPictureStyle()
@@ -238,8 +243,10 @@ internal fun buildConversationNotification(
     }
 
     if (canDirectReply) {
-        val replySender = entries.lastOrNull { !it.isSelf }?.senderName ?: conversationTitle
-        val meta = DirectReplyMeta(route, replySender, latestDisplay, conversationTitle, convTag, convId)
+        val replySender = latestInbound?.senderName ?: conversationTitle
+        val meta = DirectReplyMeta(
+            route, replySender, latestDisplay, conversationTitle, convTag, convId, latestInbound?.signMeta,
+        )
         builder.addAction(buildDirectReplyAction(context, meta, intentSecret))
     }
     return builder.build()
@@ -442,10 +449,21 @@ class AlookFirebaseMessagingService : FirebaseMessagingService() {
         val existingEntries = extractExistingStackedMessages(active, route, selfName)
         val cleanBody = stripDuplicateSenderPrefix(body, senderName)
             .ifEmpty { getString(R.string.alook_push_fallback_body) }
+        val signMeta = DirectReplySignMeta(
+            requiresOwnerSig = data["requiresOwnerSig"] == "true",
+            conversationKind = data["conversationKind"]?.takeIf(String::isNotBlank),
+            conversationRef = data["conversationRef"]?.takeIf(String::isNotBlank),
+            dmRecipientHandle = data["dmRecipientHandle"]?.takeIf(String::isNotBlank),
+            threadRootSeq = data["threadRootSeq"]?.toLongOrNull()?.takeIf { it > 0L },
+        ).takeIf { it.requiresOwnerSig || it.conversationKind != null }
+        val canSignOwnerAuth = signMeta?.requiresOwnerSig != true || runCatching {
+            OwnerDeviceAuthStore(applicationContext).canSignDirectReply(
+                route.viewerUserId, signMeta.toSignTarget(senderName, conversationTitle),
+            )
+        }.getOrDefault(false)
         val incomingCanDirectReply = shouldEnableDirectReply(
-            isRichMessage = isRich,
-            payloadCanDirectReply = data["canDirectReply"],
-            hasDirectReplyToken = directReplyRecord != null,
+            isRich, data["canDirectReply"], directReplyRecord != null,
+            signMeta?.requiresOwnerSig == true, canSignOwnerAuth,
         )
         val nowMs = System.currentTimeMillis()
         val incoming = StackedPushMessage(
@@ -459,6 +477,7 @@ class AlookFirebaseMessagingService : FirebaseMessagingService() {
             isSelf = false,
             deepLinkPath = route.deepLinkPath,
             canDirectReply = incomingCanDirectReply,
+            signMeta = signMeta,
         )
         val merged = mergeStackedPushMessage(existingEntries, incoming)
         if (merged === existingEntries) return

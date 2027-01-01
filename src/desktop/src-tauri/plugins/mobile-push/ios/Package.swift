@@ -20,6 +20,7 @@ let package = Package(
       dependencies: [.byName(name: "Tauri")],
       path: "Sources",
       linkerSettings: [
+        .linkedFramework("Security"),
         .linkedFramework("UIKit"),
         .linkedFramework("UserNotifications"),
       ]),

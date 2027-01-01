@@ -13,6 +13,8 @@ interface PushNotificationRichMetadata {
   senderName: string
   conversationTitle: string
   canDirectReply: boolean
+  requiresOwnerSig?: boolean
+  directReplySignTarget?: queries.communityNotificationTarget.DirectReplySignTargetMeta
   senderAvatarUrl?: string
   mediaThumbUrl?: string
 }
@@ -38,6 +40,7 @@ export interface BuildPushNotificationPayloadOptions {
   publicUrl?: string
   hidePreview?: boolean
   disableDirectReply?: boolean
+  requiresOwnerSig?: boolean
   nowSec?: number
 }
 
@@ -200,6 +203,10 @@ export async function buildPushNotificationPayload(
       senderName,
       conversationTitle: copy.title,
       canDirectReply: Boolean(target.canDirectReply) && !options?.disableDirectReply,
+      ...(options?.requiresOwnerSig ? { requiresOwnerSig: true } : {}),
+      ...(target.directReplySignTarget && !options?.disableDirectReply
+        ? { directReplySignTarget: target.directReplySignTarget }
+        : {}),
       ...(senderAvatarUrl ? { senderAvatarUrl } : {}),
       ...(mediaThumbUrl ? { mediaThumbUrl } : {}),
     },
