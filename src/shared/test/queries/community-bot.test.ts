@@ -1429,4 +1429,47 @@ describe("native model observations", () => {
       expect(syncedAfter.find((b) => b.id === "bot_enf_null_active")?.profileOwnerAuth).toEqual(proof1)
     } finally { sqlite.close() }
   })
+
+  it("listOwnedBotIdentities returns minimal bound bots and survives pre-migration binding schema", async () => {
+    const { db, sqlite } = createMigratedDatabase()
+    try {
+      sqlite.exec(`
+        INSERT INTO user (id,name,email,emailVerified,createdAt,updatedAt,isBot,ownerUserId,discriminator)
+          VALUES ('owner_2','Owner2','owner2@example.test',1,'2026-01-01','2026-01-01',0,NULL,'8888');
+        INSERT INTO community_machine
+          (id,user_id,display_name,hostname,platform,arch,available_runtimes,status,created_at,updated_at)
+          VALUES ('machine_2','owner_2','Other Mac','host2','darwin','arm64','[]','online','2026-01-01','2026-01-01');
+      `)
+      await q.createBot(db, {
+        botId: "bot_a", ownerId: "owner_1", name: "Alpha", machineId: "machine_1", runtime: "codex",
+      })
+      await q.createBot(db, {
+        botId: "bot_deleted", ownerId: "owner_1", name: "Deleted", machineId: "machine_1", runtime: "codex",
+      })
+      await q.createBot(db, {
+        botId: "bot_other", ownerId: "owner_2", name: "Other", machineId: "machine_2", runtime: "codex",
+      })
+      sqlite.prepare("UPDATE user SET image = ?, avatarVersion = 3 WHERE id = 'bot_a'")
+        .run("/api/community/bots/bot_a/avatar")
+      sqlite.prepare("UPDATE user SET deletedAt = '2027-01-01T00:00:00.000Z' WHERE id = 'bot_deleted'").run()
+      // Unbound bot user without a community_bot_binding row must be excluded
+      sqlite.prepare(
+        `INSERT INTO user (id,name,email,emailVerified,createdAt,updatedAt,isBot,ownerUserId,discriminator)
+          VALUES ('bot_unbound','Unbound','unbound@bots.alook.local',1,'2026-01-01','2026-01-01',1,'owner_1','7777')`,
+      ).run()
+
+      expect(await q.listOwnedBotIdentities(db, "owner_1")).toEqual([
+        { id: "bot_a", name: "Alpha", image: "/api/community/bots/bot_a/avatar", avatarVersion: 3 },
+      ])
+
+      // Simulate rolling deploy where queue-worker rolls out before additive binding column migration
+      sqlite.exec("ALTER TABLE community_bot_binding DROP COLUMN profile_owner_auth")
+      const bindingCols = (sqlite.pragma("table_info(community_bot_binding)") as Array<{ name: string }>)
+        .map((col) => col.name)
+      expect(bindingCols).not.toContain("profile_owner_auth")
+      expect(await q.listOwnedBotIdentities(db, "owner_1")).toEqual([
+        { id: "bot_a", name: "Alpha", image: "/api/community/bots/bot_a/avatar", avatarVersion: 3 },
+      ])
+    } finally { sqlite.close() }
+  })
 })

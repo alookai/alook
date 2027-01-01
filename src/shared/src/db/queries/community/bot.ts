@@ -72,22 +72,17 @@ import {
   BOT_PROFILE_AUTH_BACKFILL_COLUMNS,
   buildSoftDeleteBotFriendshipStatements,
   buildUpdateBotProfileOwnerAuthStatement,
-  getMachineForOwner,
-  listAllowedRemoteBotIdsForMachine,
   needsProfileOwnerAuthBackfill,
-  normalizeMachineRuntimes,
-  persistBotProfileOwnerAuthIfMissing,
   selectOwnerScopedBotIds,
-  updateBotAllowRemoteMachines,
   type MachineBotSyncRow,
 } from "./bot-remote";
 import { unpackStoredBotProfileOwnerAuth, type OwnerAuthEnvelope } from "../../../contracts/owner-auth-contract";
 
 export { recordBotModelObservation } from "./bot-model-observation";
 export {
-  getMachineForOwner, listAllowedRemoteBotIdsForMachine, normalizeMachineRuntimes,
-  persistBotProfileOwnerAuthIfMissing, updateBotAllowRemoteMachines,
-};
+  getMachineForOwner, listAllowedRemoteBotIdsForMachine, listOwnedBotIdentities,
+  normalizeMachineRuntimes, persistBotProfileOwnerAuthIfMissing, updateBotAllowRemoteMachines,
+} from "./bot-remote";
 export { BotIdConflictError, buildBotCreationStatements, type CreateBotInput };
 
 export type BotRow = {

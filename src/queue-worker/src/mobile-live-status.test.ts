@@ -64,26 +64,8 @@ function ownedBot(
   name: string,
   image: string | null = `/api/community/bots/${id}/avatar`,
   avatarVersion = 2,
-): Awaited<ReturnType<typeof queries.communityBot.listBotsForOwner>>[number] {
-  return {
-    id,
-    name,
-    discriminator: "1234",
-    image,
-    avatarVersion,
-    ownerUserId: "u1",
-    description: "",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    lastRefreshContextAt: null,
-    machineId: "m1",
-    runtime: "claude",
-    modelName: null,
-    reasoningEffort: null,
-    runtimeConfigRevision: 1,
-    isActive: true,
-    allowRemoteMachines: false,
-  } as unknown as Awaited<ReturnType<typeof queries.communityBot.listBotsForOwner>>[number]
+): Awaited<ReturnType<typeof queries.communityBot.listOwnedBotIdentities>>[number] {
+  return { id, name, image, avatarVersion }
 }
 
 type ActiveMarkRow = Awaited<
@@ -631,7 +613,8 @@ describe("mobile-live-status coalescing, projection, and delivery", () => {
     // Exercise built-in WS-DO fetcher (200 OK, 503 retry, malformed JSON, missing binding).
     const listDevSpy = vi.spyOn(queries.communityPushDevice, "listActivePushDevicesForUsers")
       .mockResolvedValue(new Map([["u1", [iosLaDevice()]]]))
-    const listBotsSpy = vi.spyOn(queries.communityBot, "listBotsForOwner")
+    const listBotsForOwnerSpy = vi.spyOn(queries.communityBot, "listBotsForOwner")
+    const listBotsSpy = vi.spyOn(queries.communityBot, "listOwnedBotIdentities")
       .mockResolvedValue([ownedBot("bot_1", "Alli")])
     const scopeSpy = vi.spyOn(queries.communityAgentInbox, "listAccessVisibleAnchorScopeForUser")
       .mockResolvedValue({ anchorChannelIds: [], revokedChannelIds: [] } as never)
@@ -649,9 +632,11 @@ describe("mobile-live-status coalescing, projection, and delivery", () => {
       await expect(processMobileLiveStatusTask({} as never, runtimeEnv, t1)).rejects.toThrow(/malformed/)
       // 4th call: missing WS_DO_WORKER binding -> throws
       await expect(processMobileLiveStatusTask({} as never, env, t1)).rejects.toThrow(/WS_DO_WORKER/)
+      expect(listBotsForOwnerSpy).not.toHaveBeenCalled()
     } finally {
       decryptErrorCatch.mockRestore()
       listDevSpy.mockRestore()
+      listBotsForOwnerSpy.mockRestore()
       listBotsSpy.mockRestore()
       scopeSpy.mockRestore()
     }

@@ -36,6 +36,15 @@ const DEV_HTTP_RETRY_DELAYS_MS = [25, 100] as const
 const DEV_HTTP_MAX_BODY_BYTES = 512 * 1024
 const DEV_HTTP_MAX_BATCH_TASKS = 100
 const QUEUE_BATCH_CONCURRENCY = 6
+const QUEUE_RETRY_BASE_DELAY_SECONDS = 5
+const QUEUE_RETRY_MAX_DELAY_SECONDS = 60
+
+function queueRetryDelaySeconds(attempts?: number): number {
+  const attempt = typeof attempts === "number" && Number.isFinite(attempts) && attempts >= 1
+    ? Math.floor(attempts)
+    : 1
+  return Math.min(QUEUE_RETRY_MAX_DELAY_SECONDS, QUEUE_RETRY_BASE_DELAY_SECONDS * (3 ** (attempt - 1)))
+}
 
 function isDevHttpEnabled(env: Env): boolean {
   const environment = env.ENVIRONMENT?.trim().toLowerCase()
@@ -417,7 +426,7 @@ export default {
             },
             QUEUE_ANALYTICS_DEFAULTS,
           )
-          msg.retry({ delaySeconds: 5 })
+          msg.retry({ delaySeconds: queueRetryDelaySeconds(msg.attempts) })
         }
         mobileEntries = []
       }
@@ -505,7 +514,7 @@ export default {
           messageId: queueTaskLogRef(task),
           errorName: err instanceof Error ? err.name : "unknown",
         })
-        msg.retry({ delaySeconds: 5 })
+        msg.retry({ delaySeconds: queueRetryDelaySeconds(msg.attempts) })
       }
     })
   },
