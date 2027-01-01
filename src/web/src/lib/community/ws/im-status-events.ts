@@ -75,26 +75,30 @@ export function handleBotImStatus(
     }
   })
 
-  queryClient.setQueryData<{ webhooks: BotWebhookSummary[] }>(webhooksKey, (current) => {
-    if (!current) return current
-    return {
-      webhooks: current.webhooks.map((item) => {
-        if (item.id !== event.triggerId) return item
-        const nextConnectionStatus = item.enabled
-          ? mapStatusToConnectionStatus(event.status, item.connectionStatus)
-          : "paused"
-        return {
-          ...item,
-          connectionStatus: nextConnectionStatus,
-          ...(event.botAccountLabel !== undefined ? { botAccountLabel: event.botAccountLabel } : {}),
-          ...(event.error !== undefined ? { daemonLastError: event.error } : {}),
-          ...(event.status === "confirmed" || event.status === "connected"
-            ? { daemonLastError: null }
-            : {}),
-        }
-      }),
-    }
-  })
+  queryClient.setQueryData<{ webhooks: BotWebhookSummary[]; gmailOAuthEnabled?: boolean }>(
+    webhooksKey,
+    (current) => {
+      if (!current) return current
+      return {
+        ...current,
+        webhooks: current.webhooks.map((item) => {
+          if (item.id !== event.triggerId) return item
+          const nextConnectionStatus = item.enabled
+            ? mapStatusToConnectionStatus(event.status, item.connectionStatus)
+            : "paused"
+          return {
+            ...item,
+            connectionStatus: nextConnectionStatus,
+            ...(event.botAccountLabel !== undefined ? { botAccountLabel: event.botAccountLabel } : {}),
+            ...(event.error !== undefined ? { daemonLastError: event.error } : {}),
+            ...(event.status === "confirmed" || event.status === "connected"
+              ? { daemonLastError: null }
+              : {}),
+          }
+        }),
+      }
+    },
+  )
 
   if (
     event.status === "confirmed" ||

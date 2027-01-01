@@ -879,5 +879,34 @@ describe("Gmail OAuth REST API (HTTPS 443) local E2E prototype", () => {
     expect(opEvents.some((e) => e.errorCode === "auth_failed" && e.target === "poll")).toBe(true);
     expect(blockedSenders).toEqual([]);
     connector.stop();
+
+    // P2-2: Cold-restart recovery — fresh GmailConnector loads persisted encrypted OAuth credentials from disk
+    // without calling connectWithOAuth(), then runs listMessages() and pollOnce() (incl. blocked sender raw fetch)
+    state.refreshRevoked = false;
+    state.validAccessToken = "ya29.cold_restart_ok";
+    const coldBlocked: string[] = [];
+    const coldConnector = new GmailConnector(tmpDir, cfg, {
+      gmailApiBaseUrl: mock.baseUrl,
+      refreshGmailOAuth: makeRefreshFn(),
+      onInboundEmail: async () => undefined,
+      onBlockedEmail: async (ev) => { coldBlocked.push(ev.senderAddress); },
+      disableBackgroundLoop: true,
+    });
+    const coldListed = await coldConnector.listMessages({ limit: 5 });
+    expect(coldListed.messages.map((m) => m.subject)).toEqual(["Status"]);
+    const blockedRaw = [
+      "From: Stranger <stranger@evil.test>", "To: owner@gmail.com", "Subject: Blocked",
+      "Date: Tue, 01 Jan 2027 10:05:00 +0000", "Message-ID: <blocked@evil.test>",
+      "Authentication-Results: mx.google.com; dkim=pass header.d=evil.test", "", "Nope",
+    ].join("\r\n");
+    state.messages.set("gm_blocked", {
+      id: "gm_blocked", threadId: "th_blocked", labelIds: ["INBOX", "UNREAD"], raw: blockedRaw,
+    });
+    state.historyAddedIds.push("gm_blocked");
+    state.historyId = "2502";
+    const coldPolled = await coldConnector.pollOnce();
+    expect(coldPolled).toEqual({ reanchored: false, delivered: 0, blocked: 1 });
+    expect(coldBlocked).toEqual(["stranger@evil.test"]);
+    coldConnector.stop();
   });
 });

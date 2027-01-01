@@ -206,6 +206,17 @@ type PolicyOption<T extends string> = {
   description?: string
 }
 
+const getOutboundOptions = (): readonly PolicyOption<EmailOutboundPolicy>[] => [
+  {
+    value: "approval_required", isDefault: true,
+    label: m.community_bots_email_outbound_ask_label(), description: m.community_bots_email_outbound_ask_desc(),
+  },
+  {
+    value: "auto_send",
+    label: m.community_bots_email_outbound_auto_label(), description: m.community_bots_email_outbound_auto_desc(),
+  },
+]
+
 const getReplyModeOptions = (showLegacyAutoSend: boolean): readonly PolicyOption<EmailReplyControlValue>[] => [
   {
     value: "ask_first", isDefault: true,
@@ -220,7 +231,10 @@ const getReplyModeOptions = (showLegacyAutoSend: boolean): readonly PolicyOption
     label: m.community_bots_email_reply_readonly_label(), description: m.community_bots_email_reply_readonly_desc(),
   },
   ...(showLegacyAutoSend
-    ? [{ value: "auto_send" as const, label: m.community_bots_email_outbound_auto_label(), warnWhenSelected: true }]
+    ? [{
+      value: "auto_send" as const, warnWhenSelected: true,
+      label: m.community_bots_email_outbound_auto_label(), description: m.community_bots_email_outbound_auto_desc(),
+    }]
     : []),
 ]
 
@@ -459,7 +473,7 @@ export function BotEmailTriggerFields({
     />
   )
 
-  if (resolvedState === "not_connected") {
+  if (gmailOAuthEnabled && resolvedState === "not_connected") {
     const modeSwitchButton = (next: boolean, label: string) => (
       <Button
         type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => setUseAppPassword(next)}
@@ -471,7 +485,7 @@ export function BotEmailTriggerFields({
     return isUsingAppPassword ? (
       <div className="space-y-5">
         {renderCredInputs({ isEdit: false, alreadyConnected: false })}
-        {gmailOAuthEnabled ? modeSwitchButton(false, m.community_bots_email_use_google_signin()) : null}
+        {modeSwitchButton(false, m.community_bots_email_use_google_signin())}
       </div>
     ) : (
       <div className="space-y-6">
@@ -502,75 +516,91 @@ export function BotEmailTriggerFields({
 
   return (
     <div className="space-y-6">
-      <div
-        data-slot="gmail-account-card"
-        data-connection-state={resolvedState}
-        className={cn("rounded-xl px-3.5 py-3", triggerStatusCardClass(badge.tone))}
-      >
-        <TriggerStatusHeader
-          provider="gmail" title={accountEmail} tone={badge.tone} statusLabel={badge.label}
-          meta={isLegacy ? (
-            <span className={pillClass}>{m.community_bots_webhook_provider_secret_app_password()}</span>
-          ) : undefined}
-        />
-        {isExpired ? (
-          <>
-            <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-              {m.community_bots_email_signin_expired_desc()}
-            </p>
-            {gmailOAuthEnabled ? (
-              <GoogleActionButton
-                size="lg" disabled={disabled} onClick={onGoogleAuth ? () => onGoogleAuth("reconnect") : undefined}
-                label={m.community_bots_email_reconnect_google()} className="mt-3 h-11 w-full gap-2 text-sm sm:h-9"
-              />
-            ) : null}
-          </>
-        ) : isLegacy ? (
-          <>
-            {gmailOAuthEnabled ? (
-              <div className="mt-3 space-y-1.5">
+      {resolvedState === "not_connected" ? (
+        renderCredInputs({ isEdit: false, alreadyConnected: false })
+      ) : (
+        <div
+          data-slot="gmail-account-card"
+          data-connection-state={resolvedState}
+          className={cn("rounded-xl px-3.5 py-3", triggerStatusCardClass(badge.tone))}
+        >
+          <TriggerStatusHeader
+            provider="gmail" title={accountEmail} tone={badge.tone} statusLabel={badge.label}
+            meta={isLegacy ? (
+              <span className={pillClass}>{m.community_bots_webhook_provider_secret_app_password()}</span>
+            ) : undefined}
+          />
+          {isExpired ? (
+            <>
+              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                {m.community_bots_email_signin_expired_desc()}
+              </p>
+              {gmailOAuthEnabled ? (
                 <GoogleActionButton
-                  variant="outline" disabled={disabled}
-                  onClick={onGoogleAuth ? () => onGoogleAuth("upgrade") : undefined}
-                  label={m.community_bots_email_switch_google()} className="h-9 w-full gap-2 text-sm"
+                  size="lg" disabled={disabled} onClick={onGoogleAuth ? () => onGoogleAuth("reconnect") : undefined}
+                  label={m.community_bots_email_reconnect_google()} className="mt-3 h-11 w-full gap-2 text-sm sm:h-9"
                 />
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {m.community_bots_email_switch_google_hint()}
-                </p>
-              </div>
-            ) : null}
-            <div className="mt-1.5 flex flex-col gap-2">
-              <DisclosureToggle
-                open={updatePasswordOpen} onToggle={() => setUpdatePasswordOpen((open) => !open)}
-                label={m.community_bots_email_update_app_password()} compact
-              />
-              {updatePasswordOpen ? (
-                <div className="pt-1">
-                  {renderCredInputs({ idPrefix: "bot-email-legacy", isEdit: true, alreadyConnected, compact: true })}
+              ) : null}
+            </>
+          ) : isLegacy ? (
+            <>
+              {gmailOAuthEnabled ? (
+                <div className="mt-3 space-y-1.5">
+                  <GoogleActionButton
+                    variant="outline" disabled={disabled}
+                    onClick={onGoogleAuth ? () => onGoogleAuth("upgrade") : undefined}
+                    label={m.community_bots_email_switch_google()} className="h-9 w-full gap-2 text-sm"
+                  />
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {m.community_bots_email_switch_google_hint()}
+                  </p>
                 </div>
               ) : null}
-            </div>
-          </>
-        ) : (
-          <LockNote className="mt-1">{m.security_boundary_local_heading()}</LockNote>
-        )}
-      </div>
+              <div className="mt-1.5 flex flex-col gap-2">
+                <DisclosureToggle
+                  open={updatePasswordOpen} onToggle={() => setUpdatePasswordOpen((open) => !open)}
+                  label={m.community_bots_email_update_app_password()} compact
+                />
+                {updatePasswordOpen ? (
+                  <div className="pt-1">
+                    {renderCredInputs({ idPrefix: "bot-email-legacy", isEdit: true, alreadyConnected, compact: true })}
+                  </div>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <LockNote className="mt-1">{m.security_boundary_local_heading()}</LockNote>
+          )}
+        </div>
+      )}
 
-      <PolicyRadioGroup<EmailReplyControlValue>
-        label={m.community_bots_email_replies_label({ botName })}
-        name="email-reply-mode"
-        value={replyControlValue}
-        options={getReplyModeOptions(showLegacyAutoSend)}
-        disabled={disabled}
-        testIdFor={(opt) =>
-          (opt === "auto_send" ? tid.botEmailOutboundPolicy("auto_send") : tid.botEmailReplyMode(opt))
-        }
-        onChange={(nextMode) => onChange({
-          ...draft,
-          replyMode: nextMode === "auto_send" ? "ask_first" : nextMode,
-          outboundPolicy: nextMode === "auto_send" ? "auto_send" : "approval_required",
-        })}
-      />
+      {gmailOAuthEnabled ? (
+        <PolicyRadioGroup<EmailReplyControlValue>
+          label={m.community_bots_email_replies_label({ botName })}
+          name="email-reply-mode"
+          value={replyControlValue}
+          options={getReplyModeOptions(showLegacyAutoSend)}
+          disabled={disabled}
+          testIdFor={(opt) =>
+            (opt === "auto_send" ? tid.botEmailOutboundPolicy("auto_send") : tid.botEmailReplyMode(opt))
+          }
+          onChange={(nextMode) => onChange({
+            ...draft,
+            replyMode: nextMode === "auto_send" ? "ask_first" : nextMode,
+            outboundPolicy: nextMode === "auto_send" ? "auto_send" : "approval_required",
+          })}
+        />
+      ) : (
+        <PolicyRadioGroup
+          label={m.community_bots_email_outbound_policy_label({ botName })}
+          name="email-outbound-policy"
+          value={draft.outboundPolicy}
+          options={getOutboundOptions()}
+          disabled={disabled}
+          testIdFor={tid.botEmailOutboundPolicy}
+          onChange={(outboundPolicy) => onChange({ ...draft, outboundPolicy })}
+        />
+      )}
 
       <div className="flex flex-col gap-2">
         <DisclosureToggle

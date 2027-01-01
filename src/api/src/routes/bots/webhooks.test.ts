@@ -1305,9 +1305,26 @@ describe("community bots webhook and IM trigger routes", () => {
       makeEmailRow({ id: "wh_gm_meta" }, patch.config as Partial<StoredBotWebhook["config"]>),
     )
 
+    const capOAuthEnv = {
+      ...env,
+      GOOGLE_GMAIL_CLIENT_ID: "gmail-client-id",
+      GOOGLE_GMAIL_CLIENT_SECRET: "gmail-client-secret",
+    }
+    // When gmailOAuthEnabled is false (no GOOGLE_GMAIL_CLIENT_*), non-default replyMode is rejected with 400
+    for (const mode of ["draft_only", "read_only"] as const) {
+      const gatedCreate = await req.human("POST", `${WH_PATH}?emailMeta=1`, {
+        env, body: { name: "Gmail", provider: "gmail", replyMode: mode },
+      })
+      expect(gatedCreate.status).toBe(400)
+      const gatedPatch = await req.human("PATCH", `${WH_PATH}/wh_gm_meta?emailMeta=1`, {
+        env, body: { replyMode: mode },
+      })
+      expect(gatedPatch.status).toBe(400)
+    }
+
     for (const mode of ["draft_only", "read_only"] as const) {
       const createRes = await req.human("POST", `${WH_PATH}?emailMeta=1`, {
-        env, body: { name: "Gmail", provider: "gmail", replyMode: mode },
+        env: capOAuthEnv, body: { name: "Gmail", provider: "gmail", replyMode: mode },
       })
       expect(createRes.status).toBe(409)
       expect(await createRes.json()).toMatchObject({
@@ -1315,7 +1332,7 @@ describe("community bots webhook and IM trigger routes", () => {
       })
 
       const patchRes = await req.human("PATCH", `${WH_PATH}/wh_gm_meta?emailMeta=1`, {
-        env, body: { replyMode: mode },
+        env: capOAuthEnv, body: { replyMode: mode },
       })
       expect(patchRes.status).toBe(409)
       expect(await patchRes.json()).toMatchObject({
@@ -1326,7 +1343,7 @@ describe("community bots webhook and IM trigger routes", () => {
     for (const status of [404, 400] as const) {
       capabilitiesStatus = status
       const nWsDoRes = await req.human("PATCH", `${WH_PATH}/wh_gm_meta?emailMeta=1`, {
-        env, body: { replyMode: "read_only" },
+        env: capOAuthEnv, body: { replyMode: "read_only" },
       })
       expect(nWsDoRes.status).toBe(409)
       expect(await nWsDoRes.json()).toMatchObject({
@@ -1338,7 +1355,7 @@ describe("community bots webhook and IM trigger routes", () => {
     // Offline machine: changing replyMode to draft_only returns 409 "This computer is offline."
     daemonOnline = false
     const offlineChange = await req.human("PATCH", `${WH_PATH}/wh_gm_meta?emailMeta=1`, {
-      env, body: { replyMode: "draft_only" },
+      env: capOAuthEnv, body: { replyMode: "draft_only" },
     })
     expect(offlineChange.status).toBe(409)
     expect(await offlineChange.json()).toMatchObject({
@@ -1351,7 +1368,7 @@ describe("community bots webhook and IM trigger routes", () => {
       makeEmailRow({ id: "wh_gm_meta" }, { accountEmail: "owner@example.test", replyMode: "draft_only" }),
     )
     const offlineUnchanged = await req.human("PATCH", `${WH_PATH}/wh_gm_meta?emailMeta=1`, {
-      env, body: { name: "Renamed Offline", replyMode: "draft_only" },
+      env: capOAuthEnv, body: { name: "Renamed Offline", replyMode: "draft_only" },
     })
     expect(offlineUnchanged.status).toBe(200)
     daemonOnline = true
@@ -1371,7 +1388,7 @@ describe("community bots webhook and IM trigger routes", () => {
     // Once daemon supports email-oauth-v1, draft_only create & patch succeed and ?emailMeta=1 returns replyMode
     daemonEmailOAuth = true
     const draftPatch = await req.human("PATCH", `${WH_PATH}/wh_gm_meta?emailMeta=1`, {
-      env, body: { replyMode: "draft_only" },
+      env: capOAuthEnv, body: { replyMode: "draft_only" },
     })
     expect(draftPatch.status).toBe(200)
     const draftPatchBody = (await draftPatch.json()) as { webhook: Record<string, unknown> }

@@ -33,6 +33,7 @@ import {
   executeDeleteBotWebhook,
   executeUpdateBotWebhook,
   getBotMachineContext,
+  isGmailOAuthConfigured,
   resolveBotTriggerTarget,
 } from "../../services/bot-webhook-mutations"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -83,9 +84,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     const isSdk = actor.kind === "human" && Boolean(actor.isSdk)
     const includePairingCode = actor.kind === "human" && !isSdk
     const includeEmailMeta = c.req.query("emailMeta") === "1"
-    const gmailOAuthEnabled = Boolean(
-      c.env.GOOGLE_GMAIL_CLIENT_ID?.trim() && c.env.GOOGLE_GMAIL_CLIENT_SECRET?.trim(),
-    )
+    const gmailOAuthEnabled = isGmailOAuthConfigured(c.env)
     return c.json(
       {
         webhooks: webhooks.map((webhook) =>

@@ -2642,6 +2642,10 @@ describe("BotWebhooksSheet", () => {
     )
     expect(createView.queryByRole("button", { name: /Continue with Google/i })).toBeNull()
     expect(createView.queryByRole("button", { name: /Use Google sign-in instead/i })).toBeNull()
+    expect(createView.queryByTestId(tid.botEmailReplyMode("draft_only"))).toBeNull()
+    expect(createView.queryByTestId(tid.botEmailReplyMode("read_only"))).toBeNull()
+    expect(createView.getByTestId(tid.botEmailOutboundPolicy("approval_required"))).toBeInTheDocument()
+    expect(createView.getByTestId(tid.botEmailOutboundPolicy("auto_send"))).toBeInTheDocument()
     expect(createView.getByTestId(tid.botEmailAddressInput)).toBeInTheDocument()
     expect(createView.getByTestId(tid.botEmailAppPasswordInput)).toBeInTheDocument()
     expect(createView.getByTestId(tid.botWebhookSubmit)).toBeInTheDocument()
@@ -2650,7 +2654,12 @@ describe("BotWebhooksSheet", () => {
     fireEvent.change(createView.getByTestId(tid.botEmailAppPasswordInput), {
       target: { value: "abcd efgh ijkl mnop" },
     })
+    fireEvent.click(createView.getByTestId(tid.botEmailOutboundPolicy("auto_send")))
     fireEvent.click(createView.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() => expect(mocks.createWebhook).toHaveBeenCalledWith(
+      expect.objectContaining({ outboundPolicy: "auto_send" }),
+    ))
+    expect("replyMode" in (mocks.createWebhook.mock.calls.at(-1)?.[0] as Record<string, unknown>)).toBe(false)
     await waitFor(() => expect(mocks.connectEmail).toHaveBeenCalledWith("em_ap_only", {
       accountEmail: "ap@gmail.com", appPassword: "abcdefghijklmnop",
     }))
@@ -2659,6 +2668,7 @@ describe("BotWebhooksSheet", () => {
     const legacyHook = webhookItem({
       id: "em_ap_legacy", name: "Legacy Gmail", provider: "gmail", category: "email", transport: "daemon_poll",
       connectionStatus: "connected", authType: null, accountEmail: "legacy@gmail.com",
+      outboundPolicy: "approval_required",
     })
     mocks.webhooks = [legacyHook]
     const editView = render(
@@ -2667,6 +2677,9 @@ describe("BotWebhooksSheet", () => {
       />,
     )
     expect(editView.queryByRole("button", { name: /Switch to Google sign-in/i })).toBeNull()
+    expect(editView.queryByTestId(tid.botEmailReplyMode("draft_only"))).toBeNull()
+    expect(editView.getByTestId(tid.botEmailOutboundPolicy("approval_required"))).toBeInTheDocument()
+    expect(editView.getByTestId(tid.botEmailOutboundPolicy("auto_send"))).toBeInTheDocument()
     expect(editView.getByRole("button", { name: /Update App Password/i })).toBeInTheDocument()
     editView.unmount()
   })

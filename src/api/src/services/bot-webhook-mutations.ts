@@ -44,7 +44,14 @@ import {
 } from "./bot-webhook-crypto"
 import type { ApiWsDoEnv } from "./ws-do-client"
 
-export type ApiWebhookMutationEnv = ApiWsDoEnv & ApiWebhookSecretEnv
+export type ApiWebhookMutationEnv = ApiWsDoEnv & ApiWebhookSecretEnv & {
+  GOOGLE_GMAIL_CLIENT_ID?: string
+  GOOGLE_GMAIL_CLIENT_SECRET?: string
+}
+
+export const isGmailOAuthConfigured = (
+  env: Pick<ApiWebhookMutationEnv, "GOOGLE_GMAIL_CLIENT_ID" | "GOOGLE_GMAIL_CLIENT_SECRET">,
+): boolean => Boolean(env.GOOGLE_GMAIL_CLIENT_ID?.trim() && env.GOOGLE_GMAIL_CLIENT_SECRET?.trim())
 
 export interface ApiOwnedTriggerBot {
   id: string
@@ -260,9 +267,12 @@ function buildValidatedFeishuCreds(
 }
 
 async function checkEmailReplyModeCapability(
-  env: ApiWsDoEnv, category: string, machineId: string | null, replyMode: BotImConfig["replyMode"],
-): Promise<{ ok: false; status: 409; error: string } | null> {
+  env: ApiWebhookMutationEnv, category: string, machineId: string | null, replyMode: BotImConfig["replyMode"],
+): Promise<{ ok: false; status: 400 | 409; error: string } | null> {
   if (category !== "email" || !replyMode || replyMode === DEFAULT_EMAIL_REPLY_MODE) return null
+  if (!isGmailOAuthConfigured(env)) {
+    return { ok: false, status: 400, error: "Gmail reply modes are not enabled yet." }
+  }
   const cap = await checkMachineEmailOAuthCapability(env, machineId)
   if (cap === "supported") return null
   return {
