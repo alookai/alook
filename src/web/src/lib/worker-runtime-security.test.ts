@@ -1,5 +1,6 @@
 import { WS_UPGRADE_AUTH_HEADER } from "@alook/shared/constants/community"
 import { describe, expect, it, vi } from "vitest"
+import webPkg from "../../package.json"
 import { createWebWorkerHandler, type WebWorkerEnv } from "./worker-runtime"
 
 function makeAssets(pages: Record<string, string>) {
@@ -688,12 +689,14 @@ describe("thin edge Worker runtime", () => {
 
   it("resolves MEDIA_SIGNING_SECRET_STORE only on /media/v1/* and returns sanitized 503 no-store on store failure", async () => {
     const assets = makeAssets({ "/c": "<html>shell</html>" })
+    const writeDataPoint = vi.fn()
     const storeGet = vi.fn(async () => {
       throw new Error("2058cd966d2745b99f5473c12b4b587b raw-media-secret")
     })
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined)
     try {
       const env: WebWorkerEnv = {
+        ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset,
         ASSETS: assets,
         MEDIA_SIGNING_SECRET: "legacy-plain-secret",
         MEDIA_SIGNING_SECRET_STORE: { get: storeGet },
@@ -701,6 +704,7 @@ describe("thin edge Worker runtime", () => {
       const htmlRes = await runFetch("https://alook.ai/c", env)
       expect(htmlRes.status).toBe(200)
       expect(storeGet).not.toHaveBeenCalled()
+      expect(writeDataPoint).not.toHaveBeenCalled()
 
       const mediaRes = await runFetch("https://alook.ai/media/v1/invalid", env)
       expect(mediaRes.status).toBe(503)
@@ -711,10 +715,37 @@ describe("thin edge Worker runtime", () => {
       expect(body).not.toContain("raw-media-secret")
       expect(storeGet).toHaveBeenCalledTimes(1)
 
+      expect(writeDataPoint).toHaveBeenCalledTimes(1)
+      const dp = writeDataPoint.mock.calls[0]?.[0] as {
+        indexes: string[]
+        blobs: string[]
+        doubles: number[]
+      }
+      expect(dp.indexes).toEqual(["operation:worker.secret_resolve:web"])
+      expect(dp.blobs).toEqual([
+        "operation",
+        "worker.secret_resolve",
+        "",
+        "web",
+        "server",
+        webPkg.version,
+        "web_media_edge",
+        "media_signing_secret_store",
+        "error",
+        "read_failed",
+        "",
+      ])
+      expect(dp.doubles[0]).toBeGreaterThanOrEqual(0)
+      expect(Number.isFinite(dp.doubles[0])).toBe(true)
+      expect(dp.doubles[1]).toBe(1)
+      expect(JSON.stringify(dp)).not.toContain("2058cd966d2745b99f5473c12b4b587b")
+      expect(JSON.stringify(dp)).not.toContain("raw-media-secret")
+
       const headRes = await runFetch("https://alook.ai/media/v1/invalid", env, { method: "HEAD" })
       expect(headRes.status).toBe(503)
       expect(headRes.headers.get("Cache-Control")).toBe("no-store")
       expect(await headRes.text()).toBe("")
+      expect(writeDataPoint).toHaveBeenCalledTimes(2)
 
       const logged = String(errorSpy.mock.calls[0]?.[0] ?? "")
       expect(logged).toContain("MEDIA_SIGNING_SECRET_STORE")

@@ -1,6 +1,7 @@
 import * as m from "#paraglide/messages"
 import { setLocale } from "#paraglide/runtime"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import * as unmappedTelemetry from "@/lib/unmapped-error-telemetry"
 import { formatTauriCommandError, formatTauriCommandErrorCode } from "./native-error-messages"
 
 const IPC_CODE_TO_MESSAGE: ReadonlyArray<readonly [string, () => string]> = [
@@ -76,11 +77,26 @@ describe("native-error-messages", () => {
   })
 
   it("returns null for unknown codes, empty values, and N-1 plain legacy strings", () => {
-    expect(formatTauriCommandErrorCode(null)).toBeNull()
-    expect(formatTauriCommandErrorCode(undefined)).toBeNull()
-    expect(formatTauriCommandErrorCode("unknown_custom_code")).toBeNull()
-    expect(formatTauriCommandError("plain legacy error")).toBeNull()
-    expect(formatTauriCommandError(new Error("raw error"))).toBeNull()
-    expect(formatTauriCommandError(null)).toBeNull()
+    const reportSpy = vi.spyOn(unmappedTelemetry, "reportUnmappedErrorCode").mockImplementation(() => {})
+    try {
+      expect(formatTauriCommandErrorCode(null)).toBeNull()
+      expect(formatTauriCommandErrorCode(undefined)).toBeNull()
+      expect(formatTauriCommandErrorCode("")).toBeNull()
+      expect(reportSpy).not.toHaveBeenCalled()
+
+      expect(formatTauriCommandErrorCode("keychain_locked")).toBe(m.errors_ipc_keychain_locked())
+      expect(reportSpy).not.toHaveBeenCalled()
+
+      expect(formatTauriCommandErrorCode("unknown_custom_code")).toBeNull()
+      expect(reportSpy).toHaveBeenCalledTimes(1)
+      expect(reportSpy).toHaveBeenCalledWith("tauri_ipc", "unknown_custom_code")
+
+      expect(formatTauriCommandError("plain legacy error")).toBeNull()
+      expect(formatTauriCommandError(new Error("raw error"))).toBeNull()
+      expect(formatTauriCommandError(null)).toBeNull()
+      expect(reportSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      reportSpy.mockRestore()
+    }
   })
 })

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 import {
   countHardcodedCopyInSource,
   findChineseGlossaryViolations,
+  findDoublePeriodViolations,
   scanHardcodedCopyInSource,
   scanParaglideUsageAndIsolationInSource,
   validateHardcodedCopyRatchet,
@@ -515,5 +516,65 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
       expect(zhCn[key], key).not.toContain("\u673a\u5668\u4eba")
       expect(zhCn[key], key).not.toContain("\u673a\u5668")
     }
+  })
+
+  it("blocks doubled periods across all 5 locale catalogs while allowing ellipses, URLs, and code spans", () => {
+    const baseRecord = {
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      common_double_ascii: "Something failed..",
+      common_double_cjk: "Failed。。",
+      common_ellipsis_ok: "Loading...",
+      common_inline_code_ok: "Run `cd ..` to go up.",
+      common_mixed_en_cjk: "Failed.。",
+      common_mixed_cjk_en: "Failed。.",
+      common_path_ok: "Open /a/../b for details.",
+      common_url_ok: "See https://example.com/a..b for details.",
+    }
+
+    const enResult = validateMessagesCatalog(JSON.stringify(baseRecord))
+    for (const badKey of [
+      "common_double_ascii",
+      "common_double_cjk",
+      "common_mixed_en_cjk",
+      "common_mixed_cjk_en",
+    ]) {
+      expect(
+        enResult.violations.some((v) => v.includes(`"${badKey}"`) && v.includes("doubled period")),
+        badKey,
+      ).toBe(true)
+    }
+    for (const okKey of [
+      "common_ellipsis_ok",
+      "common_inline_code_ok",
+      "common_path_ok",
+      "common_url_ok",
+    ]) {
+      expect(enResult.violations.some((v) => v.includes(`"${okKey}"`)), okKey).toBe(false)
+    }
+
+    const cleanBase = {
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      common_a: "First",
+      common_b: "Second",
+      common_c: "Third",
+      common_d: "Fourth",
+      common_e: "Fifth",
+    }
+    const badLocalePayload = JSON.stringify({
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      common_a: "\u5931\u8d25\u3002\u3002",
+      common_b: "\u5931\u8d25..",
+      common_c: "\u5931\u8d25.\u3002",
+      common_d: "\u5931\u8d25\u3002.",
+      common_e: "\u52a0\u8f7d\u4e2d... `cd ..` https://example.com/a..b",
+    })
+    for (const locale of ["zh-CN", "zh-TW", "ja", "ko"] as const) {
+      const res = validateLocaleParityCatalog(locale, badLocalePayload, cleanBase)
+      expect(res.violations, locale).toHaveLength(4)
+      expect(res.violations.every((v) => v.includes("doubled period")), locale).toBe(true)
+    }
+
+    expect(findDoublePeriodViolations("messages/en.json", "k", "Wait...")).toEqual([])
+    expect(findDoublePeriodViolations("messages/en.json", "k", "Wait..")).toHaveLength(1)
   })
 })

@@ -89,6 +89,7 @@ const LOWERCASE_CLI_CMD_RE =
 const CHINESE_GLOSSARY_TECH_PHRASE_RE = /\bMCP\s+Servers?\b/gi
 const CHINESE_GLOSSARY_FORBIDDEN_RE =
   /(?<![A-Za-z_])(?:machines?|servers?|(?:sub-?)?threads?|dms?)(?![A-Za-z_])/gi
+const DOUBLE_PERIOD_RE = /(?<!\.)\.\.(?!\.)|。。|\.。|。\./
 
 const BANNED_MESSAGE_JARGON: ReadonlyArray<{ label: string; pattern: RegExp; allowInTools?: boolean }> = [
   { label: "user-facing Ref: trace tag", pattern: /\bRef:\s*/ },
@@ -237,6 +238,23 @@ function validatePlaceholders(
   }
 }
 
+export function findDoublePeriodViolations(
+  catalogLabel: string,
+  key: string,
+  text: string,
+): string[] {
+  const sanitized = text
+    .replace(INLINE_CODE_SPAN_RE, " ")
+    .replace(URL_SPAN_RE, " ")
+    .replace(PATH_REF_RE, " ")
+  const match = DOUBLE_PERIOD_RE.exec(sanitized)
+  if (!match) return []
+  return [
+    `${catalogLabel} key "${key}" contains doubled period "${match[0]}"; `
+    + "remove extra terminal period or use an ellipsis (...).",
+  ]
+}
+
 export function findChineseGlossaryViolations(
   locale: string,
   key: string,
@@ -327,6 +345,7 @@ export function validateLocaleParityCatalog(
           )
         }
       }
+      violations.push(...findDoublePeriodViolations(catalogLabel, key, text))
       violations.push(...findChineseGlossaryViolations(locale, key, text))
     }
     const expectedParams = new Set<string>()
@@ -394,6 +413,7 @@ export function validateMessagesCatalog(
         violations.push(`messages/en.json key "${key}" contains CJK/Han characters; base en.json must stay English.`)
       }
       validatePlaceholders(key, text, violations)
+      violations.push(...findDoublePeriodViolations("messages/en.json", key, text))
       const isToolsKey = key.startsWith("tools_")
       for (const rule of BANNED_MESSAGE_JARGON) {
         if (rule.allowInTools && isToolsKey) continue
