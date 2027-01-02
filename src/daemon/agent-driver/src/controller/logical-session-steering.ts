@@ -6,6 +6,7 @@ import type {
 } from "../contract.js";
 import {
   driverError,
+  isTurnBoundaryBeforeAcceptanceCode,
   QUEUED_BATCH_SEPARATOR,
   StructuredLaneAdmissionError,
   takeBatch,
@@ -18,9 +19,14 @@ import type {
 } from "./logical-session-types.js";
 import {
   emitSessionEvent,
-  markCommandRetryableFailure,
   recordQueueDwell,
 } from "./logical-session-events.js";
+
+function isSessionClosing<Specs, Id extends BackendId<Specs>>(
+  ctx: LogicalSessionContext<Specs, Id>,
+): boolean {
+  return ctx.state === "closed" || ctx.state === "stopping" || ctx.finishing;
+}
 
 export async function prepareBatchForDelivery<Specs, Id extends BackendId<Specs>>(
   ctx: LogicalSessionContext<Specs, Id>,
@@ -59,6 +65,7 @@ export function flushSafeBoundaryQueue<Specs, Id extends BackendId<Specs>>(
   ctx.safeBoundaryFlush = drainSafeBoundaryQueue(ctx).finally(() => {
     ctx.safeBoundaryFlush = undefined;
     if (canFlushSafeBoundaryQueue(ctx)) void flushSafeBoundaryQueue(ctx);
+    else if (ctx.state === "idle" && ctx.queued.length > 0) void ctx.ops.startNextQueued();
   });
   return ctx.safeBoundaryFlush;
 }
@@ -70,13 +77,13 @@ async function drainSafeBoundaryQueue<Specs, Id extends BackendId<Specs>>(
     const items = takeBatch(ctx.queued, (entry) => entry.message, { stopAtNextTurn: true });
     if (items.length === 0) return;
     const activeTurn = ctx.activeTurn!;
-    const delivery: SafeBoundaryDelivery = { items, activeTurn, finalized: false };
+    const delivery: SafeBoundaryDelivery = { items, activeTurn, submitted: false, finalized: false };
     ctx.safeBoundaryDelivery = delivery;
     const rawMessages = items.map((item) => item.message);
     const messages = ctx.host.prepareDeliveryBatch
       ? await prepareBatchForDelivery(ctx, rawMessages, "steer")
       : rawMessages;
-    if (delivery.finalized || ctx.activeTurn !== activeTurn || ctx.state === "closed" || ctx.state === "stopping" || ctx.finishing) {
+    if (delivery.finalized || ctx.activeTurn !== activeTurn || isSessionClosing(ctx)) {
       if (ctx.safeBoundaryDelivery === delivery) ctx.safeBoundaryDelivery = undefined;
       return;
     }
@@ -91,15 +98,28 @@ async function drainSafeBoundaryQueue<Specs, Id extends BackendId<Specs>>(
     }
     const keptIds = new Set(messages.map((message) => message.id));
     const text = messages.map((message) => message.text).join(QUEUED_BATCH_SEPARATOR);
+    delivery.submitted = true;
     try {
       await ctx.ops.sendLane(text, "busy", messages);
     } catch (error) {
       if (error instanceof StructuredLaneAdmissionError && error.code === "runtime_busy") {
+        if (delivery.finalized || ctx.activeTurn !== activeTurn || isSessionClosing(ctx)) {
+          return;
+        }
+        delivery.finalized = true;
+        const busyError = driverError("process", "runtime_busy", error.message, true);
         const retained = items.filter((item) => {
           if (!keptIds.has(item.message.id)) return false;
           if (item.message.delivery === "steer_only") {
             recordQueueDwell(ctx, item);
             ctx.commandAdmittedAt.delete(item.message.id);
+            emitSessionEvent(ctx, {
+              type: "command_failed",
+              scope: "input",
+              commandId: item.message.id,
+              turnId: activeTurn.turnId,
+              error: busyError,
+            });
             return false;
           }
           return true;
@@ -158,9 +178,25 @@ export function failSafeBoundaryDelivery<Specs, Id extends BackendId<Specs>>(
   const delivery = ctx.safeBoundaryDelivery;
   if (!delivery || delivery.finalized) return;
   delivery.finalized = true;
-  const error = driverError(category, code, message);
+  if (ctx.safeBoundaryDelivery === delivery) ctx.safeBoundaryDelivery = undefined;
+  const retryable = isTurnBoundaryBeforeAcceptanceCode(code);
+  const error = driverError(category, code, message, retryable);
+  if (code === "turn_completed_before_command_acceptance" && !delivery.submitted) {
+    const requeued = delivery.items.filter((item) => {
+      if (item.message.delivery !== "steer_only") return true;
+      emitSessionEvent(ctx, {
+        type: "command_failed",
+        scope: "input",
+        commandId: item.message.id,
+        turnId: delivery.activeTurn.turnId,
+        error,
+      });
+      return false;
+    });
+    if (requeued.length > 0) ctx.queued.unshift(...requeued);
+    return;
+  }
   for (const item of delivery.items) {
-    markCommandRetryableFailure(ctx, item.message.id, code);
     emitSessionEvent(ctx, {
       type: "command_failed",
       scope: "input",
@@ -201,7 +237,6 @@ export async function deliverSteer<Specs, Id extends BackendId<Specs>>(
       : driverError("process", "delivery_failed", String(error), true));
     if (!delivery.finalized) {
       delivery.finalized = true;
-      markCommandRetryableFailure(ctx, message.id, failure.code);
       emitSessionEvent(ctx, { type: "command_failed", scope: "input", commandId: message.id, turnId: activeTurn.turnId, error: failure });
     }
     return { status: "rejected", reason: "runtime_unavailable", error: failure };
@@ -240,7 +275,7 @@ function scheduleSteerFlush<Specs, Id extends BackendId<Specs>>(
       const messages = ctx.host.prepareDeliveryBatch
         ? await prepareBatchForDelivery(ctx, rawMessages, "steer")
         : rawMessages;
-      if (ctx.activeTurn !== activeTurn) {
+      if (ctx.activeTurn !== activeTurn || isSessionClosing(ctx) || batch.every((entry) => entry.finalized)) {
         throw driverError(
           "cancelled",
           "turn_closed_before_command_acceptance",
@@ -261,7 +296,7 @@ function scheduleSteerFlush<Specs, Id extends BackendId<Specs>>(
       if (messages.length === 0) return;
       const text = messages.map((msg) => msg.text).join(QUEUED_BATCH_SEPARATOR);
       await ctx.ops.sendLane(text, "busy", messages);
-      if (ctx.activeTurn !== activeTurn) {
+      if (ctx.activeTurn !== activeTurn || isSessionClosing(ctx) || batch.every((entry) => entry.finalized)) {
         throw driverError(
           "cancelled",
           "turn_closed_before_command_acceptance",
@@ -312,7 +347,6 @@ function scheduleSteerFlush<Specs, Id extends BackendId<Specs>>(
           : driverError("process", "delivery_failed", String(error), true));
         if (!entry.finalized) {
           entry.finalized = true;
-          markCommandRetryableFailure(ctx, entry.message.id, failure.code);
           emitSessionEvent(ctx, { type: "command_failed", scope: "input", commandId: entry.message.id, turnId: activeTurn.turnId, error: failure });
         }
         entry.resolve({ status: "rejected", reason: "runtime_unavailable", error: failure });
@@ -342,7 +376,6 @@ export function failSteeringDeliveries<Specs, Id extends BackendId<Specs>>(
     if (delivery.finalized) continue;
     delivery.finalized = true;
     delivery.failure = error;
-    markCommandRetryableFailure(ctx, delivery.message.id, code);
     emitSessionEvent(ctx, {
       type: "command_failed",
       scope: "input",

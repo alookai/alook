@@ -319,7 +319,9 @@ describe("raw adapter → public session → manager root lease", () => {
     }
   });
 
-  it("contains a false terminal, ignores unowned work/duplicates, and permits a proven re-close", async () => {
+  it(
+    "does not resurrect a closed root lease on post-terminal work, ignores duplicates, and admits follow-up",
+    async () => {
     let now = 0;
     const adapter = new CodexDriver();
     const childProcess = fakeProcess();
@@ -389,15 +391,23 @@ describe("raw adapter → public session → manager root lease", () => {
     await raw("rawResponseItem/completed", { threadId: "root-thread", turnId: "stale-turn" });
     expect(manager.snapshot().agents.a1).toMatchObject({ idleSince: 10, turnActive: false });
 
+    // Post-terminal work on the closed vendor turn must not resurrect activeTurn or suspect_active.
     now = 30;
     await raw("rawResponseItem/completed", { threadId: "root-thread", turnId: "root-vendor-turn" });
-    expect(manager.snapshot().agents.a1.execution.lease).toMatchObject({
-      state: "suspect_active",
-      identity: { sessionInstanceId: session.sessionInstanceId, turnId },
-      reason: "work_after_terminal",
+    expect(session.snapshot().state).toBe("idle");
+    expect(session.snapshot().activeTurn).toBeUndefined();
+    expect(manager.snapshot().agents.a1).toMatchObject({
+      idleSince: 10,
+      turnActive: false,
+      execution: {
+        lease: {
+          state: "none",
+          lastTerminal: { identity: { turnId }, at: 10 },
+        },
+      },
     });
-    expect(manager.snapshot().agents.a1.idleSince).toBeNull();
 
+    // Duplicate turn/completed after terminal stays ignored (single turn_end).
     now = 40;
     await raw("turn/completed", {
       threadId: "root-thread",
@@ -409,7 +419,36 @@ describe("raw adapter → public session → manager root lease", () => {
     });
     expect(manager.snapshot().agents.a1.execution.lease).toMatchObject({
       state: "none",
-      lastTerminal: { identity: { turnId }, at: 40 },
+      lastTerminal: { identity: { turnId }, at: 10 },
+    });
+    expect(trace.filter((row) => row.event === "turn_end" && row.recordKind === "fsm"))
+      .toHaveLength(1);
+
+    // Subsequent delivery starts and completes cleanly without wedging.
+    now = 50;
+    manager.deliver("a1", { id: "command-two", text: "follow-up" });
+    await flushEvents();
+    await raw("turn/started", {
+      threadId: "root-thread",
+      turn: { id: "root-vendor-turn-2", status: "inProgress" },
+    });
+    const turnId2 = session.snapshot().activeTurn?.turnId;
+    expect(turnId2).toBeTruthy();
+    expect(turnId2).not.toBe(turnId);
+    expect(manager.snapshot().agents.a1).toMatchObject({
+      turnActive: true,
+      execution: { lease: { state: "active", identity: { turnId: turnId2 } } },
+    });
+
+    now = 60;
+    await raw("turn/completed", {
+      threadId: "root-thread",
+      turn: { id: "root-vendor-turn-2", status: "completed" },
+    });
+    expect(manager.snapshot().agents.a1).toMatchObject({
+      idleSince: 60,
+      turnActive: false,
+      execution: { lease: { state: "none", lastTerminal: { identity: { turnId: turnId2 }, at: 60 } } },
     });
     expect(trace.filter((row) => row.event === "turn_end" && row.recordKind === "fsm"))
       .toHaveLength(2);

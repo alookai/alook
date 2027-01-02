@@ -586,35 +586,69 @@ describe("Antigravity CLI native ACP", () => {
         expect(endings(f.events)).toHaveLength(0);
         await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
       }
-      expect(f.events).toContainEqual({ kind: "input_returned", inputs, evidence: "explicitly_rejected", reason: "agy.rpc.-32602" });
+      expect(f.events).toContainEqual({
+        kind: "input_returned",
+        inputs,
+        evidence: "explicitly_rejected",
+        reason: "agy.rpc.-32602",
+        retryable: true,
+      });
       expect(endings(f.events)).toMatchObject([{ outcome: "success" }]);
     } finally { await f.lane.stop(); }
   });
 
-  it("keeps an accepted replacement worker error as turn failure after the earlier response", async () => {
+  it(
+    "returns steered RPC errors as retryable input_returned without poisoning root success after the earlier response",
+    async () => {
     const f = fixture();
     try {
       await f.lane.start({ text: "first" });
-      await f.lane.send({ text: "notice", mode: "busy" });
+      const inputs = [{ commandId: "notice", attemptId: "attempt-2" }];
+      await f.lane.send({ text: "notice", mode: "busy", inputs });
       await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
       await f.fail(f.prompts[1]!, -32603, "worker failed");
-      expect(endings(f.events)).toMatchObject([{ outcome: "failed" }]);
-      expect(f.events.some((event) => event.kind === "input_returned")).toBe(false);
+      expect(f.events).toContainEqual({
+        kind: "input_returned",
+        inputs,
+        evidence: "explicitly_rejected",
+        reason: "agy.rpc.-32603",
+        retryable: true,
+      });
+      expect(endings(f.events)).toMatchObject([{ outcome: "success" }]);
     } finally { await f.lane.stop(); }
   });
 
-  it.each(["worker-error", "missing-result"])("does not turn an unproven steer failure into rejection while the original is pending: %s", async (failure) => {
+  it(
+    "returns steered RPC errors while original is pending without poisoning root, while missing-result still fails",
+    async () => {
     const f = fixture();
     try {
       await f.lane.start({ text: "first" });
-      await f.lane.send({ text: "second", mode: "busy" });
-      if (failure === "worker-error") await f.fail(f.prompts[1]!, -32603, "worker failed");
-      else f.child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: f.prompts[1]!.id }) + "\n");
+      const inputs = [{ commandId: "second", attemptId: "attempt-3" }];
+      await f.lane.send({ text: "second", mode: "busy", inputs });
+      await f.fail(f.prompts[1]!, -32603, "worker failed");
       expect(endings(f.events)).toHaveLength(0);
-      expect(f.events.some((event) => event.kind === "input_returned")).toBe(false);
+      expect(f.events).toContainEqual({
+        kind: "input_returned",
+        inputs,
+        evidence: "explicitly_rejected",
+        reason: "agy.rpc.-32603",
+        retryable: true,
+      });
       await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
-      expect(endings(f.events)).toMatchObject([{ outcome: "failed" }]);
+      expect(endings(f.events)).toMatchObject([{ outcome: "success" }]);
     } finally { await f.lane.stop(); }
+
+    const fMissing = fixture();
+    try {
+      await fMissing.lane.start({ text: "first" });
+      await fMissing.lane.send({ text: "second", mode: "busy" });
+      fMissing.child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: fMissing.prompts[1]!.id }) + "\n");
+      expect(endings(fMissing.events)).toHaveLength(0);
+      expect(fMissing.events.some((event) => event.kind === "input_returned")).toBe(false);
+      await fMissing.respond(fMissing.prompts[0]!, { stopReason: "end_turn" });
+      expect(endings(fMissing.events)).toMatchObject([{ outcome: "failed" }]);
+    } finally { await fMissing.lane.stop(); }
   });
 
   it("keeps an earlier worker failure even if the latest prompt responds successfully", async () => {
@@ -922,7 +956,7 @@ describe("Antigravity CLI native ACP", () => {
     } finally { await f.lane.stop(); }
   });
 
-  it("keeps old text at session scope even after its tool completes and a fresh idle sample precedes the next prompt", async () => {
+  it("resets unownedContent once pending tools complete and a fresh idle sample precedes the next prompt", async () => {
     const f = fixture({ pollMs: 5 });
     try {
       await f.lane.start({ text: "first" });
@@ -931,8 +965,11 @@ describe("Antigravity CLI native ACP", () => {
       f.update({ sessionUpdate: "tool_call_update", toolCallId: "old", status: "completed" });
       await vi.waitFor(() => expect(f.events.filter(event => event.kind === "session_activity").at(-1)).toMatchObject({ observation: { status: "idle" } }));
       await f.lane.send({ text: "next", mode: "idle" });
-      f.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "OLD_MODEL_REPLY" } });
-      expect(f.events.at(-1)).toMatchObject({ kind: "assistant_message_delta", text: "OLD_MODEL_REPLY", attribution: { scope: "session" } });
+      f.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "FRESH_ROOT_REPLY" } });
+      expect(f.events.at(-1)).toEqual({ kind: "assistant_message_delta", text: "FRESH_ROOT_REPLY" });
+      await f.respond(f.prompts[1]!, { stopReason: "end_turn" });
+      await vi.waitFor(() => expect(endings(f.events)).toHaveLength(2));
+      expect(endings(f.events)[1]).toMatchObject({ outcome: "success" });
     } finally { await f.lane.stop(); }
   });
 

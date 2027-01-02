@@ -352,7 +352,7 @@ function installVendorHarness(backend: BuiltinBackendId): VendorHarness {
         case "grok":
           {
             const prompts = stdinMessages.filter((message) => message.method === "session/prompt");
-            if (backend === "agy") {
+            if (backend === "agy" || backend === "cursor") {
               const end = Math.min(turn, prompts.length);
               for (const prompt of prompts.slice(agyPromptCursor, end)) write({ jsonrpc: "2.0", id: prompt.id, result: { stopReason: "end_turn" } });
               agyPromptCursor = end;

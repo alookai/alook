@@ -230,11 +230,13 @@ const capabilities = {
   },
   devin: {
     modelSelection: "launchable", providerConfiguration: false, reasoningEffort: true, fastMode: false,
-    disallowedTools: false, commandOverride: true, resume: "by_id", sessionLifetime: "persistent", midTurnDelivery: "safe_boundary_queue", interrupt: true,
+    disallowedTools: false, commandOverride: true, resume: "by_id", sessionLifetime: "persistent",
+    midTurnDelivery: "next_turn_queue", interrupt: true,
   },
   grok: {
     modelSelection: "launchable", providerConfiguration: false, reasoningEffort: true, fastMode: false,
-    disallowedTools: false, commandOverride: true, resume: "by_id", sessionLifetime: "persistent", midTurnDelivery: "safe_boundary_queue", interrupt: true,
+    disallowedTools: false, commandOverride: true, resume: "by_id", sessionLifetime: "persistent",
+    midTurnDelivery: "next_turn_queue", interrupt: true,
   },
   opencode: {
     modelSelection: "launchable", providerConfiguration: false, reasoningEffort: false, fastMode: false,

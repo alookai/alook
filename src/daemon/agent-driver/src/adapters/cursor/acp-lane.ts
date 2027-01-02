@@ -1,3 +1,4 @@
+import type { InputReference } from "../../contract.js";
 import type {
   AdapterLaunchContext,
   LaneAdmission,
@@ -29,8 +30,17 @@ export type CursorAcpProcessFactory = AcpProcessFactory<SpawnedProcess>;
 
 type CursorAcpLaneOptions = AcpLaneBaseOptions;
 
-export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProcess, CursorAcpLaneOptions> {
+interface CursorPromptRequest extends AcpBasePromptRequest {
+  readonly steered: boolean;
+  readonly inputs: readonly InputReference[];
+}
+
+export class CursorAcpLane extends AcpLaneBase<CursorPromptRequest, SpawnedProcess, CursorAcpLaneOptions> {
   private readonly toolCalls = new AcpToolCallTracker();
+  private readonly promptOutcomes = new Map<
+    number,
+    { stopReason: string; error?: { code: string; message: string } }
+  >();
 
   constructor(
     factory: CursorAcpProcessFactory,
@@ -57,25 +67,27 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
       if (this.currentPromptRequestId === null) {
         return { ok: false, reason: "runtime_busy", error: "Cursor ACP has no active prompt to steer" };
       }
-      return this.admitPrompt(input.text, "steer");
+      return this.admitPrompt(input.text, "steer", input.inputs);
     }
     if (this.currentPromptRequestId !== null) {
       return { ok: false, reason: "runtime_busy", error: "Cursor ACP prompt is still active" };
     }
-    return this.admitPrompt(input.text);
+    return this.admitPrompt(input.text, "prompt", input.inputs);
   }
 
   protected override onStopReset(): void {
     this.toolCalls.clear();
+    this.promptOutcomes.clear();
     this.rejectAllPending(new Error("Cursor ACP lane stopped"));
   }
 
   protected override onProcessTerminalCleanup(): void {
     this.toolCalls.clear();
+    this.promptOutcomes.clear();
   }
 
   protected override admitInitialPrompt(input: LaneStartInput): LaneAdmission {
-    return this.admitPrompt(input.text);
+    return this.admitPrompt(input.text, "prompt", input.inputs);
   }
 
   protected override async handshake(ctx: AdapterLaunchContext): Promise<void> {
@@ -153,21 +165,84 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
     });
   }
 
-  private admitPrompt(text: string, delivery: "prompt" | "steer" = "prompt"): LaneAdmission {
+  private admitPrompt(
+    text: string,
+    delivery: "prompt" | "steer" = "prompt",
+    inputs: readonly InputReference[] = [],
+  ): LaneAdmission {
     return this.admitSessionPrompt({
       text,
       delivery,
-      onPromptStart: () => this.toolCalls.clear(),
+      createPrompt: (requestId, receipt) => ({
+        requestId,
+        receipt,
+        steered: delivery === "steer",
+        inputs,
+      }),
+      onPromptStart: () => {
+        this.toolCalls.clear();
+        this.promptOutcomes.clear();
+      },
     });
   }
 
-  protected override completePrompt(prompt: AcpBasePromptRequest, value: unknown): void {
-    this.completeStandardPrompt(prompt, value, () => this.toolCalls.clear());
+  protected override completePrompt(prompt: CursorPromptRequest, value: unknown): void {
+    if (!this.terminalOwner) return;
+    const parsed = this.parsePromptStopReason(prompt, value);
+    if (!parsed) return;
+    this.promptOutcomes.set(prompt.requestId, { stopReason: parsed.stopReason });
+    this.settlePromptsIfIdle();
   }
 
-  protected override failPrompt(prompt: AcpBasePromptRequest, error: unknown, code = "cursor.prompt_failed"): void {
-    const resolvedCode = isRuntimeAuthError(error) ? "cursor.unauthorized" : code;
-    this.emitPromptFailure(prompt, error, resolvedCode, () => this.toolCalls.clear());
+  protected override failPrompt(prompt: CursorPromptRequest, error: unknown, code = "cursor.prompt_failed"): void {
+    if (!this.terminalOwner) return;
+    if (prompt.steered && error instanceof AcpRpcError) {
+      this.emitRuntimeEvent({
+        kind: "input_returned",
+        inputs: prompt.inputs,
+        evidence: "explicitly_rejected",
+        reason: error.message,
+        retryable: true,
+      });
+    } else {
+      const resolvedCode = isRuntimeAuthError(error) ? "cursor.unauthorized" : code;
+      this.promptOutcomes.set(prompt.requestId, {
+        stopReason: "failed",
+        error: { code: resolvedCode, message: error instanceof Error ? error.message : String(error) },
+      });
+    }
+    this.settlePromptsIfIdle();
+  }
+
+  private settlePromptsIfIdle(): void {
+    const nextPendingId = this.latestPendingPromptId();
+    if (nextPendingId !== null) {
+      this.currentPromptRequestId = nextPendingId;
+      return;
+    }
+    const terminalOwner = this.terminalOwner;
+    if (!terminalOwner) return;
+    const outcomes = [...this.promptOutcomes].sort(([a], [b]) => b - a);
+    const latest = outcomes.find(([, outcome]) => outcome.error)?.[1] ?? outcomes[0]?.[1];
+    this.currentPromptRequestId = null;
+    this.terminalOwner = null;
+    this.toolCalls.clear();
+    this.promptOutcomes.clear();
+    if (!latest || latest.error) {
+      this.emitRuntimeEvent({
+        kind: "error",
+        code: latest?.error?.code ?? "cursor.missing_outcome",
+        message: latest?.error?.message ?? "Cursor ACP loop ended without a prompt outcome",
+      });
+      this.emitRuntimeEvent({
+        kind: "turn_end",
+        sessionId: this.sessionId ?? undefined,
+        turnOwner: terminalOwner,
+        outcome: "failed",
+      });
+      return;
+    }
+    this.emitPromptTurnEnd(terminalOwner, latest.stopReason);
   }
 
   protected override handleSessionUpdate(params: unknown): void {

@@ -55,7 +55,23 @@ export async function copilotWorker(init: SdkWorkerInit, emit: (event: SdkWorker
     throw error;
   }
   const finish = (root: Root) => {
-    if (closed || active !== root || root.inFlight || !root.idle || root.pending.size || (!root.failed && !root.observed.size && !root.refusals.size)) return;
+    if (closed || active !== root || root.inFlight || !root.idle) return;
+    if (!root.failed && !root.aborted && !root.observed.size && !root.refusals.size) return;
+    if (root.pending.size > 0) {
+      for (const id of root.pending) {
+        const inputs = root.inputs.get(id);
+        if (inputs) {
+          emit({
+            kind: "input_returned",
+            inputs,
+            evidence: "unknown",
+            reason: "Copilot ended before confirming input delivery",
+            retryable: !root.failed && !root.aborted,
+          });
+        }
+      }
+      root.pending.clear();
+    }
     active = undefined;
     for (const [callId, name] of tools) emit({ kind: "tool_output", callId, name });
     tools.clear();
@@ -109,14 +125,9 @@ export async function copilotWorker(init: SdkWorkerInit, emit: (event: SdkWorker
       emit({ kind: "error", code: "copilot_run_failed", message: data.message ?? "Copilot reported an execution error" });
     } else if (event.type === "assistant.turn_start" && typeof data.turnId === "string") emit({ kind: "turn_owner", receipt: root.owner, nativeTurnId: data.turnId });
     else if (event.type === "session.idle" && data.mode !== "autopilot") {
-      root.idle = true;
       root.aborted ||= data.aborted === true;
-      if (root.failed || root.aborted) {
-        for (const id of root.pending) {
-          const inputs = root.inputs.get(id);
-          if (inputs) emit({ kind: "input_returned", inputs, evidence: "unknown", reason: "Copilot ended before confirming input delivery", retryable: false });
-        }
-        root.pending.clear();
+      if (root.observed.size > 0 || root.failed || root.aborted || root.refusals.size > 0) {
+        root.idle = true;
       }
     } else if (event.type === "assistant.usage") {
       const metric = (value: unknown): number | null => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -136,12 +147,14 @@ export async function copilotWorker(init: SdkWorkerInit, emit: (event: SdkWorker
     acquisition: { status: init.sessionId ? "resumed" : "created", evidence: "native_api" },
     async send(input: LaneSendInput) {
       if (closed) return { ok: false, reason: "closed" };
-      if ((input.mode === "idle" && active) || (input.mode === "busy" && !active)) return { ok: false, reason: "runtime_busy" };
+      if ((input.mode === "idle" && active) || (input.mode === "busy" && (!active || active.idle))) {
+        return { ok: false, reason: "runtime_busy" };
+      }
       const root: Root = active ?? { owner: input.terminalOwner!, inFlight: 0, pending: new Set(), observed: new Set(), inputs: new Map(), refusals: new Map(), idle: false, failed: false, aborted: false };
       if (!root.owner) return { ok: false, reason: "missing_terminal_owner" };
       active = root;
       root.inFlight++;
-      root.idle = false;
+      if (input.mode === "idle") root.idle = false;
       try {
         const id = await session.send({ prompt: input.text, mode: input.mode === "busy" ? "immediate" : "enqueue" });
         if (typeof id !== "string" || !id) throw new Error("Copilot did not return a native input identity");
@@ -155,7 +168,14 @@ export async function copilotWorker(init: SdkWorkerInit, emit: (event: SdkWorker
         else root.pending.add(id);
         return { ok: true, acceptedAs: input.mode === "busy" ? "steer" : "prompt", receipt: root.owner };
       } catch (error) {
-        if (input.mode === "idle" && active === root) active = undefined;
+        if (input.mode === "busy") {
+          return {
+            ok: false,
+            reason: "runtime_busy",
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
+        if (active === root) active = undefined;
         throw error;
       } finally { root.inFlight--; finish(root); }
     },

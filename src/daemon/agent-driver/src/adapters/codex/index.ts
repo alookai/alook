@@ -221,6 +221,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
 
   private readonly eventNormalizer = new CodexEventNormalizer();
   private readonly pendingAccountReadRequestIds = new Set<number>();
+  private readonly pendingInterruptRequestIds = new Set<number>();
   private requestId = 0;
   discoverRecentContext(request: Parameters<typeof discoverCodexRecentContext>[0]) {
     return discoverCodexRecentContext(request);
@@ -443,7 +444,9 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
       shell: spec.shell,
     });
     this.proc = proc;
+    this.pendingInterruptRequestIds.clear();
     proc.once("exit", () => {
+      this.pendingInterruptRequestIds.clear();
       this.failPendingSettingsUpdates(
         "settings_process_exited",
         "Codex exited before acknowledging the settings update",
@@ -521,6 +524,18 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
   normalizeLine(line: string): AdapterEvent[] {
     if (this.consumeSettingsUpdateResponse(line)) return [];
     const parsed = tryParseJsonLine(line) as { id?: number; method?: string; error?: { message?: string }; result?: unknown } | null;
+    if (typeof parsed?.id === "number" && this.pendingInterruptRequestIds.delete(parsed.id)) {
+      if (parsed.error) {
+        return [{
+          kind: "error",
+          scope: "operation",
+          code: "codex.interrupt_rejected",
+          message: parsed.error.message ?? "Codex rejected turn interrupt",
+          retryable: false,
+        }];
+      }
+      return [];
+    }
     const pending = typeof parsed?.id === "number" ? this.pendingInputs.get(parsed.id) : undefined;
     if (pending && parsed) {
       if (pending.settled) return [];
@@ -711,10 +726,12 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
       || stdin.writableEnded
       || stdin.writable === false
     ) return false;
+    const id = this.nextRequestId();
+    this.pendingInterruptRequestIds.add(id);
     stdin.write(jsonRpcRequest(
       "turn/interrupt",
       { threadId, turnId },
-      this.nextRequestId(),
+      id,
     ) + "\n");
     return true;
   }

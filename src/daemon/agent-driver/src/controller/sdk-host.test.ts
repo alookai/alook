@@ -190,21 +190,18 @@ describe("SdkLane.send", () => {
     ]);
   });
 
-  it("a thrown steer() returns the exact input with unknown delivery without failing the root", async () => {
+  it("a thrown steer() returns runtime_busy without failing the root", async () => {
     const handle = fakeHandle(false);
     handle.steer.mockRejectedValue(new Error("nope"));
     const session = new SdkLane(handle, "s1");
-    const received: unknown[] = [];
-    session.on("runtime_event", (e) => received.push(e));
 
-    await expect(session.send({ text: "hi", mode: "busy" })).resolves.toMatchObject({ ok: true });
-
-    expect(received).toContainEqual({ kind: "input_returned", inputs: [], evidence: "unknown", reason: "nope", retryable: false });
+    await expect(session.send({ text: "hi", mode: "busy" })).resolves.toEqual({
+      ok: false,
+      reason: "runtime_busy",
+      error: "nope",
+    });
   });
 
-  // A failed steer() (mode "busy") does NOT mean the turn it was steering
-  // ended — that turn is still running independently and will emit its own
-  // real turn_end later. Emitting a synthetic one here would end it early.
   it("a thrown steer() does NOT emit a synthetic turn_end (the underlying turn is still running)", async () => {
     const handle = fakeHandle(false);
     handle.steer.mockRejectedValue(new Error("nope"));
@@ -217,10 +214,9 @@ describe("SdkLane.send", () => {
     expect(received).not.toContainEqual(expect.objectContaining({ kind: "turn_end" }));
   });
 
-  // Same reasoning as above for the idle-but-still-streaming fallback path
-  // (see "falls back to steer() after the wait window" above): it's steering
-  // into an existing turn, not attempting a new one.
-  it("a thrown steer() from the idle-still-streaming fallback does NOT emit a synthetic turn_end", async () => {
+  it(
+    "a thrown steer() from the idle-still-streaming fallback emits error + turn_end so the new turn cannot stall",
+    async () => {
     vi.useFakeTimers();
     try {
       const handle = fakeHandle(true); // stays streaming forever
@@ -233,8 +229,11 @@ describe("SdkLane.send", () => {
       await vi.advanceTimersByTimeAsync(1100);
       await pending;
 
-      expect(received).toContainEqual({ kind: "input_returned", inputs: [], evidence: "unknown", reason: "nope", retryable: false });
-      expect(received).not.toContainEqual(expect.objectContaining({ kind: "turn_end" }));
+      expect(received).toEqual([
+        { kind: "session_init", sessionId: "s1" },
+        { kind: "error", message: "nope" },
+        { kind: "turn_end", sessionId: "s1", turnOwner: "s1:sdk:1", outcome: "failed" },
+      ]);
     } finally {
       vi.useRealTimers();
     }

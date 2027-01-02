@@ -319,11 +319,19 @@ export abstract class AcpLaneBase<
     this.terminalOwner = null;
   }
 
-  private hasPendingPrompt(): boolean {
+  protected hasPendingPrompt(): boolean {
     for (const item of this.pending.values()) {
       if (item.kind === "prompt") return true;
     }
     return false;
+  }
+
+  protected latestPendingPromptId(): number | null {
+    let latest: number | null = null;
+    for (const [id, item] of this.pending) {
+      if (item.kind === "prompt" && (latest === null || id > latest)) latest = id;
+    }
+    return latest;
   }
 
   private cancelPendingPermissions(writeCancelled: boolean): void {

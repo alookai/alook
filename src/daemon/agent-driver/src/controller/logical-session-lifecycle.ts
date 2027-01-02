@@ -168,12 +168,8 @@ export function completeSessionTurn<Specs, Id extends BackendId<Specs>>(
   if (physicalOwner) {
     ctx.closedLaneTombstone = {
       sessionInstanceId: ctx.sessionInstanceId,
-      localTurnId: active.turnId,
-      commandIds: active.commandIds,
-      terminalOwner: active.terminalOwner,
       physicalOwner,
       generation,
-      state: "closed",
     };
   }
   ctx.activeTurn = undefined;

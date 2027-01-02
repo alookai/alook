@@ -682,17 +682,19 @@ describe("Work Thread agent-driver extensions", () => {
     );
     await vi.waitFor(() => expect(cursor.events.some((e) => e.type === "input_requested" && e.request?.requestId === "acp:perm-cur-pending")).toBe(true));
 
-    // Steer completes BEFORE the superseded root prompt settles -> pending permission MUST cancel immediately!
+    // Steer completes BEFORE root settles -> root stays live so pending permission stays active until root settles!
     writeJsonLine(cursor.stdout, { jsonrpc: "2.0", id: curSteerPrompt!.id, result: { stopReason: "end_turn" } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(cursor.sent).not.toContainEqual(rpcCancelled("perm-cur-pending"));
+
+    // Root prompt finally settles -> pending permission MUST cancel immediately and late permissions must cancel!
+    writeJsonLine(cursor.stdout, { jsonrpc: "2.0", id: curRootPrompt!.id, result: { stopReason: "cancelled" } });
     await vi.waitFor(() => expect(cursor.sent).toContainEqual(rpcCancelled("perm-cur-pending")));
     await vi.waitFor(() => expect(cursor.events.some((e) => e.type === "input_resolved" && e.requestId === "acp:perm-cur-pending")).toBe(true));
 
-    // Late permission while only superseded root remains pending MUST also cancel.
     emitPermission(cursor.stdout, "perm-cur-stale-root", "cur_s_multi", [{ optionId: "allow_cur", name: "Allow", kind: "allow_once" }]);
     await vi.waitFor(() => expect(cursor.sent).toContainEqual(rpcCancelled("perm-cur-stale-root")));
 
-    // Superseded root finally settles cleanly.
-    writeJsonLine(cursor.stdout, { jsonrpc: "2.0", id: curRootPrompt!.id, result: { stopReason: "cancelled" } });
     await cursor.stop();
   });
 

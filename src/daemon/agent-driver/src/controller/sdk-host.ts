@@ -2,7 +2,6 @@
 import { EventEmitter } from "events";
 import type {
   AdapterEvent,
-  InputMode,
   LaneAdmission,
   LaneSendInput,
   LaneStartInput,
@@ -10,7 +9,7 @@ import type {
   RuntimeLaneEventMap,
   VendorSessionHandle,
 } from "../internal/adapter.js";
-import type { InputReference, SessionAcquisition } from "../contract.js";
+import type { SessionAcquisition } from "../contract.js";
 
 /** Poll briefly before degrading an idle prompt to a safe steer. */
 const IDLE_PROMPT_RETRY_MS = 25;
@@ -28,6 +27,9 @@ export class SdkLane implements RuntimeLane {
   private readonly events = new EventEmitter();
   private sentInit = false;
   private admissionSequence = 0;
+  private dispatchTail: Promise<void> = Promise.resolve();
+  private dispatchPending = 0;
+  private lastIdleDispatchFailed = false;
 
   constructor(
     private readonly handle: VendorSessionHandle,
@@ -64,51 +66,87 @@ export class SdkLane implements RuntimeLane {
 
   send(input: LaneSendInput): Promise<LaneAdmission> {
     const receipt = input.terminalOwner ?? `${this.sessionId}:sdk:${++this.admissionSequence}`;
-    void this.deliver(input.text, input.mode, receipt, input.inputs ?? []);
-    return Promise.resolve({
-      ok: true,
-      acceptedAs: input.mode === "busy" ? "steer" : "prompt",
-      receipt,
-    });
+    if (input.mode === "busy") {
+      return this.enqueueDispatch(async (): Promise<LaneAdmission> => {
+        if (this.lastIdleDispatchFailed) {
+          return { ok: false, reason: "runtime_busy", error: "SDK idle prompt failed before steering" };
+        }
+        try {
+          await this.handle.steer(input.text);
+          return { ok: true, acceptedAs: "steer", receipt };
+        } catch (err) {
+          return { ok: false, reason: "runtime_busy", error: errorMessage(err) };
+        }
+      });
+    }
+    void this.enqueueDispatch(() => this.dispatchIdlePrompt(input.text, receipt));
+    return Promise.resolve({ ok: true, acceptedAs: "prompt", receipt });
   }
 
-  private async deliver(text: string, mode: InputMode, terminalOwner?: string, inputs: readonly InputReference[] = []): Promise<void> {
-    let steering = mode === "busy";
-    try {
-      if (mode === "busy") {
-        steering = true;
-        await this.handle.steer(text);
-        return;
-      }
-      const stillStreaming = this.handle.isStreaming && !(await this.waitForStreamingToClear());
-      if (stillStreaming) {
-        if (this.options.terminalOnPromptSettled) {
-          this.emitEvents([
-            { kind: "error", message: "SDK remained busy before the next owned prompt" },
-            { kind: "turn_end", sessionId: this.sessionId, turnOwner: terminalOwner, outcome: "failed" },
-          ]);
-          return;
-        }
-        steering = true;
-        await this.handle.steer(text);
+  private enqueueDispatch<T>(operation: () => Promise<T>): Promise<T> {
+    const startsImmediately = this.dispatchPending === 0;
+    this.dispatchPending += 1;
+    const run = startsImmediately ? operation() : this.dispatchTail.then(operation);
+    const tail = run.then(() => {}, () => {});
+    this.dispatchTail = tail;
+    void tail.then(() => {
+      this.dispatchPending = Math.max(0, this.dispatchPending - 1);
+    });
+    return run;
+  }
+
+  private async dispatchIdlePrompt(text: string, terminalOwner: string): Promise<void> {
+    this.lastIdleDispatchFailed = false;
+    const stillStreaming = this.handle.isStreaming && !(await this.waitForStreamingToClear());
+    if (stillStreaming) {
+      if (this.options.terminalOnPromptSettled) {
+        this.lastIdleDispatchFailed = true;
+        this.emitEvents([
+          { kind: "error", message: "SDK remained busy before the next owned prompt" },
+          { kind: "turn_end", sessionId: this.sessionId, turnOwner: terminalOwner, outcome: "failed" },
+        ]);
         return;
       }
       try {
-        await this.handle.prompt(text);
-        if (this.options.terminalOnPromptSettled) {
-          this.emitEvents([{ kind: "turn_end", sessionId: this.sessionId, turnOwner: terminalOwner, outcome: "success" }]);
-        }
+        await this.handle.steer(text);
       } catch (err) {
+        this.lastIdleDispatchFailed = true;
         this.emitEvents([
           { kind: "error", message: errorMessage(err) },
           { kind: "turn_end", sessionId: this.sessionId, turnOwner: terminalOwner, outcome: "failed" },
         ]);
       }
-    } catch (err) {
-      this.emitEvents(steering
-        ? [{ kind: "input_returned", inputs, evidence: "unknown", reason: errorMessage(err), retryable: false }]
-        : [{ kind: "error", message: errorMessage(err), scope: "turn" }]);
+      return;
     }
+    let promptPromise: Promise<void>;
+    try {
+      promptPromise = Promise.resolve(this.handle.prompt(text));
+    } catch (err) {
+      this.lastIdleDispatchFailed = true;
+      this.emitEvents([
+        { kind: "error", message: errorMessage(err) },
+        { kind: "turn_end", sessionId: this.sessionId, turnOwner: terminalOwner, outcome: "failed" },
+      ]);
+      return;
+    }
+    void promptPromise.then(
+      () => {
+        if (this.options.terminalOnPromptSettled) {
+          this.emitEvents([{
+            kind: "turn_end",
+            sessionId: this.sessionId,
+            turnOwner: terminalOwner,
+            outcome: "success",
+          }]);
+        }
+      },
+      (err) => {
+        this.emitEvents([
+          { kind: "error", message: errorMessage(err) },
+          { kind: "turn_end", sessionId: this.sessionId, turnOwner: terminalOwner, outcome: "failed" },
+        ]);
+      },
+    );
   }
 
   private async waitForStreamingToClear(): Promise<boolean> {

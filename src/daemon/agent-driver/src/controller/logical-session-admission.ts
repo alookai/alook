@@ -83,6 +83,8 @@ export function queueCommand<Specs, Id extends BackendId<Specs>>(
   reason: QueuedCommand["reason"],
   nextState?: SessionState,
 ): DeliveryReceipt {
+  const record = ctx.latestCommands.get(message.id);
+  if (record && !record.admitted) record.pendingReturn = undefined;
   ctx.queued.push({ message, reason, queuedAt: metricNow(ctx.host) });
   if (nextState) ctx.state = nextState;
   emitSessionEvent(ctx, { type: "command_queued", commandId: message.id, reason });
@@ -156,7 +158,17 @@ export function admitCommand<Specs, Id extends BackendId<Specs>>(
   ctx.latestCommands.set(message.id, record);
   ctx.commandAdmittedAt.set(message.id, metricNow(ctx.host));
   void admitFreshCommand(ctx, method, message).then((receipt) => {
-    if (receipt.status === "rejected" || receipt.status === "skipped") ctx.commandAdmittedAt.delete(message.id);
+    if (receipt.status === "rejected" || receipt.status === "skipped") {
+      ctx.commandAdmittedAt.delete(message.id);
+    }
+    if (
+      receipt.status === "rejected"
+      && !record.admitted
+      && receipt.reason !== "duplicate_conflict"
+      && (receipt.reason !== "runtime_unavailable" || receipt.error?.retryable !== false)
+    ) {
+      record.retryableFailure = true;
+    }
     resolve(receipt);
   }, reject);
   return promise;
@@ -201,6 +213,9 @@ async function admitFreshCommand<Specs, Id extends BackendId<Specs>>(
     }
     return { status: "rejected", reason: "unsupported" };
   }
+  if (ctx.preparingTurn) {
+    return queueCommand(ctx, message, "runtime_busy");
+  }
   if (ctx.state === "awaiting_first_message") {
     if (message.kind === "system") return queueCommand(ctx, message, "waiting_for_message");
     const prefix = ctx.queued.splice(0).map((item) => {
@@ -211,7 +226,7 @@ async function admitFreshCommand<Specs, Id extends BackendId<Specs>>(
   }
   if (ctx.state === "working" || ctx.state === "starting") {
     if (message.delivery === "next_turn") return queueCommand(ctx, message, "runtime_busy");
-    if (ctx.behavior.midTurnDelivery === "steer" && ctx.activeTurn && ctx.lane) {
+    if (ctx.behavior.midTurnDelivery === "steer" && ctx.activeTurn && ctx.lane && ctx.queued.length === 0) {
       return deliverSteer(ctx, message, ctx.activeTurn);
     }
     const reason = ctx.behavior.midTurnDelivery === "safe_boundary_queue"
@@ -244,6 +259,7 @@ async function startSessionTurn<Specs, Id extends BackendId<Specs>>(
   ctx: LogicalSessionContext<Specs, Id>,
   rawMessages: AgentMessage[],
   delivery: "prompt" | "steer",
+  fromQueue = false,
 ): Promise<DeliveryReceipt> {
   let messages = rawMessages;
   if (ctx.host.prepareDeliveryBatch) {
@@ -258,6 +274,9 @@ async function startSessionTurn<Specs, Id extends BackendId<Specs>>(
     }
     if (messages.length === 0) {
       for (const dropped of rawMessages) ctx.commandAdmittedAt.delete(dropped.id);
+      if (ctx.queued.length > 0 && (ctx.state === "new" || ctx.state === "awaiting_first_message")) {
+        ctx.state = "idle";
+      }
       void startNextQueuedTurn(ctx);
       return { status: "skipped", commandId: rawMessages.at(-1)!.id };
     }
@@ -280,6 +299,8 @@ async function startSessionTurn<Specs, Id extends BackendId<Specs>>(
   ctx.turnError = undefined;
   ctx.interruptedTurnId = undefined;
   ctx.processTurnEnded = false;
+  ctx.compacting = false;
+  ctx.reviewing = false;
   ctx.toolBoundaryOpen = true;
   ctx.toolBoundaryFlushDisabled = false;
   ctx.state = "starting";
@@ -325,6 +346,49 @@ async function startSessionTurn<Specs, Id extends BackendId<Specs>>(
     } catch (error) {
       if (!isStartCurrent(ctx, generation, turnId) || admission.finalized) {
         return admission.accepted ? acceptedReceipt : { status: "rejected", reason: "closed" };
+      }
+      if (reuseExistingLane && error instanceof StructuredLaneAdmissionError && error.code === "runtime_busy") {
+        const wasRunning = ctx.activity?.status === "running";
+        admission.finalized = true;
+        if (ctx.turnAdmission === admission) ctx.turnAdmission = undefined;
+        ctx.activeTurn = undefined;
+        ctx.state = "idle";
+        if (wasRunning) {
+          const queuedAt = metricNow(ctx.host);
+          ctx.queued.unshift(...messages.map((message) => ({
+            message,
+            reason: "runtime_busy" as const,
+            queuedAt,
+          })));
+          if (!fromQueue) {
+            for (const message of messages) {
+              const record = ctx.latestCommands.get(message.id);
+              if (record && !record.admitted) record.pendingReturn = undefined;
+              emitSessionEvent(ctx, { type: "command_queued", commandId: message.id, reason: "runtime_busy" });
+            }
+          }
+          for (const pending of admission.pendingEvents.splice(0)) {
+            ctx.ops.onAdapterEvent(pending.event, pending.physicalOwner, pending.generation);
+          }
+          return { status: "queued", reason: "runtime_busy", commandId: current.id };
+        }
+        const busyError = driverError("process", "runtime_busy", error.message, true);
+        for (const message of messages) {
+          emitSessionEvent(ctx, {
+            type: "command_failed",
+            scope: "turn",
+            commandId: message.id,
+            turnId,
+            error: busyError,
+          });
+        }
+        for (const pending of admission.pendingEvents.splice(0)) {
+          ctx.ops.onAdapterEvent(pending.event, pending.physicalOwner, pending.generation);
+        }
+        if (ctx.state === "idle" && ctx.queued.length > 0) {
+          void startNextQueuedTurn(ctx);
+        }
+        return { status: "rejected", reason: "runtime_unavailable", error: busyError };
       }
       const spawnDetails = error instanceof SpawnStartFailureError
         ? error.details
@@ -392,16 +456,8 @@ export async function startNextQueuedTurn<Specs, Id extends BackendId<Specs>>(
     || ctx.processTurnEnded
     || ctx.retiringLane
   ) return;
-  while (ctx.queued.length > 0) {
-    const items = takeBatch(ctx.queued, (entry) => entry.message)
-      .filter((entry) => {
-        if (entry.message.delivery !== "steer_only") return true;
-        ctx.commandAdmittedAt.delete(entry.message.id);
-        return false;
-      });
-    if (items.length === 0) continue;
-    for (const item of items) recordQueueDwell(ctx, item);
-    await startSessionTurn(ctx, items.map((item) => item.message), "prompt");
-    return;
-  }
+  const items = takeBatch(ctx.queued, (entry) => entry.message);
+  if (items.length === 0) return;
+  for (const item of items) recordQueueDwell(ctx, item);
+  await startSessionTurn(ctx, items.map((item) => item.message), "prompt", true);
 }

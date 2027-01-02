@@ -67,6 +67,7 @@ export interface CommandRecord {
 export interface SafeBoundaryDelivery {
   items: QueuedCommand[];
   activeTurn: { turnId: string; commandIds: string[] };
+  submitted: boolean;
   finalized: boolean;
 }
 
@@ -112,12 +113,8 @@ export interface ActiveTurn {
 
 export interface ClosedLaneTombstone {
   sessionInstanceId: string;
-  localTurnId: string;
-  commandIds: string[];
-  terminalOwner?: string;
   physicalOwner: RuntimeLane;
   generation: number;
-  state: "closed" | "reopened_after_terminal";
 }
 
 export interface LogicalSessionLaunch {
@@ -132,7 +129,6 @@ export interface LogicalSessionLaunch {
 
 export interface LogicalSessionOps {
   onAdapterEvent(event: AdapterEvent, physicalOwner: RuntimeLane, generation: number): void;
-  reopenClosedLaneForWork(event: AdapterEvent, physicalOwner: RuntimeLane, generation: number): string | undefined;
   sendLane(text: string, mode: "busy" | "idle", messages?: readonly AgentMessage[]): Promise<LaneAdmission>;
   acceptTurnAdmission(admission: TurnAdmission, laneAdmission: LaneAdmission): void;
   enqueueLaneAdmission<T>(operation: () => Promise<T>): Promise<T>;

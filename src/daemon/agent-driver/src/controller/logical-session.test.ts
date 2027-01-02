@@ -1473,12 +1473,13 @@ describe("closed physical-lane tombstone", () => {
       .toHaveLength(1);
   });
 
-  it("reopens only for proven same-lane root work, re-closes once, and suppresses bare duplicate terminals", async () => {
+  it(
+    "does not resurrect a closed root turn on post-terminal idle work and emits session-scoped activity instead",
+    async () => {
     const { session, driver } = makeSession("claude");
     const iterator = session.events[Symbol.asyncIterator]();
     const receipt = await session.start({ id: "one", kind: "user", text: "start" });
     expect(receipt).toMatchObject({ status: "accepted" });
-    const turnId = receipt.status === "accepted" ? receipt.turnId : "unreachable";
 
     await emit(driver, { kind: "turn_end", sessionId: "root-session" });
     await emit(driver, { kind: "turn_end", sessionId: "root-session" });
@@ -1500,24 +1501,33 @@ describe("closed physical-lane tombstone", () => {
       source: "root-owner",
       itemType: "post-terminal-work",
     });
-    expect(session.snapshot().activeTurn).toEqual({ turnId, commandIds: ["one"] });
-
-    await emit(driver, { kind: "turn_end", sessionId: "root-session" });
-    await emit(driver, { kind: "turn_end", sessionId: "root-session" });
+    expect(session.snapshot().state).toBe("idle");
     expect(session.snapshot().activeTurn).toBeUndefined();
 
-    const observed = await take(iterator, 7);
+    await emit(driver, { kind: "turn_end", sessionId: "root-session" });
+    expect(await session.send({ id: "two", kind: "user", text: "next" })).toMatchObject({
+      status: "accepted",
+      delivery: "prompt",
+    });
+    await emit(driver, { kind: "turn_end", sessionId: "root-session" });
+    expect(session.snapshot().state).toBe("idle");
+
+    const observed = await take(iterator, 9);
     expect(observed.map((event) => event.type)).toEqual([
       "command_accepted",
       "turn_started",
       "session_started",
       "turn_completed",
       "rate_limits",
-      "internal_progress",
+      "activity",
+      "command_accepted",
+      "turn_started",
       "turn_completed",
     ]);
-    expect(observed.filter((event) => event.type === "turn_completed")).toHaveLength(2);
-    expect(observed.find((event) => event.type === "internal_progress")).toMatchObject({ turnId });
+    expect(observed.find((event) => event.type === "activity")).toMatchObject({
+      attribution: { scope: "session" },
+      kind: "post-terminal-work",
+    });
     expect(observed.find((event) => event.type === "rate_limits")).toMatchObject({ turnId: undefined });
   });
 
@@ -1535,17 +1545,16 @@ describe("closed physical-lane tombstone", () => {
     expect(first.status).toBe("accepted");
   });
 
-  it("does not reopen a tombstone for a different physical owner or generation", async () => {
+  it("does not reopen a closed turn on idle tool_call, compaction_started, or review_started", async () => {
     const { session, driver } = makeSession("claude");
     await session.start({ id: "one", kind: "user", text: "first" });
     await emit(driver, { kind: "turn_end", sessionId: "root" });
-    const reopened = (session as any).reopenClosedLaneForWork(
-      { kind: "assistant_message_completed", text: "stale" },
-      new SdkLane({ prompt: async () => {}, steer: async () => {} }, "other"),
-      99,
-    );
-    expect(reopened).toBeUndefined();
+    await emit(driver, { kind: "tool_call", callId: "idle-tool", name: "Bash", input: {} });
+    await emit(driver, { kind: "compaction_started" });
+    await emit(driver, { kind: "review_started" });
+    expect(session.snapshot().state).toBe("idle");
     expect(session.snapshot().activeTurn).toBeUndefined();
+    expect(session.snapshot().diagnostics.deliveryPhase).toBe("idle");
   });
 
   it("does not let post-terminal content fragments reopen or heartbeat a closed root turn", async () => {
@@ -1635,9 +1644,12 @@ describe("backend-owned delivery behavior", () => {
       .toHaveLength(1);
   });
 
-  it("keeps a safe-boundary command queued when Grok reports busy and starts it after the root terminal", async () => {
+  it(
+    "keeps a safe-boundary command queued when a safe_boundary_queue lane reports busy and drains after terminal",
+    async () => {
     const sends: LaneSendInput[] = [];
     const { session, lane } = makeControlledSession("grok", {
+      midTurnDelivery: "safe_boundary_queue",
       sendImpl: async (input) => {
         sends.push(input);
         return input.mode === "busy"

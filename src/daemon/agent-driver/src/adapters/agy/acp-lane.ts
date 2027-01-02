@@ -448,7 +448,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
       if (!this.ready || this.requestedStopReason || this.isClosed()) return { ok: false, reason: "closed" };
       if (childBaseline) this.childProgressBaseline = toChildProgressMap(childBaseline);
       this.executionCheckpoint = checkpoint;
-      this.executionIsolated = !this.unownedContent && !this.hasPendingTools();
+      this.executionIsolated = !this.unownedContent && !this.hasPendingActiveTools();
       return this.admitPrompt(text, "prompt", inputs);
     } catch {
       return { ok: false, reason: "runtime_error", error: "Antigravity CLI native execution state cannot be verified. A readable native conversation database and the packaged SQLite runtime are required." };
@@ -469,7 +469,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
     if (delivery === "prompt") this.terminalOwner = prompt.receipt;
     this.currentPromptRequestId = requestId;
     if (delivery === "prompt") {
-      this.contentOwner = !this.unownedContent && !this.hasPendingTools() ? prompt.receipt : undefined;
+      this.contentOwner = !this.unownedContent && !this.hasPendingActiveTools() ? prompt.receipt : undefined;
       this.promptOutcomes.clear();
       this.observedPrompts.clear();
       this.loopStartedAt = new Date().toISOString();
@@ -516,8 +516,14 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
   protected override failPrompt(prompt: AgyPromptRequest, error: unknown, code = "agy.prompt_failed"): void {
     if (!this.terminalOwner) return;
     const normalized = error instanceof Error ? error : new Error(String(error));
-    if (prompt.steered && error instanceof AcpRpcError && error.code === -32602) {
-      this.emitRuntimeEvent({ kind: "input_returned", inputs: prompt.inputs, evidence: "explicitly_rejected", reason: code });
+    if (prompt.steered && error instanceof AcpRpcError) {
+      this.emitRuntimeEvent({
+        kind: "input_returned",
+        inputs: prompt.inputs,
+        evidence: "explicitly_rejected",
+        reason: code,
+        retryable: true,
+      });
     } else {
       this.promptOutcomes.set(prompt.requestId, { stopReason: "failed", error: normalized });
     }
@@ -552,8 +558,8 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
     }
     finally { this.executionRead = undefined; }
     if (this.terminalOwner !== owner || this.requestedStopReason || this.processTerminal) return;
-    if (this.hasPendingTools()) this.markUnownedContent();
-    this.postTurnSettleUntil = !this.hasPendingTools() && !this.unownedContent
+    if (this.hasPendingActiveTools()) this.markUnownedContent();
+    this.postTurnSettleUntil = !this.hasPendingActiveTools() && !this.unownedContent
       ? this.now() + (this.options.postTurnActivitySettleMs ?? POST_TURN_ACTIVITY_SETTLE_MS)
       : null;
     this.observeOutsideWork();
@@ -740,7 +746,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
     if (this.completedTools.size > 4096) this.completedTools.delete(this.completedTools.values().next().value!);
     const sessionScoped = this.isSessionScopedEvent(tool.owner);
     if (sessionScoped) {
-      this.markUnownedContent();
+      if (!tool.daemon) this.markUnownedContent();
       this.emitSessionProgress("session_tool_output");
     }
     this.observeOutsideWork();
@@ -779,10 +785,6 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
       source: "agy.acp",
       itemType,
     });
-  }
-
-  private hasPendingTools(): boolean {
-    return this.toolCalls.size > 0;
   }
 
   private hasPendingActiveTools(): boolean {
@@ -869,6 +871,13 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
       if (revision === this.activityRevision) this.nativeActivity = status;
       if (status === "idle") {
         this.postTurnSettleUntil = null;
+        if (
+          revision === this.activityRevision
+          && !this.hasPendingActiveTools()
+          && this.currentPromptRequestId === null
+        ) {
+          this.unownedContent = false;
+        }
       } else if (status === "running" && this.currentPromptRequestId === null) {
         const withinSettleWindow = !startedWhileIdle
           || (this.postTurnSettleUntil !== null && this.now() < this.postTurnSettleUntil);
