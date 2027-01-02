@@ -886,8 +886,10 @@ describe("useShellProfileController", () => {
     mocks.signOut.mockRejectedValue(new Error("auth"))
     hook.renderer.unmount()
     const rejected = await renderController()
-    await act(async () => rejected.current.userSettingsProps.onLogout!())
-    expect(mocks.toastApiError).toHaveBeenCalledWith(expect.any(Error), "Failed to log out", expect.any(Function))
+    await act(async () => {
+      await expect(rejected.current.userSettingsProps.onLogout!()).rejects.toThrow("auth")
+    })
+    expect(mocks.toastApiError).not.toHaveBeenCalled()
     expect(mocks.clearCache).not.toHaveBeenCalled()
     expect(order.some((entry) => entry.startsWith("replace:"))).toBe(false)
   })
@@ -912,8 +914,10 @@ describe("useShellProfileController", () => {
     const error = { message: "Sign out failed", status: 503 }
     mocks.signOut.mockResolvedValue({ error })
     const hook = await renderController()
-    await act(async () => hook.current.userSettingsProps.onLogout!())
-    expect(mocks.toastApiError).toHaveBeenCalledWith(expect.objectContaining({ message: error.message }), "Failed to log out", expect.any(Function))
+    await act(async () => {
+      await expect(hook.current.userSettingsProps.onLogout!()).rejects.toThrow(error.message)
+    })
+    expect(mocks.toastApiError).not.toHaveBeenCalled()
     expect(mocks.communityReset).not.toHaveBeenCalled()
     expect(hook.queryClient.clear).not.toHaveBeenCalled()
     expect(mocks.clearCache).not.toHaveBeenCalled()

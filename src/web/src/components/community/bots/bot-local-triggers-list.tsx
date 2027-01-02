@@ -261,7 +261,6 @@ export function BotLocalTriggersList({
       )}
 
       <ConfirmDialog
-        alert
         open={Boolean(deleting)}
         onOpenChange={(open) => { if (!open && !pending) setDeletingId(null) }}
         title={m.community_bots_local_triggers_delete_title({ name: deleting?.name ?? "" })}

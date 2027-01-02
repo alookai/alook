@@ -1,6 +1,13 @@
 "use client"
 
 import * as msg from "#paraglide/messages"
+import { community_social_friends_block } from "#paraglide/messages/community_social_friends_block"
+import {
+  community_social_friends_block_confirm_desc,
+} from "#paraglide/messages/community_social_friends_block_confirm_desc"
+import {
+  community_social_friends_block_confirm_title,
+} from "#paraglide/messages/community_social_friends_block_confirm_title"
 import { community_social_friends_empty_none } from "#paraglide/messages/community_social_friends_empty_none"
 import { community_social_friends_empty_online } from "#paraglide/messages/community_social_friends_empty_online"
 import { community_social_friends_empty_search } from "#paraglide/messages/community_social_friends_empty_search"
@@ -34,6 +41,7 @@ import { Avatar } from "../community-avatar"
 import { EmptyState } from "../empty-state"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { FriendRowsSkeleton, FriendsPageSkeleton } from "./friends-page-skeleton"
+import { useFriendActionConfirm, type FriendConfirmKind } from "./use-friend-action-confirm"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { hasStatus } from "./status-presets"
 import type { Friend, PendingRequest, BlockedUser } from "@/lib/community/models/people"
@@ -65,14 +73,12 @@ const FriendRow = memo(function FriendRow({
   friend,
   onDm,
   onSelectContextFriend,
-  onRequestRemove,
-  onBlock,
+  onRequestAction,
 }: {
   friend: Friend
   onDm?: (userId: string) => void
   onSelectContextFriend: (friend: Friend | null) => void
-  onRequestRemove: (friend: Friend) => void
-  onBlock?: (id: string) => void
+  onRequestAction: (kind: FriendConfirmKind, friend: Friend) => void
 }) {
   const isSelfBot = isSelfBotFriendship(friend.id)
   const offline = isPresenceOffline(friend.status)
@@ -111,11 +117,7 @@ const FriendRow = memo(function FriendRow({
         <span className="grid size-8 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground"><MessagesSquare className="size-4" /></span>
       </button>
       {!isSelfBot && (
-        <FriendActionsDropdown
-          friend={friend}
-          onRequestRemove={onRequestRemove}
-          onBlock={onBlock}
-        />
+        <FriendActionsDropdown friend={friend} onRequestAction={onRequestAction} />
       )}
     </div>
   )
@@ -123,12 +125,10 @@ const FriendRow = memo(function FriendRow({
 
 function FriendActionsDropdown({
   friend,
-  onRequestRemove,
-  onBlock,
+  onRequestAction,
 }: {
   friend: Friend
-  onRequestRemove: (friend: Friend) => void
-  onBlock?: (id: string) => void
+  onRequestAction: (kind: FriendConfirmKind, friend: Friend) => void
 }) {
   const hoverCapable = useHoverCapable()
   const triggerButton = (
@@ -155,21 +155,22 @@ function FriendActionsDropdown({
       )}
       <DropdownMenuContent
         align="end"
+        finalFocus={false}
         className="w-44"
         onClick={(event) => event.stopPropagation()}
       >
         <DropdownMenuItem
           data-testid={tid.friendRemoveMenuItem(friend.id)}
-          onClick={() => onRequestRemove(friend)}
+          onClick={() => onRequestAction("remove", friend)}
         >
           <UserMinus className="size-4" /> {msg.community_social_friends_remove()}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
           variant="destructive"
-          onClick={() => onBlock?.(friend.userId ?? friend.id)}
+          onClick={() => onRequestAction("block", friend)}
         >
-          <Ban className="size-4" /> {msg.community_social_friends_block()}
+          <Ban className="size-4" /> {community_social_friends_block()}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -260,7 +261,7 @@ export function FriendsPage({
   /** Resolves false when the request failed, so the field can say so inline. */
   onSendRequest?: (target: { userId: string; username: string }) => void | Promise<boolean | void>
   onRemoveFriend?: (id: string) => void | Promise<unknown>
-  onBlock?: (id: string) => void
+  onBlock?: (id: string) => void | Promise<unknown>
   onDm?: (userId: string) => void
 }) {
   const previewProfiles = useCommunityPreviewProfiles()
@@ -303,30 +304,13 @@ export function FriendsPage({
     contextFriendRef.current = friend
     setContextFriend((current) => (current === friend ? current : friend))
   }, [])
-  const [pendingRemove, setPendingRemove] = useState<Friend | null>(null)
-  const [removing, setRemoving] = useState(false)
-  const removingRef = useRef(false)
-  const activeRemoveTarget = pendingRemove && (removing || friends.some((f) => f.id === pendingRemove.id))
-    ? pendingRemove
-    : null
-  const handleRequestRemove = useCallback((friend: Friend) => {
-    if (isSelfBotFriendship(friend.id) || removingRef.current) return
-    setPendingRemove(friend)
-  }, [])
-  const confirmRemove = async () => {
-    if (!activeRemoveTarget || removingRef.current) return
-    removingRef.current = true
-    setRemoving(true)
-    try {
-      await onRemoveFriend?.(activeRemoveTarget.id)
-      setPendingRemove(null)
-    } catch {
-      // Caller surfaces the API error; keep the dialog interactive for retry/cancel.
-    } finally {
-      removingRef.current = false
-      setRemoving(false)
-    }
-  }
+  const {
+    activeAction,
+    confirmBusy,
+    requestAction: handleRequestAction,
+    closeAction,
+    runConfirmedAction,
+  } = useFriendActionConfirm({ friends, onRemoveFriend, onBlock })
 
   const [addValue, setAddValue] = useAtom(useCreateAtom(""))
   const addInputRef = useRef<HTMLInputElement>(null)
@@ -674,8 +658,7 @@ export function FriendsPage({
                           friend={f}
                           onDm={onDm}
                           onSelectContextFriend={handleSelectContextFriend}
-                          onRequestRemove={handleRequestRemove}
-                          onBlock={onBlock}
+                          onRequestAction={handleRequestAction}
                         />
                       </div>
                     )
@@ -683,15 +666,15 @@ export function FriendsPage({
                 </ContextMenuTrigger>
                 {contextFriend && !isSelfBotFriendship(contextFriend.id) && (
                   <ContextMenuContent className="w-44">
-                    <ContextMenuItem onClick={() => handleRequestRemove(contextFriend)}>
+                    <ContextMenuItem onClick={() => handleRequestAction("remove", contextFriend)}>
                       <UserMinus className="size-4" /> {msg.community_social_friends_remove()}
                     </ContextMenuItem>
                     <ContextMenuSeparator />
                     <ContextMenuItem
-                      onClick={() => onBlock?.(contextFriend.userId ?? contextFriend.id)}
+                      onClick={() => handleRequestAction("block", contextFriend)}
                       className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive"
                     >
-                      <Ban className="size-4" /> {msg.community_social_friends_block()}
+                      <Ban className="size-4" /> {community_social_friends_block()}
                     </ContextMenuItem>
                   </ContextMenuContent>
                 )}
@@ -978,21 +961,21 @@ export function FriendsPage({
         </div>
       </ScrollArea>
       <ConfirmDialog
-        alert
-        open={activeRemoveTarget !== null}
-        onOpenChange={(next) => {
-          if (!next && !removingRef.current) setPendingRemove(null)
-        }}
-        title={msg.community_social_friends_remove_confirm_title({
-          name: activeRemoveTarget?.name ?? "",
-        })}
-        description={msg.community_social_friends_remove_confirm_desc()}
-        confirmLabel={msg.community_social_friends_remove()}
-        loadingLabel={msg.community_members_removing()}
-        loading={removing}
-        confirmTestId={tid.friendRemoveConfirm}
-        showLoadingSpinner
-        onConfirm={() => void confirmRemove()}
+        open={activeAction !== null}
+        onOpenChange={(next) => { if (!next) closeAction() }}
+        title={activeAction?.kind === "block"
+          ? community_social_friends_block_confirm_title({ name: activeAction.friend.name })
+          : msg.community_social_friends_remove_confirm_title({ name: activeAction?.friend.name ?? "" })}
+        description={activeAction?.kind === "block"
+          ? community_social_friends_block_confirm_desc()
+          : msg.community_social_friends_remove_confirm_desc()}
+        confirmLabel={activeAction?.kind === "block"
+          ? community_social_friends_block()
+          : msg.community_social_friends_remove()}
+        loadingLabel={activeAction?.kind === "block" ? undefined : msg.community_members_removing()}
+        loading={confirmBusy}
+        confirmTestId={activeAction?.kind === "remove" ? tid.friendRemoveConfirm : undefined}
+        onConfirm={() => void runConfirmedAction()}
       />
     </Tabs>
   )

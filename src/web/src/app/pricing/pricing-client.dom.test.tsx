@@ -108,10 +108,10 @@ it.each(["Studio", "House"])("requires explicit Founder confirmation for %s", as
   const user = setupUser()
   await waitFor(() => expect(view.getByRole("button", { name: `Choose ${name}` })).toBeEnabled())
   await user.click(view.getByRole("button", { name: `Choose ${name}` }))
-  expect(await view.findByRole("dialog")).toHaveTextContent("permanently replaces Founder access")
+  expect(await view.findByRole("alertdialog")).toHaveTextContent("permanently replaces Founder access")
   expect(state.checkout).not.toHaveBeenCalled()
   await user.click(view.getByRole("button", { name: "Keep Founder" }))
-  await waitFor(() => expect(view.queryByRole("dialog")).not.toBeInTheDocument())
+  await waitFor(() => expect(view.queryByRole("alertdialog")).not.toBeInTheDocument())
   expect(state.checkout).not.toHaveBeenCalled()
   await user.click(view.getByRole("button", { name: `Choose ${name}` }))
   await user.click(view.getByRole("button", { name: "Continue to checkout" }))
@@ -344,12 +344,12 @@ it("closes an open Founder confirmation dialog when the active account changes w
   const plans = view.getByRole("region", { name: "Alook plans" })
   await waitFor(() => expect(view.getByRole("button", { name: "Choose Studio" })).toBeEnabled())
   await setupUser().click(view.getByRole("button", { name: "Choose Studio" }))
-  expect(await view.findByRole("dialog")).toHaveTextContent("permanently replaces Founder access")
+  expect(await view.findByRole("alertdialog")).toHaveTextContent("permanently replaces Founder access")
 
   state.session = { data: { user: { id: "buyer" } }, isPending: false, error: null }
   state.billing.data = free
   view.rerender(<PricingClient />)
-  await waitFor(() => expect(view.queryByRole("dialog")).not.toBeInTheDocument())
+  await waitFor(() => expect(view.queryByRole("alertdialog")).not.toBeInTheDocument())
   expect(view.getByRole("region", { name: "Alook plans" })).toBe(plans)
   expect(plans.isConnected).toBe(true)
 })

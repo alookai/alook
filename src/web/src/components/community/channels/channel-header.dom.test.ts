@@ -60,7 +60,7 @@ describe("ChannelHeader — overflow Leave action", () => {
       channel: "design-review", kind: "thread", rightPanel: null, onToggle: vi.fn(),
       tools: { threads: false }, onLeave,
     }))
-    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
 
     await user.click(screen.getByRole("button", { name: "More options" }))
     const leaveItem = await screen.findByRole("menuitem", { name: "Leave" })
@@ -115,7 +115,7 @@ describe("ChannelHeader — overflow Leave action", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled()
     await user.click(screen.getByRole("button", { name: "Cancel" }))
     view.rerender(React.createElement(ChannelHeader, { ...props, onLeave }))
-    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
     expect(onLeave).not.toHaveBeenCalled()
   })
 
@@ -127,9 +127,9 @@ describe("ChannelHeader — overflow Leave action", () => {
     await user.click(screen.getByRole("button", { name: "More channel options" }))
     await user.click(await screen.findByRole("menuitem", { name: "Leave" }))
     view.rerender(node(boundary === "channel" ? "other" : "secret", boundary !== "activity"))
-    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
     view.rerender(node("secret", true))
-    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
     expect(onLeave).not.toHaveBeenCalled()
   })
 

@@ -944,7 +944,6 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         onConfirm={onConfirmUpdate}
       />
       <ConfirmDialog
-        alert
         open={Boolean(confirmStop)}
         onOpenChange={(open) => !open && setStopMachineId(null)}
         title={community_machines_disconnect_title({

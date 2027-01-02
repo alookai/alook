@@ -120,6 +120,10 @@ import {
   community_shell_daemon_update_status_ready,
 } from "#paraglide/messages/community_shell_daemon_update_status_ready"
 import { community_machines_accounts_agents_aria } from "#paraglide/messages/community_machines_accounts_agents_aria"
+import {
+  community_machines_accounts_remove_confirm_desc,
+} from "#paraglide/messages/community_machines_accounts_remove_confirm_desc"
+import { community_members_remove_confirm_title } from "#paraglide/messages/community_members_remove_confirm_title"
 import { useId, useRef, useState } from "react"
 import { isImeConfirming } from "@/lib/ime"
 import { isReactiveOnlyAccountPool, resolveMachineAccountPoolId, type MachineAccountLoginFlow, type MachineAccountPoolId, type MachineAccountPoolState, type MachineAccountSummary } from "@alook/shared"
@@ -131,6 +135,7 @@ import { handleMessageExternalLinkClick } from "@/components/community/messages/
 import { useHorizontalOverflowRail } from "@/components/layout/horizontal-overflow-rail"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -457,6 +462,8 @@ export function MachineRuntimeAccountsSection({
   const hoverCapable = useHoverCapable()
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState("")
+  const [pendingRemove, setPendingRemove] = useState<{ id: string; label: string } | null>(null)
+  const [removingAccount, setRemovingAccount] = useState(false)
 
   const sortedAccounts = [...pool.accounts].sort((a, b) => a.order - b.order)
   const activeId = resolveActiveAccountId(pool)
@@ -703,7 +710,7 @@ export function MachineRuntimeAccountsSection({
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             variant="destructive"
-                            onClick={() => void actions?.onRemoveAccount?.(account.id)}
+                            onClick={() => setPendingRemove({ id: account.id, label: account.label })}
                           >
                             <Trash2 className="size-3.5" aria-hidden="true" />
                             {common_action_remove()}
@@ -806,6 +813,22 @@ export function MachineRuntimeAccountsSection({
           <span>{community_machines_accounts_stored_locally()}</span>
         </p>
       </div>
+      <ConfirmDialog
+        open={pendingRemove !== null}
+        onOpenChange={(next) => { if (!next && !removingAccount) setPendingRemove(null) }}
+        title={community_members_remove_confirm_title({ name: pendingRemove?.label ?? "" })}
+        description={community_machines_accounts_remove_confirm_desc()}
+        confirmLabel={common_action_remove()}
+        loading={removingAccount}
+        onConfirm={() => {
+          if (!pendingRemove || removingAccount) return
+          setRemovingAccount(true)
+          void Promise.resolve(actions?.onRemoveAccount?.(pendingRemove.id)).finally(() => {
+            setRemovingAccount(false)
+            setPendingRemove(null)
+          })
+        }}
+      />
     </div>
   )
 }

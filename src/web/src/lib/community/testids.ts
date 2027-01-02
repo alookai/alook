@@ -171,6 +171,7 @@ export const tid = {
   settingsNav: "community-settings-nav",
   settingsContent: "community-settings-content",
   settingsClose: "community-settings-close",
+  settingsLogoutConfirm: "community-settings-logout-confirm",
   settingsLabel: "community-settings-label",
   settingsWebVersion: "community-settings-web-version",
   settingsWhatsNew: "community-settings-whats-new",

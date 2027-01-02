@@ -265,7 +265,6 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
         </div>}
     </CommunitySheet>
     <ConfirmDialog
-      alert
       open={open && target !== null && target.botId === bot.id}
       onOpenChange={(next) => { if (!next && !memberships.pending) setTarget(null) }}
       title={

@@ -275,7 +275,6 @@
   },
   "legacyBacklog": {
     "overlay:src/web/src/components/community/billing/billing-sheet.tsx": "Pre-existing billing dialog",
-    "overlay:src/web/src/components/community/billing/founder-plan-change-dialog.tsx": "Pre-existing founder plan dialog",
     "overlay:src/web/src/components/community/bots/bot-active-summary.tsx": "Pre-existing bot active summary popover",
     "overlay:src/web/src/components/community/bots/bot-activity-dialog.tsx": "Pre-existing bot activity sheet",
     "overlay:src/web/src/components/community/bots/bot-activity-row.tsx": "Pre-existing bot activity detail dialog",
@@ -291,7 +290,6 @@
     "overlay:src/web/src/components/community/channels/forum/post-tag-dialog.tsx": "Pre-existing forum post tag dialog/popover",
     "overlay:src/web/src/components/community/image-crop-dialog.tsx": "Pre-existing image crop dialog",
     "overlay:src/web/src/components/community/machines/machine-capacity.tsx": "Pre-existing machine capacity dialog/popover",
-    "overlay:src/web/src/components/community/machines/machine-refresh-dialog.tsx": "Pre-existing machine refresh alert dialog",
     "overlay:src/web/src/components/community/machines/machine-runtimes.tsx": "Pre-existing machine runtimes popover",
     "overlay:src/web/src/components/community/machines/pair-machine-sheet.tsx": "Pre-existing pair machine sheet/popover",
     "overlay:src/web/src/components/community/members/add-members-dialog.tsx": "Pre-existing add members dialog",

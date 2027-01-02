@@ -1,6 +1,7 @@
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
 import { expectPublicCommunityDocument } from "./_fixtures/community-ssr-frame"
 import { test, expect } from "./_fixtures/case-fixture"
+import { tid } from "./_fixtures/testids"
 
 import type { CaseActors } from "./_fixtures/case-fixture"
 
@@ -68,7 +69,8 @@ test.describe("eject, navigation & logout", () => {
       })
       await held
       await page.getByRole("button", { name: "User settings" }).click()
-      await page.getByRole("button", { name: "Log Out" }).click()
+      await page.getByRole("button", { name: "Sign out" }).click()
+      await page.getByTestId(tid.settingsLogoutConfirm).click()
       const admission = await page.evaluate(async () => {
         const paths = ["/api/auth/get-session", "/api/ws/token?refresh=1", "/api/community/servers", "/api/community/notifications/devices"]
         return Promise.all(paths.map(path => fetch(path).then(() => "sent", error => error.name)))

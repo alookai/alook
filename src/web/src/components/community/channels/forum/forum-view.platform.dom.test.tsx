@@ -65,7 +65,7 @@ describe("Forum platform action lifecycle", () => {
     const actions = trigger.parentElement!
     expect(actions.className).toContain("opacity-0")
     fireEvent.click(trigger)
-    expect(await screen.findByRole("dialog", { name: "Delete post?" })).toBeInTheDocument()
+    expect(await screen.findByRole("alertdialog", { name: "Delete post?" })).toBeInTheDocument()
     expect(actions.className.split(" ")).toContain("opacity-100")
     expect(actions.className.split(" ")).not.toContain("opacity-0")
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }))

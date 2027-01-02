@@ -32,7 +32,7 @@ describe("ArchivedPostNotice & ArchivedForumPostNotice", () => {
     const view = render(<ArchivedPostNotice canRestore={false} />)
     expect(view.getByTestId(tid.archivedPostNotice)).toHaveTextContent("Archived post")
     expect(view.queryByRole("button")).toBeNull()
-    expect(view.queryByRole("dialog")).toBeNull()
+    expect(view.queryByRole("alertdialog")).toBeNull()
   })
 
   it("opens ConfirmDialog, surfaces ApiError via toastApiError, tracks valid telemetry on success", async () => {

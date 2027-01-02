@@ -281,7 +281,7 @@ test.describe("invite accept", () => {
     await actionsBtn.click()
     await alice.page.getByTestId(tid.serverMemberBan(userId("bob"))).click()
 
-    const banDialog = alice.page.getByRole("dialog", { name: new RegExp(`Ban ${userName("bob")}`) })
+    const banDialog = alice.page.getByRole("alertdialog", { name: new RegExp(`Ban ${userName("bob")}`) })
     await expect(banDialog).toBeVisible()
     await banDialog.getByTestId(tid.serverBanReasonInput).fill("Spamming promo links")
 
@@ -316,7 +316,7 @@ test.describe("invite accept", () => {
 
     // Alice unbans Bob from the Banned tab.
     await alice.page.getByTestId(tid.serverUnbanButton(userId("bob"))).click()
-    const unbanDialog = alice.page.getByRole("dialog", { name: new RegExp(`Unban ${userName("bob")}`) })
+    const unbanDialog = alice.page.getByRole("alertdialog", { name: new RegExp(`Unban ${userName("bob")}`) })
     await expect(unbanDialog).toBeVisible()
     const unbanResPromise = alice.page.waitForResponse((response) =>
       response.request().method() === "DELETE"

@@ -1018,8 +1018,8 @@ test.describe("server delete navigation races", () => {
     await expect(settingsShell).toBeVisible()
     await settingsShell.getByRole("button", { name: "Delete Server", exact: true }).click()
     const confirmDialog = expectedServerName
-      ? page.getByRole("dialog", { name: `Delete "${expectedServerName}"?`, exact: true })
-      : page.getByRole("dialog", { name: /^Delete ".+"\?$/ })
+      ? page.getByRole("alertdialog", { name: `Delete "${expectedServerName}"?`, exact: true })
+      : page.getByRole("alertdialog", { name: /^Delete ".+"\?$/ })
     await expect(confirmDialog).toBeVisible()
     await beforeConfirm?.()
     await confirmDialog.getByRole("button", {

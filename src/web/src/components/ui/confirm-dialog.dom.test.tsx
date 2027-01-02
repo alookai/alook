@@ -11,11 +11,11 @@ beforeAll(() => {
 })
 
 describe("ConfirmDialog", () => {
-  it("renders a standard dialog by default with optional error and status rows", () => {
+  it("renders an alertdialog by default with optional error, status rows, and loading dismiss guard", () => {
     const onConfirm = vi.fn()
     const onOpenChange = vi.fn()
 
-    render(
+    const { rerender } = render(
       <ConfirmDialog
         open
         onOpenChange={onOpenChange}
@@ -29,8 +29,8 @@ describe("ConfirmDialog", () => {
       />,
     )
 
-    expect(screen.getByRole("dialog")).toBeVisible()
-    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(screen.getByRole("alertdialog")).toBeVisible()
+    expect(screen.queryByRole("dialog")).toBeNull()
     expect(screen.getByRole("alert")).toHaveTextContent("Temporary failure")
     expect(screen.getByRole("status")).toHaveTextContent("Offline")
 
@@ -39,6 +39,24 @@ describe("ConfirmDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    // While loading, Escape cancels dismissal cleanly instead of calling onOpenChange(false).
+    onOpenChange.mockClear()
+    rerender(
+      <ConfirmDialog
+        open
+        onOpenChange={onOpenChange}
+        title="Delete access code?"
+        description="Scripts using this code will lose access."
+        confirmLabel="Delete code"
+        confirmTestId="delete-code-confirm"
+        loading
+        onConfirm={onConfirm}
+      />,
+    )
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" })
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByRole("alertdialog")).toBeVisible()
   })
 
   it("renders an alertdialog with mobile touch targets, loading spinner, and error banner when alert is true", () => {
@@ -46,7 +64,6 @@ describe("ConfirmDialog", () => {
 
     const { rerender } = render(
       <ConfirmDialog
-        alert
         open
         onOpenChange={vi.fn()}
         title="Remove Alli from #general?"
@@ -72,7 +89,6 @@ describe("ConfirmDialog", () => {
 
     rerender(
       <ConfirmDialog
-        alert
         open
         onOpenChange={vi.fn()}
         title="Remove Alli from #general?"

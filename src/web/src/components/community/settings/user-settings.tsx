@@ -16,7 +16,19 @@ import {
 import {
   community_settings_err_profile_status_too_long,
 } from "#paraglide/messages/community_settings_err_profile_status_too_long"
-import { community_settings_logout } from "#paraglide/messages/community_settings_logout"
+import {
+  community_machines_approve_sign_out,
+} from "#paraglide/messages/community_machines_approve_sign_out"
+import { community_settings_logout_busy } from "#paraglide/messages/community_settings_logout_busy"
+import {
+  community_settings_logout_confirm_desc,
+} from "#paraglide/messages/community_settings_logout_confirm_desc"
+import {
+  community_settings_logout_confirm_title,
+} from "#paraglide/messages/community_settings_logout_confirm_title"
+import {
+  community_shell_profile_logout_failed,
+} from "#paraglide/messages/community_shell_profile_logout_failed"
 import { community_settings_profile_about_label } from "#paraglide/messages/community_settings_profile_about_label"
 import { community_settings_profile_about_placeholder } from "#paraglide/messages/community_settings_profile_about_placeholder"
 import { community_settings_profile_delete_account_desc } from "#paraglide/messages/community_settings_profile_delete_account_desc"
@@ -67,9 +79,10 @@ import { WEB_BUILD_ID } from "@/lib/web-build"
 import type { CommunityProfile } from "@/lib/community/models/people"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { useEffect } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useMutation } from "@tanstack/react-query"
 import { toastApiError, type FeatureErrorMap } from "@/lib/api/client"
+import { formatApiError } from "@/lib/errors"
 import {
   User,
   LogOut,
@@ -394,7 +407,7 @@ export function UserSettings({
   aboutMe: string
   avatar: string
   onSave: (data: Partial<Pick<CommunityProfile, "name" | "aboutMe" | "statusEmoji" | "statusText">>) => void | Promise<void>
-  onLogout?: () => void
+  onLogout?: () => void | Promise<unknown>
   onAccountDeleted: () => Promise<void>
   onUploadAvatar?: (file: File) => void
 } & Pick<CommunityProfile, "statusEmoji" | "statusText">) {
@@ -437,6 +450,25 @@ export function UserSettings({
       : advancedSubTab
   const billing = useBilling(billingReturn, billingEnabled && activeTab === "billing")
   const [deletionOpen, setDeletionOpen] = useAtom(useCreateAtom(false))
+  const [confirmLogout, setConfirmLogout] = useState(false)
+  const [loggingOut, setLoggingOut] = useState(false)
+  const [logoutError, setLogoutError] = useState<string | null>(null)
+  const loggingOutRef = useRef(false)
+
+  const handleConfirmLogout = async () => {
+    if (loggingOutRef.current) return
+    loggingOutRef.current = true
+    setLoggingOut(true)
+    setLogoutError(null)
+    try {
+      await onLogout?.()
+    } catch (error) {
+      setLogoutError(formatApiError(error, community_shell_profile_logout_failed()).message)
+    } finally {
+      loggingOutRef.current = false
+      setLoggingOut(false)
+    }
+  }
 
   const dirty =
     name !== baseline.name ||
@@ -513,11 +545,15 @@ export function UserSettings({
           variant="ghost"
           className={SETTINGS_LOGOUT_CLASS}
           size="icon"
-          onClick={onLogout}
-          aria-label={community_settings_logout()}
-          disabled={deletionOpen}
+          onClick={() => {
+            setLogoutError(null)
+            setConfirmLogout(true)
+          }}
+          aria-label={community_machines_approve_sign_out()}
+          disabled={deletionOpen || loggingOut}
         >
-          <LogOut className="size-4" /> <span className="sr-only sm:not-sr-only">{community_settings_logout()}</span>
+          <LogOut className="size-4" />{" "}
+          <span className="sr-only sm:not-sr-only">{community_machines_approve_sign_out()}</span>
         </Button>
       }
     >
@@ -736,6 +772,26 @@ export function UserSettings({
         </>
       )}
     </SettingsShell>
+      <ConfirmDialog
+        open={confirmLogout}
+        onOpenChange={(next) => {
+          if (!next && !loggingOutRef.current) {
+            setConfirmLogout(false)
+            setLogoutError(null)
+          }
+        }}
+        title={community_settings_logout_confirm_title()}
+        description={community_settings_logout_confirm_desc()}
+        confirmLabel={community_machines_approve_sign_out()}
+        loadingLabel={community_settings_logout_busy()}
+        confirmVariant="destructive"
+        loading={loggingOut}
+        confirmTestId={tid.settingsLogoutConfirm}
+        error={logoutError}
+        onConfirm={() => {
+          void handleConfirmLogout()
+        }}
+      />
       {!onDirtyChange && (hasUnsavedChanges || standaloneCloseGuard.confirmOpen) ? (
         <UnsavedChangesDialog
           open={standaloneCloseGuard.confirmOpen}

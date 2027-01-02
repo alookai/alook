@@ -481,7 +481,6 @@ export function AlookDocSheetSurface({
       )}
 
       <ConfirmDialog
-        alert
         open={bundle.pendingDeleteAsset !== null}
         onOpenChange={(nextOpen) => { if (!nextOpen) bundle.setPendingDeleteAsset(null) }}
         title={m.community_pages_skill_file_delete_title()}
