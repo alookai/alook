@@ -3318,11 +3318,12 @@ setInterval(()=>{
     }, async ({ logger, send, wake }) => {
       send({ type: "bot:added", botId: "bot_text", name: "Bot Text" });
       wake("bot_text", "l_text", 1);
-      await sleep(20);
-      expect(logger.calls.warn.some(([, m, d]) => {
-        const err = String((d[0] as any).err);
-        return m === "agent enroll failed" && err.includes("503") && err.includes("upstream overloaded");
-      })).toBe(true);
+      await vi.waitFor(() => {
+        expect(logger.calls.warn.some(([, m, d]) => {
+          const err = String((d[0] as any).err);
+          return m === "agent enroll failed" && err.includes("503") && err.includes("upstream overloaded");
+        })).toBe(true);
+      }, { timeout: 3_000 });
     });
   });
 
@@ -4109,7 +4110,7 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
 
       sendWake("launch_fallback_2", "/demo#1234/general", 20);
       await vi.waitFor(() => expect(receivedInputs).toHaveLength(1), { timeout: 3000 });
-      expect(pullCalls).toBe(2);
+      expect(pullCalls).toBe(4);
       expect(receivedInputs[0]).toContain("You have unread messages.");
       expect(receivedInputs[0]).toContain("Use `alook inbox pull` to read your messages.");
     });

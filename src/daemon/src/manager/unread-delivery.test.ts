@@ -337,4 +337,109 @@ describe("unreadDelivery", () => {
     expect(truncated).not.toContain("b".repeat(100));
     expect(truncated).toContain("More unread remain. Run `inbox pull` to read the rest.");
   });
+
+  it(
+    "retries JIT inbox pull strictly on HTTP 503 with bounded cap, abort hygiene, and single fallback logging",
+    async () => {
+    const makeHarness = (
+      fetchUpstream: () => Promise<Response>,
+      stopController = new AbortController(),
+    ) => {
+      const warns: Array<{ msg: string; ctx?: unknown }> = [];
+      const prepare = createPrepareUnreadDelivery({
+        serverUrl: "http://127.0.0.1:1",
+        useProxyUpstreamPool: true,
+        stopSignal: stopController.signal,
+        proxy: { fetchUpstream },
+        inboxAckBeacons: new InboxAckBeaconStore(),
+        log: {
+          warn: (msg: string, ctx?: unknown) => warns.push({ msg, ctx }),
+          info: () => {},
+          debug: () => {},
+          error: () => {},
+        } as never,
+        isStopping: () => stopController.signal.aborted,
+        getEnrolledKey: () => "rk_test",
+        getFollowWatchdog: () => null,
+        getChannel: () => ({
+          modelSeenGeneration: () => 0,
+          beginInboxPull: () => ({ dirtyVersion: 1 }),
+          recordSkipped: () => {},
+          recordAccepted: () => {},
+          recordReturned: () => {},
+        } as never),
+      });
+      return { prepare, warns, stopController };
+    };
+
+    const okPayload = {
+      messages: [msg(1, "recovered-body", "/Alook#5620/ch-retry")],
+      hasMore: false,
+      markedCount: 0,
+      ackCursors: [{ channel: "/Alook#5620/ch-retry", channelId: "ch_retry", seq: 1 }],
+      ackApplied: [{ channel: "/Alook#5620/ch-retry", channelId: "ch_retry", seq: 1 }],
+    };
+
+    // 1. Recovers on 503 -> 503 -> 200 without falling back or logging a warning.
+    let okAttempts = 0;
+    const okFetch = vi.fn(async () => {
+      okAttempts += 1;
+      if (okAttempts < 3) return new Response("service temporarily unavailable", { status: 503 });
+      return Response.json(okPayload);
+    });
+    const hOk = makeHarness(okFetch);
+    const wakeMsg = (id: string) => ({ id, text: "fallback-text", includeWakeFooter: true });
+    const resOk = await hOk.prepare("a1", wakeMsg("m1"), { delivery: "prompt" });
+    expect(resOk.kind).toBe("deliver");
+    if (resOk.kind === "deliver") expect(resOk.text).toContain("recovered-body");
+    expect(okAttempts).toBe(3);
+    expect(hOk.warns).toHaveLength(0);
+
+    // 2. Fails fast in 1 attempt on 504, 400, and 429 (never retries non-503 statuses).
+    for (const status of [504, 400, 429]) {
+      const ffFetch = vi.fn(async () => new Response(`err ${status}`, { status }));
+      const hFf = makeHarness(ffFetch);
+      const resFf = await hFf.prepare("a1", wakeMsg(`m_${status}`), { delivery: "prompt" });
+      expect(resFf.kind).toBe("deliver");
+      if (resFf.kind === "deliver") expect(resFf.text).toBe("fallback-text");
+      expect(ffFetch).toHaveBeenCalledTimes(1);
+      expect(hFf.warns).toHaveLength(0);
+    }
+
+    // 3. Fails fast in 1 attempt on post-send transport throw and logs once.
+    const errFetch = vi.fn(async () => {
+      throw new Error("socket hang up");
+    });
+    const hErr = makeHarness(errFetch);
+    const resErr = await hErr.prepare("a1", wakeMsg("m_err"), { delivery: "prompt" });
+    expect(resErr.kind).toBe("deliver");
+    if (resErr.kind === "deliver") expect(resErr.text).toBe("fallback-text");
+    expect(errFetch).toHaveBeenCalledTimes(1);
+    expect(hErr.warns).toHaveLength(1);
+    expect(hErr.warns[0]?.msg).toBe("jit inbox pull failed; falling back to wake notice");
+
+    // 4. Exhausts after 3 503 attempts and falls back cleanly without double logging.
+    const exhaustFetch = vi.fn(async () => new Response("unavailable", { status: 503 }));
+    const hExhaust = makeHarness(exhaustFetch);
+    const resExhaust = await hExhaust.prepare("a1", wakeMsg("m_ex"), { delivery: "prompt" });
+    expect(resExhaust.kind).toBe("deliver");
+    if (resExhaust.kind === "deliver") expect(resExhaust.text).toBe("fallback-text");
+    expect(exhaustFetch).toHaveBeenCalledTimes(3);
+    expect(hExhaust.warns).toHaveLength(0);
+
+    // 5. Aborts cleanly mid-sleep when stopSignal fires after a 503 response.
+    const stopAc = new AbortController();
+    const abortFetch = vi.fn(async () => {
+      queueMicrotask(() => stopAc.abort(new Error("shutdown")));
+      return new Response("unavailable", { status: 503 });
+    });
+    const hAbort = makeHarness(abortFetch, stopAc);
+    const startedAt = Date.now();
+    const resAbort = await hAbort.prepare("a1", wakeMsg("m_ab"), { delivery: "prompt" });
+    expect(resAbort.kind).toBe("deliver");
+    if (resAbort.kind === "deliver") expect(resAbort.text).toBe("fallback-text");
+    expect(abortFetch).toHaveBeenCalledTimes(1);
+    expect(Date.now() - startedAt).toBeLessThan(120);
+    expect(hAbort.warns).toHaveLength(0);
+  });
 });
