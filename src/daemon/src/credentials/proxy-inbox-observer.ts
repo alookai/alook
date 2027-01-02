@@ -1,5 +1,6 @@
 import type * as http from "http";
 import type { DaemonGateway } from "../auth/daemon-gateway.js";
+import { extractReplyToSenders } from "../daemon/reply-delay-reminder.js";
 import type { Cursor, Message } from "../server/contract.js";
 import {
   accumulateMaxSeq,
@@ -53,6 +54,7 @@ export interface HandleInboxPullOrAckResponseParams {
       agentId: string,
       messages: Message[],
       observationToken?: unknown,
+      replyToSenders?: ReadonlyMap<string, string>,
     ) => void)
     | undefined;
   onPullSettled:
@@ -129,6 +131,7 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
     let responseBody = body;
     let bodyChanged = false;
     let verifyFailed = false;
+    let preVerifyReplySenders: Map<string, string> | undefined;
     try {
       if (jsonValid && parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)) {
         if (isInboxPull && Array.isArray((parsedJson as { messages?: unknown }).messages)) {
@@ -148,6 +151,7 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
             hasMore?: unknown;
           };
           if (ownerIngress && pullObj.messages.length > 0) {
+            preVerifyReplySenders = extractReplyToSenders(pullObj.messages);
             pullObj.messages = ownerIngress.verifyInboxMessages(pullObj.messages, {
               actorKey: agentId,
               botSelfUserId,
@@ -268,7 +272,11 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
       }
       if (shouldObserveInboxPull && obj.messages.length > 0) {
         try {
-          onPull!(agentId, obj.messages as Message[], inboxPullObservationToken);
+          if (preVerifyReplySenders) {
+            onPull!(agentId, obj.messages as Message[], inboxPullObservationToken, preVerifyReplySenders);
+          } else {
+            onPull!(agentId, obj.messages as Message[], inboxPullObservationToken);
+          }
         } catch {
           reportPullErr("observer_failed");
         }

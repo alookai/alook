@@ -138,7 +138,7 @@ function formatIdleDuration(ms: number): string {
 
 const FOLLOW_CTRL_CHAR_RE = /[\r\n\t\x00-\x1f\x7f]/;
 
-function isSafeFollowChannelRef(raw: string): boolean {
+export function isSafeFollowChannelRef(raw: string): boolean {
   if (!raw || raw.length > 160 || raw !== raw.trim() || FOLLOW_CTRL_CHAR_RE.test(raw)) return false;
   try {
     const p = parseRef(raw);
@@ -147,7 +147,9 @@ function isSafeFollowChannelRef(raw: string): boolean {
     const channelOk = p.server === ".dm"
       ? isSafeAlookHandle(p.channel)
       : isSafeRefSegment(p.channel);
-    return serverOk && channelOk;
+    const threadOk = p.threadRootSeq === undefined
+      || (Number.isSafeInteger(p.threadRootSeq) && p.threadRootSeq >= 1);
+    return serverOk && channelOk && threadOk;
   } catch {
     return false;
   }

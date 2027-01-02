@@ -47,7 +47,7 @@ function classifySurface(activity: RunningLivenessActivity): RunningLivenessTele
   return activity.hasWorkingClones ? "clone" : "bot";
 }
 
-function sanitizeErrorDetail(error: unknown): string {
+export function sanitizeErrorDetail(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   return scrubAuditSecrets(raw).replace(/\s+/g, " ").trim().slice(0, MAX_LOG_ERROR_LEN);
 }
