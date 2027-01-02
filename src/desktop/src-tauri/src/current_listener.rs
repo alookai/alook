@@ -22,10 +22,15 @@ impl<T> CurrentListener<T> {
         }
     }
 
-    pub(crate) fn notify(&mut self, send: impl FnOnce(&T) -> bool) {
-        if self.current.as_ref().is_some_and(|(_, channel)| !send(channel)) {
+    pub(crate) fn notify(&mut self, send: impl FnOnce(&T) -> bool) -> bool {
+        let Some((_, channel)) = self.current.as_ref() else {
+            return false;
+        };
+        if !send(channel) {
             self.retire();
+            return false;
         }
+        true
     }
 
     #[cfg(any(desktop, test))]

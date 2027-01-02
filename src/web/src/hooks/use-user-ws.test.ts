@@ -3438,6 +3438,73 @@ describe("useUserWs", () => {
     },
   )
 
+  it(
+    "counts inactive background/offline/frozen drops and native foregroundReconnectGeneration coalescing",
+    async () => {
+      vi.resetModules()
+      const analytics = await import("@/lib/analytics-foundation")
+      const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
+      const probeEvents = () => trackSpy.mock.calls
+        .map((c) => c[0])
+        .filter((e) => e.name === "ws.network_probe")
+      try {
+        const { channels } = installNativeLifecycleMock({ registrationId: 95 })
+        const onNetworkChange = vi.fn()
+        const { ws } = await mountAuthenticated({ onNetworkChange })
+
+        // 1. Background native network_changed latches pendingNativeNetworkChange -> suppressed_inactive.
+        setVisibility("hidden")
+        channels[0]!.onmessage("network_changed")
+        // 2. Native suspended + offline network_changed hits recoverNetworkChange guard -> suppressed_inactive.
+        channels[0]!.onmessage("suspended")
+        goOffline()
+        channels[0]!.onmessage("network_changed")
+        expect(onNetworkChange).not.toHaveBeenCalled()
+
+        // 3. Long suspend -> resumed starts foregroundReconnectGeneration; immediate native network_changed
+        //    coalesces without opening a duplicate socket AND records suppressed_connecting.
+        goOnline()
+        setVisibility("visible")
+        vi.setSystemTime(Date.now() + 90_000)
+        setupTokenFetch()
+        channels[0]!.onmessage("resumed")
+        await flushPromises()
+        expect(ws.closed).toBe(true)
+        expect(MockWebSocket.instances).toHaveLength(2)
+        // Fresh foreground reconnect is awaiting auth -> native network_changed fires callback + counts.
+        channels[0]!.onmessage("network_changed")
+        expect(onNetworkChange).toHaveBeenCalledTimes(1)
+        expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+        expect(MockWebSocket.instances).toHaveLength(2)
+
+        cleanupAllEffects()
+        const summaries = probeEvents().filter((e) => e.target?.startsWith("suppressed_"))
+        expect(summaries).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              surface: "native",
+              target: "suppressed_inactive",
+              outcome: "ok",
+              value: 2,
+            }),
+            expect.objectContaining({
+              surface: "native",
+              target: "suppressed_connecting",
+              outcome: "ok",
+              value: 1,
+            }),
+          ]),
+        )
+        for (const event of probeEvents()) {
+          expect(parseAnalyticsEvent(event, { clientType: "desktop", platform: "windows" })).not.toBeNull()
+        }
+      } finally {
+        cleanupAllEffects()
+        trackSpy.mockRestore()
+      }
+    },
+  )
+
   it("tags ws.connect target and dedupes consecutive outage connect_timeout while keeping auth_timeout", async () => {
     const { trackSpy, events: wsEvents } = await setupAnalyticsSpy("ws.connect")
     stubMathRandom(0.5)
