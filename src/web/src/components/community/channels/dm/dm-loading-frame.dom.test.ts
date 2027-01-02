@@ -5,7 +5,7 @@ import { render, screen } from "@/test/react-dom-harness"
 import { useConversationFooterSlot } from "@/components/community/messages/composer/conversation-footer-shell"
 import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/navigation/conversation-layout"
 
-vi.mock("./dm-header", () => ({
+vi.mock("./dm-header-skeleton", () => ({
   DmHeaderSkeleton: ({ onBack }: { onBack?: () => void }) => createElement("div", {
     "data-testid": "dm-header-skeleton",
     "data-reserves-back": String(typeof onBack === "function"),

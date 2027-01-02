@@ -26,7 +26,7 @@ vi.mock("./shell-overlays-bundle", () => ({
   ShareInTargetPickerDialog: host("share-in-dialog"),
   DesktopOnboardingPrompt: host("desktop-onboarding-prompt"),
 }))
-vi.mock("./web-desktop-download-dialog", () => ({
+vi.mock("./web-desktop-download-prompt-gate", () => ({
   WebDesktopDownloadPrompt: host("web-desktop-download-prompt"),
 }))
 

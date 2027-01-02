@@ -1,34 +1,21 @@
-export const BOT_TRIGGER_CATEGORIES = ["webhook", "im", "email"] as const
-export type BotTriggerCategory = (typeof BOT_TRIGGER_CATEGORIES)[number]
-
-export const BOT_TRIGGER_TRANSPORTS = ["cloud_webhook", "daemon_poll"] as const
-export type BotTriggerTransport = (typeof BOT_TRIGGER_TRANSPORTS)[number]
-
-export const BOT_WEBHOOK_PROVIDERS = [
-  "telegram",
-  "feishu",
-  "lark",
-  "slack",
-  "wechat",
-  "gmail",
-  "github",
-  "linear",
-  "sentry",
-  "stripe",
-  "vercel",
-  "gitlab",
-  "openai",
-  "resend",
-  "clerk",
-  "polar",
-  "cloudflare",
-  "grafana",
-  "datadog",
-  "n8n",
-  "generic",
-] as const
-
-export type BotWebhookProvider = (typeof BOT_WEBHOOK_PROVIDERS)[number]
+import {
+  BOT_TRIGGER_CATEGORIES,
+  BOT_TRIGGER_TRANSPORTS,
+  BOT_WEBHOOK_PROVIDERS,
+  isBotWebhookProvider,
+  type BotTriggerCategory,
+  type BotTriggerTransport,
+  type BotWebhookProvider,
+} from "./bot-webhook-providers"
+export {
+  BOT_TRIGGER_CATEGORIES,
+  BOT_TRIGGER_TRANSPORTS,
+  BOT_WEBHOOK_PROVIDERS,
+  isBotWebhookProvider,
+  type BotTriggerCategory,
+  type BotTriggerTransport,
+  type BotWebhookProvider,
+}
 
 export type BotWebhookProtocol =
   | "telegram"

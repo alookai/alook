@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH } from "../constants/community";
-import { OwnerMessageAuthInputSchema } from "../contracts/owner-auth-contract";
+import { OwnerMessageAuthInputSchema } from "../contracts/owner-auth-envelope";
 import { formatPlainMessagePreview } from "../lib/plain-message-preview";
-import { formatRef, parseFullMessageRef, parseRef } from "./cli-contract";
+import { formatRef, parseFullMessageRef, parseRef } from "./channel-ref";
 import { isLocalRef } from "./local-clones-ref";
 import { AlookPageEmbedSchema, type AlookPageEmbed } from "./page";
 

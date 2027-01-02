@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as m from "#paraglide/messages"
 import { INVITE_ERROR_MAP } from "@/lib/community/social/social-error-map"
 import { setLocale } from "#paraglide/runtime"
-import { act, render } from "@/test/react-dom-harness"
+import { act, render, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
@@ -37,6 +37,12 @@ type SettingsCapturedProps = {
   onRevokeInvite: (code: string) => void
   onCopyInvite: (code: string) => void
   onDeleteServer: () => Promise<void>
+  onOpenProfile: (name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => void
+}
+
+type DeleteServerHookOpts = {
+  onSuccess?: (res: { serverId: string; isUiCurrent?: () => boolean }, vars: { needsNavigation?: boolean }) => void
+  onError?: (err: unknown, vars: { isUiCurrent?: () => boolean }) => void
 }
 
 const mocks = vi.hoisted(() => ({
@@ -45,7 +51,7 @@ const mocks = vi.hoisted(() => ({
   copyTextToClipboard: vi.fn(),
   sidebarProps: null as SidebarCapturedProps | null,
   settingsProps: null as SettingsCapturedProps | null,
-  deleteServerOpts: null as { onError?: (err: unknown, vars: { isUiCurrent?: () => boolean }) => void } | null,
+  deleteServerOpts: null as DeleteServerHookOpts | null,
   createChannelMutateAsync: vi.fn(),
   createCategoryMutate: vi.fn(),
   renameChannelMutate: vi.fn(),
@@ -109,7 +115,7 @@ vi.mock("@/hooks/community/focused-tab-subscriptions", () => ({
     },
     serversList: { servers: [] },
     ownerDeleteRouteProtected: false,
-    ownerDeleteRouteToken: undefined,
+    ownerDeleteRouteToken: "tok" as never,
     cancelPendingNavigation: vi.fn(),
   }),
 }))
@@ -175,7 +181,7 @@ vi.mock("@/hooks/community/mutations", async (orig) => ({
   useDeleteCategory: () => ({ mutate: mocks.deleteCategoryMutate, isPending: false }),
   useReorderCategories: () => ({ mutate: mocks.reorderCategoriesMutate, isPending: false }),
   useReorderChannels: () => ({ mutate: mocks.reorderChannelsMutate, isPending: false }),
-  useDeleteServer: (opts: { onError?: (err: unknown, vars: { isUiCurrent?: () => boolean }) => void }) => {
+  useDeleteServer: (opts: DeleteServerHookOpts) => {
     mocks.deleteServerOpts = opts
     return { mutate: mocks.deleteServerMutate, isPending: false }
   },
@@ -330,8 +336,8 @@ describe("ServerSidebarSlot localized mutation toasts", () => {
 
     // Open server settings host
     act(() => { sp.onOpenSettings() })
+    await waitFor(() => expect(mocks.settingsProps).not.toBeNull())
     const st = mocks.settingsProps!
-    expect(st).not.toBeNull()
 
     st.onSetNotificationLevel("all")
     triggerErr(mocks.setServerNotifMutate)
@@ -428,12 +434,18 @@ describe("ServerSidebarSlot localized mutation toasts", () => {
       expect.any(Function),
     )
 
-    // Delete server error callback + retired navigation assert guard
+    // Delete server error + success callbacks + profile/close handlers
+    st.onOpenProfile("Bob", {} as React.MouseEvent, "1234", "u2")
     let current = true
     mocks.deleteServerOpts?.onError?.(boom, { isUiCurrent: () => current })
     const deleteGuard = mocks.toastApiError.mock.calls.at(-1)?.[2] as (() => void) | undefined
     current = false
     expect(() => deleteGuard?.()).toThrow("Retired delete navigation")
+
+    mocks.deleteServerOpts?.onSuccess?.({ serverId: "srv1", isUiCurrent: () => true }, { needsNavigation: true })
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(m.community_shell_sidebar_server_deleted()))
+    await act(async () => { await st.onDeleteServer() })
+    await new Promise((r) => setTimeout(r, 20))
 
     view.unmount()
   })

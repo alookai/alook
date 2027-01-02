@@ -13,7 +13,7 @@ import {
 import { community_shell_server_no_channels } from "#paraglide/messages/community_shell_server_no_channels"
 import { overlayLoad } from "@/lib/overlay-load"
 import { createElement, useCallback, useEffect, useRef, useState } from "react"
-import { canManageServer } from "@alook/shared"
+import { canManageServer } from "@alook/shared/utils/community-roles"
 import { Hash, Plus } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "../empty-state"

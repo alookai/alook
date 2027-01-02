@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ProviderQuotaObservationSchema } from "../models/provider-telemetry";
-import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
+import { OwnerAuthEnvelopeSchema } from "./owner-auth-envelope";
 
 export const MACHINE_ACCOUNTS_CAPABILITY = "accounts-v1";
 export const MACHINE_ACCOUNTS_REACTIVE_CAPABILITY = "accounts-v1-reactive";

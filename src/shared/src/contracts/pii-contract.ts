@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
+import { OwnerAuthEnvelopeSchema } from "./owner-auth-envelope";
 
 export const PII_CAPABILITY = "pii-v1";
 export const PII_MAX_PLUGINS = 32;

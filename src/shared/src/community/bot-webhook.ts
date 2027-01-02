@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { OwnerAuthEnvelopeSchema } from "../contracts/owner-auth-contract"
+import { OwnerAuthEnvelopeSchema } from "../contracts/owner-auth-envelope"
 import {
   BOT_TRIGGER_CATEGORIES,
   BOT_TRIGGER_TRANSPORTS,
@@ -54,13 +54,15 @@ import {
 } from "../contracts/im-contract"
 import {
   EMAIL_FOLDER_MAX_LENGTH,
-  EMAIL_REPLY_REF_PREFIX,
-  EmailAuthTypeSchema,
   EmailOutboundPolicySchema,
   EmailReadScopeSchema,
-  EmailReplyModeSchema,
   SafeEmailHeaderStringSchema,
   StrictEmailAddressSchema,
+} from "../contracts/email-send-approval-embed"
+import {
+  EMAIL_REPLY_REF_PREFIX,
+  EmailAuthTypeSchema,
+  EmailReplyModeSchema,
   parseEmailReplyRefPlatform,
   type BotEmailProvider,
 } from "../contracts/email-trigger-contract"

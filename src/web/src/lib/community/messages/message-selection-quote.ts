@@ -1,5 +1,7 @@
 import * as m from "#paraglide/messages"
-import { formatCanonicalRef, formatRef, formatSelectionQuotePreview, parseNameAndTag } from "@alook/shared"
+import { formatCanonicalRef, formatRef } from "@alook/shared/channel-ref"
+import { parseNameAndTag } from "@alook/shared/lib/discriminator"
+import { formatSelectionQuotePreview } from "@alook/shared/message-preview"
 import { parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
 import { MESSAGE_ID_ATTR, MESSAGE_ID_SELECTOR } from "@/lib/community/navigation/conversation-dom-contract"
 
@@ -15,9 +17,7 @@ const CANONICAL_TEXT_SELECTOR = `[${CANONICAL_TEXT_ATTR}]`
 
 const SKIP_SERIALIZE_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG"])
 const PARAGRAPH_BLOCK_TAGS = new Set([
-  "P",
-  "H1",
-  "H2",
+  "P", "H1", "H2",
   "H3",
   "H4",
   "H5",

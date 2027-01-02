@@ -1,7 +1,7 @@
 "use client"
 
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
-import { DmHeaderSkeleton } from "./dm-header"
+import { DmHeaderSkeleton } from "./dm-header-skeleton"
 import { ComposerSkeleton } from "@/components/community/messages/composer/composer"
 
 export function DmRouteErrorFrame({

@@ -8,7 +8,7 @@ import { BotCreationPayloadSchema } from "./bot-creation"
 import { ServerSetupPayloadSchema } from "./server-setup"
 import { PiiAttachmentFiltersSchema } from "./pii-redactions"
 import { V26BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
-import { LocalWakesArraySchema } from "./cli-contract"
+import { LocalWakesArraySchema } from "./local-wakes"
 import { isSystemMessageType } from "./message-types"
 
 const id = z.string().min(1)

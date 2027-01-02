@@ -13,10 +13,6 @@ import { RuntimeModelDiscoveryRequestSchema, RuntimeModelDiscoveryErrorSchema } 
 import { z } from "zod";
 import { ANALYTICS_MAX_BATCH_EVENTS } from "./analytics/events";
 import { BOT_MODEL_NAME_MAX_LENGTH } from "./community/bot-model";
-import {
-  RuntimeInstallMethodSchema,
-  RuntimeUpdateCapabilitySchema,
-} from "./contracts/runtime-update-contract";
 import { DiagnosticReportIdSchema } from "./contracts/diagnostics-contract";
 import { AGENT_EVENT_PROMPT_MAX_LENGTH, BOT_AUDIT_TEXT_MAX_BYTES } from "./community/cli-contract";
 import { BOT_INITIAL_MEMORY_MAX_BYTES, BotInitialMemorySchema } from "./community/bot-initial-memory";
@@ -27,9 +23,46 @@ import {
   OWNER_ED25519_PUBKEY_RE,
   OWNER_KEY_ID_RE,
   OwnerAuthEnvelopeSchema,
-  OwnerMachineSecurityMetadataSchema,
   OwnerMessageAuthInputSchema,
-} from "./contracts/owner-auth-contract";
+} from "./contracts/owner-auth-envelope";
+import {
+  BotContextUsageSchema,
+  COMMUNITY_REASONING_DESCRIPTION_MAX,
+  COMMUNITY_REASONING_EFFORT_MAX,
+  COMMUNITY_REASONING_MODELS_MAX,
+  COMMUNITY_REASONING_OPTIONS_MAX,
+  COMMUNITY_RUNTIME_ID_MAX,
+  COMMUNITY_RUNTIME_LIST_MAX,
+  COMMUNITY_RUNTIME_VERSION_MAX,
+  CommunityMachineRuntimeListSchema,
+  CommunityMachineRuntimeSchema,
+  CommunityMachineSummarySchema,
+  ReasoningEffortSchema,
+  RuntimeModelDiscoveryResultSchema,
+  RuntimeReasoningCatalogSchema,
+  type BotContextUsage,
+  type CommunityMachineRuntime,
+  type CommunityMachineSummary,
+} from "./models/machine-summary-schemas";
+export {
+  BotContextUsageSchema,
+  COMMUNITY_REASONING_DESCRIPTION_MAX,
+  COMMUNITY_REASONING_EFFORT_MAX,
+  COMMUNITY_REASONING_MODELS_MAX,
+  COMMUNITY_REASONING_OPTIONS_MAX,
+  COMMUNITY_RUNTIME_ID_MAX,
+  COMMUNITY_RUNTIME_LIST_MAX,
+  COMMUNITY_RUNTIME_VERSION_MAX,
+  CommunityMachineRuntimeListSchema,
+  CommunityMachineRuntimeSchema,
+  CommunityMachineSummarySchema,
+  ReasoningEffortSchema,
+  RuntimeModelDiscoveryResultSchema,
+  RuntimeReasoningCatalogSchema,
+  type BotContextUsage,
+  type CommunityMachineRuntime,
+  type CommunityMachineSummary,
+};
 import { BOT_FORWARD_COMMENT_MAX_BYTES, MAX_FORWARDED_MESSAGES } from "./community/forward";
 import { DecisionCardInputSchema } from "./community/decision-card";
 import {
@@ -51,119 +84,6 @@ import {
   MAX_SERVER_ICON_SIZE_BYTES,
 } from "./constants/community";
 
-export const COMMUNITY_RUNTIME_ID_MAX = 64;
-export const COMMUNITY_RUNTIME_VERSION_MAX = 64;
-export const COMMUNITY_RUNTIME_LIST_MAX = 64;
-
-// Runtime id charset: alnum + `._@/-`. Length capped at 64 to match the
-// on-wire, on-disk, and DB expectations. Version optional, length-capped.
-const RUNTIME_ID_RE = /^[A-Za-z0-9._@/-]+$/;
-const REASONING_EFFORT_RE = /^[A-Za-z0-9._-]+$/;
-export const COMMUNITY_REASONING_EFFORT_MAX = 32;
-export const COMMUNITY_REASONING_DESCRIPTION_MAX = 256;
-export const COMMUNITY_REASONING_OPTIONS_MAX = 16;
-export const COMMUNITY_REASONING_MODELS_MAX = 1024;
-
-export const ReasoningEffortSchema = z
-  .string()
-  .min(1)
-  .max(COMMUNITY_REASONING_EFFORT_MAX)
-  .regex(REASONING_EFFORT_RE, "invalid reasoning effort charset");
-
-const RuntimeReasoningOptionSchema = z.object({
-  value: ReasoningEffortSchema,
-  description: z.string().max(COMMUNITY_REASONING_DESCRIPTION_MAX).optional(),
-});
-
-const RuntimeReasoningModelSchema = z.object({
-  id: z.string().min(1).max(100),
-  displayName: z.string().min(1).max(COMMUNITY_REASONING_DESCRIPTION_MAX).optional().catch(undefined),
-  supportedReasoningEfforts: z
-    .array(z.unknown())
-    .max(COMMUNITY_REASONING_OPTIONS_MAX)
-    .transform((options) => {
-      const seen = new Set<string>();
-      return options.flatMap((candidate) => {
-        const parsed = RuntimeReasoningOptionSchema.safeParse(candidate);
-        if (!parsed.success) return [];
-        const option = parsed.data;
-        if (seen.has(option.value)) return [];
-        seen.add(option.value);
-        return [option];
-      });
-    }),
-  defaultReasoningEffort: ReasoningEffortSchema.optional().catch(undefined),
-}).transform((model) => {
-  const { defaultReasoningEffort, ...rest } = model;
-  return defaultReasoningEffort !== undefined
-    && model.supportedReasoningEfforts.some((option) => option.value === defaultReasoningEffort)
-    ? { ...rest, defaultReasoningEffort }
-    : rest;
-});
-
-export const RuntimeReasoningCatalogSchema = z.object({
-  catalogOrigin: z.enum(["native_report", "adapter_suggestions"]).optional().catch(undefined),
-  updateMode: z.enum(["live_next_turn", "context_preserving_restart", "unsupported"]),
-  defaultModelId: z.string().min(1).max(100).optional().catch(undefined),
-  models: z
-    .array(z.unknown())
-    .transform((models) => {
-      const seen = new Set<string>();
-      const retained: z.infer<typeof RuntimeReasoningModelSchema>[] = [];
-      for (const candidate of models) {
-        const parsed = RuntimeReasoningModelSchema.safeParse(candidate);
-        if (!parsed.success) continue;
-        const model = parsed.data;
-        if (seen.has(model.id)) continue;
-        seen.add(model.id);
-        retained.push(model);
-        if (retained.length >= COMMUNITY_REASONING_MODELS_MAX) break;
-      }
-      return retained;
-    }),
-});
-
-// Per-runtime health, reported by the daemon. `status` defaults to "healthy"
-// so an older daemon that ships {id, version} still parses; `.catch("healthy")`
-// additionally absorbs null / unknown-enum future values (e.g. "degraded") so
-// a schema mismatch never poisons the whole ready frame. Fail-open is correct
-// for a per-runtime signal — mistakenly rendering an unhealthy runtime as
-// healthy is preferable to dropping every runtime a bad daemon sends.
-export const CommunityMachineRuntimeSchema = z.object({
-  id: z
-    .string()
-    .min(1)
-    .max(COMMUNITY_RUNTIME_ID_MAX)
-    .regex(RUNTIME_ID_RE, "invalid runtime id charset"),
-  version: z.string().max(COMMUNITY_RUNTIME_VERSION_MAX).optional(),
-  status: z.enum(["healthy", "unhealthy"]).catch("healthy").default("healthy"),
-  lastError: z.string().max(128).optional(),
-  lastErrorAt: z.string().optional(),
-  reasoning: RuntimeReasoningCatalogSchema.optional().catch(undefined),
-  installMethod: RuntimeInstallMethodSchema.optional().catch(undefined),
-  updateCapability: RuntimeUpdateCapabilitySchema.optional().catch(undefined),
-});
-export type CommunityMachineRuntime = z.infer<typeof CommunityMachineRuntimeSchema>;
-
-export const CommunityMachineRuntimeListSchema = z
-  .array(CommunityMachineRuntimeSchema)
-  .max(COMMUNITY_RUNTIME_LIST_MAX)
-  .transform((list) => {
-    const seen = new Set<string>();
-    const out: z.infer<typeof CommunityMachineRuntimeSchema>[] = [];
-    for (const r of list) {
-      if (seen.has(r.id)) continue;
-      seen.add(r.id);
-      out.push(r);
-    }
-    return out;
-  });
-
-export const RuntimeModelDiscoveryResultSchema = z.discriminatedUnion("status", [
-  z.strictObject({ status: z.literal("complete"), catalog: RuntimeReasoningCatalogSchema.nullable() }),
-  RuntimeModelDiscoveryErrorSchema,
-]);
-
 export const HostRuntimeModelsFrameSchema = RuntimeModelDiscoveryRequestSchema.extend({
   type: z.literal("runtime_models"),
   result: z.discriminatedUnion("status", [
@@ -182,35 +102,6 @@ const CommunityRunningAgentListSchema = z.array(z.string()).transform((list) => 
   }
   return out;
 });
-
-export const CommunityMachineSummarySchema = z.strictObject({
-  id: z.string(),
-  hostname: z.string(),
-  displayName: z.string(),
-  platform: z.string(),
-  arch: z.string(),
-  osRelease: z.string(),
-  daemonVersion: z.string(),
-  lastSeenAt: z.string().nullable(),
-  status: z.enum(["online", "offline"]),
-  availableRuntimes: z.array(CommunityMachineRuntimeSchema),
-  /**
-   * Last runtime error reported by the daemon (optimistically cleared on
-   * subsequent `agent:wake` forward). Optional so pre-error summaries
-   * omit the field entirely — undefined == "no known error."
-   */
-  lastRuntimeError: z
-    .strictObject({
-      requested: z.string(),
-      available: z.array(z.string()),
-      at: z.string(),
-    })
-    .optional(),
-  ownerSecurity: OwnerMachineSecurityMetadataSchema.optional(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-});
-export type CommunityMachineSummary = z.infer<typeof CommunityMachineSummarySchema>;
 
 /**
  * `HostReady` message — the daemon's post-connect state dump. `runtimes`
@@ -270,12 +161,6 @@ export const HostAgentCloneSnapshotSchema = z.object({
   channelId: z.string().trim().min(1).max(128).nullable().optional(),
 });
 export type HostAgentCloneSnapshot = z.infer<typeof HostAgentCloneSnapshotSchema>;
-
-export const BotContextUsageSchema = z.strictObject({
-  used: z.number().int().nonnegative(),
-  limit: z.number().int().positive().nullable().optional(),
-});
-export type BotContextUsage = z.infer<typeof BotContextUsageSchema>;
 
 /**
  * `agent_activity` frame — daemon → server. Reports a bot's derived activity
@@ -377,20 +262,12 @@ export const CommunityDaemonEnrollAgentResponseSchema = z.object({
 });
 export type CommunityDaemonEnrollAgentResponse = z.infer<typeof CommunityDaemonEnrollAgentResponseSchema>;
 
+import { BotCreateBaseShape, BotNameFieldSchema } from "./community/bot-create-fields";
 import {
   COMMUNITY_BOT_REQUEST_MAX_ITEMS,
-  COMMUNITY_BOT_NAME_MIN,
-  COMMUNITY_BOT_NAME_MAX,
   COMMUNITY_BOT_DESCRIPTION_MAX,
   COMMUNITY_BOT_IMAGE_URL_MAX,
 } from "./constants";
-import { validateCommunityName } from "./lib/community-name";
-
-// A bot is a mentionable community member, so its name must satisfy the same
-// `@Name#dddd` mention-grammar rules as a human display name (no `#`/`@`/line
-// breaks). Reused as a `.refine` on both bot-name fields below.
-const isMentionSafeName = (name: string): boolean => validateCommunityName(name).ok;
-const MENTION_SAFE_NAME_MSG = "name cannot contain #, @, or line breaks";
 
 // Accepts an https URL or the in-house `avatar:` serialized config produced by
 // `serializeAvatarConfig` in the web avatar picker. Internal uploaded bot
@@ -411,20 +288,9 @@ const BotImageUrlSchema = z
   );
 
 export const CommunityBotCreateRequestSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(COMMUNITY_BOT_NAME_MIN)
-    .max(COMMUNITY_BOT_NAME_MAX)
-    .refine(isMentionSafeName, { error: MENTION_SAFE_NAME_MSG }),
-  description: z.string().max(COMMUNITY_BOT_DESCRIPTION_MAX).optional(),
-  machineId: z.string().min(1),
+  ...BotCreateBaseShape,
   runtime: z.string().min(1),
   image: BotImageUrlSchema.optional(),
-  // Full launchable model id, or null for the runtime's default. `undefined`
-  // ⇒ untouched (default), explicit `null` ⇒ default.
-  model: z.string().trim().min(1).max(BOT_MODEL_NAME_MAX_LENGTH).nullable().optional(),
-  reasoningEffort: ReasoningEffortSchema.nullable().optional(),
   allowRemoteMachines: z.boolean().optional(),
   greet: z.boolean().optional(),
   memoryMd: BotInitialMemorySchema.optional(),
@@ -435,13 +301,7 @@ export type CommunityBotCreateRequest = z.infer<typeof CommunityBotCreateRequest
 
 export const CommunityBotPatchRequestSchema = z
   .object({
-    name: z
-      .string()
-      .trim()
-      .min(COMMUNITY_BOT_NAME_MIN)
-      .max(COMMUNITY_BOT_NAME_MAX)
-      .refine(isMentionSafeName, { error: MENTION_SAFE_NAME_MSG })
-      .optional(),
+    name: BotNameFieldSchema.optional(),
     description: z.string().max(COMMUNITY_BOT_DESCRIPTION_MAX).optional(),
     image: BotImageUrlSchema.nullable().optional(),
     // Full launchable model id, or null for the runtime's default. Explicit

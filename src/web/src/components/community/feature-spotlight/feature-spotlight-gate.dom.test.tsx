@@ -57,13 +57,19 @@ vi.mock("@alook/shared/mode", async (importOriginal) => ({
 }))
 vi.mock("@/lib/community/feature-spotlight-api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/community/feature-spotlight-api")>()
-  mocks.realFetchSceneBundle = actual.fetchSpotlightSceneBundle
   return {
     ...actual,
     fetchFeatureSpotlightCatalog: () => mocks.fetchCatalog(),
     fetchFeatureSpotlightUserState: () => mocks.fetchState(),
-    fetchSpotlightSceneBundle: (...args: unknown[]) => mocks.fetchSceneBundle(...args),
     postFeatureSpotlightDismiss: (...args: unknown[]) => mocks.postDismiss(...args),
+  }
+})
+vi.mock("@/lib/community/feature-spotlight-scene-api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/community/feature-spotlight-scene-api")>()
+  mocks.realFetchSceneBundle = actual.fetchSpotlightSceneBundle
+  return {
+    ...actual,
+    fetchSpotlightSceneBundle: (...args: unknown[]) => mocks.fetchSceneBundle(...args),
   }
 })
 vi.mock("@/hooks/community/use-quick-switcher-shortcut", () => ({

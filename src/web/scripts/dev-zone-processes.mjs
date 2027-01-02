@@ -39,6 +39,7 @@ export function mainWorkerConfigPaths({
   routerConfigPath,
   webConfigPath = "wrangler.toml",
   apiConfigPath = "../api/wrangler.toml",
+  queueWorkerConfigPath = "../queue-worker/wrangler.toml",
 } = {}) {
   const configs = []
   if (withApi) {
@@ -47,8 +48,20 @@ export function mainWorkerConfigPaths({
   }
   configs.push(webConfigPath)
   if (withApi) configs.push(apiConfigPath)
-  if (withWsDo) configs.push("../ws-do/wrangler.toml", "../queue-worker/wrangler.toml")
+  if (withWsDo) configs.push("../ws-do/wrangler.toml", queueWorkerConfigPath)
   return configs
+}
+
+function parseDevVars(source) {
+  const entries = {}
+  if (!source) return entries
+  for (const rawLine of source.replaceAll("\r\n", "\n").split("\n")) {
+    const trimmed = rawLine.trim()
+    if (!trimmed || trimmed.startsWith("#")) continue
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(rawLine)
+    if (match) entries[match[1]] = match[2]
+  }
+  return entries
 }
 
 function rewriteDevVars(source, overrides) {
@@ -113,6 +126,80 @@ function writeLocalApiWorkerConfig({ apiDir, tempApiDir, envOverrides }) {
 export function createLocalApiWorkerConfig({ apiDir, parentDir = tmpdir(), envOverrides }) {
   const dir = mkdtempSync(resolve(parentDir, "alook-dev-zone-api-"))
   const configPath = writeLocalApiWorkerConfig({ apiDir, tempApiDir: dir, envOverrides })
+  let cleaned = false
+  return {
+    dir,
+    configPath,
+    cleanup() {
+      if (cleaned) return
+      cleaned = true
+      rmSync(dir, { recursive: true, force: true })
+    },
+  }
+}
+
+const QUEUE_INHERITED_DEV_VAR_KEYS = ["ENCRYPTION_KEY", "MEDIA_SIGNING_SECRET", "ALOOK_PUBLIC_URL"]
+
+function writeLocalQueueWorkerConfig({
+  queueWorkerDir,
+  tempQueueDir,
+  fallbackDevVarsDirs = [],
+  envOverrides,
+}) {
+  const queueConfigPath = resolve(tempQueueDir, "wrangler.toml")
+  const queueSource = readFileSync(resolve(queueWorkerDir, "wrangler.toml"), "utf8")
+  const rewrittenQueue = queueSource.replace(
+    /^main\s*=\s*"src\/index\.ts"/m,
+    `main = ${JSON.stringify(tomlPath(tempQueueDir, resolve(queueWorkerDir, "src/index.ts")))}`,
+  )
+  const queueDevVarsPath = resolve(queueWorkerDir, ".dev.vars")
+  const queueDevVarsSource = existsSync(queueDevVarsPath)
+    ? readFileSync(queueDevVarsPath, "utf8")
+    : ""
+  const existing = parseDevVars(queueDevVarsSource)
+  const mergedOverrides = { NODE_ENV: "development" }
+  for (const fallbackDir of fallbackDevVarsDirs) {
+    const fallbackPath = resolve(fallbackDir, ".dev.vars")
+    if (!existsSync(fallbackPath)) continue
+    const fallbackVars = parseDevVars(readFileSync(fallbackPath, "utf8"))
+    for (const key of QUEUE_INHERITED_DEV_VAR_KEYS) {
+      if (!existing[key] && !mergedOverrides[key] && fallbackVars[key]) {
+        mergedOverrides[key] = fallbackVars[key]
+      }
+    }
+  }
+  if (envOverrides) Object.assign(mergedOverrides, envOverrides)
+  mkdirSync(tempQueueDir, { recursive: true })
+  writeFileSync(queueConfigPath, rewrittenQueue, "utf8")
+  writeFileSync(
+    resolve(tempQueueDir, ".dev.vars"),
+    rewriteDevVars(queueDevVarsSource, mergedOverrides),
+    "utf8",
+  )
+  return queueConfigPath
+}
+
+/**
+ * @param {{
+ *   queueWorkerDir: string
+ *   fallbackDevVarsDirs?: readonly string[]
+ *   parentDir?: string
+ *   envOverrides?: Record<string, string>
+ * }} opts
+ */
+export function createLocalQueueWorkerConfig({
+  queueWorkerDir,
+  fallbackDevVarsDirs = [],
+  parentDir = tmpdir(),
+  envOverrides,
+}) {
+  const dir = mkdtempSync(resolve(parentDir, "alook-dev-zone-queue-"))
+  const configPath = writeLocalQueueWorkerConfig({
+    queueWorkerDir,
+    tempQueueDir: dir,
+    fallbackDevVarsDirs,
+    envOverrides,
+  })
   let cleaned = false
   return {
     dir,

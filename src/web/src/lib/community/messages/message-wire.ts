@@ -1,5 +1,16 @@
 import { community_settings_channels_deleted_user } from "#paraglide/messages/community_settings_channels_deleted_user"
-import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractBotErrorFromEmbeds, extractBotMemoryUpdateFromEmbeds, extractBotTriggerRequestEmbed, extractDecisionCardFromEmbeds, extractEmailSendApprovalEmbed, extractForwardedMessageFromEmbeds, messagePreview, stripPiiRedactionEmbeds, type CommunityMessageResource } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
+import { extractBotTriggerRequestEmbed } from "@alook/shared/bot-trigger-request-embed"
+import { CommunityMessageResourceSchema, type CommunityMessageResource } from "@alook/shared/community-resources"
+import { extractEmailSendApprovalEmbed } from "@alook/shared/email-send-approval-embed"
+import { messagePreview } from "@alook/shared/message-preview"
+import {
+  extractBotErrorFromEmbeds,
+  extractBotMemoryUpdateFromEmbeds,
+  extractDecisionCardFromEmbeds,
+  extractForwardedMessageFromEmbeds,
+  stripPiiRedactionEmbeds,
+} from "@alook/shared"
 import { MessageEmbedSchema, type Msg, type CanonicalMessage } from "@/lib/community/models/message"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { presentMessageAttachment } from "@/lib/community/media/attachment-presentation"

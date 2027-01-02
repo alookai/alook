@@ -14,12 +14,24 @@ export * from "../contracts/machine-accounts-contract";
 import type { OwnerSecurityBlockFrame } from "../contracts/owner-security-blocks";
 export * from "../contracts/owner-security-blocks";
 import { UntrustedRuntimeConfigSchema } from "./runtime-config-schema";
+import {
+  AgentWakeCommandSchema,
+  LocalWakesArraySchema,
+  MAX_LOCAL_WAKE_FRAMES,
+  UnreadNoticeSchema,
+} from "./local-wakes";
+export {
+  AgentWakeCommandSchema,
+  LocalWakesArraySchema,
+  MAX_LOCAL_WAKE_FRAMES,
+  UnreadNoticeSchema,
+};
 import { EmailApproveSendCommandSchema, EmailConnectCommandSchema, type EmailApproveSendResultFrame, type EmailConnectResultFrame } from "../contracts/email-trigger-contract";
 import { ImConfigSyncCommandSchema, ImQrStartCommandSchema, type ExternalSendRequest, type ImCommand, type ImStatusFrame } from "../contracts/im-contract";
 import {
   OwnerAuthEnvelopeSchema, OwnerRevocationListHostCommandSchema,
   type MachineBotReadyFields, type OwnerAuthEnvelope, type OwnerRevocationListHostCommand,
-} from "../contracts/owner-auth-contract";
+} from "../contracts/owner-auth-envelope";
 export * from "../contracts/im-contract";
 import type { BotFeedbackInput } from "./feedback";
 import type { ForwardRequest } from "./forward";
@@ -48,8 +60,25 @@ import type { ScheduleCreateRequest, ScheduleEvent, ScheduleListResponse, Schedu
  */
 import { z } from "zod";
 import type { RuntimeConfig, RuntimeReasoningCatalog } from "../runtime-config";
-import { CHANNEL_TRAITS, type ChannelType, type StoredChannelType } from "../lib/community-roles";
-import { parseNameAndTag } from "../lib/discriminator";
+import { type ChannelType } from "../lib/community-roles";
+import {
+  isDmRef,
+  type ChannelRef,
+  type Seq,
+} from "./channel-ref";
+export {
+  formatCanonicalMessageRef,
+  formatCanonicalRef,
+  formatRef,
+  isDmRef,
+  parseFullMessageRef,
+  parseRef,
+  parseSeq,
+  type CanonicalRefScope,
+  type ChannelRef,
+  type ParsedRef,
+  type Seq,
+} from "./channel-ref";
 import type {
   CategoryCreateResult, CategoryRef, ChannelCreateResult, ChannelRenameResult,
   CreateCategoryRequest, CreateChannelRequest, LeaveChannelResult, LeaveServerResult,
@@ -76,13 +105,6 @@ export type ChannelId = Id;
 export type MessageId = Id;
 
 export const AGENT_EVENT_PROMPT_MAX_LENGTH = 32_768;
-
-/**
- * Per-target monotonically increasing sequence number. Unique and ordered
- * WITHIN a target (channel/dm/thread), not globally. Used for ordering,
- * pagination anchors, and ack waterlines.
- */
-export type Seq = number;
 
 /* ------------------------------------------------------------------ */
 /* Entity hierarchy                                                    */
@@ -131,7 +153,7 @@ export interface Sender {
 /* Target — path-style, server-scoped addressing                      */
 /* ------------------------------------------------------------------ */
 
-import { DM_SERVER, GROUP_SERVER, LOCAL_SERVER } from "./ref-constants";
+import { DM_SERVER, GROUP_SERVER } from "./ref-constants";
 export {
   DM_SERVER, GROUP_SERVER, LOCAL_CLONES_CHANNEL, LOCAL_CLONES_REF,
   LOCAL_SERVER, RESERVED_SERVER_NAMES, isReservedServerName,
@@ -164,8 +186,6 @@ export {
  * into a thread or forum post, use the canonical `<server>/<channel>/#N`
  * grammar; the underlying row's id is never a valid ref for agents.
  */
-export type ChannelRef = string;
-
 /**
  * Structured form of a target, kept for internal routing/resolution. The wire/
  * agent-facing form is the `ChannelRef` path string above; `parseRef`/`formatRef`
@@ -733,34 +753,8 @@ export interface UnreadNotice {
 export const CONTROL_HEARTBEAT_CAPABILITY = "control-heartbeat-v1";
 export const MACHINE_STOP_CAPABILITY = "machine-stop-v1";
 export const LOCAL_MACHINE_ID_HEADER = "X-Alook-Local-Machine-Id";
-export const MAX_LOCAL_WAKE_FRAMES = 16;
 export const MAX_LOCAL_BRIDGE_WAKE_FRAMES = 32;
 export const MAX_LOCAL_BRIDGE_BODY_BYTES = 64 * 1024;
-
-export const UnreadNoticeSchema = z.object({
-  kind: z.literal("unread_notice"),
-  channel: z.string().min(1),
-  latestSeq: z.number().int().positive(),
-  channelId: z.string().min(1).optional(),
-  channelName: z.string().min(1).max(200).optional(),
-  direct: z.boolean().optional(),
-  taskAutoUnblocked: z.object({
-    taskSeq: z.number().int().positive(),
-    remainingBlocked: z.boolean(),
-    inParentChannel: z.boolean().optional(),
-  }).optional(),
-});
-
-export const AgentWakeCommandSchema = z.object({
-  type: z.literal("agent:wake"),
-  agentId: z.string().min(1),
-  config: UntrustedRuntimeConfigSchema,
-  sessionId: z.string().optional(),
-  launchId: z.string().min(1),
-  unreadNotice: UnreadNoticeSchema,
-});
-
-export const LocalWakesArraySchema = z.array(AgentWakeCommandSchema).max(MAX_LOCAL_WAKE_FRAMES);
 
 export const AgentInterruptRequestSchema = z.strictObject({
   type: z.literal("agent:interrupt"),
@@ -1177,275 +1171,8 @@ export interface ServerApiError {
 /* ------------------------------------------------------------------ */
 
 /** A parsed channel ref: the channel location + an optional message seq (`#N`). */
-export interface ParsedRef {
-  /** Server segment (a real server id/handle, or `.dm`). */
-  server: string;
-  /** Channel name (or DM peer when `server === DM_SERVER`). */
-  channel: string;
-  /** Thread root seq when the ref points into a thread (`/server/channel/#N`). */
-  threadRootSeq?: Seq;
-  /** Message seq when the ref pins a specific message (`/server/channel#N`). */
-  seq?: Seq;
-}
-
-/**
- * Parse a path ref into its parts. Grammar:
- *   /<server>/<channel>          → { server, channel }
- *   /<server>/<channel>#N        → { server, channel, seq:N }
- *   /<server>/<channel>/#N       → { server, channel, threadRootSeq:N }
- *   /<server>/<channel>/#N#M     → { server, channel, threadRootSeq:N, seq:M }
- *   /.dm/<peer>[...]             → DM (server = ".dm", channel = peer, a
- *                                  `name#0042` handle) — see the `.dm`-specific
- *                                  branch below, which differs from the
- *                                  generic channel-ref `#`-split (a handle's
- *                                  `#0042` suffix must NOT be mistaken for a
- *                                  pinned-message seq).
- *
- * (The old `/<server>/<forum>/<post>` forum-post form is GONE, not merely
- * unsupported — a post is now addressed like any other thread, by-root-seq.
- * A 3-segment ref whose last segment doesn't start with "#" no longer
- * matches any grammar rule below and throws, same as any other malformed
- * ref; callers already render an unparseable ref as plain literal text
- * rather than a clickable pill, so an old-style link degrades cleanly
- * instead of silently resolving to the wrong target.)
- */
-export function parseRef(ref: ChannelRef): ParsedRef {
-  if (!ref.startsWith("/")) throw new Error(`ref must start with "/": ${ref}`);
-  const body = ref.slice(1);
-  const parts = body.split("/");
-  if (parts.length < 2) throw new Error(`ref needs /<server>/<channel>: ${ref}`);
-  if (parts.length > 3) throw new Error(`ref has too many segments: ${ref}`);
-  const server = parts[0];
-  if (server !== DM_SERVER && server !== GROUP_SERVER && server !== LOCAL_SERVER && !parseNameAndTag(server)) {
-    throw new Error(`server ref must use a name#discriminator handle: ${ref}`);
-  }
-  // Trailing "#N" on the last segment pins a message seq.
-  let seq: Seq | undefined;
-
-  // Thread form: /server/channel/#N or /server/channel/#N#M  → last part
-  // starts with "#". `#M` (when present) is the message seq WITHIN the
-  // thread channel's own seq space.
-  if (parts.length === 3 && parts[2].startsWith("#")) {
-    const tail = parseThreadTail(parts[2]);
-    return { server, channel: parts[1], ...tail };
-  }
-
-  // Any other 3+ segment shape (the old forum-post form's territory) no
-  // longer names a valid ref — reject rather than silently truncate to the
-  // first two segments.
-  if (parts.length >= 3) {
-    throw new Error(`ref has too many segments: ${ref}`);
-  }
-
-  const chSeg = parts[1];
-
-  // DM-specific branch: a DM peer segment is a `name#0042` handle, not a bare
-  // channel name — the generic "first #" split below would mis-parse
-  // `gusye#1231` as peer="gusye", seq=1231. Find the LAST "#" instead: if
-  // there's exactly one "#" in the segment and the tail is exactly 4 digits,
-  // the WHOLE segment is the handle (the common case). Otherwise (2+ "#"s,
-  // or a non-4-digit tail) the text after the last "#" is a seq/thread root,
-  // matching `gusye#1231#42` (pin) / `gusye#1231/#42` (thread, handled by the
-  // thread-form branch above) — see plan §1 for the accepted `a#b` ambiguity.
-  if (server === DM_SERVER) {
-    const lastHash = chSeg.lastIndexOf("#");
-    if (lastHash < 0) return { server, channel: chSeg };
-    const firstHash = chSeg.indexOf("#");
-    const tail = chSeg.slice(lastHash + 1);
-    const isBareHandle = firstHash === lastHash && /^\d{4,}$/.test(tail);
-    if (isBareHandle) return { server, channel: chSeg };
-    // A non-numeric, empty, or double-`#` tail (`/.dm/a#0000##1`) isn't a valid
-    // seq — fall back to treating the whole segment as the channel/handle so
-    // callers never crash with 500 and `parseFullMessageRef` rejects it cleanly.
-    if (!tail || !/^\d+$/.test(tail) || (lastHash > 0 && chSeg.charCodeAt(lastHash - 1) === 35)) {
-      return { server, channel: chSeg };
-    }
-    seq = parseSeq(tail);
-    return { server, channel: chSeg.slice(0, lastHash), seq };
-  }
-
-  // Message form: /server/channel#N (channel segment carries the #N).
-  const hashIdx = chSeg.indexOf("#");
-  if (hashIdx >= 0) {
-    seq = parseSeq(chSeg.slice(hashIdx));
-    return { server, channel: chSeg.slice(0, hashIdx), seq };
-  }
-  return { server, channel: chSeg };
-}
-
-/**
- * Split the trailing thread segment (`#N` or `#N#M`) of a thread-form ref
- * into a `{ threadRootSeq, seq? }` pair. Called with the raw last segment
- * (leading `#` present).
- *
- * Every token that reaches `parseSeq` here must first be checked for empty:
- * a naive `Number("") === 0` would otherwise silently accept `##5` as
- * `{ threadRootSeq:0, seq:5 }` or `#5#` as `{ threadRootSeq:5, seq:0 }` and
- * hand a bogus seq to the wire. Explicit `#0#5` / `#5#0` remain permissive
- * — the server rejects seq/root 0 at `resolve-ref.ts`.
- */
-function parseThreadTail(segment: string): { threadRootSeq: Seq; seq?: Seq } {
-  const stripped = segment.startsWith("#") ? segment.slice(1) : segment;
-  const tokens = stripped.split("#");
-  if (tokens.length < 1 || tokens.length > 2) {
-    throw new Error(`bad thread ref tail: #${stripped}`);
-  }
-  for (const t of tokens) {
-    if (!t) throw new Error(`bad thread ref tail: #${stripped} (empty seq)`);
-  }
-  const threadRootSeq = parseSeq(tokens[0]);
-  if (tokens.length === 1) return { threadRootSeq };
-  return { threadRootSeq, seq: parseSeq(tokens[1]) };
-}
-
-/**
- * Format a ParsedRef back to a path ref. Valid combinations:
- *   {}                             → /server/channel
- *   { seq }                        → /server/channel#M (and /.dm/peer#1234#M, /.group/<id>#M)
- *   { threadRootSeq }              → /server/channel/#N
- *   { threadRootSeq, seq }         → /server/channel/#N#M
- */
-export function formatRef(p: {
-  server: string;
-  channel: string;
-  threadRootSeq?: Seq;
-  seq?: Seq;
-}): ChannelRef {
-  const base = `/${p.server}/${p.channel}`;
-  if (p.threadRootSeq !== undefined) {
-    return p.seq === undefined ? `${base}/#${p.threadRootSeq}` : `${base}/#${p.threadRootSeq}#${p.seq}`;
-  }
-  return p.seq === undefined ? base : `${base}#${p.seq}`;
-}
-
-/**
- * Format a canonical full message ref from an existing canonical channel/DM/thread ref and message seq.
- */
-export function formatCanonicalMessageRef(channelRef: ChannelRef, seq: Seq): ChannelRef {
-  try {
-    const parsed = parseRef(channelRef);
-    return formatRef({
-      server: parsed.server,
-      channel: parsed.channel,
-      ...(parsed.threadRootSeq !== undefined ? { threadRootSeq: parsed.threadRootSeq } : {}),
-      seq,
-    });
-  } catch {
-    return `${channelRef}#${seq}`;
-  }
-}
-
-/**
- * Parse a canonical message ref that MUST carry a positive integer `#seq`
- * into its parent canonical `{ channelRef, seq }`.
- */
-export function parseFullMessageRef(rawRef: string): { channelRef: ChannelRef; seq: Seq } | null {
-  const trimmed = rawRef.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = parseRef(trimmed);
-    if (typeof parsed.seq !== "number" || !Number.isSafeInteger(parsed.seq) || parsed.seq <= 0) {
-      return null;
-    }
-    const channelRef = formatRef({
-      server: parsed.server,
-      channel: parsed.channel,
-      ...(parsed.threadRootSeq !== undefined ? { threadRootSeq: parsed.threadRootSeq } : {}),
-    });
-    return { channelRef, seq: parsed.seq };
-  } catch {
-    return null;
-  }
-}
-
-export function isDmRef(rawRef: string): boolean {
-  try {
-    return parseRef(rawRef.trim()).server === DM_SERVER;
-  } catch {
-    return false;
-  }
-}
-
 export function isImmediateUnreadNotice(notice: Pick<UnreadNotice, "channel" | "direct"> | undefined): boolean {
   return notice?.direct !== false || isDmRef(notice.channel);
-}
-
-/**
- * The single canonical-ref EMITTER (trait model B1, red-line ①). Every place
- * that turns a stored channel into its addressable `ChannelRef` — the agent
- * inbox's `resolveScopeRefs` (per-message + per-scope refs), the wake notice's
- * `resolveUnreadNoticeChannel`, `listChannels` — used to hand-pick the
- * `formatRef` shape by re-branching on the channel's type, so the SAME
- * type→shape mapping lived in multiple copies and could drift (a post emitted
- * one way here, another way there → a ref that won't round-trip). This funnels
- * all of them through ONE dispatch keyed on `CHANNEL_TRAITS[type].addressing`,
- * so a channel type has exactly one addressing identity by construction.
- *
- * `scope` is the already-resolved context each caller gathers (server/parent
- * names, the DM peer segment, the thread root seq) — this function does no I/O,
- * it only selects the ref SHAPE from the addressing trait. A caller that can't
- * supply the field an addressing value needs (e.g. a thread with no resolvable
- * root seq) passes it `undefined` and gets `null` back, so the caller keeps its
- * existing "unresolvable → fallback/skip" handling rather than emitting a bogus
- * ref. The exhaustive `switch` (with the `never` tail) forces every new
- * addressing value to be handled here or the build fails.
- */
-export type CanonicalRefScope = {
-  type: StoredChannelType;
-  /** Server handle (channel arm). Absent/irrelevant for a DM or group DM. */
-  serverHandle?: string;
-  /** The channel's own stored name — the top-level channel's name. */
-  name?: string;
-  /** Parent channel display name — for by-root-seq. */
-  parentName?: string;
-  /** Thread root message seq — for by-root-seq. */
-  rootSeq?: Seq;
-  /** DM peer handle segment (`name#0042`) — for by-peer-identity. */
-  peerSegment?: string;
-  /** Group DM short channel id (`[0-9a-z]{8}`) — for by-group-id or group thread by-root-seq. */
-  groupId?: string;
-  /** Optional message seq inside the scoped conversation. */
-  seq?: Seq;
-};
-
-export function formatCanonicalRef(scope: CanonicalRefScope): ChannelRef | null {
-  const addressing = CHANNEL_TRAITS[scope.type].addressing;
-  const seqPart = scope.seq !== undefined ? { seq: scope.seq } : {};
-  switch (addressing) {
-    case "by-server-name": {
-      // Top-level channel/forum: `/server/<name>` or `/server/<name>#<seq>`.
-      if (scope.serverHandle === undefined || scope.name === undefined) return null;
-      return formatRef({ server: scope.serverHandle, channel: scope.name, ...seqPart });
-    }
-    case "by-root-seq": {
-      const server = scope.groupId !== undefined ? GROUP_SERVER : scope.peerSegment !== undefined ? DM_SERVER : scope.serverHandle;
-      const channel = scope.groupId !== undefined ? scope.groupId : scope.peerSegment !== undefined ? scope.peerSegment : scope.parentName;
-      if (scope.rootSeq === undefined || server === undefined || channel === undefined) return null;
-      return formatRef({ server, channel, threadRootSeq: scope.rootSeq, ...seqPart });
-    }
-    case "by-peer-identity": {
-      // DM: `/.dm/<peer#0042>` or `/.dm/<peer#0042>#<seq>`.
-      if (scope.peerSegment === undefined) return null;
-      return formatRef({ server: DM_SERVER, channel: scope.peerSegment, ...seqPart });
-    }
-    case "by-group-id": {
-      // Group DM: `/.group/<id>` or `/.group/<id>#<seq>`.
-      if (scope.groupId === undefined) return null;
-      return formatRef({ server: GROUP_SERVER, channel: scope.groupId, ...seqPart });
-    }
-    default: {
-      // Exhaustiveness: a new AddressingTrait value must add a case above.
-      const _never: never = addressing;
-      return _never;
-    }
-  }
-}
-
-/** "#12" → 12 ; "12" → 12. */
-export function parseSeq(s: string): Seq {
-  const n = Number(s.startsWith("#") ? s.slice(1) : s);
-  if (!Number.isFinite(n)) throw new Error(`bad seq: ${s}`);
-  return n;
 }
 
 /** 12 → "#12". */

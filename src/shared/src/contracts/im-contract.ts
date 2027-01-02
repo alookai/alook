@@ -14,7 +14,27 @@ import {
   StrictEmailAddressSchema,
   isEmailReplyRef,
 } from "./email-trigger-contract";
-import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
+import { OwnerAuthEnvelopeSchema } from "./owner-auth-envelope";
+import {
+  BOT_DAEMON_TRIGGER_PROVIDERS,
+  BOT_IM_ACCESS_POLICIES,
+  BOT_IM_STATUS_FRAME_STATUSES,
+  BotDaemonTriggerProviderSchema,
+  BotImAccessPolicySchema,
+  BotImStatusFrameStatusSchema,
+  type BotDaemonTriggerProvider,
+  type BotImAccessPolicy,
+} from "./im-enums";
+export {
+  BOT_DAEMON_TRIGGER_PROVIDERS,
+  BOT_IM_ACCESS_POLICIES,
+  BOT_IM_STATUS_FRAME_STATUSES,
+  BotDaemonTriggerProviderSchema,
+  BotImAccessPolicySchema,
+  BotImStatusFrameStatusSchema,
+  type BotDaemonTriggerProvider,
+  type BotImAccessPolicy,
+};
 
 export const IM_CONNECTOR_CAPABILITY = "im-connector-v1";
 
@@ -24,14 +44,6 @@ export type BotImProvider = z.infer<typeof BotImProviderSchema>;
 
 export const BOT_DAEMON_IM_PROVIDERS = ["wechat"] as const;
 export const BotDaemonImProviderSchema = z.enum(BOT_DAEMON_IM_PROVIDERS);
-
-export const BOT_DAEMON_TRIGGER_PROVIDERS = ["wechat", "gmail"] as const;
-export const BotDaemonTriggerProviderSchema = z.enum(BOT_DAEMON_TRIGGER_PROVIDERS);
-export type BotDaemonTriggerProvider = z.infer<typeof BotDaemonTriggerProviderSchema>;
-
-export const BOT_IM_ACCESS_POLICIES = ["allowlist", "anyone"] as const;
-export const BotImAccessPolicySchema = z.enum(BOT_IM_ACCESS_POLICIES);
-export type BotImAccessPolicy = z.infer<typeof BotImAccessPolicySchema>;
 
 export const BOT_IM_QR_STATUSES = [
   "idle",
@@ -52,18 +64,6 @@ export const BOT_IM_DAEMON_STATUSES = [
 ] as const;
 export const BotImDaemonStatusSchema = z.enum(BOT_IM_DAEMON_STATUSES);
 export type BotImDaemonStatus = z.infer<typeof BotImDaemonStatusSchema>;
-
-export const BOT_IM_STATUS_FRAME_STATUSES = [
-  "pending",
-  "scanned",
-  "confirmed",
-  "expired",
-  "error",
-  "session_expired",
-  "connected",
-  "scan_required",
-] as const;
-export const BotImStatusFrameStatusSchema = z.enum(BOT_IM_STATUS_FRAME_STATUSES);
 
 export const BOT_IM_MAX_ALLOWED_SENDERS = 200;
 export const BOT_IM_SENDER_ID_MAX_LENGTH = 128;

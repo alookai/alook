@@ -3,7 +3,7 @@
 import { errors_lazy_target_message_composer } from "#paraglide/messages/errors_lazy_target_message_composer"
 import * as m from "#paraglide/messages"
 import { createElement, forwardRef, memo, useCallback, useImperativeHandle, useRef } from "react"
-import { isMobile } from "@alook/shared"
+import { isMobile } from "@alook/shared/mode"
 import { toast } from "sonner"
 import { useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { useDesktopSlotId } from "@/contexts/community/desktop-tabs"

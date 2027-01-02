@@ -1,6 +1,7 @@
 "use client"
 import { community_shell_inbox_reply_sent } from "#paraglide/messages/community_shell_inbox_reply_sent"
-import { compareAsciiSqliteBinary, type CommunityMessageRead } from "@alook/shared"
+import { compareAsciiSqliteBinary } from "@alook/shared/lib/sqlite-binary"
+import type { CommunityMessageRead } from "@alook/shared"
 import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { webSdk } from "@/lib/alook-sdk"
 import { loadCommunityRequest } from "@/lib/community/account-cache-lifecycle"

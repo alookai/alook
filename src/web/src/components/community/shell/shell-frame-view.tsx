@@ -24,7 +24,6 @@ import { resolveCommunityModulePlan } from "@/lib/community/navigation/community
 import { ServerRail } from "./rail/server-rail"
 import { useCommunityRailHrefs } from "./rail/use-community-rail-hrefs"
 import { RailLowerMenu, RailStatusDock } from "./rail/rail-status-dock"
-import { DaemonUpdateRailAlert } from "./rail/daemon-update-rail-alert"
 import { GentleRemindersRailAlert } from "./rail/gentle-reminders-rail-alert"
 import { OfflineMachineRailAlert } from "./rail/offline-machine-rail-alert"
 import { UserBar } from "./user-bar/user-bar"
@@ -62,6 +61,18 @@ const LazyDmRoute = createPreloadableLazy(
   () => import("./community-me-routes-bundle").then(m => m.DmRoute),
   undefined, { view: ViewRecovery },
 ).Component
+
+const LazyDaemonUpdateRailAlert = createPreloadableLazy(
+  () => import("./shell-overlays-bundle").then((m) => m.DaemonUpdateRailAlert),
+  undefined,
+  { silent: true },
+).Component
+
+function DaemonUpdateRailAlert(
+  props: React.ComponentProps<typeof LazyDaemonUpdateRailAlert>,
+) {
+  return <LazyDaemonUpdateRailAlert {...props} />
+}
 
 function DmRouteSlot({ fallback, ...props }: {
   fallback: React.ReactNode

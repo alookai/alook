@@ -9,6 +9,7 @@ import { createPhaseGate, createZoneIngress, DEV_ZONE_HEADER, parsePortOffset, r
 import {
   createDevZoneRouterConfig,
   createLocalApiWorkerConfig,
+  createLocalQueueWorkerConfig,
   createPortOffsetWorkerConfigs,
   exactWorkerDevArgs,
   mainWorkerConfigPaths,
@@ -203,10 +204,20 @@ const localApiWorkerConfig = devZoneRouter && !offsetWorkerConfigs
       envOverrides: apiEnvOverrides,
     })
   : undefined
+const localQueueWorkerConfig = workerMode && withWsDo && !manifest
+  ? createLocalQueueWorkerConfig({
+      queueWorkerDir: resolve(process.cwd(), "../queue-worker"),
+      fallbackDevVarsDirs: [resolve(process.cwd(), "../api"), process.cwd()],
+      envOverrides: portOffset > 0
+        ? { ALOOK_PUBLIC_URL: `http://localhost:${ingressPort}` }
+        : undefined,
+    })
+  : undefined
 const mainWorkerConfigs = mainWorkerConfigPaths({
   withWsDo,
   withApi: Boolean(devZoneRouter),
   routerConfigPath: devZoneRouter?.configPath,
+  ...(localQueueWorkerConfig ? { queueWorkerConfigPath: localQueueWorkerConfig.configPath } : {}),
   ...(offsetWorkerConfigs
     ? {
         webConfigPath: offsetWorkerConfigs.webConfigPath,
@@ -251,7 +262,14 @@ const manifestApiConfig = manifest
   ? createLocalApiWorkerConfig({ apiDir: resolve(process.cwd(), "../api"), envOverrides: portOffset > 0 ? { BETTER_AUTH_URL: `http://localhost:${ingressPort}`, DEV_WS_DO_URL: `http://localhost:${ingressPort}`, ...apiEnvOverrides } : apiEnvOverrides })
   : undefined
 const stableRouter = manifest ? createDevZoneRouterConfig(undefined, "alook-ws-do") : undefined
-const workerConfigs = [devZoneRouter, offsetWorkerConfigs, localApiWorkerConfig, manifestApiConfig, stableRouter]
+const workerConfigs = [
+  devZoneRouter,
+  offsetWorkerConfigs,
+  localApiWorkerConfig,
+  localQueueWorkerConfig,
+  manifestApiConfig,
+  stableRouter,
+]
 const cleanupWorkerConfigs = () => { for (const config of workerConfigs) config?.cleanup() }
 process.once("exit", cleanupWorkerConfigs)
 const stableManifestBackends = manifest

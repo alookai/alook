@@ -7,7 +7,7 @@ import { errors_profile_load_failed } from "#paraglide/messages/errors_profile_l
 import { errors_lazy_target_desktop_runtime } from "#paraglide/messages/errors_lazy_target_desktop_runtime"
 import { errors_lazy_target_device_approval } from "#paraglide/messages/errors_lazy_target_device_approval"
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
-import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
+import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared/community-profile-reads"
 import {
   analyticsNowMs,
   claimAccountSwitchTimer,

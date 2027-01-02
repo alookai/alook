@@ -1,7 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react"
-import { isDesktop, isTauri } from "@alook/shared/mode"
+import { useState } from "react"
 import * as m from "#paraglide/messages"
 import { Check, ChevronDown, Copy, ShieldAlert } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
@@ -11,19 +10,16 @@ import { useTransientState } from "@/hooks/use-transient-state"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { formatRelativeTime } from "@/lib/community/format-time"
-import type { Msg } from "@/lib/community/models/message"
-import { privacyHref } from "@/lib/community/navigation/community-route"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import {
-  emitOwnerAuthRequired, getDesktopRole, subscribeAccountProtection,
-} from "@/lib/owner-auth/egress-stub"
-import {
-  OWNER_SECURITY_BLOCK_CATEGORY_LABEL, findOwnerSecurityBlockForMessage,
-  resolveChannelSecurityBlockRefs, useOwnerSecurityMessageIndex,
+  OWNER_SECURITY_BLOCK_CATEGORY_LABEL,
   type OwnerSecurityBlockCategory, type OwnerSecurityBlockEvent, type OwnerSecurityBlockHint,
 } from "@/lib/owner-auth/security-blocks"
 import { cn } from "@/lib/utils"
 import { DeviceRow, renderHighlightedEntity } from "./trusted-devices-dialogs"
+import {
+  useMessageListSecurityBlockAlerts as useMessageListSecurityBlockAlertsBase,
+} from "./use-message-list-security-block-alerts"
 
 export type OwnerSecurityBlockItem = OwnerSecurityBlockEvent
 type ItemHandler = (item: OwnerSecurityBlockItem) => void
@@ -339,50 +335,14 @@ export function RecentSecurityBlocksSection({
 }
 
 /** Narrow message-list hook: subscribes only to message-indexed blocks (0 re-renders on non-message blocks). */
-export function useMessageListSecurityBlockAlerts({ channelId, viewerId, registry, onResendMessageText }: {
+export function useMessageListSecurityBlockAlerts(opts: {
   channelId: string | undefined
   viewerId: string | null
   registry: CommunityDbRegistry | null
   onResendMessageText?: (text: string) => void
 }) {
-  const messageIndex = useOwnerSecurityMessageIndex()
-  const desktopRole = useSyncExternalStore(
-    subscribeAccountProtection,
-    () => getDesktopRole(viewerId),
-    () => undefined,
-  )
-  const canApprove = !(isTauri() && isDesktop()) || desktopRole === "secondary_desktop"
-  const channelRefs = useMemo(
-    () => (messageIndex.size > 0 ? resolveChannelSecurityBlockRefs(registry, channelId, viewerId) : []),
-    [channelId, messageIndex.size, registry, viewerId],
-  )
-  const triggerReapproval = useCallback(() => {
-    emitOwnerAuthRequired({
-      kind: "message",
-      scope: "message.send",
-      pathname: channelId ? `/api/community/channels/${channelId}/messages` : "/api/community/messages",
-    })
-  }, [channelId])
-  const openPrivacyDevices = useCallback(() => {
-    registry?.runtime.ui.get().uiHandlers.navigatePath?.(privacyHref(undefined, undefined, { tab: "devices" }))
-  }, [registry])
-
-  return useMemo(() => {
-    if (channelRefs.length === 0 || !viewerId) return undefined
-    function renderSecurityBlockNotice(message: Msg) {
-      if (message.authorId !== viewerId || typeof message.seq !== "number") return undefined
-      const block = findOwnerSecurityBlockForMessage(messageIndex, channelRefs, message.seq)
-      if (!block) return undefined
-      const retryText = message.content?.trim() ? message.content : null
-      return (
-        <OwnerMessageBlockedNotice
-          item={block}
-          onRetry={retryText && onResendMessageText ? () => onResendMessageText(retryText) : undefined}
-          onApproveDevice={canApprove ? triggerReapproval : undefined}
-          onViewLog={openPrivacyDevices}
-        />
-      )
-    }
-    return renderSecurityBlockNotice
-  }, [canApprove, channelRefs, messageIndex, onResendMessageText, openPrivacyDevices, triggerReapproval, viewerId])
+  return useMessageListSecurityBlockAlertsBase({
+    ...opts,
+    NoticeComponent: OwnerMessageBlockedNotice,
+  })
 }

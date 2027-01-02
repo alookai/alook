@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
@@ -9,6 +9,7 @@ import { createZoneIngress, ZONE_BACKENDS } from "./dev-zone-ingress.mjs"
 import {
   createDevZoneRouterConfig,
   createLocalApiWorkerConfig,
+  createLocalQueueWorkerConfig,
   createPortOffsetWorkerConfigs,
   DEV_ZONE_HEADER,
   exactWorkerDevArgs,
@@ -378,5 +379,66 @@ describe("development zone Worker processes", () => {
       rmSync(tempDir, { recursive: true, force: true })
     }
     expect(existsSync(tempDir)).toBe(false)
+  })
+
+  it("creates an isolated local queue-worker config with NODE_ENV=development and inherited dev vars", () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), "alook-queue-worker-test-"))
+    try {
+      const queueDir = join(tempRoot, "queue-worker")
+      const fallbackDir = join(tempRoot, "api")
+      mkdirSync(queueDir, { recursive: true })
+      mkdirSync(fallbackDir, { recursive: true })
+      writeFileSync(
+        join(queueDir, "wrangler.toml"),
+        'name = "alook-queue-worker"\nmain = "src/index.ts"\n',
+        "utf8",
+      )
+      writeFileSync(
+        join(fallbackDir, ".dev.vars"),
+        [
+          "# comment line",
+          "ENCRYPTION_KEY=fallback-key-32-bytes-long!!!!!!!",
+          "MEDIA_SIGNING_SECRET=fallback-media-secret",
+          "ALOOK_PUBLIC_URL=http://localhost:3000",
+          "IGNORED_KEY=nope",
+          "",
+        ].join("\n"),
+        "utf8",
+      )
+
+      const cfg = createLocalQueueWorkerConfig({
+        queueWorkerDir: queueDir,
+        fallbackDevVarsDirs: [fallbackDir],
+        parentDir: tempRoot,
+        envOverrides: { ALOOK_PUBLIC_URL: "http://localhost:3100" },
+      })
+      try {
+        const toml = readFileSync(cfg.configPath, "utf8")
+        expect(toml).toContain('name = "alook-queue-worker"')
+        expect(toml).toContain("src/index.ts")
+        const devVars = readFileSync(join(cfg.dir, ".dev.vars"), "utf8")
+        expect(devVars).toContain("NODE_ENV=development")
+        expect(devVars).toContain("ENCRYPTION_KEY=fallback-key-32-bytes-long!!!!!!!")
+        expect(devVars).toContain("MEDIA_SIGNING_SECRET=fallback-media-secret")
+        expect(devVars).toContain("ALOOK_PUBLIC_URL=http://localhost:3100")
+        expect(devVars).not.toContain("IGNORED_KEY")
+
+        const configs = mainWorkerConfigPaths({
+          withWsDo: true,
+          queueWorkerConfigPath: cfg.configPath,
+        })
+        expect(configs).toEqual([
+          "wrangler.toml",
+          "../ws-do/wrangler.toml",
+          cfg.configPath,
+        ])
+      } finally {
+        cfg.cleanup()
+        cfg.cleanup()
+      }
+      expect(existsSync(cfg.dir)).toBe(false)
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true })
+    }
   })
 })

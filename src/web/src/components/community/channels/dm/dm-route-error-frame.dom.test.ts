@@ -7,7 +7,7 @@ vi.mock("@/components/ui/button", () => ({
   Button: ({ children, size: _size, variant: _variant, ...props }:
     PropsWithChildren<Record<string, unknown>>) => createElement("button", props, children),
 }))
-vi.mock("./dm-header", () => ({
+vi.mock("./dm-header-skeleton", () => ({
   DmHeaderSkeleton: ({ titleState }: { titleState?: string }) => createElement("div", { "data-testid": "dm-header-skeleton", "data-title-state": titleState }),
 }))
 vi.mock("@/components/community/messages/composer/composer", () => ({

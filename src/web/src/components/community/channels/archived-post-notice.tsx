@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react"
 import * as m from "#paraglide/messages"
-import { FORUM_ARCHIVE_TAG } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG } from "@alook/shared/constants/community"
 import { Archive, ChevronRight } from "@/components/icons/lucide"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { useUpdatePostTags } from "@/hooks/community/mutations/forum"

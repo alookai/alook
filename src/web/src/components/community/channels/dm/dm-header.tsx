@@ -1,9 +1,7 @@
 import * as m from "#paraglide/messages"
 import { community_channels_dm_legacy_mentions_note } from "#paraglide/messages/community_channels_dm_legacy_mentions_note"
 import { community_channels_dm_notifications_aria } from "#paraglide/messages/community_channels_dm_notifications_aria"
-import { community_channels_dm_retry_recipient } from "#paraglide/messages/community_channels_dm_retry_recipient"
 import { getNotifLevelCopy } from "@/lib/community/channels/notif-level-copy"
-import { RotateCcw } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import {
@@ -13,8 +11,6 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { IconButton } from "@/components/ui/icon-button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { Avatar } from "../../community-avatar"
@@ -23,6 +19,9 @@ import type { DM } from "@/lib/community/models/people"
 import { tid } from "@/lib/community/testids"
 import { NotifBellGlyph } from "../channel-header"
 import { MessageHeader, MessageHeaderMobileBack, MessageHeaderTitlePlaceholder, type MessageHeaderTitleState } from "../message-header"
+import { DmHeaderSkeleton, RetryRecipient } from "./dm-header-skeleton"
+
+export { DmHeaderSkeleton }
 
 export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "ready", notifLevel, onSetNotifLevel, onRetryIdentity, retryingIdentity }: {
   dm: DM
@@ -62,21 +61,6 @@ export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "read
       actions={onRetryIdentity || notifLevel ? <>{onRetryIdentity && <RetryRecipient onRetry={onRetryIdentity} retrying={retryingIdentity} />}
         {notifLevel && <DmNotifDropdown level={notifLevel} onSetLevel={onSetNotifLevel} />}</> : undefined}
     />
-  )
-}
-
-function RetryRecipient({ onRetry, retrying }: { onRetry: () => void; retrying?: boolean }) {
-  return (
-    <IconButton
-      variant="ghost"
-      size="icon-sm"
-      className="size-11 sm:size-7"
-      tooltip={community_channels_dm_retry_recipient()}
-      disabled={retrying}
-      onClick={onRetry}
-    >
-      <RotateCcw className="size-4" />
-    </IconButton>
   )
 }
 
@@ -141,25 +125,5 @@ function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
-  )
-}
-
-export function DmHeaderSkeleton({ onBack, onRetryIdentity, retryingIdentity, titleState = "pending" }: { onBack?: () => void; onRetryIdentity?: () => void; retryingIdentity?: boolean; titleState?: Exclude<MessageHeaderTitleState, "ready"> }) {
-  return (
-    <MessageHeader
-      leading={onBack && onRetryIdentity ? <MessageHeaderMobileBack onNavigate={onBack} /> : onBack ? (
-        <div data-slot="loading-mobile-leading" aria-hidden className="-ml-3 grid size-11 shrink-0 place-items-center sm:hidden">
-          <Skeleton className="size-6 rounded-md" />
-        </div>
-      ) : undefined}
-      identityClassName="gap-2"
-      identity={(
-        <>
-          <Skeleton className="size-6 rounded-full" />
-          <MessageHeaderTitlePlaceholder state={titleState} />
-        </>
-      )}
-      actions={onRetryIdentity ? <RetryRecipient onRetry={onRetryIdentity} retrying={retryingIdentity} /> : <Skeleton className="size-7 rounded-md" />}
-    />
   )
 }
