@@ -755,4 +755,140 @@ describe("thin edge Worker runtime", () => {
       errorSpy.mockRestore()
     }
   })
+
+  it("adds X-Robots-Tag: noindex, nofollow across staging.alook.ai and ENVIRONMENT=staging while leaving alook.ai untouched", async () => {
+    const assets = makeAssets({
+      "/": '<html lang="en">home-en</html>',
+      "/_locales/zh-CN": '<html lang="zh-CN">home-zh</html>',
+      "/pricing": '<html lang="en">pricing-en</html>',
+      "/pricing.txt": "0:pricing-en-rsc",
+      "/solutions": '<html lang="en">solutions-en</html>',
+      "/tools/agents-md-generator": '<html lang="en">tool-en</html>',
+      "/sign-in": '<html lang="en">signin-en</html>',
+      "/c": '<html lang="en">shell-en</html>',
+      "/404": "<main>404</main>",
+    })
+    const blogWorker = {
+      fetch: vi.fn(async (req: Request) => {
+        if (new URL(req.url).pathname === "/blog/not-modified") {
+          return new Response(null, { status: 304, headers: { ETag: '"v1"' } })
+        }
+        return new Response("<article>blog</article>", {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        })
+      }),
+      getDiscoveryManifest: vi.fn(async () => ({ version: 1 as const, posts: [] })),
+    } as unknown as Fetcher
+    const baseEnv: WebWorkerEnv = {
+      ASSETS: assets,
+      BLOG_WORKER: blogWorker,
+      BLOG_DISCOVERY_REQUIRED: "false",
+    }
+
+    const stagingPaths = [
+      "/",
+      "/pricing",
+      "/pricing.txt",
+      "/solutions",
+      "/tools/agents-md-generator",
+      "/sitemap.xml",
+      "/llms.txt",
+      "/blog/post",
+      "/sign-in",
+      "/c",
+    ]
+    for (const pathname of stagingPaths) {
+      const res = await runFetch(`https://staging.alook.ai${pathname}`, baseEnv)
+      expect(res.status, pathname).toBe(200)
+      expect(res.headers.get("X-Robots-Tag"), pathname).toBe("noindex, nofollow")
+    }
+
+    // Localized GET, HEAD, 304, 404, 405, and 301 on staging.alook.ai all receive noindex, nofollow.
+    const zhStaging = await runFetch("https://staging.alook.ai/", baseEnv, {
+      headers: { "Accept-Language": "zh-CN" },
+    })
+    expect(zhStaging.status).toBe(200)
+    expect(zhStaging.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await zhStaging.text()).toContain("home-zh")
+
+    const headStaging = await runFetch("https://staging.alook.ai/pricing", baseEnv, { method: "HEAD" })
+    expect(headStaging.status).toBe(200)
+    expect(headStaging.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await headStaging.text()).toBe("")
+
+    const notModified = await runFetch("https://staging.alook.ai/blog/not-modified", baseEnv)
+    expect(notModified.status).toBe(304)
+    expect(notModified.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await notModified.text()).toBe("")
+
+    const notFound = await runFetch("https://staging.alook.ai/missing-page", baseEnv)
+    expect(notFound.status).toBe(404)
+    expect(notFound.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+
+    const methodNotAllowed = await runFetch("https://staging.alook.ai/pricing", baseEnv, { method: "POST" })
+    expect(methodNotAllowed.status).toBe(405)
+    expect(methodNotAllowed.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+
+    const httpRedirect = await runFetch("http://staging.alook.ai/pricing", baseEnv, {
+      headers: { "x-forwarded-proto": "http" },
+    })
+    expect(httpRedirect.status).toBe(301)
+    expect(httpRedirect.headers.get("Location")).toBe("https://staging.alook.ai/pricing")
+    expect(httpRedirect.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+
+    // ENVIRONMENT="staging" (case/whitespace-insensitive) also enforces noindex, nofollow on any host.
+    const envStaging = await runFetch("https://preview.example.com/pricing", {
+      ...baseEnv,
+      ENVIRONMENT: " STAGING ",
+    })
+    expect(envStaging.status).toBe(200)
+    expect(envStaging.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+
+    // 101 WebSocket upgrade responses pass through unmodified without re-wrapping.
+    const wsUpgradeRes = { status: 101, headers: new Headers() } as unknown as Response
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(wsUpgradeRes)
+    try {
+      const wsRes = await runFetch(
+        "http://127.0.0.1:15210/api/ws/user",
+        {
+          ...baseEnv,
+          ALOOK_SELF_HOSTED: "1",
+          DEV_WS_DO_URL: "http://localhost:15212",
+          ENVIRONMENT: "staging",
+        },
+        { headers: { Upgrade: "websocket" } },
+      )
+      expect(wsRes).toBe(wsUpgradeRes)
+      expect(wsRes.status).toBe(101)
+    } finally {
+      fetchSpy.mockRestore()
+    }
+
+    // Production alook.ai behavior remains 100% unchanged (both unset and ENVIRONMENT="production").
+    const prodPublicPaths = [
+      "/",
+      "/pricing",
+      "/pricing.txt",
+      "/solutions",
+      "/tools/agents-md-generator",
+      "/sitemap.xml",
+      "/llms.txt",
+      "/blog/post",
+    ]
+    for (const prodEnv of [baseEnv, { ...baseEnv, ENVIRONMENT: "production" }]) {
+      for (const publicPath of prodPublicPaths) {
+        const res = await runFetch(`https://alook.ai${publicPath}`, prodEnv)
+        expect(res.status, publicPath).toBe(200)
+        expect(res.headers.get("X-Robots-Tag"), publicPath).toBeNull()
+      }
+      const prodNotFound = await runFetch("https://alook.ai/missing-page", prodEnv)
+      expect(prodNotFound.status).toBe(404)
+      expect(prodNotFound.headers.get("X-Robots-Tag")).toBe("noindex")
+
+      const prodSignIn = await runFetch("https://alook.ai/sign-in", prodEnv)
+      expect(prodSignIn.status).toBe(200)
+      expect(prodSignIn.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    }
+  })
 })
