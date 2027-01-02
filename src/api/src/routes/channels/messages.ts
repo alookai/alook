@@ -4,7 +4,7 @@ import {
   requestedCommunityContract,
   requestsCommunityContract,
 } from "@alook/shared"
-import { queries } from "@alook/shared/db"
+import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { apiError } from "../../middleware/api-error"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -92,22 +92,30 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
       const limit = parseStrictIntParam(params.get("limit"), 1)
       if (!limit.ok) return apiError(c, 400, "invalid_request", "invalid limit parameter")
 
-      const { items, hasMore, latestSeq } = await queries.communityAgentInbox.listMessagesBySeq(
-        db,
-        { channelId },
-        {
-          before: before.value,
-          after: after.value,
-          around: around.value,
-          limit: limit.value,
-        },
+      const { items, hasMore, latestSeq } = await withD1Retry(
+        () =>
+          queries.communityAgentInbox.listMessagesBySeq(
+            db,
+            { channelId },
+            {
+              before: before.value,
+              after: after.value,
+              around: around.value,
+              limit: limit.value,
+            },
+          ),
+        { route: "community/channels/messages:list-by-seq" },
       )
-      const messages = await queries.communityAgentInbox.toAgentMessages(
-        db,
-        items,
-        actor.userId,
-        undefined,
-        actor.kind === "bot" ? { botOwnerId: actor.ownerUserId } : undefined,
+      const messages = await withD1Retry(
+        () =>
+          queries.communityAgentInbox.toAgentMessages(
+            db,
+            items,
+            actor.userId,
+            undefined,
+            actor.kind === "bot" ? { botOwnerId: actor.ownerUserId } : undefined,
+          ),
+        { route: "community/channels/messages:to-agent-messages" },
       )
       return c.json({
         items: messages,
@@ -267,7 +275,10 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     const access = await requireMessageSurfaceAccess(db, channelId, userId)
     if (!access.ok) return c.json({ error: access.error }, access.status)
 
-    const message = await queries.communityMessage.getMessageByChannelAndSeq(db, { channelId }, seq)
+    const message = await withD1Retry(
+      () => queries.communityMessage.getMessageByChannelAndSeq(db, { channelId }, seq),
+      { route: "community/channels/messages:by-seq" },
+    )
     if (!message) return apiError(c, 404, "message_not_found", "not_found")
 
     return c.json({ id: message.id })
@@ -275,6 +286,9 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
   .get("/:id/messages/tags", requireHumanAuth(), async (c) => {
     const [ctx, err] = await resolveChannelAccessRead(c)
     if (err) return err
-    const tags = await queries.communityMessageTag.listDistinctTagsForChannel(ctx.db, ctx.channelId)
+    const tags = await withD1Retry(
+      () => queries.communityMessageTag.listDistinctTagsForChannel(ctx.db, ctx.channelId),
+      { route: "community/channels/messages:tags" },
+    )
     return c.json({ tags })
   })
