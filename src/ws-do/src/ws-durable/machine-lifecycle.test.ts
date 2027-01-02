@@ -469,13 +469,16 @@ describe("WebSocketDurableObject", () => {
       expect(storage.setAlarm).not.toHaveBeenCalled()
     })
 
-    it("reschedules the exact heartbeat when live heartbeat touch rejects", async () => {
+    it("reschedules the jittered heartbeat when live heartbeat touch rejects", async () => {
       vi.spyOn(Date, "now").mockReturnValue(4_000_000)
       const { durable, storage } = createHeartbeatDO(4_000_000)
       mockTouchMachineHeartbeat.mockRejectedValueOnce(new Error("d1 unavailable"))
 
       await expect(durable.alarm()).resolves.toBeUndefined()
-      expect(storage.setAlarm).toHaveBeenCalledWith(4_060_000)
+      expect(storage.setAlarm).toHaveBeenCalledTimes(1)
+      const target = storage.setAlarm.mock.calls[0]![0] as number
+      expect(target).toBeGreaterThanOrEqual(4_055_000)
+      expect(target).toBeLessThanOrEqual(4_065_000)
     })
 
     it("reschedules without broadcasting when current-epoch heartbeat is a guarded no-op", async () => {
@@ -484,7 +487,10 @@ describe("WebSocketDurableObject", () => {
       mockTouchMachineHeartbeat.mockResolvedValueOnce(null)
 
       await expect(durable.alarm()).resolves.toBeUndefined()
-      expect(storage.setAlarm).toHaveBeenCalledWith(5_060_000)
+      expect(storage.setAlarm).toHaveBeenCalledTimes(1)
+      const target = storage.setAlarm.mock.calls[0]![0] as number
+      expect(target).toBeGreaterThanOrEqual(5_055_000)
+      expect(target).toBeLessThanOrEqual(5_065_000)
       expect(mockStubFetch).not.toHaveBeenCalled()
     })
 
@@ -572,19 +578,22 @@ describe("WebSocketDurableObject", () => {
       }))
 
       // Advance 35 minutes (> 30m ROOM_ENTRY_TTL_MS) with 60s machine heartbeats and zero bot activity.
+      mockTouchMachineHeartbeat.mockImplementation(async () => makeMachineTransition({
+        machine: { id: "cm_idle", lastSeenAt: new Date(Date.now()).toISOString() },
+        priorLastSeenAt: new Date(Date.now() - 60_000).toISOString(),
+        priorDaemonVersion: "1.0.0",
+      }))
       for (let minute = 1; minute <= 35; minute++) {
         vi.advanceTimersByTime(60_000)
-        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
-          machine: { id: "cm_idle", lastSeenAt: new Date(Date.now()).toISOString() },
-          priorLastSeenAt: new Date(Date.now() - 60_000).toISOString(),
-          priorDaemonVersion: "1.0.0",
-        }))
         ws.send.mockClear()
         await durable.alarm()
         const [hb] = readSentFrames<{ type: string; nonce: string }>(ws)
         expect(hb!.type).toBe("machine:heartbeat")
         await sendWsJson(durable, ws, { type: "machine_heartbeat_ack", nonce: hb!.nonce })
       }
+      // Pure keepalive D1 renew is throttled to 5 minutes (7 calls across 35m instead of 35).
+      expect(mockTouchMachineHeartbeat).toHaveBeenCalledTimes(7)
+      mockTouchMachineHeartbeat.mockReset()
 
       // Throttled to 10-minute intervals: renewed at 10m, 20m, and 30m (not every 60s).
       expect(renewCalls).toEqual([
@@ -1715,6 +1724,87 @@ describe("WebSocketDurableObject", () => {
         d1Gate.resolve(null)
         expect(await pending).toBe(false)
         expectMachineKeys(guarded.store, true)
+      }
+    })
+
+    it("jitters heartbeat alarms, throttles keepalive D1 renew to 5m, and bypasses on pending sync", async () => {
+      vi.useFakeTimers()
+      const startMs = Date.UTC(2027, 0, 2, 10, 0, 0)
+      vi.setSystemTime(startMs)
+      const randomSpy = vi.spyOn(Math, "random")
+      try {
+        // 1. Alarm jitter breaks millisecond-aligned herds across different random samples.
+        const scheduledTargets: number[] = []
+        for (const sample of [0, 0.5, 0.99]) {
+          randomSpy.mockReturnValueOnce(sample)
+          const { durable, storage } = createHeartbeatDO(startMs, "hash-jitter", true)
+          mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
+          await durable.alarm()
+          scheduledTargets.push(storage.setAlarm.mock.calls.at(-1)![0] as number)
+        }
+        expect(new Set(scheduledTargets).size).toBe(3)
+        expect(scheduledTargets[0]).toBe(startMs + 55_000)
+        expect(scheduledTargets[1]).toBe(startMs + 60_000)
+        expect(scheduledTargets[2]!).toBeGreaterThan(startMs + 64_000)
+        expect(scheduledTargets[2]!).toBeLessThan(startMs + 65_000)
+
+        // 2. Ready stamps lastLeaseRenewedAt: 4 consecutive 60s alarms keep WS pings live with 0 D1 renew calls;
+        //    the 5th alarm at +300s renews once in D1.
+        const { durable, store, ws } = createConnectedMachineDO(
+          { credentialHash: "hash-throttle" },
+          { connectedAt: startMs },
+          { handle: true },
+        )
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+          machine: { lastSeenAt: new Date(startMs).toISOString() },
+          priorStatus: "online",
+        }))
+        await sendWsJson(durable, ws, makeReadyFrame())
+        expect((ws._attachment as any).lastLeaseRenewedAt).toBe(startMs)
+        mockTouchMachineHeartbeat.mockClear()
+
+        for (let i = 1; i <= 4; i++) {
+          vi.advanceTimersByTime(60_000)
+          ws.send.mockClear()
+          await durable.alarm()
+          const [hb] = readSentFrames<{ type: string; nonce: string }>(ws)
+          expect(hb?.type).toBe("machine:heartbeat")
+          await sendWsJson(durable, ws, { type: "machine_heartbeat_ack", nonce: hb!.nonce })
+        }
+        expect(mockTouchMachineHeartbeat).not.toHaveBeenCalled()
+
+        vi.advanceTimersByTime(60_000)
+        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+          machine: { lastSeenAt: new Date(startMs + 300_000).toISOString() },
+        }))
+        await durable.alarm()
+        expect(mockTouchMachineHeartbeat).toHaveBeenCalledTimes(1)
+        expect((ws._attachment as any).lastLeaseRenewedAt).toBe(startMs + 300_000)
+        const [hb5] = readSentFrames<{ type: string; nonce: string }>(ws)
+        await sendWsJson(durable, ws, { type: "machine_heartbeat_ack", nonce: hb5!.nonce })
+
+        // 3. Pending online sync bypasses the 5m throttle immediately on the very next alarm.
+        store.set("machine_pending_sync", { onlinePresence: true })
+        const pendingDO = createConnectedMachineDO(
+          { credentialHash: "hash-throttle" },
+          {
+            controlHeartbeat: true,
+            lastHeartbeatAckAt: startMs + 300_000,
+            lastLeaseRenewedAt: startMs + 300_000,
+          },
+          { handle: true },
+        )
+        pendingDO.store.set("machine_pending_sync", { onlinePresence: true })
+        vi.advanceTimersByTime(60_000)
+        mockTouchMachineHeartbeat.mockClear()
+        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+          machine: { lastSeenAt: new Date(startMs + 360_000).toISOString() },
+        }))
+        await pendingDO.durable.alarm()
+        expect(mockTouchMachineHeartbeat).toHaveBeenCalledTimes(1)
+      } finally {
+        randomSpy.mockRestore()
+        vi.useRealTimers()
       }
     })
   })

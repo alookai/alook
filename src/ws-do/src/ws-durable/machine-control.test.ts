@@ -281,7 +281,10 @@ describe("WebSocketDurableObject", () => {
           }],
           ["community-machine-handle", { userId: "u_1", machineId: "cm_1" }],
         ])
-        expect(storage.setAlarm).toHaveBeenCalledWith(1_060_000)
+        expect(storage.setAlarm).toHaveBeenCalledTimes(1)
+        const scheduledAt = storage.setAlarm.mock.calls[0]![0] as number
+        expect(scheduledAt).toBeGreaterThanOrEqual(1_055_000)
+        expect(scheduledAt).toBeLessThanOrEqual(1_065_000)
         const order = [
           mockHashCredential.mock.invocationCallOrder[0],
           mockFindCredentialByHash.mock.invocationCallOrder[0],
@@ -348,7 +351,10 @@ describe("WebSocketDurableObject", () => {
         await first.durable.fetch(new Request("http://internal/", {
           headers: { Upgrade: "websocket", Authorization: "Bearer cmk_first" },
         }))
-        expect(first.storage.setAlarm).toHaveBeenCalledWith(2_060_000)
+        expect(first.storage.setAlarm).toHaveBeenCalledTimes(1)
+        const firstAlarm = first.storage.setAlarm.mock.calls[0]![0] as number
+        expect(firstAlarm).toBeGreaterThanOrEqual(2_055_000)
+        expect(firstAlarm).toBeLessThanOrEqual(2_065_000)
 
         const second = createDO()
         await second.storage.setAlarm(2_120_000)
@@ -356,7 +362,10 @@ describe("WebSocketDurableObject", () => {
         await second.durable.fetch(new Request("http://internal/", {
           headers: { Upgrade: "websocket", Authorization: "Bearer cmk_second" },
         }))
-        expect(second.storage.setAlarm).toHaveBeenCalledWith(2_060_000)
+        expect(second.storage.setAlarm).toHaveBeenCalledTimes(1)
+        const secondAlarm = second.storage.setAlarm.mock.calls[0]![0] as number
+        expect(secondAlarm).toBeGreaterThanOrEqual(2_055_000)
+        expect(secondAlarm).toBeLessThanOrEqual(2_065_000)
       })
 
       it("rejects malformed model and provider switch JSON before forwarding or storage", async () => {

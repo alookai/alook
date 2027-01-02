@@ -559,6 +559,7 @@ describe("listOwnedBotActivityEvents", () => {
       ).toBe(502)
 
       // Complete one full AUDIT_LOG_PRUNE_INTERVAL window: prune must trigger once and trim back to 500.
+      const phase = Math.floor(0.5 * q.AUDIT_LOG_PRUNE_INTERVAL)
       const selectSpy = vi.spyOn(db, "select")
       for (let i = 1; i < q.AUDIT_LOG_PRUNE_INTERVAL; i++) {
         await q.insertBotActivityEventAndPrune(db, {
@@ -572,9 +573,66 @@ describe("listOwnedBotActivityEvents", () => {
       expect(selectSpy).toHaveBeenCalledTimes(1)
       expect(
         (sqlite.prepare("SELECT count(*) AS count FROM community_bot_activity_event WHERE bot_id = 'empty_bot'").get() as { count: number }).count,
-      ).toBe(500 + (q.AUDIT_LOG_PRUNE_INTERVAL - 1 - (q.AUDIT_LOG_PRUNE_INTERVAL - 125)))
+      ).toBe(500 + (q.AUDIT_LOG_PRUNE_INTERVAL - 1 - (q.AUDIT_LOG_PRUNE_INTERVAL - phase)))
     } finally {
       randomSpy.mockRestore()
+    }
+  })
+
+  it("bounds each prune DELETE to FIFO LIMIT 100 via covering index + rowid with zero TEMP B-TREE", async () => {
+    expect(q.AUDIT_LOG_PRUNE_INTERVAL).toBe(50)
+    expect(q.AUDIT_LOG_PRUNE_BATCH_SIZE).toBe(100)
+    const executed: Array<{ sql: string; params: unknown[] }> = []
+    const migrated = createMigratedDb({ logQuery(sql, params) { executed.push({ sql, params }) } })
+    try {
+      migrated.sqlite.exec(`
+        INSERT INTO user (id, name, email, isBot, ownerUserId)
+        VALUES ('owner_1', 'Owner', 'owner@example.com', 0, NULL),
+               ('bot_1', 'Bot', 'bot@example.com', 1, 'owner_1');
+      `)
+      const insertStmt = migrated.sqlite.prepare(`
+        INSERT INTO community_bot_activity_event (id, bot_id, kind, payload, created_at)
+        VALUES (?, 'bot_1', 'tool_call', '{}', ?)
+      `)
+      for (let i = 0; i < 650; i++) {
+        insertStmt.run(
+          `b_${String(i).padStart(4, "0")}`,
+          `2026-09-01T00:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`,
+        )
+      }
+      const countRows = () =>
+        (migrated.sqlite.prepare(
+          "SELECT count(*) AS count FROM community_bot_activity_event WHERE bot_id = 'bot_1'",
+        ).get() as { count: number }).count
+      const newestSql =
+        "SELECT id FROM community_bot_activity_event WHERE bot_id = 'bot_1' ORDER BY created_at DESC, id DESC LIMIT 1"
+      const oldestSql =
+        "SELECT id FROM community_bot_activity_event WHERE bot_id = 'bot_1' ORDER BY created_at ASC, id ASC LIMIT 1"
+
+      // Batch 1 deletes oldest 100 rows (b_0000..b_0099) in FIFO order — zero history holes.
+      executed.length = 0
+      await q.pruneBotActivityEvents(migrated.db, "bot_1")
+      expect(countRows()).toBe(550)
+      expect(migrated.sqlite.prepare(oldestSql).get()).toEqual({ id: "b_0100" })
+      expect(migrated.sqlite.prepare(newestSql).get()).toEqual({ id: "b_0649" })
+      const deleteQuery = executed.find((entry) => entry.sql.toLowerCase().startsWith("delete"))
+      expect(deleteQuery).toBeDefined()
+      const plan = migrated.sqlite
+        .prepare(`EXPLAIN QUERY PLAN ${deleteQuery!.sql}`)
+        .all(...deleteQuery!.params)
+        .map((row: any) => String(row.detail))
+        .join(" | ")
+      expect(plan).toContain("COVERING INDEX idx_bot_activity_event_bot_created")
+      expect(plan).toContain("INTEGER PRIMARY KEY")
+      expect(plan).not.toContain("TEMP B-TREE")
+
+      // Batch 2 finishes draining the remaining 50 overflow rows to exact 500 newest contiguous rows.
+      await q.pruneBotActivityEvents(migrated.db, "bot_1")
+      expect(countRows()).toBe(500)
+      expect(migrated.sqlite.prepare(oldestSql).get()).toEqual({ id: "b_0150" })
+      expect(migrated.sqlite.prepare(newestSql).get()).toEqual({ id: "b_0649" })
+    } finally {
+      migrated.sqlite.close()
     }
   })
 })

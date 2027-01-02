@@ -17,7 +17,8 @@ import { runChunkedBatchDynamic } from "../../batch";
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 export const AUDIT_LOG_MAX_ROWS_PER_BOT = 500;
-export const AUDIT_LOG_PRUNE_INTERVAL = 250;
+export const AUDIT_LOG_PRUNE_INTERVAL = 50;
+export const AUDIT_LOG_PRUNE_BATCH_SIZE = 100;
 
 const botAuditPruneCounters = new Map<string, number>();
 
@@ -148,10 +149,13 @@ function buildPruneDeleteStatement(
   return db
     .delete(communityBotActivityEvent)
     .where(
-      and(
-        eq(communityBotActivityEvent.botId, botId),
-        sql`(${createdAtCol}, ${idCol}) <= (${cutoff.createdAt}, ${cutoff.id})`,
-      ),
+      sql`rowid IN (
+        SELECT rowid FROM ${communityBotActivityEvent}
+        WHERE ${eq(communityBotActivityEvent.botId, botId)}
+          AND (${createdAtCol}, ${idCol}) <= (${cutoff.createdAt}, ${cutoff.id})
+        ORDER BY ${createdAtCol} ASC, ${idCol} ASC
+        LIMIT ${AUDIT_LOG_PRUNE_BATCH_SIZE}
+      )`,
     );
 }
 

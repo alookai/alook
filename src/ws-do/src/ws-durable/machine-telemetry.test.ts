@@ -615,10 +615,15 @@ describe("WebSocketDurableObject", () => {
       expect(hasBatchSql("community_machine_backend_quota")).toBe(true)
     })
 
-    it("coalesces identical multi-bot quota writes within TTL, bypasses on change or expiry, and never caches failed batches", async () => {
+    it("coalesces multi-bot quota writes ignoring ticking freshForSeconds and retries failed batches", async () => {
       const { durable, ws } = setupCodexQuotaTest()
-      const sendQuota = async (agentId: string, usedPercent: number, expectedCalls: number) => {
-        await sendActivity(durable, ws, { agentId, quota: makeCodexQuota(usedPercent, 90, "Plus") })
+      const sendQuota = async (
+        agentId: string,
+        usedPercent: number,
+        expectedCalls: number,
+        freshForSeconds = 90,
+      ) => {
+        await sendActivity(durable, ws, { agentId, quota: makeCodexQuota(usedPercent, freshForSeconds, "Plus") })
         expect(mockD1Batch).toHaveBeenCalledTimes(expectedCalls)
       }
 
@@ -627,16 +632,22 @@ describe("WebSocketDurableObject", () => {
       await sendQuota("bot_2", 20, 2)
 
       vi.advanceTimersByTime(10_000)
-      await sendQuota("bot_3", 20, 2)
+      // Ticking freshForSeconds (90 -> 80) must NOT break the quota dedupe fingerprint.
+      await sendQuota("bot_3", 20, 2, 80)
 
       vi.advanceTimersByTime(5_000)
-      await sendQuota("bot_1", 25, 3)
+      await sendQuota("bot_1", 25, 3, 90)
 
+      // 30s < floor(90 * 600) = 54s -> still coalesced!
       vi.advanceTimersByTime(30_000)
-      await sendQuota("bot_2", 25, 4)
+      await sendQuota("bot_2", 25, 3, 60)
+
+      // Crossing 54s threshold -> expires and writes to D1.
+      vi.advanceTimersByTime(24_000)
+      await sendQuota("bot_2", 25, 4, 90)
     })
 
-    it("primes the DO quota cache from ready frames so immediate duplicate activity frames are coalesced", async () => {
+    it("primes DO quota cache from ready frames and batch-writes only quotasChanged on later ready", async () => {
       const { durable, ws } = setupCodexQuotaTest()
       const quotaSnapshot = makeCodexQuota(40, 300, "Plus")
       const ready = makeCodexReady([quotaSnapshot])
@@ -644,9 +655,13 @@ describe("WebSocketDurableObject", () => {
       await sendWsJson(durable, ws, ready)
       expect(mockD1Batch).toHaveBeenCalledTimes(1)
       vi.advanceTimersByTime(15_000)
-      await sendActivity(durable, ws, { quota: quotaSnapshot })
+      await sendActivity(durable, ws, { quota: makeCodexQuota(40, 285, "Plus") })
       expect(mockD1Batch).toHaveBeenCalledTimes(1)
-      await sendWsJson(durable, ws, ready)
+      // Semantically unchanged ready frame within TTL skips DB.batch completely.
+      await sendWsJson(durable, ws, makeCodexReady([makeCodexQuota(40, 280, "Plus")]))
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+      // Changed quota in ready writes only the changed backend.
+      await sendWsJson(durable, ws, makeCodexReady([makeCodexQuota(55, 300, "Plus")]))
       expect(mockD1Batch).toHaveBeenCalledTimes(2)
     })
 
@@ -687,7 +702,7 @@ describe("WebSocketDurableObject", () => {
 
     it("notifies only the owner when the stored model changes, without sending model or session data", async () => {
       const { durable, env, ws } = setupActivity({ binding: ACTIVE_BOT_BINDING, profile: THINKING_PROFILE })
-      mockRecordBotModelObservation.mockReset().mockResolvedValueOnce(false).mockResolvedValue(true)
+      mockRecordBotModelObservation.mockReset().mockResolvedValueOnce("rejected").mockResolvedValue("written")
       mockStubFetch.mockClear()
 
       const send = (model: string, seconds: number) => sendActivity(durable, ws, {
@@ -719,7 +734,7 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("deduplicates model_observation writes in DO memory, retries after error, and invalidates on bot:updated", async () => {
-      mockRecordBotModelObservation.mockReset().mockResolvedValue(true)
+      mockRecordBotModelObservation.mockReset().mockResolvedValue("written")
       const { durable, ws } = setupActivity({ binding: ACTIVE_BOT_BINDING, profile: THINKING_PROFILE })
       const sendObs = async (observedAt: string, expectedCalls: number, model = "gpt-5.4") => {
         await sendActivity(durable, ws, { modelObservation: makeModelObservation({ model, observedAt }) })
@@ -1758,6 +1773,382 @@ describe("WebSocketDurableObject", () => {
         sendAudit(std.durable, std.ws, TOOL_READ_EVENT, { eventId: "ev_std_closed" }),
       ).resolves.toBeUndefined()
       expect(std.ws.send).not.toHaveBeenCalled()
+    })
+
+    it("persists dedupe fingerprints in one DO KV key across hibernation and clears on removal", async () => {
+      freezeTime("2027-01-02T10:00:00.000Z")
+      const first = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex-cli", machineTimeZone: "UTC" },
+        profile: THINKING_PROFILE,
+      })
+      mockRecordBotModelObservation.mockReset().mockResolvedValue("written")
+
+      const usage = [
+        makeDailyUsage("2027-01-01", { input: 100, output: 20, cache: 5, activeMs: 10_000 }),
+        makeDailyUsage("2027-01-02", { input: 50, output: 10, cache: 0, activeMs: 5_000 }),
+      ]
+      const turnEnds = [{ botId: "bot_1", day: "2027-01-02", reasons: { completed: 1 } }]
+      const quota1 = makeCodexQuota(30, 300, "Plus")
+      const model1 = makeModelObservation({
+        backendId: "codex-cli",
+        model: "gpt-5.4",
+        observedAt: "2027-01-02T10:00:00.000Z",
+      })
+
+      await sendActivity(first.durable, first.ws, {
+        usageTimeZone: "UTC",
+        usageDay: "2027-01-02",
+        dailyUsage: usage,
+        dailyTurnEnds: turnEnds,
+        quota: quota1,
+        modelObservation: model1,
+      })
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+      expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(1)
+      expect(first.store.has("telemetry_dedupe_v1")).toBe(true)
+
+      // Simulate DO hibernation restart: brand-new DO instance sharing the exact same DO KV backing store.
+      const resumed = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex-cli", machineTimeZone: "UTC" },
+        profile: THINKING_PROFILE,
+      })
+      resumed.store.set("telemetry_dedupe_v1", structuredClone(first.store.get("telemetry_dedupe_v1")))
+      resumed.storage.get.mockClear()
+      resumed.storage.put.mockClear()
+      mockD1Batch.mockClear()
+      mockRecordBotModelObservation.mockClear()
+
+      vi.advanceTimersByTime(30_000)
+      await sendActivity(resumed.durable, resumed.ws, {
+        usageTimeZone: "UTC",
+        usageDay: "2027-01-02",
+        dailyUsage: usage,
+        dailyTurnEnds: turnEnds,
+        quota: makeCodexQuota(30, 270, "Plus"),
+        modelObservation: { ...model1, observedAt: "2027-01-02T10:00:30.000Z" },
+      })
+      expect(mockD1Batch).not.toHaveBeenCalled()
+      expect(mockRecordBotModelObservation).not.toHaveBeenCalled()
+      expect(
+        resumed.storage.get.mock.calls.filter(([k]) => k === "telemetry_dedupe_v1"),
+      ).toHaveLength(1)
+      expect(
+        resumed.storage.put.mock.calls.filter(([k]) => k === "telemetry_dedupe_v1"),
+      ).toHaveLength(0)
+
+      // Second steady-state hit after wake performs 0 additional DO storage reads or writes.
+      resumed.storage.get.mockClear()
+      resumed.storage.put.mockClear()
+      await sendActivity(resumed.durable, resumed.ws, {
+        usageTimeZone: "UTC",
+        usageDay: "2027-01-02",
+        dailyUsage: usage,
+        dailyTurnEnds: turnEnds,
+        quota: makeCodexQuota(30, 250, "Plus"),
+        modelObservation: { ...model1, observedAt: "2027-01-02T10:00:50.000Z" },
+      })
+      expect(mockD1Batch).not.toHaveBeenCalled()
+      expect(mockRecordBotModelObservation).not.toHaveBeenCalled()
+      expect(resumed.storage.get.mock.calls.filter(([k]) => k === "telemetry_dedupe_v1")).toHaveLength(0)
+      expect(resumed.storage.put.mock.calls.filter(([k]) => k === "telemetry_dedupe_v1")).toHaveLength(0)
+
+      // bot:removed prunes bot_1 from DO KV while preserving machine quota entry.
+      await pushToDo(resumed.durable, { type: "bot:removed", agentId: "bot_1" })
+      const afterBotRemove = resumed.store.get("telemetry_dedupe_v1") as Record<string, unknown>
+      expect(afterBotRemove?.m).toBeUndefined()
+      expect(afterBotRemove?.u).toBeUndefined()
+      expect(afterBotRemove?.q).toBeDefined()
+
+      // force-close deletes the single DO KV key completely.
+      await resumed.durable.fetch(new Request("http://internal/force-close", { method: "POST" }))
+      expect(resumed.store.has("telemetry_dedupe_v1")).toBe(false)
+
+      // Cold bot:removed with only bot_1 persisted deletes telemetry_dedupe_v1 cleanly; storage errors fail open.
+      const botOnly = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex-cli", machineTimeZone: "UTC" },
+        profile: THINKING_PROFILE,
+      })
+      botOnly.store.set("telemetry_dedupe_v1", {
+        v: 1,
+        m: { bot_1: JSON.stringify(["cm_1", "codex-cli", 0, "gpt-5.4", "response", null, 0]) },
+      })
+      await pushToDo(botOnly.durable, { type: "bot:removed", agentId: "bot_1" })
+      expect(botOnly.store.has("telemetry_dedupe_v1")).toBe(false)
+
+      // Cold /push without agentId clears telemetry entries; storage errors fail open without throwing.
+      const errDo = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex-cli", machineTimeZone: "UTC" },
+        profile: THINKING_PROFILE,
+      })
+      const origGet = errDo.storage.get.getMockImplementation()!
+      errDo.storage.get.mockImplementation(async (key: string) => {
+        if (key === "telemetry_dedupe_v1") throw new Error("kv_get_boom")
+        return origGet(key)
+      })
+      errDo.storage.put.mockRejectedValueOnce(new Error("kv_put_boom"))
+      await sendActivity(errDo.durable, errDo.ws, {
+        usageTimeZone: "UTC",
+        usageDay: "2027-01-02",
+        dailyUsage: usage,
+      })
+      errDo.storage.get.mockImplementation(origGet)
+      await pushToDo(errDo.durable, { type: "bot:updated" })
+      const origDel = errDo.storage.delete.getMockImplementation()!
+      errDo.storage.delete.mockImplementation(async (key: string | string[]) => {
+        if (key === "telemetry_dedupe_v1") throw new Error("kv_del_boom")
+        return origDel(key)
+      })
+      await errDo.durable.fetch(new Request("http://internal/force-close", { method: "POST" }))
+    })
+
+    it("backfills model_observation only on unchanged/written, resists stale rejection & concurrent push", async () => {
+      freezeTime("2027-01-02T10:00:00.000Z")
+      const { durable, ws, store } = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex", runtimeConfigRevision: 2 },
+        profile: THINKING_PROFILE,
+      })
+      mockRecordBotModelObservation.mockReset().mockResolvedValue("unchanged")
+      mockStubFetch.mockClear()
+
+      const obs1 = makeModelObservation({
+        backendId: "codex",
+        runtimeConfigRevision: 2,
+        model: "gpt-5.4",
+        observedAt: "2027-01-02T10:00:00.000Z",
+      })
+      await sendActivity(durable, ws, { modelObservation: obs1 })
+      expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(1)
+      expect(await readStubFetchCalls("/community-broadcast")).toHaveLength(0)
+      expect(store.has("telemetry_dedupe_v1")).toBe(true)
+
+      // Next frame with newer observedAt and identical semantic fields skips D1 completely.
+      await sendActivity(durable, ws, {
+        modelObservation: { ...obs1, observedAt: "2027-01-02T10:01:00.000Z" },
+      })
+      expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(1)
+
+      // "rejected" (stale T1 <= T2 or soft-deleted bot) must NEVER poison the dedupe cache.
+      const rej = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex", runtimeConfigRevision: 2 },
+        profile: THINKING_PROFILE,
+      })
+      mockRecordBotModelObservation.mockReset().mockResolvedValue("rejected")
+      await sendActivity(rej.durable, rej.ws, { modelObservation: obs1 })
+      await sendActivity(rej.durable, rej.ws, {
+        modelObservation: { ...obs1, observedAt: "2027-01-02T10:02:00.000Z" },
+      })
+      expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(2)
+      expect(rej.store.has("telemetry_dedupe_v1")).toBe(false)
+
+      // Concurrent bot:updated while recordBotModelObservation is in-flight must fence cache backfill & broadcast.
+      const raced = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex", runtimeConfigRevision: 2 },
+        profile: THINKING_PROFILE,
+      })
+      mockStubFetch.mockClear()
+      let releaseWrite!: (v: "written") => void
+      mockRecordBotModelObservation.mockReset().mockImplementationOnce(
+        () => new Promise<"written">((resolve) => { releaseWrite = resolve }),
+      )
+      const inFlight = sendActivity(raced.durable, raced.ws, { modelObservation: obs1 })
+      await vi.waitFor(() => expect(releaseWrite).toBeDefined())
+      await pushToDo(raced.durable, { type: "bot:updated", agentId: "bot_1" })
+      releaseWrite("written")
+      await inFlight
+      expect(await readStubFetchCalls("/community-broadcast")).toHaveLength(0)
+      mockRecordBotModelObservation.mockResolvedValue("written")
+      await sendActivity(raced.durable, raced.ws, {
+        modelObservation: { ...obs1, observedAt: "2027-01-02T10:03:00.000Z" },
+      })
+      expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(2)
+    })
+
+    it("refreshes quota on fresh poll after decay (t=0 300s -> t=250 50s -> t=300 300s)", async () => {
+      freezeTime("2027-01-02T10:00:00.000Z")
+      const { durable, ws } = setupCodexQuotaTest()
+
+      await sendWsJson(durable, ws, makeCodexReady([makeCodexQuota(25, 300, "Plus")]))
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+
+      // t=250s: aged snapshot with freshForSeconds=50 exceeds coalesce TTL (180s) -> writes with expiresAt=t+300s.
+      vi.advanceTimersByTime(250_000)
+      await sendWsJson(durable, ws, makeCodexReady([makeCodexQuota(25, 50, "Plus")]))
+      expect(mockD1Batch).toHaveBeenCalledTimes(2)
+
+      // t=300s: fresh poll extends expiry from t+300s to t+600s (+300s > 60s) -> MUST write to D1!
+      vi.advanceTimersByTime(50_000)
+      await sendWsJson(durable, ws, makeCodexReady([makeCodexQuota(25, 300, "Plus")]))
+      expect(mockD1Batch).toHaveBeenCalledTimes(3)
+    })
+
+    it("never resurrects DO KV dedupe when force-close or bot:removed races an in-flight storage.put", async () => {
+      freezeTime("2027-01-02T10:00:00.000Z")
+      const usage = [makeDailyUsage("2027-01-02", { input: 50, output: 10, cache: 0 })]
+
+      // (a) force-close while first-ever storage.put is suspended -> key is deleted after put settles.
+      const fc = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex-cli", machineTimeZone: "UTC" },
+        profile: THINKING_PROFILE,
+      })
+      const origFcPut = fc.storage.put.getMockImplementation()!
+      let releaseFcPut!: () => void
+      fc.storage.put.mockImplementation(async (key: string | Record<string, unknown>, val?: unknown) => {
+        if (key === "telemetry_dedupe_v1") {
+          await new Promise<void>((resolve) => { releaseFcPut = resolve })
+        }
+        return origFcPut(key, val)
+      })
+      const fcActivity = sendActivity(fc.durable, fc.ws, {
+        usageTimeZone: "UTC",
+        usageDay: "2027-01-02",
+        dailyUsage: usage,
+      })
+      await vi.waitFor(() => expect(releaseFcPut).toBeDefined())
+      const fcClose = fc.durable.fetch(new Request("http://internal/force-close", { method: "POST" }))
+      releaseFcPut()
+      await Promise.all([fcActivity, fcClose])
+      expect(fc.store.has("telemetry_dedupe_v1")).toBe(false)
+
+      // (b) bot:removed while first-ever storage.put is suspended -> queued prune removes bot_1 from DO KV.
+      const br = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex-cli", machineTimeZone: "UTC" },
+        profile: THINKING_PROFILE,
+      })
+      const origBrPut = br.storage.put.getMockImplementation()!
+      let releaseBrPut!: () => void
+      let brIntercepted = false
+      br.storage.put.mockImplementation(async (key: string | Record<string, unknown>, val?: unknown) => {
+        if (key === "telemetry_dedupe_v1" && !brIntercepted) {
+          brIntercepted = true
+          await new Promise<void>((resolve) => { releaseBrPut = resolve })
+        }
+        return origBrPut(key, val)
+      })
+      const brActivity = sendActivity(br.durable, br.ws, {
+        usageTimeZone: "UTC",
+        usageDay: "2027-01-02",
+        dailyUsage: usage,
+      })
+      await vi.waitFor(() => expect(releaseBrPut).toBeDefined())
+      const brRemove = pushToDo(br.durable, { type: "bot:removed", agentId: "bot_1" })
+      releaseBrPut()
+      await Promise.all([brActivity, brRemove])
+      expect(br.store.has("telemetry_dedupe_v1")).toBe(false)
+
+      // (c) P1-1: concurrent cold-wake clears must not skip storage.delete when clearGen advances mid-queue.
+      const dbl = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex-cli", machineTimeZone: "UTC" },
+        profile: THINKING_PROFILE,
+      })
+      dbl.store.set("telemetry_dedupe_v1", { v: 1, m: { bot_1: "stale" } })
+      const origDblDel = dbl.storage.delete.getMockImplementation()!
+      let releaseFirstDel!: () => void
+      let firstDelIntercepted = false
+      dbl.storage.delete.mockImplementation(async (key: string | string[]) => {
+        if (key === "telemetry_dedupe_v1" && !firstDelIntercepted) {
+          firstDelIntercepted = true
+          await new Promise<void>((resolve) => { releaseFirstDel = resolve })
+        }
+        return origDblDel(key)
+      })
+      const close1 = dbl.durable.fetch(new Request("http://internal/force-close", { method: "POST" }))
+      await vi.waitFor(() => expect(releaseFirstDel).toBeDefined())
+      const close2 = dbl.durable.fetch(new Request("http://internal/force-close", { method: "POST" }))
+      releaseFirstDel()
+      await Promise.all([close1, close2])
+      expect(dbl.store.has("telemetry_dedupe_v1")).toBe(false)
+
+      // (d) P1-1: transient cold-wake storage.delete error keeps state.persisted=true so a retry deletes it.
+      const retryDel = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex-cli", machineTimeZone: "UTC" },
+        profile: THINKING_PROFILE,
+      })
+      retryDel.store.set("telemetry_dedupe_v1", { v: 1, m: { bot_1: "stale" } })
+      const origRetryDel = retryDel.storage.delete.getMockImplementation()!
+      let failedOnce = false
+      retryDel.storage.delete.mockImplementation(async (key: string | string[]) => {
+        if (key === "telemetry_dedupe_v1" && !failedOnce) {
+          failedOnce = true
+          throw new Error("transient_delete_error")
+        }
+        return origRetryDel(key)
+      })
+      await retryDel.durable.fetch(new Request("http://internal/force-close", { method: "POST" }))
+      expect(retryDel.store.has("telemetry_dedupe_v1")).toBe(true)
+      await retryDel.durable.fetch(new Request("http://internal/force-close", { method: "POST" }))
+      expect(retryDel.store.has("telemetry_dedupe_v1")).toBe(false)
+    })
+
+    it("caps persisted telemetry_dedupe_v1 payload under 48 KiB across all buckets in O(N)", async () => {
+      freezeTime("2027-01-02T10:00:00.000Z")
+      const { durable, ws, store } = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex-cli", machineTimeZone: "UTC" },
+        profile: THINKING_PROFILE,
+      })
+      const bigBreakdowns = Array.from({ length: 24 }, (_, idx) => ({
+        backendId: "codex-cli",
+        model: `model-${idx}-${"x".repeat(120)}`,
+        metrics: { input: 10 + idx, output: 5, cache: 0 },
+      }))
+      const days = Array.from({ length: 20 }, (_, i) => ({
+        botId: "bot_1",
+        day: `2026-12-${String(13 + i).padStart(2, "0")}`,
+        metrics: { input: 100 + i, output: 20, cache: 0 },
+        breakdowns: bigBreakdowns,
+      }))
+      await sendActivity(durable, ws, {
+        usageTimeZone: "UTC",
+        usageDay: "2027-01-02",
+        dailyUsage: days,
+        quota: makeCodexQuota(25, 300, "Plus"),
+      })
+      const persisted = store.get("telemetry_dedupe_v1") as Record<string, unknown>
+      expect(persisted).toBeDefined()
+      expect(persisted.q).toBeDefined()
+      expect(JSON.stringify(persisted).length).toBeLessThanOrEqual(48_000)
+    })
+
+    it("ready frame with 2 backends writes only the 1 changed quota in DB.batch and skips empty batches", async () => {
+      freezeTime("2027-01-02T10:00:00.000Z")
+      const { durable, ws } = setupCodexQuotaTest()
+      const claudeQuota = (usedPercent: number, freshForSeconds = 300) => ({
+        agentBackendId: "claude" as const,
+        observation: {
+          status: "available" as const,
+          sourceEpoch: "C".repeat(22),
+          planName: "Max",
+          freshForSeconds,
+          limits: [{
+            bucket: {
+              limitId: "primary",
+              product: { kind: "reported" as const, id: "claude", displayName: "Claude" },
+              model: { kind: "not_applicable" as const },
+              window: { kind: "rolling" as const, durationSeconds: 18_000, displayName: "5 hours" },
+            },
+            usedPercent,
+          }],
+        },
+      })
+      const makeDualReady = (codexPct: number, codexFresh: number, claudePct: number, claudeFresh: number) => ({
+        ...makeCodexReady([makeCodexQuota(codexPct, codexFresh, "Plus"), claudeQuota(claudePct, claudeFresh)]),
+        runtimeReport: [
+          { id: "codex-cli", status: "healthy" },
+          { id: "claude", status: "healthy" },
+        ],
+      })
+
+      await sendWsJson(durable, ws, makeDualReady(20, 300, 10, 300))
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+      expect(mockD1Batch.mock.calls[0]![0]).toHaveLength(2)
+
+      vi.advanceTimersByTime(15_000)
+      await sendWsJson(durable, ws, makeDualReady(20, 285, 10, 285))
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+
+      vi.advanceTimersByTime(15_000)
+      await sendWsJson(durable, ws, makeDualReady(35, 300, 10, 270))
+      expect(mockD1Batch).toHaveBeenCalledTimes(2)
+      expect(mockD1Batch.mock.calls[1]![0]).toHaveLength(1)
     })
   })
 })

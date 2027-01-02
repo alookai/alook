@@ -64,6 +64,11 @@ import type {
 import { registerDiagnosticDeadline, scheduleHeartbeatAlarm } from "./machine-lifecycle"
 import { markRuntimeErrorOverlayPresence } from "./machine-ready"
 import { clearAllPendingRestarts, putPendingRestart } from "./machine-restart"
+import {
+  clearPersistedTelemetryDedupe,
+  invalidatePersistedAgentDedupe,
+  persistTelemetryDedupe,
+} from "./telemetry-cache"
 
 export type MachineControlHooks = Readonly<{
   recordPendingRestarts: (body: string) => Promise<void>
@@ -248,7 +253,11 @@ export async function handleMachineControlFetch(
             : null
         if (targetId) {
           const isLifecycle = parsed.type === "bot:added" || parsed.type === "bot:removed"
-          context.telemetryCache?.invalidateAgent(targetId, isLifecycle ? { lifecycle: true } : undefined)
+          await invalidatePersistedAgentDedupe(
+            context,
+            targetId,
+            isLifecycle ? { lifecycle: true } : undefined,
+          )
           if (parsed.type === "bot:removed") {
             await clearWakeTypingState(context, targetId, { emitStop: true })
             const sync = context.machineRuntimeSync
@@ -277,6 +286,7 @@ export async function handleMachineControlFetch(
           }
         } else {
           context.telemetryCache?.clear()
+          await persistTelemetryDedupe(context)
         }
       }
     } catch {
@@ -335,7 +345,7 @@ export async function handleMachineControlFetch(
       launchId,
     })
     const sent = forwardToCommunityMachine(context, frame).sent
-    context.telemetryCache?.invalidateAgent(agentId)
+    await invalidatePersistedAgentDedupe(context, agentId)
     if (sent > 0) {
       const createdAt = Date.now()
       const attribution: RestartAttribution = providerSwitch
@@ -369,7 +379,7 @@ export async function handleMachineControlFetch(
       agentId: raw.agentId,
       config: raw.config,
     })).sent
-    context.telemetryCache?.invalidateAgent(raw.agentId)
+    await invalidatePersistedAgentDedupe(context, raw.agentId)
     return Response.json({ sent })
   }
 
@@ -536,6 +546,7 @@ async function forceCloseCommunityMachine(
   }
   context.quotaPersistenceCache?.clear()
   context.telemetryCache?.clear()
+  await clearPersistedTelemetryDedupe(context)
   const frame = JSON.stringify({
     type: "error",
     code: "AUTH_REJECTED",

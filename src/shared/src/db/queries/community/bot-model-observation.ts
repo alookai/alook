@@ -19,30 +19,74 @@ export function modelObservationAfterConfigChange(desired: { runtime: string; mo
     ELSE ${communityBotBinding.modelObservation} END`;
 }
 
+type ModelObservationWriteOutcome = "written" | "unchanged" | "rejected";
+
+function matchesObservationSemantics(
+  existing: Record<string, unknown> | null,
+  machineId: string,
+  report: AgentModelReport,
+): boolean {
+  if (!existing || typeof existing !== "object") return false;
+  return existing.runtimeConfigRevision === report.runtimeConfigRevision
+    && existing.machineId === machineId
+    && existing.backendId === report.backendId
+    && existing.model === report.model
+    && (existing.source ?? null) === (report.source ?? null)
+    && (existing.provider ?? null) === (report.provider ?? null)
+    && Boolean(existing.afterSetup) === Boolean(report.afterSetup);
+}
+
 export async function recordBotModelObservation(
   db: Database,
   ownerUserId: string,
   machineId: string,
   report: AgentModelReport,
-): Promise<boolean> {
+): Promise<ModelObservationWriteOutcome> {
   const observedAt = new Date(report.observedAt).toISOString();
-  const unverifiedGrok = report.backendId === "grok" && report.source === "session" && !report.afterSetup;
+  const obsCol = communityBotBinding.modelObservation;
+  const unverifiedGrok = report.backendId === "grok" && (report.source ?? null) === "session" && !report.afterSetup;
+  const activeBindingGuard = and(
+    eq(communityBotBinding.userId, report.agentId),
+    eq(communityBotBinding.machineId, machineId),
+    eq(communityBotBinding.runtime, report.backendId),
+    eq(communityBotBinding.runtimeConfigRevision, report.runtimeConfigRevision),
+    unverifiedGrok
+      ? and(isNull(communityBotBinding.modelName), isNull(communityBotBinding.reasoningEffort))
+      : undefined,
+    eq(communityBotBinding.isActive, true),
+    exists(db.select({ id: user.id }).from(user).where(and(
+      eq(user.id, report.agentId),
+      sql`+${user.ownerUserId} = ${ownerUserId}`,
+      sql`+${user.isBot} = 1`,
+      isNull(user.deletedAt),
+    ))),
+  );
+  const current = await db.select({ modelObservation: obsCol })
+    .from(communityBotBinding)
+    .where(activeBindingGuard)
+    .limit(1);
+  if (current.length === 0) return "rejected";
+  const existing = current[0]!.modelObservation as Record<string, unknown> | null;
+  if (matchesObservationSemantics(existing, machineId, report)) return "unchanged";
+  if (
+    existing
+    && typeof existing === "object"
+    && existing.runtimeConfigRevision === report.runtimeConfigRevision
+    && typeof existing.observedAt === "string"
+    && existing.observedAt >= observedAt
+  ) {
+    return "rejected";
+  }
   const rows = await db.update(communityBotBinding)
     .set({ modelObservation: { ...report, observedAt, machineId } })
     .where(and(
-      eq(communityBotBinding.userId, report.agentId),
-      eq(communityBotBinding.machineId, machineId),
-      eq(communityBotBinding.runtime, report.backendId),
-      eq(communityBotBinding.runtimeConfigRevision, report.runtimeConfigRevision),
-      unverifiedGrok ? and(isNull(communityBotBinding.modelName), isNull(communityBotBinding.reasoningEffort)) : undefined,
-      eq(communityBotBinding.isActive, true),
-      exists(db.select({ id: user.id }).from(user).where(and(
-        eq(user.id, report.agentId), eq(user.ownerUserId, ownerUserId), eq(user.isBot, true), isNull(user.deletedAt),
-      ))),
-      or(isNull(communityBotBinding.modelObservation),
-        sql`json_extract(${communityBotBinding.modelObservation}, '$.runtimeConfigRevision') IS NOT ${report.runtimeConfigRevision}`,
-        sql`json_extract(${communityBotBinding.modelObservation}, '$.observedAt') < ${observedAt}`),
+      activeBindingGuard,
+      or(
+        isNull(obsCol),
+        sql`json_extract(${obsCol}, '$.runtimeConfigRevision') IS NOT ${report.runtimeConfigRevision}`,
+        sql`json_extract(${obsCol}, '$.observedAt') < ${observedAt}`,
+      ),
     ))
     .returning({ id: communityBotBinding.userId });
-  return rows.length > 0;
+  return rows.length > 0 ? "written" : "rejected";
 }

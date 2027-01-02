@@ -1456,4 +1456,358 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
       vi.useRealTimers();
     }
   });
+
+  it("skips redundant ready quota resends when unchanged and not near expiry", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2027, 0, 2, 10, 0, 0));
+    const dir = makeTempDir("daemon-telemetry-quota-dedupe-");
+    let currentQuota: ProviderQuotaObservation = {
+      ...AVAILABLE_QUOTA,
+      freshForSeconds: 300,
+    };
+    const sendReady = vi.fn();
+    const telemetry = createDaemonTelemetry({
+      opts: {
+        providerQuotaReader: async () => currentQuota,
+        runtimeReport: [{ id: "claude", status: "healthy" }],
+      },
+      workingDirectoryBase: dir,
+      log: createLogger({ header: "test-quota-dedupe" }),
+      isStopping: () => false,
+      getManager: () => null,
+      getChannel: () => ({ status: "open", sendReady }) as never,
+      getRouter: () => ({ buildReady: () => ({ type: "ready" }) }) as never,
+    });
+    try {
+      // Initial poll sends ready once.
+      telemetry.refreshMachineQuota("claude");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendReady).toHaveBeenCalledTimes(1);
+
+      // 60s later with only ticking freshForSeconds -> skipped!
+      vi.advanceTimersByTime(60_000);
+      currentQuota = { ...AVAILABLE_QUOTA, freshForSeconds: 240 };
+      telemetry.refreshMachineQuota("claude");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendReady).toHaveBeenCalledTimes(1);
+
+      // Semantic change (usedPercent 20 -> 45) -> resends immediately!
+      vi.advanceTimersByTime(10_000);
+      currentQuota = {
+        ...AVAILABLE_QUOTA,
+        freshForSeconds: 300,
+        limits: [{ ...AVAILABLE_QUOTA.limits[0]!, usedPercent: 45 }],
+      };
+      telemetry.refreshMachineQuota("claude");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendReady).toHaveBeenCalledTimes(2);
+
+      // Crossing near-expiry (300 * 600 = 180_000ms) -> resends even if unchanged!
+      vi.advanceTimersByTime(180_000);
+      telemetry.refreshMachineQuota("claude");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendReady).toHaveBeenCalledTimes(3);
+
+      // P0-1 regression: t=0 (300s) -> t=250 (50s) -> t=300 (300s) MUST resend the fresh t=300 poll!
+      vi.advanceTimersByTime(250_000);
+      currentQuota = { ...currentQuota, freshForSeconds: 50 };
+      telemetry.refreshMachineQuota("claude");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendReady).toHaveBeenCalledTimes(4);
+
+      vi.advanceTimersByTime(50_000);
+      currentQuota = { ...currentQuota, freshForSeconds: 300 };
+      telemetry.refreshMachineQuota("claude");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendReady).toHaveBeenCalledTimes(5);
+    } finally {
+      await telemetry.sealAndDrain();
+      vi.useRealTimers();
+    }
+  });
+
+  it("coalesces working daily_token_usage syncs, flushes on idle/shutdown, and sends dirty days", async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    vi.useFakeTimers({
+      toFake: ["Date", "performance", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    });
+    vi.setSystemTime(Date.UTC(2027, 0, 5, 10, 0, 0));
+    const dir = makeTempDir("daemon-telemetry-dirty-days-");
+    let state: "idle" | "running" = "running";
+    const sent: HostAgentActivity[] = [];
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-dirty-days",
+      getManager: () => makeClaudeManager({
+        agentActivity: () => state,
+        liveAgentActivities: () => [{ agentId: "bot-1", state }],
+      }),
+      getChannel: makeRecordingChannel(sent),
+    });
+    try {
+      // Seed 3 historical days (Jan 2, Jan 3, Jan 4) + today (Jan 5) via store.
+      for (const dayMs of [
+        Date.UTC(2027, 0, 2, 12, 0, 0),
+        Date.UTC(2027, 0, 3, 12, 0, 0),
+        Date.UTC(2027, 0, 4, 12, 0, 0),
+        Date.UTC(2027, 0, 5, 9, 0, 0),
+      ]) {
+        await telemetry.dailyTokenUsage.recordActiveDuration(
+          "bot-1",
+          dayMs,
+          dayMs + 10_000,
+          { backendId: "claude", model: "claude-opus-4-6" },
+        );
+      }
+
+      // 1. Initial resyncActivities sends full multi-day window; markActivityReported latches baseline.
+      const resynced = await telemetry.resyncActivities();
+      const first = resynced.find((a) => a.agentId === "bot-1")!;
+      expect(first.dailyUsage?.map((s) => s.day)).toEqual([
+        "2027-01-02", "2027-01-03", "2027-01-04", "2027-01-05",
+      ]);
+      telemetry.markActivityReported(first);
+
+      // 2. While running, repeated recordTokenUsage calls coalesce to 45s and send ONLY [today].
+      const waitRealIo = async (check: () => Promise<boolean> | boolean) => {
+        for (let i = 0; i < 200; i++) {
+          if (await check()) return;
+          await new Promise<void>((resolve) => { realSetTimeout(resolve, 5); });
+        }
+      };
+      telemetry.recordTokenUsage({
+        agentId: "bot-1",
+        backendId: "claude",
+        usage: { input: 100, output: 20, cache: 0 },
+      });
+      telemetry.recordTokenUsage({
+        agentId: "bot-1",
+        backendId: "claude",
+        usage: { input: 50, output: 10, cache: 0 },
+      });
+      await waitRealIo(async () => {
+        const win = await telemetry.dailyTokenUsage.usageWindow("bot-1");
+        return win?.snapshots.find((s) => s.day === "2027-01-05")?.metrics.input === 150;
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sent).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(35_000);
+      await waitRealIo(() => sent.length >= 1);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.dailyUsage?.map((s) => s.day)).toEqual(["2027-01-05"]);
+
+      // 3. Transitioning to idle before 45s flushes immediately.
+      sent.length = 0;
+      telemetry.recordTokenUsage({
+        agentId: "bot-1",
+        backendId: "claude",
+        usage: { input: 30, output: 5, cache: 0 },
+      });
+      await waitRealIo(async () => {
+        const win = await telemetry.dailyTokenUsage.usageWindow("bot-1");
+        return win?.snapshots.find((s) => s.day === "2027-01-05")?.metrics.input === 180;
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sent).toHaveLength(0);
+      state = "idle";
+      telemetry.reportAgentActivity({ agentId: "bot-1", state: "idle" });
+      await waitRealIo(() => sent.length >= 1);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.state).toBe("idle");
+      expect(sent[0]?.dailyUsage?.map((s) => s.day)).toEqual(["2027-01-05"]);
+
+      // 4. Crossing midnight sends [yesterday, today]; subsequent same-day sync sends only [newToday].
+      sent.length = 0;
+      vi.setSystemTime(Date.UTC(2027, 0, 6, 0, 5, 0));
+      await telemetry.dailyTokenUsage.recordActiveDuration(
+        "bot-1",
+        Date.UTC(2027, 0, 6, 0, 1, 0),
+        Date.UTC(2027, 0, 6, 0, 2, 0),
+        { backendId: "claude", model: "claude-opus-4-6" },
+      );
+      telemetry.syncDailyUsage("bot-1");
+      await waitRealIo(() => sent.length >= 1);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.dailyUsage?.map((s) => s.day)).toEqual(["2027-01-05", "2027-01-06"]);
+
+      // P1-5: >8 distinct historical dirty days are all preserved (no cap-of-8 loss), and
+      // activeRuntimeTracker cross-midnight segments mark yesterday dirty even when lastSyncedDay is already today.
+      sent.length = 0;
+      vi.setSystemTime(new Date(2027, 0, 17, 23, 59, 55));
+      await telemetry.activeRuntimeTracker.observeActivity("bot-1", "running");
+      vi.advanceTimersByTime(10_000);
+      const resynced2 = await telemetry.resyncActivities();
+      telemetry.markActivityReported(resynced2.find((a) => a.agentId === "bot-1")!);
+      state = "running";
+      for (let d = 1; d <= 10; d++) {
+        telemetry.recordTurnEndReason("bot-1", "completed_no_usage", new Date(2027, 0, d, 12, 0, 0).getTime());
+      }
+      await telemetry.activeRuntimeTracker.observeActivity("bot-1", "idle");
+      await telemetry.activeRuntimeTracker.observeActivity("bot-1", "running");
+      vi.advanceTimersByTime(5_000);
+      await telemetry.activeRuntimeTracker.flushAll();
+      await waitRealIo(async () => {
+        const win = await telemetry.dailyTokenUsage.usageWindow("bot-1");
+        return (win?.turnEnds?.length ?? 0) >= 10
+          && Boolean(win?.snapshots.find((s) => s.day === "2027-01-17"))
+          && Boolean(win?.snapshots.find((s) => s.day === "2027-01-18"));
+      });
+      telemetry.syncDailyUsage("bot-1");
+      await waitRealIo(() => sent.length >= 1);
+      const sentTurnDays = sent[0]?.dailyTurnEnds?.map((t) => t.day) ?? [];
+      for (let d = 1; d <= 10; d++) {
+        expect(sentTurnDays).toContain(`2027-01-${String(d).padStart(2, "0")}`);
+      }
+      expect(sent[0]?.dailyUsage?.map((s) => s.day)).toEqual(
+        expect.arrayContaining(["2027-01-17", "2027-01-18"]),
+      );
+
+      // P1-6: sealAndDrain cancels coalesced working timers cleanly and persists to disk for restart resync.
+      sent.length = 0;
+      state = "running";
+      telemetry.recordTokenUsage({
+        agentId: "bot-1",
+        backendId: "claude",
+        usage: { input: 77, output: 11, cache: 0 },
+      });
+      await waitRealIo(async () => {
+        const win = await telemetry.dailyTokenUsage.usageWindow("bot-1");
+        return win?.snapshots.find((s) => s.day === "2027-01-18")?.metrics.input === 77;
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sent).toHaveLength(0);
+      await telemetry.sealAndDrain();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sent).toHaveLength(0);
+
+      // Fresh daemon telemetry controller after restart recovers persisted usage losslessly via resyncActivities.
+      const restarted = makeTelemetry({
+        workingDirectoryBase: dir,
+        header: "test-dirty-days-restart",
+        getManager: () => makeClaudeManager({
+          agentActivity: () => "idle",
+          liveAgentActivities: () => [{ agentId: "bot-1", state: "idle" }],
+        }),
+        getChannel: makeRecordingChannel(sent),
+      });
+      const recovered = await restarted.telemetry.resyncActivities();
+      expect(
+        recovered.find((a) => a.agentId === "bot-1")?.dailyUsage?.find((s) => s.day === "2027-01-18")?.metrics.input,
+      ).toBe(77);
+      await restarted.telemetry.sealAndDrain();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves concurrent dirty-day V2 writes during in-flight V1 send and ignores removed bots", async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    const waitRealIo = async (check: () => Promise<boolean> | boolean) => {
+      for (let i = 0; i < 200; i++) {
+        if (await check()) return;
+        await new Promise<void>((resolve) => { realSetTimeout(resolve, 5); });
+      }
+    };
+    vi.useFakeTimers({
+      toFake: ["Date", "performance", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    });
+    vi.setSystemTime(new Date(2027, 0, 20, 12, 0, 0));
+    const dir = makeTempDir("daemon-telemetry-dirty-seq-");
+    let removed = false;
+    let v1Suspended = false;
+    let releaseV1Send: (() => void) | null = null;
+    const sent: HostAgentActivity[] = [];
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-dirty-seq",
+      hasBot: (id) => !(removed && id === "bot-1"),
+      getManager: () => makeClaudeManager({
+        agentActivity: () => "running",
+        liveAgentActivities: () => (removed ? [] : [{ agentId: "bot-1", state: "running" }]),
+      }),
+      getChannel: () => ({
+        status: "open",
+        reportAgentActivity: (payload: HostAgentActivity) => {
+          sent.push(payload);
+          if (!v1Suspended) {
+            v1Suspended = true;
+            return new Promise<boolean>((resolve) => {
+              releaseV1Send = () => resolve(true);
+            });
+          }
+          return true;
+        },
+      }) as never,
+    });
+    try {
+      const jan5Ms = new Date(2027, 0, 5, 12, 0, 0).getTime();
+      await telemetry.dailyTokenUsage.recordActiveDuration(
+        "bot-1",
+        new Date(2027, 0, 20, 10, 0, 0).getTime(),
+        new Date(2027, 0, 20, 10, 1, 0).getTime(),
+        { backendId: "claude", model: "claude-opus-4-6" },
+      );
+      const baseline = await telemetry.resyncActivities();
+      telemetry.markActivityReported(baseline.find((a) => a.agentId === "bot-1")!);
+
+      // P1-2: V1 on historical day Jan 5 begins sending; V2 on Jan 5 settles before V1 confirms.
+      telemetry.recordTurnEndReason("bot-1", "completed_no_usage", jan5Ms);
+      await waitRealIo(async () => {
+        const win = await telemetry.dailyTokenUsage.usageWindow("bot-1");
+        return win?.turnEnds?.find((t) => t.day === "2027-01-05")?.reasons.completed_no_usage === 1;
+      });
+      telemetry.syncDailyUsage("bot-1");
+      await waitRealIo(() => releaseV1Send !== null);
+      expect(sent[0]?.dailyTurnEnds?.find((t) => t.day === "2027-01-05")?.reasons).toEqual({
+        completed_no_usage: 1,
+      });
+
+      telemetry.recordTurnEndReason("bot-1", "errored", jan5Ms);
+      await waitRealIo(async () => {
+        const win = await telemetry.dailyTokenUsage.usageWindow("bot-1");
+        return win?.turnEnds?.find((t) => t.day === "2027-01-05")?.reasons.errored === 1;
+      });
+      releaseV1Send!();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      telemetry.syncDailyUsage("bot-1");
+      await waitRealIo(() => sent.length >= 2);
+      expect(sent[1]?.dailyTurnEnds?.find((t) => t.day === "2027-01-05")?.reasons).toEqual({
+        completed_no_usage: 1,
+        errored: 1,
+      });
+
+      // P2-3: in-flight write resolving after bot removal must not re-insert removed bot into dirtyDaysByAgent.
+      const jan6Ms = new Date(2027, 0, 6, 12, 0, 0).getTime();
+      telemetry.recordTurnEndReason("bot-1", "interrupted", jan6Ms);
+      removed = true;
+      telemetry.clearAgent("bot-1");
+      await waitRealIo(async () => {
+        const win = await telemetry.dailyTokenUsage.usageWindow("bot-1");
+        return win?.turnEnds?.find((t) => t.day === "2027-01-06")?.reasons.interrupted === 1;
+      });
+      telemetry.markActivityReported({ agentId: "bot-1", state: "running", usageDay: "2027-01-20" });
+      removed = false;
+      sent.length = 0;
+      telemetry.syncDailyUsage("bot-1");
+      await waitRealIo(() => sent.length >= 1);
+      expect(sent[0]?.dailyTurnEnds?.map((t) => t.day) ?? []).not.toContain("2027-01-06");
+
+      // Turn-end ordering: recordTurnEndReason called right before reportAgentActivity("idle")
+      // must NOT emit a duplicate second idle activity frame after disk persistence settles.
+      sent.length = 0;
+      telemetry.recordTurnEndReason("bot-1", "completed_no_usage");
+      telemetry.reportAgentActivity({ agentId: "bot-1", state: "idle", mainState: "idle" });
+      await waitRealIo(() => sent.length >= 1);
+      await new Promise<void>((resolve) => { realSetTimeout(resolve, 40); });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.state).toBe("idle");
+      expect(sent[0]?.dailyTurnEnds?.find((t) => t.day === "2027-01-20")?.reasons.completed_no_usage).toBe(1);
+    } finally {
+      await telemetry.sealAndDrain();
+      vi.useRealTimers();
+    }
+  });
 });

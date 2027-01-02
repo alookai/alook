@@ -13,6 +13,11 @@ import {
   COMMUNITY_REASONING_MODELS_MAX,
 } from "../../src/schemas";
 import { CommunityWsEventSchema } from "../../src/community/ws-events";
+import {
+  providerQuotaFingerprint,
+  shouldSkipQuotaRefresh,
+  type ProviderQuotaObservation,
+} from "../../src/models/provider-telemetry";
 
 describe("CommunityMachineSummarySchema", () => {
   const summary = { id: "machine", hostname: "host", displayName: "Host", platform: "darwin", arch: "arm64", osRelease: "26", daemonVersion: "0.1.48", lastSeenAt: null, status: "offline", availableRuntimes: [], createdAt: "2026-10-11T01:00:00Z", updatedAt: "2026-10-11T01:00:00Z" };
@@ -498,5 +503,55 @@ describe("SessionErrorFrameSchema", () => {
         code: "bogus",
       } as any)
     ).toThrow();
+  });
+});
+
+describe("providerQuotaFingerprint & shouldSkipQuotaRefresh", () => {
+  const epoch = "A".repeat(22);
+  const avail = (freshForSeconds: number, usedPercent = 20): ProviderQuotaObservation => ({
+    status: "available",
+    sourceEpoch: epoch,
+    planName: "Pro",
+    freshForSeconds,
+    limits: [{
+      bucket: {
+        limitId: "primary",
+        product: { kind: "reported", id: "claude", displayName: "Claude" },
+        model: { kind: "not_applicable" },
+        window: { kind: "rolling", durationSeconds: 18_000, displayName: "5 hours" },
+      },
+      usedPercent,
+    }],
+  });
+
+  it("ignores ticking freshForSeconds, respects persisted TTL, and never skips fresh expiry extensions", () => {
+    const t0 = 1_000_000;
+    const obs300 = avail(300);
+    const fp = providerQuotaFingerprint(obs300);
+    expect(providerQuotaFingerprint(avail(240))).toBe(fp);
+    expect(providerQuotaFingerprint(avail(300, 40))).not.toBe(fp);
+
+    const cached0 = { fingerprint: fp, persistedAtMs: t0, expiresAtMs: t0 + 300_000 };
+    expect(shouldSkipQuotaRefresh(cached0, fp, avail(270), t0 + 30_000)).toBe(true);
+    expect(shouldSkipQuotaRefresh(cached0, fp, avail(120), t0 + 180_000)).toBe(false);
+    expect(shouldSkipQuotaRefresh(cached0, fp, avail(300), t0 - 1)).toBe(false);
+
+    // P0-1 exact decay sequence: t=250 (50s -> expires t+300) followed by fresh poll at t=300 (300s -> expires t+600).
+    const cached250 = { fingerprint: fp, persistedAtMs: t0 + 250_000, expiresAtMs: t0 + 300_000 };
+    expect(shouldSkipQuotaRefresh(cached250, fp, avail(300), t0 + 300_000)).toBe(false);
+    const noExpiry = { fingerprint: fp, persistedAtMs: t0, expiresAtMs: null };
+    expect(shouldSkipQuotaRefresh(noExpiry, fp, obs300, t0 + 5_000)).toBe(false);
+
+    // Error observations coalesce up to 240s.
+    const errObs: ProviderQuotaObservation = {
+      status: "error",
+      sourceEpoch: epoch,
+      code: "network",
+      retryable: true,
+    };
+    const errFp = providerQuotaFingerprint(errObs);
+    const cachedErr = { fingerprint: errFp, persistedAtMs: t0, expiresAtMs: null };
+    expect(shouldSkipQuotaRefresh(cachedErr, errFp, errObs, t0 + 60_000)).toBe(true);
+    expect(shouldSkipQuotaRefresh(cachedErr, errFp, errObs, t0 + 240_000)).toBe(false);
   });
 });
