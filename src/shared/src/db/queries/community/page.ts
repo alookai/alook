@@ -295,8 +295,23 @@ export function pageBindingStatement(
 }
 
 const pageAuthor = aliasedTable(user, "page_author");
+const pageCreatorBot = aliasedTable(user, "page_creator_bot");
 
-export type ReadablePageRow = typeof communityPage.$inferSelect & {
+export type JoinedCreatorBotFields = {
+  creatorBotName: string | null;
+  creatorBotIsBot: boolean | null;
+  creatorBotDeletedAt: string | null;
+  creatorBotOwnerUserId: string | null;
+};
+
+const creatorBotSelect = () => ({
+  creatorBotName: sql<string | null>`${pageCreatorBot.name}`.as("rp_creator_bot_name"),
+  creatorBotIsBot: sql<boolean | null>`${pageCreatorBot.isBot}`.as("rp_creator_bot_is_bot"),
+  creatorBotDeletedAt: sql<string | null>`${pageCreatorBot.deletedAt}`.as("rp_creator_bot_deleted_at"),
+  creatorBotOwnerUserId: sql<string | null>`${pageCreatorBot.ownerUserId}`.as("rp_creator_bot_owner_id"),
+});
+
+export type ReadablePageRow = typeof communityPage.$inferSelect & JoinedCreatorBotFields & {
   messageId: string;
   sourceBotId: string;
   sourceAuthorId: string;
@@ -330,6 +345,7 @@ function readablePageQuery(db: Database, key: "id" | "artifactId", value: string
     channelId: sql<string>`${communityMessage.channelId}`.as("rp_channel_id"),
     channelType: sql<string>`${communityChannel.type}`.as("rp_channel_type"),
     channelServerId: sql<string | null>`${communityChannel.serverId}`.as("rp_channel_server_id"),
+    ...creatorBotSelect(),
   })
     .from(user)
     .innerJoin(communityPage, eq(communityPage[key], value))
@@ -337,6 +353,7 @@ function readablePageQuery(db: Database, key: "id" | "artifactId", value: string
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
     .leftJoin(pageAuthor, eq(pageAuthor.id, communityMessage.authorId))
+    .leftJoin(pageCreatorBot, eq(pageCreatorBot.id, communityPage.botId))
     .where(and(
       eq(user.id, readerId),
       isNull(user.deletedAt),
@@ -368,11 +385,16 @@ export async function getReadablePage(db: Database, id: string, readerId: string
 }
 
 function getOwnedPageQuery(db: Database, id: string, ownerUserId: string) {
-  return db.select().from(communityPage).where(and(
-    eq(communityPage.id, id),
-    eq(communityPage.ownerUserId, ownerUserId),
-    activeActor(db, ownerUserId),
-  )).limit(1);
+  return db
+    .select({ ...getTableColumns(communityPage), ...creatorBotSelect() })
+    .from(communityPage)
+    .leftJoin(pageCreatorBot, eq(pageCreatorBot.id, communityPage.botId))
+    .where(and(
+      eq(communityPage.id, id),
+      eq(communityPage.ownerUserId, ownerUserId),
+      activeActor(db, ownerUserId),
+    ))
+    .limit(1);
 }
 
 export async function getOwnedPage(db: Database, id: string, ownerUserId: string) {

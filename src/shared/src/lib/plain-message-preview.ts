@@ -1,4 +1,5 @@
 import {
+  createBacktickScanState,
   findMatchingBacktickClose,
   matchSimpleImage,
   matchSimpleLink,
@@ -22,6 +23,7 @@ const STRIKETHROUGH_RE = /~~([^~]+?)~~/gu
 
 function stripInlineDelimitersOutsideCode(text: string): string {
   const n = text.length
+  const backticks = createBacktickScanState()
   let out = ""
   let plainStart = 0
   let i = 0
@@ -38,7 +40,7 @@ function stripInlineDelimitersOutsideCode(text: string): string {
     if (text.charCodeAt(i) === 96) {
       let run = 0
       while (i + run < n && text.charCodeAt(i + run) === 96) run += 1
-      const closeEnd = findMatchingBacktickClose(text, i + run, run)
+      const closeEnd = findMatchingBacktickClose(text, i + run, run, backticks)
       if (closeEnd !== -1) {
         flushPlain(i)
         out += text.slice(i + run, closeEnd - run).trim()
@@ -66,6 +68,7 @@ export function sanitizeInlinePreviewMarkup(raw: string | null | undefined): str
   const withQuotes = replaceInlineQuotesForPreview(withoutFences)
   const text = stripOrphanPreviewMarkers(withQuotes)
   const n = text.length
+  const backticks = createBacktickScanState()
   const lastSpoilerClose = text.lastIndexOf("||")
   const lastMathClose = text.lastIndexOf("$$")
   let out = ""
@@ -80,7 +83,7 @@ export function sanitizeInlinePreviewMarkup(raw: string | null | undefined): str
     if (c === 96) {
       let run = 0
       while (i + run < n && text.charCodeAt(i + run) === 96) run += 1
-      const closeEnd = findMatchingBacktickClose(text, i + run, run)
+      const closeEnd = findMatchingBacktickClose(text, i + run, run, backticks)
       if (closeEnd !== -1) {
         flush(i)
         out += text.slice(i, closeEnd)

@@ -77,6 +77,9 @@ const MESSAGE_KEY_RE =
 const ACTION_KEY_RE = /_(?:btn|action|cta)_(?!.*(?:prompt|help|named))/
 const MAX_ACTION_LABEL_CHARS = 28
 const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/
+const CJK_OR_KANA_RE = /[\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF]/
+const CJK_TRAILING_PERIOD_LOCALES = new Set(["zh-CN", "zh-TW", "ja"])
+const LATIN_CORP_ABBREV_RE = /\b(?:LTD|Ltd|Inc|Corp|Co|LLC|Pte)\.$/
 const PLACEHOLDER_RE = /\{([^}]*)\}/g
 const VALID_PLACEHOLDER_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_]*$/
 const CHINESE_GLOSSARY_LOCALES = new Set(["zh-CN", "zh-TW"])
@@ -257,6 +260,24 @@ export function findDoublePeriodViolations(
   ]
 }
 
+export function findCjkTrailingAsciiPeriodViolations(
+  catalogLabel: string,
+  locale: string,
+  key: string,
+  text: string,
+): string[] {
+  if (!CJK_TRAILING_PERIOD_LOCALES.has(locale)) return []
+  const trimmed = text.trimEnd()
+  if (DOUBLE_PERIOD_RE.test(trimmed)) return []
+  if (!/(?<!\.)\.$/.test(trimmed)) return []
+  if (!CJK_OR_KANA_RE.test(trimmed)) return []
+  if (LATIN_CORP_ABBREV_RE.test(trimmed)) return []
+  return [
+    `${catalogLabel} key "${key}" ends with an ASCII period "." in a ${locale} string; `
+    + 'use fullwidth CJK period ("\\u3002") or an ellipsis (...).',
+  ]
+}
+
 export function findChineseGlossaryViolations(
   locale: string,
   key: string,
@@ -348,6 +369,7 @@ export function validateLocaleParityCatalog(
         }
       }
       violations.push(...findDoublePeriodViolations(catalogLabel, key, text))
+      violations.push(...findCjkTrailingAsciiPeriodViolations(catalogLabel, locale, key, text))
       violations.push(...findChineseGlossaryViolations(locale, key, text))
     }
     const expectedParams = new Set<string>()
@@ -540,22 +562,60 @@ export function scanParaglideUsageAndIsolationInSource(
     }
   }
 
-  if (namespaceLocals.size > 0) {
+  const checkLocalizedJsxPunctuation =
+    file.endsWith(".tsx")
+    && !file.startsWith("src/web/src/app/tools/")
+    && (namespaceLocals.size > 0 || usedKeys.size > 0)
+
+  if (namespaceLocals.size > 0 || checkLocalizedJsxPunctuation) {
     const visit = (node: ts.Node): void => {
-      if (
-        ts.isPropertyAccessExpression(node)
-        && ts.isIdentifier(node.expression)
-        && namespaceLocals.has(node.expression.text)
-      ) {
-        usedKeys.add(node.name.text)
-      } else if (
-        ts.isElementAccessExpression(node)
-        && ts.isIdentifier(node.expression)
-        && namespaceLocals.has(node.expression.text)
-      ) {
-        violations.push(
-          `${file}:${lineOf(sf, node)} uses dynamic message lookup \`${node.getText(sf)}\`; use static \`${node.expression.text}.<key>()\` for tree-shaking.`,
-        )
+      if (namespaceLocals.size > 0) {
+        if (
+          ts.isPropertyAccessExpression(node)
+          && ts.isIdentifier(node.expression)
+          && namespaceLocals.has(node.expression.text)
+        ) {
+          usedKeys.add(node.name.text)
+        } else if (
+          ts.isElementAccessExpression(node)
+          && ts.isIdentifier(node.expression)
+          && namespaceLocals.has(node.expression.text)
+        ) {
+          violations.push(
+            `${file}:${lineOf(sf, node)} uses dynamic message lookup \`${node.getText(sf)}\`; `
+            + `use static \`${node.expression.text}.<key>()\` for tree-shaking.`,
+          )
+        }
+      }
+      if (checkLocalizedJsxPunctuation) {
+        if (
+          ts.isJsxExpression(node)
+          && node.expression
+          && (ts.isStringLiteral(node.expression) || ts.isNoSubstitutionTemplateLiteral(node.expression))
+          && (node.expression.text === "." || node.expression.text === "?")
+        ) {
+          violations.push(
+            `${file}:${lineOf(sf, node)} hardcodes trailing ASCII punctuation {"${node.expression.text}"} `
+            + "in localized JSX; use a localized Paraglide key (common_sentence_period or common_sentence_question).",
+          )
+        } else if (
+          ts.isJsxText(node)
+          && !node.containsOnlyTriviaWhiteSpaces
+          && (node.text.trim() === "." || node.text.trim() === "?")
+        ) {
+          const parent = node.parent
+          const siblings =
+            parent && (ts.isJsxElement(parent) || ts.isJsxFragment(parent)) ? parent.children : []
+          const nonTrivia = siblings.filter(
+            (child) => !(ts.isJsxText(child) && child.containsOnlyTriviaWhiteSpaces),
+          )
+          if (nonTrivia[nonTrivia.length - 1] === node) {
+            violations.push(
+              `${file}:${lineOf(sf, node)} hardcodes trailing ASCII punctuation "${node.text.trim()}" `
+              + "in localized JSX; use a localized Paraglide key (common_sentence_period or common_sentence_question).",
+            )
+          }
+        }
       }
       ts.forEachChild(node, visit)
     }

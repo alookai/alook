@@ -10,7 +10,9 @@ import { CHANNEL_COLUMNS, type CommunityChannelRow } from "./channel";
 import type { PrefetchedSurfaceAccessContext } from "../../../community/permissions";
 
 export interface ThreadCreatePreflightResult {
-  message: { id: string; channelId: string | null; authorId: string; content: string; deletedAt: string | null } | null;
+  message: {
+    id: string; channelId: string | null; authorId: string; content: string; seq: number; deletedAt: string | null;
+  } | null;
   surfaceContext: PrefetchedSurfaceAccessContext | null;
   authorSurfaceContext: PrefetchedSurfaceAccessContext | null;
   actorIsActiveOwnerBot: boolean;
@@ -113,6 +115,7 @@ export async function batchReadThreadCreatePreflight(
       msgChannelId: sql<string | null>`${communityMessage.channelId}`.as("preflight_msg_channel_id"),
       msgAuthorId: sql<string>`${communityMessage.authorId}`.as("preflight_msg_author_id"),
       msgContent: sql<string>`${communityMessage.content}`.as("preflight_msg_content"),
+      msgSeq: sql<number>`${communityMessage.seq}`.as("preflight_msg_seq"),
       msgDeletedAt: sql<string | null>`${communityMessage.deletedAt}`.as("preflight_msg_deleted_at"),
       parentId: sql<string | null>`${parentChannel.id}`.as("preflight_parent_id"),
       parentType: sql<string | null>`${parentChannel.type}`.as("preflight_parent_type"),
@@ -186,7 +189,10 @@ export async function batchReadThreadCreatePreflight(
   }) : null;
   const authorRow = authorMemberRows[0];
   return {
-    message: { id: row.msgId, channelId: row.msgChannelId, authorId: row.msgAuthorId, content: row.msgContent, deletedAt: row.msgDeletedAt },
+    message: {
+      id: row.msgId, channelId: row.msgChannelId, authorId: row.msgAuthorId,
+      content: row.msgContent, seq: row.msgSeq, deletedAt: row.msgDeletedAt,
+    },
     surfaceContext,
     authorSurfaceContext: row.channel && authorRow ? projectPreflightSurfaceContext(row.channel, authorRow, { anchorCategoryPrivate }) : null,
     actorIsActiveOwnerBot: row.channel !== null && isTrue(row.isBot) && row.selfDeletedAt === null

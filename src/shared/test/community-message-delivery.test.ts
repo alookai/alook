@@ -4,6 +4,8 @@ import {
   MESSAGE_DELIVERY_BODY_MAX_BYTES,
   MESSAGE_DELIVERY_MAX_USERS,
   parseMessageDeliveryBatch,
+  prepareMessageDeliveryChunks,
+  serializeMessageDeliveryBatch,
 } from "../src/community/message-delivery";
 
 const messageEvent = {
@@ -161,5 +163,89 @@ describe("message delivery batch", () => {
         reason: "oversized",
       });
     }
+  });
+
+  it("prepareMessageDeliveryChunks validates once and packs multi-chunk batches with exact byte parity", () => {
+    const users = Array.from({ length: 120 }, (_, i) => `user-${String(i).padStart(3, "0")}`);
+    const multi = {
+      ...valid,
+      contentUserIds: users,
+      unreadPlainUserIds: users.slice(1, 60),
+      unreadMentionUserIds: users.slice(60, 80),
+      unreadPassiveUserIds: users.slice(80, 100),
+      mentionUserIds: users.slice(60, 85),
+      joinedParticipantUserIds: [users[0]!, users[75]!],
+      rosterRefreshUserId: users[0]!,
+      parentProjectionUserIds: users.slice(50, 90),
+    };
+    const chunks = prepareMessageDeliveryChunks(multi, 50);
+    expect(chunks.map((c) => c.batch.contentUserIds.length)).toEqual([50, 50, 20]);
+    expect(chunks[0]!.batch.unreadPassiveUserIds).toBeUndefined();
+    expect(chunks[0]!.batch.parentProjection).toBeUndefined();
+    expect(chunks[1]!.batch.unreadPassiveUserIds).toHaveLength(20);
+    expect(chunks[1]!.batch.parentProjection).toBeDefined();
+    for (const chunk of chunks) {
+      const parsed = parseMessageDeliveryBatch(JSON.parse(chunk.serializedBody));
+      expect(parsed).toEqual({ ok: true, batch: chunk.batch });
+      expect(Buffer.byteLength(chunk.serializedBody, "utf8")).toBeLessThanOrEqual(MESSAGE_DELIVERY_BODY_MAX_BYTES);
+    }
+
+    expect(prepareMessageDeliveryChunks({
+      ...valid,
+      contentUserIds: [],
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      mentionUserIds: [],
+      parentProjection: undefined,
+      parentProjectionUserIds: undefined,
+    })).toEqual([]);
+
+    expect(() => prepareMessageDeliveryChunks({
+      ...valid,
+      communityContract: (BUSINESS_SCHEMA_VERSION + 1) as typeof BUSINESS_SCHEMA_VERSION,
+    })).toThrow("invalid-contract");
+    expect(() => prepareMessageDeliveryChunks({ ...valid, messageId: "" })).toThrow("invalid-payload");
+    expect(() => prepareMessageDeliveryChunks({
+      ...valid,
+      contentUserIds: ["u1", "u1"],
+    })).toThrow("invalid-payload");
+    expect(() => prepareMessageDeliveryChunks({
+      ...valid,
+      unreadPlainUserIds: ["u2"],
+      unreadMentionUserIds: ["u2"],
+    })).toThrow("invalid-payload");
+    expect(() => prepareMessageDeliveryChunks({
+      ...valid,
+      messageEvent: { ...messageEvent, message: { ...messageEvent.message, id: "mismatch" } },
+    })).toThrow("invalid-payload");
+    expect(() => prepareMessageDeliveryChunks({
+      ...valid,
+      parentProjectionUserIds: undefined,
+    })).toThrow("invalid-payload");
+    expect(() => prepareMessageDeliveryChunks({
+      ...valid,
+      parentProjection: { ...valid.parentProjection, channelId: "other-channel" },
+    })).toThrow("invalid-payload");
+    expect(() => prepareMessageDeliveryChunks({
+      ...valid,
+      joinedParticipantUserIds: ["u1"],
+      rosterRefreshUserId: undefined,
+    })).toThrow("invalid-payload");
+
+    const huge = {
+      ...valid,
+      messageEvent: {
+        ...messageEvent,
+        message: { ...messageEvent.message, content: "x".repeat(MESSAGE_DELIVERY_BODY_MAX_BYTES) },
+      },
+    };
+    expect(() => prepareMessageDeliveryChunks(huge)).toThrow("oversized");
+    expect(() => serializeMessageDeliveryBatch(huge)).toThrow("oversized");
+
+    // Non-finite, zero, and negative maxChunkUsers clamp safely without looping infinitely.
+    expect(prepareMessageDeliveryChunks(valid, Number.NaN)).toHaveLength(1);
+    expect(prepareMessageDeliveryChunks(valid, Number.POSITIVE_INFINITY)).toHaveLength(1);
+    expect(prepareMessageDeliveryChunks(valid, 0).map((c) => c.batch.contentUserIds.length)).toEqual([1, 1, 0]);
+    expect(prepareMessageDeliveryChunks(valid, -5).map((c) => c.batch.contentUserIds.length)).toEqual([1, 1, 0]);
   });
 });

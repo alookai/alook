@@ -60,8 +60,16 @@ jobs:
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 rpm file build-essential
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f \
+            \( -name '*.list' -o -name '*.sources' \) ! -name 'ubuntu.*' -delete
+          for attempt in 1 2 3; do
+            sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 5))
+          done
+          sudo apt-get -o Acquire::Retries=3 install -y \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf libfuse2 rpm file build-essential
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile

@@ -75,7 +75,8 @@ function IdentityImageAttempt({
         src={sourceProps.src}
         alt={alt}
         draggable={false}
-        decoding="async"
+        loading="eager"
+        decoding="sync"
         className={cn(
           "pointer-events-none select-none [-webkit-user-drag:none] [-webkit-touch-callout:none] absolute inset-0 size-full object-cover opacity-100 transition-none",
           className,

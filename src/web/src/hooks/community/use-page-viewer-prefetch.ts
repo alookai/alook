@@ -16,6 +16,7 @@ import {
   captureApplicationOwner,
   useApplicationOwner,
 } from "@/lib/application-owner"
+import { webSdk } from "@/lib/alook-sdk"
 import type {
   AlookDocPayload,
   PageViewerTokenResponse,
@@ -189,8 +190,12 @@ export function usePageViewerPrefetchAction(
       flightKey,
       extractFresh: extractFreshDirectViewer,
       fetchFn: async (signal) => {
-        const { fetchPageViewerToken } = await loadOpenArtifactApi()
-        return fetchPageViewerToken(pageId, { signal, sourceMessageId: trimmedSourceMessageId })
+        const dataPromise = webSdk.pages.getViewerToken(pageId, trimmedSourceMessageId, { signal })
+        const [{ parsePageViewerTokenResponse }, data] = await Promise.all([
+          loadOpenArtifactApi(),
+          dataPromise,
+        ])
+        return parsePageViewerTokenResponse(data)
       },
       onFreshResult: (result) => {
         const contentOrigin = result.contentOrigin ? normalizeAllowedOrigin(result.contentOrigin) : null

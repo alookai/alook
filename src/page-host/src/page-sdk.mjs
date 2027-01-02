@@ -4,6 +4,17 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
   var seq = 0, pending = new Map(), readyP = null, vid = null;
   var kvSubs = new Set(), kvConn = null, kvSnap = null, ticket = null, refreshP = null;
   var roomSubs = new Set(), roomConn = null, roomGen = 0, enc = encodeURIComponent;
+  function notifyFrameReady() {
+    if (!window.parent || window.parent === window) return;
+    try { window.parent.postMessage({ channel: CH, event: "frame.ready" }, "*"); } catch (_) {}
+  }
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", notifyFrameReady, { once: true });
+    } else {
+      notifyFrameReady();
+    }
+  }
   function makeErr(p) {
     var e = new Error((p && p.message) || "Alook request failed");
     if (p && p.code) e.code = p.code;

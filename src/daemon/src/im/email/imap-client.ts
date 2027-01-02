@@ -31,10 +31,25 @@ function parseFetchMeta(line: string, fallbackUid: number) {
   return { uid, flags, size, ...(threadId ? { threadId } : {}) };
 }
 
+const IMAP_TEMPORARY_ERR_RE = /\[UNAVAILABLE\]|temporary\s+system\s+error|try\s+again\s+later/i;
+const IMAP_NONEXISTENT_MAILBOX_RE =
+  /\[NONEXISTENT\]|unknown\s+mailbox|doesn't\s+exist|no\s+such\s+mailbox/i;
+
+function createImapAuthError(statusLine: string): Error {
+  if (IMAP_TEMPORARY_ERR_RE.test(statusLine)) {
+    return new Error("IMAP temporarily unavailable");
+  }
+  return Object.assign(
+    new Error("IMAP authentication rejected"),
+    { code: "invalid_credentials" as const },
+  );
+}
+
 export class GmailImapClient {
   private socket: Duplex | null = null;
   private reader: BoundedSocketReader | null = null;
   private tagCounter = 0;
+  private loginContinuation = false;
   private readonly fence: EmailSocketFence;
 
   constructor(
@@ -73,13 +88,20 @@ export class GmailImapClient {
   }
 
   private async readContinuation(): Promise<void> {
+    const authCommand = this.loginContinuation;
+    this.loginContinuation = false;
     let totalBytes = 0;
     for (let i = 0; i < IMAP_MAX_CONTINUATION_LINES; i += 1) {
       const line = await this.reader!.readLine(this.timeoutMs);
       totalBytes += Buffer.byteLength(line, "utf8");
-      if (totalBytes > IMAP_MAX_RESPONSE_BYTES) throw new Error(`IMAP continuation exceeded ${IMAP_MAX_RESPONSE_BYTES} bytes`);
+      if (totalBytes > IMAP_MAX_RESPONSE_BYTES) {
+        throw new Error(`IMAP continuation exceeded ${IMAP_MAX_RESPONSE_BYTES} bytes`);
+      }
       if (line.startsWith("+")) return;
-      if (/^A\d+\s+(?:NO|BAD)\b/i.test(line)) throw new Error(`IMAP rejected command: ${line}`);
+      if (/^A\d+\s+(?:NO|BAD)\b/i.test(line)) {
+        if (authCommand) throw createImapAuthError(line);
+        throw new Error(`IMAP rejected command: ${line}`);
+      }
     }
     throw new Error("IMAP continuation exceeded line limit");
   }
@@ -117,7 +139,12 @@ export class GmailImapClient {
     const tag = this.nextTag();
     this.socket!.write(`${tag} ${command}\r\n`);
     const res = await this.readTaggedResponse(tag);
-    if (res.status !== "OK") throw new Error(`IMAP command failed (${res.status})`);
+    if (res.status !== "OK") {
+      throw Object.assign(
+        new Error(`IMAP command failed (${res.status})`),
+        { imapStatus: res.status, imapStatusLine: res.statusLine },
+      );
+    }
     return res;
   }
 
@@ -128,24 +155,41 @@ export class GmailImapClient {
     const tag = this.nextTag();
     const [uHdr, uBody] = formatImapLiteral(accountEmail).split("\r\n");
     const [pHdr, pBody] = formatImapLiteral(appPassword).split("\r\n");
+    this.loginContinuation = true;
     this.socket!.write(`${tag} LOGIN ${uHdr}\r\n`);
     await this.readContinuation();
     this.fence.assertAlive(this.socket);
+    this.loginContinuation = true;
     this.socket!.write(`${uBody} ${pHdr}\r\n`);
     await this.readContinuation();
     this.fence.assertAlive(this.socket);
     this.socket!.write(`${pBody}\r\n`);
     const res = await this.readTaggedResponse(tag);
     if (res.status !== "OK") {
-      const err = new Error("IMAP authentication failed") as Error & { code?: string };
-      err.code = "invalid_credentials";
-      throw err;
+      throw createImapAuthError(res.statusLine);
     }
   }
 
   async selectMailbox(mailbox: string): Promise<ImapSelectInfo> {
     const enc = encodeImapModifiedUtf7(mailbox).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    const res = await this.sendCommand(`SELECT "${enc}"`);
+    let res: Awaited<ReturnType<GmailImapClient["sendCommand"]>>;
+    try {
+      res = await this.sendCommand(`SELECT "${enc}"`);
+    } catch (err) {
+      const rec = err as { imapStatus?: unknown; imapStatusLine?: unknown } | null;
+      const statusLine = typeof rec?.imapStatusLine === "string" ? rec.imapStatusLine : "";
+      if (
+        rec?.imapStatus === "NO"
+        && !IMAP_TEMPORARY_ERR_RE.test(statusLine)
+        && IMAP_NONEXISTENT_MAILBOX_RE.test(statusLine)
+      ) {
+        throw Object.assign(
+          new Error("Configured Gmail folder was not found."),
+          { code: "label_not_found" as const },
+        );
+      }
+      throw err;
+    }
     let uidValidity = 0;
     let uidNext = 1;
     let exists = 0;
@@ -241,6 +285,7 @@ export class GmailImapClient {
   }
 
   close(): void {
+    this.loginContinuation = false;
     this.fence.detach();
     if (!this.socket) return;
     try { this.socket.destroy(); } catch { /* ignore */ }

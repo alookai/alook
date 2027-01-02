@@ -95,6 +95,10 @@ export interface WeChatAdapterCallbacks {
   pollIntervalMs?: number;
   pollTimeoutMs?: number;
   inboundRetryDelayMs?: number;
+  pollCircuitBreakerThreshold?: number;
+  maxPollBackoffMs?: number;
+  backoffBaseMs?: number;
+  random?: () => number;
   cdnBaseUrl?: string;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
   logger?: WeChatLogger;

@@ -18,7 +18,11 @@ import {
 } from "../community-browser-event-ingress"
 import { canDeliverCommunityContent, filterDeliverableCommunityContent } from "../community-content-access"
 import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
-import { getInternalCommunityUserTarget, getInternalUserTarget } from "../internal-user-broadcast"
+import {
+  getInternalCommunityUserTarget,
+  getInternalUserTarget,
+  verifyInternalBundleTrustHeader,
+} from "../internal-user-broadcast"
 import { safeCloseWebSocket, safeSendWebSocket, type ConnectionState, type WsDurableContext } from "./internal"
 import { scheduleLiveStatusPushForTaskEvents } from "./live-status-push"
 import {
@@ -358,7 +362,19 @@ export async function handleUserFetch(
       logCommunityBrowserEventRejected(context.log, "target-do-bundle", failure)
       return deliveryErrorResponse(400, { operationId: null, code: "invalid_request" })
     }
-    const bundle = await readCommunityBrowserEventBundleRequest(request)
+    const trusted = verifyInternalBundleTrustHeader(request, context.env.ALOOK_INTERNAL_TOKEN, targetUserId)
+    if (trusted && !trusted.hasControlOrTask && context.ctx.getWebSockets().length === 0) {
+      return jsonResponse(createCommunityDeliveryReceipt({
+        status: "complete",
+        operationId: trusted.operationId,
+        operationDigest: trusted.operationDigest,
+        eventCount: trusted.eventCount,
+        matched: 0,
+        enqueued: 0,
+        failed: 0,
+      }), 200)
+    }
+    const bundle = await readCommunityBrowserEventBundleRequest(request, trusted)
     if (!bundle.ok) {
       logCommunityBrowserEventRejected(context.log, "target-do-bundle", bundle)
       return deliveryErrorResponse(400, { operationId: null, code: "invalid_request" })

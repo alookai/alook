@@ -24,6 +24,7 @@ import { classifyImError } from "../telemetry/native-analytics.js";
 import { emitOpError, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type { ResolvedApprovalAttachment } from "../im/email/email-store.js";
 import type { GmailConnector, ResolvedOutboundTarget } from "../im/email/gmail-connector.js";
+import { GmailTokenExpiredError } from "../im/email/gmail-rest-client.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import {
   PII_ATTACHMENT_SCAN_TIMEOUT_MS,
@@ -642,7 +643,7 @@ export function createMailRoutes(deps: MailDeps): LocalRouteHandlerDef[] {
       } catch (err) {
         if (!ctx.assertWriteAlive()) return { handled: true };
         const authType = activeMailConnectors.get(ctx)?.store?.loadCredentials?.()?.authType;
-        if (ctx.method === "GET") {
+        if (ctx.method === "GET" && !(err instanceof GmailTokenExpiredError)) {
           const status = (err as { status?: unknown } | null)?.status;
           const { outcome, errorCode } = classifyImError(err, {
             protocol: authType === "oauth" ? "http" : "imap",

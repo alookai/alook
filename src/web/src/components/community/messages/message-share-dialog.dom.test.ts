@@ -415,8 +415,31 @@ describe("MessageShareDialog message projection", () => {
     }))
 
     expect(renderer.container.querySelectorAll("[data-mock-message-body]")).toHaveLength(1)
-    expect(renderer.container.querySelector(`[data-testid="${tid.messageShareImage("m1", 0)}"]`))
-      .not.toBeNull()
+    const singleAttachmentImg = renderer.container.querySelector<HTMLImageElement>(
+      `[data-testid="${tid.messageShareImage("m1", 0)}"]`,
+    )
+    expect(singleAttachmentImg).not.toBeNull()
+    expect(singleAttachmentImg).toHaveAttribute("decoding", "sync")
+    expect(singleAttachmentImg).toHaveAttribute("loading", "eager")
+  })
+
+  it("sets sync decoding and eager loading on share-card attachment grid images", async () => {
+    const renderer = await renderReady(message({
+      content: "gallery",
+      attachments: [
+        { kind: "image", name: "one.png", url: "/one.png", width: 320, height: 240 },
+        { kind: "image", name: "two.png", url: "/two.png", width: 320, height: 240 },
+      ],
+    }))
+
+    for (const index of [0, 1]) {
+      const img = renderer.container.querySelector<HTMLImageElement>(
+        `[data-testid="${tid.messageShareImage("m1", index)}"]`,
+      )
+      expect(img).not.toBeNull()
+      expect(img).toHaveAttribute("decoding", "sync")
+      expect(img).toHaveAttribute("loading", "eager")
+    }
   })
 
   it("renders the deleted-original state without stale reply details", async () => {

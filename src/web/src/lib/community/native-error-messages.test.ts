@@ -8,12 +8,14 @@ const IPC_CODE_TO_MESSAGE: ReadonlyArray<readonly [string, () => string]> = [
   ["untrusted_caller", () => m.errors_ipc_untrusted_caller()],
   ["account_switched", () => m.errors_ipc_account_switched()],
   ["active_account_required", () => m.errors_ipc_active_account_required()],
+  ["attest_failed", () => m.errors_ipc_attest_failed()],
   ["auto_pair_check_failed", () => m.errors_ipc_auto_pair_check_failed()],
   ["autostart_dev_build", () => m.errors_ipc_autostart_dev_build()],
   ["autostart_settings_unavailable", () => m.errors_ipc_autostart_settings_unavailable()],
   ["autostart_unavailable", () => m.errors_ipc_autostart_unavailable()],
   ["autostart_unsupported", () => m.errors_ipc_autostart_unsupported()],
   ["boot_state_unavailable", () => m.errors_ipc_runtime_state_unavailable()],
+  ["bridge_bootstrap_failed", () => m.errors_ipc_bridge_bootstrap_failed()],
   ["bridge_rejected", () => m.errors_ipc_bridge_rejected()],
   ["bridge_unavailable", () => m.errors_ipc_bridge_unavailable()],
   ["cancelled", () => m.errors_ipc_action_cancelled()],
@@ -29,6 +31,8 @@ const IPC_CODE_TO_MESSAGE: ReadonlyArray<readonly [string, () => string]> = [
   ["invalid_machine_id", () => m.errors_ipc_invalid_machine_id()],
   ["invalid_pair_token", () => m.errors_ipc_invalid_pair_token()],
   ["invalid_permission", () => m.errors_ipc_invalid_permission()],
+  ["invalid_request", () => m.errors_ipc_invalid_request()],
+  ["ipc_failed", () => m.errors_ipc_command_failed()],
   ["keychain_locked", () => m.errors_ipc_keychain_locked()],
   ["keychain_unavailable", () => m.errors_ipc_keychain_unavailable()],
   ["local_preview_invalid_url", () => m.errors_ipc_local_preview_invalid_url()],
@@ -54,8 +58,8 @@ describe("native-error-messages", () => {
     setLocale("en", { reload: false })
   })
 
-  it("formats every mapped Tauri IPC error code in en and zh-CN", () => {
-    for (const locale of ["en", "zh-CN"] as const) {
+  it("formats every mapped Tauri IPC error code across all 5 active locales", () => {
+    for (const locale of ["en", "zh-CN", "zh-TW", "ja", "ko"] as const) {
       setLocale(locale, { reload: false })
       for (const [code, expected] of IPC_CODE_TO_MESSAGE) {
         expect(formatTauriCommandErrorCode(code)).toBe(expected())

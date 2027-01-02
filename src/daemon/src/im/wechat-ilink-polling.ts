@@ -26,6 +26,16 @@ import {
 } from "./wechat-ilink-protocol.js";
 import { downloadInboundMediaItems } from "./wechat-ilink-media.js";
 import type { WeChatMessageDedup } from "./wechat-ilink-state.js";
+import {
+  DEFAULT_MAX_POLL_BACKOFF_MS,
+  DEFAULT_POLL_CIRCUIT_THRESHOLD,
+  computePollBackoffMs,
+} from "./email/gmail-poll-policy.js";
+
+const DEFAULT_WECHAT_BACKOFF_BASE_MS = 2_000;
+const WECHAT_FORBIDDEN_ERROR = "WeChat access denied — scan QR code to reconnect";
+const WECHAT_CIRCUIT_OPEN_ERROR =
+  "WeChat polling paused after repeated errors. Reconnect or re-enable to retry.";
 
 export interface WeChatPollContext {
   getConfig: () => DaemonImTriggerConfig;
@@ -34,6 +44,10 @@ export interface WeChatPollContext {
   fetchImpl: typeof fetch;
   defaultPollTimeoutMs: number;
   inboundRetryDelayMs: number;
+  pollCircuitBreakerThreshold?: number;
+  maxPollBackoffMs?: number;
+  backoffBaseMs?: number;
+  random?: () => number;
   cdnBaseUrl: string;
   getMediaDir: () => string;
   dedup: WeChatMessageDedup;
@@ -41,6 +55,8 @@ export interface WeChatPollContext {
   callbacks: Pick<WeChatAdapterCallbacks, "onInboundMessage" | "onBlockedMessage">;
   saveState: () => void;
   onSessionExpired: () => void;
+  onPollCircuitOpen?: (errorMessage: string, authScoped: boolean) => void;
+  onPollRecovered?: () => void;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
 }
 
@@ -97,8 +113,20 @@ export async function runWeChatPollLoop(
   signal: AbortSignal,
 ): Promise<void> {
   if (signal.aborted || ctx.isStopped()) return;
-  let backoffMs = 2_000;
+  const backoffBaseMs = ctx.backoffBaseMs ?? DEFAULT_WECHAT_BACKOFF_BASE_MS;
+  const maxBackoffMs = ctx.maxPollBackoffMs ?? DEFAULT_MAX_POLL_BACKOFF_MS;
+  const circuitThreshold = Math.max(
+    1,
+    ctx.pollCircuitBreakerThreshold ?? DEFAULT_POLL_CIRCUIT_THRESHOLD,
+  );
+  let consecutiveFailures = 0;
   let pollTimeoutMs = ctx.defaultPollTimeoutMs;
+  const nextFailureDelayMs = () => computePollBackoffMs({
+    consecutiveFailures,
+    baseIntervalMs: backoffBaseMs,
+    maxBackoffMs,
+    ...(ctx.random ? { random: ctx.random } : {}),
+  });
   const initialConfig = ctx.getConfig();
   ctx.logger?.info("wechat getupdates loop started", {
     triggerId: initialConfig.triggerId,
@@ -115,6 +143,7 @@ export async function runWeChatPollLoop(
       timedOut = true;
       reqAbort.abort();
     }, pollTimeoutMs);
+    timeout.unref?.();
 
     try {
       const body = JSON.stringify({
@@ -138,7 +167,7 @@ export async function runWeChatPollLoop(
       }
       if (signal.aborted || ctx.isStopped()) return;
       if (timedOut) {
-        backoffMs = 2_000;
+        consecutiveFailures = 0;
         continue;
       }
 
@@ -153,15 +182,26 @@ export async function runWeChatPollLoop(
         );
       }
 
-      if (isSessionExpiredResponse(data)) {
+      if (res.status === 401 || isSessionExpiredResponse(data)) {
         ctx.logger?.warn("wechat session expired in getupdates", {
           triggerId: config.triggerId,
+          status: res.status,
           ret: data?.ret ?? null,
           errcode: data?.errcode ?? null,
           errmsg: data?.errmsg ?? data?.msg ?? null,
         });
         recordWeChatPollError(ctx, null, { authFailed: true });
         ctx.onSessionExpired();
+        return;
+      }
+
+      if (res.status === 403) {
+        ctx.logger?.warn("wechat getupdates forbidden", {
+          triggerId: config.triggerId,
+          status: res.status,
+        });
+        recordWeChatPollError(ctx, null, { httpStatus: 403 });
+        ctx.onPollCircuitOpen?.(WECHAT_FORBIDDEN_ERROR, true);
         return;
       }
 
@@ -172,20 +212,24 @@ export async function runWeChatPollLoop(
           rateLimited,
           apiError: res.ok && !rateLimited && hasIlinkApiError(data),
         });
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= circuitThreshold) {
+          ctx.onPollCircuitOpen?.(WECHAT_CIRCUIT_OPEN_ERROR, false);
+          return;
+        }
+        const delayMs = nextFailureDelayMs();
         ctx.logger?.warn("wechat getupdates error response", {
           triggerId: config.triggerId,
           status: res.status,
           ret: data?.ret ?? null,
           errcode: data?.errcode ?? null,
           errmsg: data?.errmsg ?? data?.msg ?? null,
-          backoffMs,
+          backoffMs: delayMs,
         });
-        await sleepWithSignal(backoffMs, signal);
-        backoffMs = Math.min(30_000, backoffMs * 2);
+        await sleepWithSignal(delayMs, signal);
         continue;
       }
 
-      backoffMs = 2_000;
       const msgs = Array.isArray(data?.msgs) ? data.msgs : [];
       let batchDelivered = true;
 
@@ -298,16 +342,23 @@ export async function runWeChatPollLoop(
 
       // Persist the advanced cursor only after every message in this batch was delivered.
       if (signal.aborted || ctx.isStopped()) return;
-      if (
-        batchDelivered &&
-        typeof data?.get_updates_buf === "string" &&
-        data.get_updates_buf !== ctx.state.cursor
-      ) {
-        ctx.state.cursor = data.get_updates_buf;
-        ctx.saveState();
-      } else if (!batchDelivered) {
-        await sleepWithSignal(backoffMs, signal);
-        backoffMs = Math.min(30_000, backoffMs * 2);
+      if (batchDelivered) {
+        consecutiveFailures = 0;
+        ctx.onPollRecovered?.();
+        if (
+          typeof data?.get_updates_buf === "string" &&
+          data.get_updates_buf !== ctx.state.cursor
+        ) {
+          ctx.state.cursor = data.get_updates_buf;
+          ctx.saveState();
+        }
+      } else {
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= circuitThreshold) {
+          ctx.onPollCircuitOpen?.(WECHAT_CIRCUIT_OPEN_ERROR, false);
+          return;
+        }
+        await sleepWithSignal(nextFailureDelayMs(), signal);
       }
     } catch (err) {
       clearTimeout(timeout);
@@ -315,17 +366,22 @@ export async function runWeChatPollLoop(
       if (signal.aborted || ctx.isStopped()) return;
       if (timedOut) {
         // Normal idle long-poll timeout — immediately resume polling with zero backoff.
-        backoffMs = 2_000;
+        consecutiveFailures = 0;
         continue;
       }
       recordWeChatPollError(ctx, err);
+      consecutiveFailures += 1;
+      if (consecutiveFailures >= circuitThreshold) {
+        ctx.onPollCircuitOpen?.(WECHAT_CIRCUIT_OPEN_ERROR, false);
+        return;
+      }
+      const delayMs = nextFailureDelayMs();
       ctx.logger?.warn("wechat getupdates network error", {
         triggerId: config.triggerId,
-        backoffMs,
+        backoffMs: delayMs,
         err: err instanceof Error ? err.message : String(err),
       });
-      await sleepWithSignal(backoffMs, signal);
-      backoffMs = Math.min(30_000, backoffMs * 2);
+      await sleepWithSignal(delayMs, signal);
     }
   }
 }

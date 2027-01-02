@@ -96,6 +96,8 @@ function MarkdownImageAttempt({
           alt={alt}
           width={imageWidth}
           height={imageHeight}
+          loading="eager"
+          decoding="sync"
           className={cn("absolute inset-0 size-full rounded-lg object-contain opacity-100", className)}
         />
       </div>

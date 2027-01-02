@@ -7,9 +7,7 @@ import { community_messages_artifact_type_skill } from "#paraglide/messages/comm
 import { community_onboarding_agent_doc_label } from "#paraglide/messages/community_onboarding_agent_doc_label"
 import { community_onboarding_gallery_slides } from "#paraglide/messages/community_onboarding_gallery_slides"
 import type { AlookDocPageKind, AlookPageEmbed } from "@alook/shared"
-import { normalizeAllowedOrigin } from "./open-artifact-policy"
 
-const PRODUCTION_PAGE_HOST_ORIGIN = "https://page.alook.ai"
 const ALOOK_PAGE_EMBED_KIND = "alook_page" as const
 
 export const PAGE_VIEWER_PREFETCH_TTL_MS = 30_000
@@ -18,22 +16,6 @@ export type { AlookPageEmbed } from "@alook/shared"
 
 export type AlookPageOpenTarget = AlookPageEmbed & {
   sourceMessageId?: string
-}
-
-export function resolvePageHostPreconnectOrigin(options?: {
-  envOrigin?: string
-  hostname?: string
-}): string | null {
-  const configured = options?.envOrigin ?? process.env.NEXT_PUBLIC_ALOOK_PAGE_ORIGIN
-  if (configured) {
-    return normalizeAllowedOrigin(configured)
-  }
-  const hostname = options?.hostname ?? (typeof window !== "undefined" ? window.location.hostname : "")
-  const normalizedHost = hostname.trim().toLowerCase().replace(/\.+$/, "")
-  if (normalizedHost === "alook.ai" || normalizedHost.endsWith(".alook.ai")) {
-    return PRODUCTION_PAGE_HOST_ORIGIN
-  }
-  return null
 }
 
 function trimmedNonEmpty(value: unknown): string | null {

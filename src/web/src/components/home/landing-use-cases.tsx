@@ -112,7 +112,9 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
         <div className={styles.intro}>
           <div className={styles.introText}>
             <h2 id="use-cases-heading">
-              {m.home_use_cases_heading_prefix()}<HandAccent>{m.home_use_cases_heading_accent()}</HandAccent>?
+              {m.home_use_cases_heading_prefix()}
+              <HandAccent>{m.home_use_cases_heading_accent()}</HandAccent>
+              {m.common_sentence_question()}
             </h2>
             <p>{m.home_use_cases_subline()}</p>
           </div>

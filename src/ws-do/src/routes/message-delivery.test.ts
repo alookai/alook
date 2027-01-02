@@ -867,4 +867,34 @@ describe("message delivery route", () => {
     await assertParity([redactedMessage])
   })
 
+  it(
+    "signs internal bundle trust headers when ALOOK_INTERNAL_TOKEN is set and computes midstate digests",
+    async () => {
+    const internalSecret = "router-internal-secret-for-test"
+    ;(suite.env as { ALOOK_INTERNAL_TOKEN?: string }).ALOOK_INTERNAL_TOKEN = internalSecret
+    const seenTrustHeaders = new Map<string, string | null>()
+    suite.doMock.stubFetch.mockImplementation(async (request: Request) => {
+      const uid = targetUserIdOf(request)
+      seenTrustHeaders.set(uid, request.headers.get("x-alook-internal-bundle-trust"))
+      return successfulReceipt(request)
+    })
+    const req = await deliveryRequest({
+      ...batch,
+      contentUserIds: ["author", "overlap", "user-3"],
+      unreadPlainUserIds: ["user-3"],
+      unreadMentionUserIds: ["overlap"],
+      mentionUserIds: ["overlap"],
+      parentProjectionUserIds: ["overlap"],
+    })
+    req.headers.set("Authorization", `Bearer ${internalSecret}`)
+    const res = await suite.handler.fetch(req, suite.env as never)
+    expect(res.status).toBe(200)
+    expect(seenTrustHeaders.size).toBe(3)
+    for (const [, hdr] of seenTrustHeaders) {
+      expect(hdr).toBeTruthy()
+      expect(hdr!.split(".")).toHaveLength(5)
+    }
+    delete (suite.env as { ALOOK_INTERNAL_TOKEN?: string }).ALOOK_INTERNAL_TOKEN
+  })
+
 })

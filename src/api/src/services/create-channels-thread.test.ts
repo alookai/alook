@@ -159,6 +159,7 @@ describe("createThreadForUser 3-wave D1 collapse, permission parity, and m.threa
         ('msg_pub_removed_author', 'ch_pub', 'u_removed', 'Former member msg', 'default', 3, '2026-10-01T00:03:00.000Z', NULL),
         ('msg_pub_deleted', 'ch_pub', 'u_member', 'Deleted', 'default', 4, '2026-10-01T00:04:00.000Z', '2026-10-01T00:05:00.000Z'),
         ('msg_pub_race', 'ch_pub', 'u_member', 'Race message', 'default', 5, '2026-10-01T00:06:00.000Z', NULL),
+        ('msg_pub_legacy_zero', 'ch_pub', 'u_member', 'Legacy zero-seq message', 'default', 0, '2026-10-01T00:00:30.000Z', NULL),
         ('msg_ro_1', 'ch_ro', 'u_owner', 'Announcement root', 'default', 1, '2026-10-01T00:01:00.000Z', NULL),
         ('msg_priv_1', 'ch_priv', 'u_owner', 'Secret root', 'default', 1, '2026-10-01T00:01:00.000Z', NULL),
         ('msg_grp_1', 'grp_1', 'u_member', 'Group root', 'default', 1, '2026-10-01T00:01:00.000Z', NULL),
@@ -218,10 +219,12 @@ describe("createThreadForUser 3-wave D1 collapse, permission parity, and m.threa
       creatorId: string | null
       createdAt: string
       archived: boolean
+      openerSeq?: number
     }
     expect(createdOther.name).toBe("Start discussion here")
     expect(createdOther.creatorId).toBe("u_owner")
     expect(createdOther.archived).toBe(false)
+    expect(createdOther.openerSeq).toBe(1)
     await flushWaitUntil()
     expect(wsBroadcasts.some((entry) => entry.body.includes("community:channel.child_create"))).toBe(true)
 
@@ -243,6 +246,7 @@ describe("createThreadForUser 3-wave D1 collapse, permission parity, and m.threa
     )
     const ownWaves = tracked.snapshot()
     expect(ownResult.ok).toBe(true)
+    if (ownResult.ok) expect(ownResult.value.openerSeq).toBe(2)
     expect(ownWaves.completedWaves).toBeLessThanOrEqual(2)
     expect(ownWaves.batchCalls).toBe(2)
     await flushWaitUntil()
@@ -255,6 +259,7 @@ describe("createThreadForUser 3-wave D1 collapse, permission parity, and m.threa
     )
     const grpSvcWaves = tracked.snapshot()
     expect(grpSvcResult.ok).toBe(true)
+    if (grpSvcResult.ok) expect(grpSvcResult.value.openerSeq).toBe(2)
     expect(grpSvcWaves.completedWaves).toBeLessThanOrEqual(2)
     expect(grpSvcWaves.batchCalls).toBe(2)
     await flushWaitUntil()
@@ -268,6 +273,7 @@ describe("createThreadForUser 3-wave D1 collapse, permission parity, and m.threa
     )
     const repeatSvcWaves = tracked.snapshot()
     expect(repeatSvc.ok).toBe(true)
+    if (repeatSvc.ok) expect(repeatSvc.value.openerSeq).toBe(1)
     expect(repeatSvcWaves.completedWaves).toBeLessThanOrEqual(1)
     expect(repeatSvcWaves.batchCalls).toBe(1)
 
@@ -285,7 +291,10 @@ describe("createThreadForUser 3-wave D1 collapse, permission parity, and m.threa
     expect(repeatHttp.status).toBe(201)
     expect(repeatHttpWaves.completedWaves).toBeLessThanOrEqual(2)
     expect(repeatHttpWaves.batchCalls).toBe(1)
-    expect(((await repeatHttp.json()) as { id: string }).id).toBe(createdOther.id)
+    expect((await repeatHttp.json()) as { id: string; openerSeq?: number }).toMatchObject({
+      id: createdOther.id,
+      openerSeq: 1,
+    })
     await flushWaitUntil()
     expect(wsBroadcasts).toHaveLength(0)
 
@@ -344,11 +353,34 @@ describe("createThreadForUser 3-wave D1 collapse, permission parity, and m.threa
       expect(result.ok).toBe(true)
       if (!result.ok) return
       expect(result.value.id).toBe("th_race_winner")
+      expect(result.value.openerSeq).toBe(5)
       await flushWaitUntil()
       expect(wsBroadcasts).toHaveLength(0)
     } finally {
       preflightSpy.mockRestore()
     }
+  })
+
+  it("omits openerSeq when creating or revisiting a thread on a legacy seq=0 root message", async () => {
+    const httpRes = await callApi("/api/community/channels", {
+      method: "POST",
+      headers: humanHeaders("tok_owner"),
+      body: JSON.stringify({ type: "thread", messageId: "msg_pub_legacy_zero" }),
+    })
+    expect(httpRes.status).toBe(201)
+    const httpJson = (await httpRes.json()) as Record<string, unknown>
+    expect("openerSeq" in httpJson).toBe(false)
+    await flushWaitUntil()
+
+    const svcResult = await createThreadForUser(
+      { db: createDb(budgeted.d1), env, executionCtx: execCtx },
+      { messageId: "msg_pub_legacy_zero", actorUserId: "u_owner" },
+    )
+    expect(svcResult.ok).toBe(true)
+    if (!svcResult.ok) return
+    expect(svcResult.value.id).toBe(httpJson.id)
+    expect(svcResult.value.openerSeq).toBeUndefined()
+    expect("openerSeq" in svcResult.value).toBe(false)
   })
 
   it("preserves exact status codes and error messages across non-member, private, read-only, poster, group DM, DM, work thread, and deleted message", async () => {

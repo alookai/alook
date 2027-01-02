@@ -38,7 +38,7 @@ export function SignInTermsNotice() {
       >
         {m.legal_privacy_title()}
       </a>
-      {"."}
+      {m.common_sentence_period()}
     </p>
   )
 }

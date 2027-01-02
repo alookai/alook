@@ -25,7 +25,6 @@ export {
   buildPageCoverUrl,
   describePageType,
   extractAlookPagesFromEmbeds,
-  resolvePageHostPreconnectOrigin,
   type AlookPageEmbed,
   type AlookPageOpenTarget,
 } from "./open-artifact-meta"
@@ -141,12 +140,16 @@ const PageShareStateSchema = z.object({
 
 export type PageShareState = z.infer<typeof PageShareStateSchema>
 
+export function parsePageViewerTokenResponse(data: unknown): PageViewerTokenResponse {
+  return PageViewerTokenResponseSchema.parse(data)
+}
+
 export async function fetchPageViewerToken(
   pageId: string,
   options?: { signal?: AbortSignal; sourceMessageId?: string },
 ): Promise<PageViewerTokenResponse> {
   const data = await webSdk.pages.getViewerToken(pageId, options?.sourceMessageId, { signal: options?.signal })
-  return PageViewerTokenResponseSchema.parse(data)
+  return parsePageViewerTokenResponse(data)
 }
 
 export async function fetchPageShareState(

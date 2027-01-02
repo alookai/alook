@@ -102,6 +102,28 @@ pub(crate) fn ensure_active_account_unchanged(
     Ok(())
 }
 
+#[cfg(any(desktop, test))]
+pub(crate) fn classify_active_account_error(message: &str) -> Option<&'static str> {
+    let trimmed = message.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if trimmed.starts_with("[account_switched]")
+        || trimmed.starts_with("[account_changed]")
+        || lower.contains("account changed")
+        || lower.contains("account switched")
+    {
+        return Some("account_switched");
+    }
+    if trimmed.starts_with("[active_account_required]")
+        || lower.contains("active desktop account is required")
+        || lower.contains("expected desktop account")
+        || lower.contains("active account is required")
+        || lower.contains("active account")
+    {
+        return Some("active_account_required");
+    }
+    None
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedBridgeTarget {
     pub(crate) endpoint: String,

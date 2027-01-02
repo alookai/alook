@@ -1557,8 +1557,17 @@ jobs:
           trap 'sudo rm -f /etc/systemd/resolved.conf.d/ubuntu-ci.conf; sudo systemctl restart systemd-resolved' EXIT
           sudo systemctl restart systemd-resolved
           printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:2\n' | sudo tee /etc/apt/apt-mirrors.txt
-          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq -o APT::Update::Error-Mode=any update
-          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f \
+            \( -name '*.list' -o -name '*.sources' \) ! -name 'ubuntu.*' -delete
+          for attempt in 1 2 3; do
+            sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq \
+              -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 5))
+          done
+          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq \
+            -o Acquire::Retries=3 install -y \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
       - run: cargo test --locked
       - run: cargo test --locked -p alook-cli-shim
       - run: cargo clippy --locked -p alook-cli-shim --all-targets -- -A clippy::all -D clippy::disallowed_methods
@@ -2346,7 +2355,13 @@ jobs:
           trap 'sudo rm -f /etc/systemd/resolved.conf.d/ubuntu-ci.conf; sudo systemctl restart systemd-resolved' EXIT
           sudo systemctl restart systemd-resolved
           printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:2\n' | sudo tee /etc/apt/apt-mirrors.txt
-          pnpm --filter @alook/web exec playwright install-deps webkit
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f \
+            \( -name '*.list' -o -name '*.sources' \) ! -name 'ubuntu.*' -delete
+          for attempt in 1 2 3; do
+            pnpm --filter @alook/web exec playwright install-deps webkit && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 5))
+          done
       - name: Install Playwright WebKit
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm --filter @alook/web exec playwright install webkit
@@ -2469,7 +2484,13 @@ jobs:
           trap 'sudo rm -f /etc/systemd/resolved.conf.d/ubuntu-ci.conf; sudo systemctl restart systemd-resolved' EXIT
           sudo systemctl restart systemd-resolved
           printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:2\n' | sudo tee /etc/apt/apt-mirrors.txt
-          pnpm --filter @alook/web exec playwright install-deps webkit
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f \
+            \( -name '*.list' -o -name '*.sources' \) ! -name 'ubuntu.*' -delete
+          for attempt in 1 2 3; do
+            pnpm --filter @alook/web exec playwright install-deps webkit && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 5))
+          done
       - run: node scripts/ci/runners/write-ui-fixture-env.mjs
       - name: Download exact-head build artifact for Blog and D1 state
         if: needs.scope.outputs.run_worker_build == 'true'

@@ -40,6 +40,10 @@ export class WeChatIlinkAdapter {
   private qrAbort: AbortController | null = null;
   private stopAbort = new AbortController();
   private stopped = false;
+  private sessionExpired = false;
+  private pollCircuitOpen = false;
+  private pollCircuitAuthScoped = false;
+  private degradedStatusReported = false;
   private readonly fetchImpl: typeof fetch;
   private readonly qrPollIntervalMs: number;
   private readonly defaultPollTimeoutMs: number;
@@ -97,6 +101,10 @@ export class WeChatIlinkAdapter {
 
   private handleSessionExpired(): void {
     if (this.stopped) return;
+    this.sessionExpired = true;
+    this.pollCircuitOpen = false;
+    this.pollCircuitAuthScoped = false;
+    this.degradedStatusReported = true;
     this.stopPollLoop();
     this.callbacks.onStatus({
       type: "im_status",
@@ -109,12 +117,43 @@ export class WeChatIlinkAdapter {
     });
   }
 
+  private handlePollCircuitOpen(errorMessage: string, authScoped: boolean): void {
+    if (this.stopped) return;
+    this.pollCircuitOpen = true;
+    this.pollCircuitAuthScoped = authScoped;
+    this.degradedStatusReported = true;
+    this.stopPollLoop();
+    this.callbacks.onStatus({
+      type: "im_status",
+      botId: this.config.botId,
+      triggerId: this.config.triggerId,
+      provider: "wechat",
+      status: "error",
+      botAccountLabel: this.state.accountId,
+      error: errorMessage,
+    });
+  }
+
+  private handlePollRecovered(): void {
+    if (this.stopped || !this.degradedStatusReported) return;
+    this.degradedStatusReported = false;
+    this.callbacks.onStatus({
+      type: "im_status",
+      botId: this.config.botId,
+      triggerId: this.config.triggerId,
+      provider: "wechat",
+      status: "connected",
+      botAccountLabel: this.state.accountId,
+      error: null,
+    });
+  }
+
   start(): void {
     this.stopped = false;
     if (this.stopAbort.signal.aborted) {
       this.stopAbort = new AbortController();
     }
-    if (this.config.enabled && this.state.token) {
+    if (this.config.enabled && this.state.token && !this.sessionExpired && !this.pollCircuitOpen) {
       this.callbacks.onStatus({
         type: "im_status",
         botId: this.config.botId,
@@ -129,6 +168,7 @@ export class WeChatIlinkAdapter {
   }
 
   updateConfig(next: DaemonImTriggerConfig): void {
+    const wasEnabled = this.config.enabled;
     this.config = next;
     let pruned = false;
     for (const [ref, entry] of Object.entries(this.state.replyRefs)) {
@@ -140,13 +180,23 @@ export class WeChatIlinkAdapter {
     if (pruned) this.saveState();
     if (!next.enabled) {
       this.stopPollLoop();
-    } else if (this.state.token && !this.stopped) {
+      return;
+    }
+    if (!wasEnabled && !this.sessionExpired && !(this.pollCircuitOpen && this.pollCircuitAuthScoped)) {
+      this.pollCircuitOpen = false;
+      this.pollCircuitAuthScoped = false;
+    }
+    if (this.state.token && !this.stopped) {
       this.ensurePollLoop();
     }
   }
 
   stop(deleteLocalState = false): void {
     this.stopped = true;
+    this.pollCircuitOpen = false;
+    this.pollCircuitAuthScoped = false;
+    this.degradedStatusReported = false;
+    if (deleteLocalState) this.sessionExpired = false;
     this.stopAbort.abort();
     this.stopPollLoop();
     this.stopQrLoop();
@@ -187,6 +237,10 @@ export class WeChatIlinkAdapter {
         onConfirmed: () => {
           // Restart the poll loop immediately so a re-scan never remains stuck
           // on an older token/baseUrl/backoff loop.
+          this.sessionExpired = false;
+          this.pollCircuitOpen = false;
+          this.pollCircuitAuthScoped = false;
+          this.degradedStatusReported = false;
           this.stopPollLoop();
           if (this.config.enabled) {
             this.ensurePollLoop();
@@ -205,7 +259,16 @@ export class WeChatIlinkAdapter {
   }
 
   private ensurePollLoop(): void {
-    if (this.pollAbort || this.stopped || !this.config.enabled || !this.state.token) return;
+    if (
+      this.pollAbort
+      || this.stopped
+      || this.sessionExpired
+      || this.pollCircuitOpen
+      || !this.config.enabled
+      || !this.state.token
+    ) {
+      return;
+    }
     const abort = new AbortController();
     this.pollAbort = abort;
     void Promise.resolve()
@@ -218,6 +281,16 @@ export class WeChatIlinkAdapter {
             fetchImpl: this.fetchImpl,
             defaultPollTimeoutMs: this.defaultPollTimeoutMs,
             inboundRetryDelayMs: this.inboundRetryDelayMs,
+            ...(this.callbacks.pollCircuitBreakerThreshold !== undefined
+              ? { pollCircuitBreakerThreshold: this.callbacks.pollCircuitBreakerThreshold }
+              : {}),
+            ...(this.callbacks.maxPollBackoffMs !== undefined
+              ? { maxPollBackoffMs: this.callbacks.maxPollBackoffMs }
+              : {}),
+            ...(this.callbacks.backoffBaseMs !== undefined
+              ? { backoffBaseMs: this.callbacks.backoffBaseMs }
+              : {}),
+            ...(this.callbacks.random ? { random: this.callbacks.random } : {}),
             cdnBaseUrl: this.cdnBaseUrl,
             getMediaDir: () => this.mediaDirPath(),
             dedup: this.dedup,
@@ -228,6 +301,8 @@ export class WeChatIlinkAdapter {
             },
             saveState: () => this.saveState(),
             onSessionExpired: () => this.handleSessionExpired(),
+            onPollCircuitOpen: (msg, authScoped) => this.handlePollCircuitOpen(msg, authScoped),
+            onPollRecovered: () => this.handlePollRecovered(),
             onOpTelemetry: this.callbacks.onOpTelemetry,
           },
           abort.signal,

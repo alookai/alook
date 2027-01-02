@@ -23,6 +23,14 @@ const BUILTIN_STICKER_WEBP = Buffer.from(
   "base64",
 )
 
+// 64x64 solid vivid orange-red RGB(245, 72, 24) PNG, clearly distinct from bg-muted gray.
+const VIVID_AVATAR_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAe0lEQVR4nO3PQQ0AIBDAsJOBJPx74Y8I"
+  + "Hg3Jkgno5uz1dcMFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEED"
+  + "WtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjx2ASNKUTwWvUBWAAAAAElFTkSuQmCC",
+  "base64",
+)
+
 const BENIGN_WEBKIT_RESIZE_OBSERVER_ERROR = /^ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)\.?$/
 const BENIGN_WEBKIT_VIEWPORT_CONSOLE_ERROR = 'Viewport argument key "interactive-widget" not recognized and ignored.'
 const WEBKIT_UNLOAD_CANCEL_ERROR = new RegExp(
@@ -165,6 +173,21 @@ async function seedCustomStickerMessage(sessionCookie: string, channelId: string
   }
   const posted = (await messageResponse.json()) as { message: { id: string } }
   return posted.message.id
+}
+
+async function seedVividUserAvatar(sessionCookie: string): Promise<string> {
+  const form = new FormData()
+  form.set("file", new Blob([VIVID_AVATAR_PNG], { type: "image/png" }), "vivid-avatar.png")
+  const uploadResponse = await communityFixtureFetch(`${WEB_URL}/api/community/users/me/avatar`, {
+    method: "POST",
+    headers: { Cookie: sessionCookie, Origin: WEB_URL },
+    body: form,
+  })
+  if (!uploadResponse.ok) {
+    throw new Error(`vivid avatar upload failed (${uploadResponse.status})`)
+  }
+  const uploaded = (await uploadResponse.json()) as { url: string }
+  return uploaded.url
 }
 
 async function assertStickerTouchProtection(img: Locator): Promise<{ x: number; y: number }> {
@@ -913,6 +936,197 @@ test.describe("Mobile WebKit real touch core stability", () => {
     expect(iconGet.ok()).toBe(true)
     expect(iconGet.headers()["content-type"]).toContain("image/")
 
+    await expectNoErrorOverlays(page)
+    expect(trackers.pageErrors).toEqual([])
+    expect(trackers.serverErrors).toEqual([])
+    expect(trackers.clientErrors).toEqual([])
+    expect(trackers.consoleErrors).toEqual([])
+  })
+
+  test("share message PNG paints photo avatar pixels across 6 consecutive fresh WebKit captures", async ({
+    caseActors,
+  }) => {
+    const actors = await caseActors(["alice"])
+    const avatarUrl = await seedVividUserAvatar(actors.sessionCookie("alice"))
+    expect(avatarUrl).toContain("/api/community/users/")
+    const serverId = await actors.seed.seedServer("alice", `WebKit Share ${Date.now()}`)
+    const channelId = await actors.seed.seedChannel("alice", serverId, "share-check")
+    const messageText = "WebKit share card avatar sync decode check"
+    const messageId = await actors.seed.seedMessage("alice", channelId, messageText)
+
+    const { page } = await actors.asUser("alice", MOBILE_WEBKIT_CONTEXT)
+    await page.addInitScript(() => {
+      const blobsByUrl = new Map<string, Blob>()
+      const captured: Blob[] = []
+      const nativeCreate = URL.createObjectURL.bind(URL)
+      URL.createObjectURL = (obj: Blob | MediaSource) => {
+        const url = nativeCreate(obj)
+        if (obj instanceof Blob) blobsByUrl.set(url, obj)
+        return url
+      }
+      const nativeClick = HTMLAnchorElement.prototype.click
+      HTMLAnchorElement.prototype.click = function interceptedClick(this: HTMLAnchorElement) {
+        if (this.download.startsWith("alook-message-") && this.download.endsWith(".png")) {
+          const blob = blobsByUrl.get(this.href)
+          if (blob) {
+            captured.push(blob)
+            return
+          }
+        }
+        return nativeClick.call(this)
+      }
+      ;(window as Window & { __capturedSharePngs?: Blob[] }).__capturedSharePngs = captured
+    })
+
+    const trackers = attachStabilityTrackers(page)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+    await expectMessageVisible(page, messageText)
+
+    const messageRow = page.getByTestId(tid.message(messageId))
+    await expect(messageRow).toBeVisible()
+    const liveAvatar = messageRow.locator('img[data-remote-image-kind="identity"]').first()
+    await expect(liveAvatar).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => liveAvatar.evaluate((el) => {
+      const image = el as HTMLImageElement
+      return image.complete && image.naturalWidth > 0
+    })).toBe(true)
+
+    const vividRatios: number[] = []
+    for (let run = 0; run < 6; run += 1) {
+      await messageRow.getByText(messageText).tap()
+      const menu = page.locator("[data-message-touch-menu][data-open]")
+      await expect(menu).toBeVisible({ timeout: 10_000 })
+      await menu.getByRole("button", { name: "Select messages" }).or(
+        menu.getByRole("menuitem", { name: "Select messages" }),
+      ).tap()
+
+      const toolbar = page.getByTestId(tid.messageSelectionToolbar)
+      await expect(toolbar).toBeVisible({ timeout: 10_000 })
+      await toolbar.getByRole("button", { name: /share .* as image/i }).tap()
+
+      const dialog = page.locator('[data-alook="stage-dialog"]')
+      await expect(dialog).toBeVisible({ timeout: 15_000 })
+      const card = dialog.locator("[data-share-card]")
+      await expect(card).toBeVisible({ timeout: 15_000 })
+      const cardAvatar = card.locator('img[data-remote-image-kind="identity"][data-share-byte-backed="true"]').first()
+      await expect(cardAvatar).toBeVisible({ timeout: 15_000 })
+
+      const domCheck = await card.evaluate((cardEl) => {
+        const imgs = [...cardEl.querySelectorAll<HTMLImageElement>("img")]
+        const cardRect = cardEl.getBoundingClientRect()
+        const avatarEl = cardEl.querySelector<HTMLImageElement>(
+          'img[data-remote-image-kind="identity"][data-share-byte-backed="true"]',
+        )
+        const avatarRect = avatarEl?.getBoundingClientRect()
+        return {
+          imgAttrs: imgs.map((img) => ({
+            decodingAttr: img.getAttribute("decoding"),
+            decodingProp: img.decoding,
+            loadingAttr: img.getAttribute("loading"),
+            loadingProp: img.loading,
+          })),
+          avatarNorm: avatarRect && cardRect.width > 0 && cardRect.height > 0
+            ? {
+                cx: (avatarRect.left - cardRect.left + avatarRect.width / 2) / cardRect.width,
+                cy: (avatarRect.top - cardRect.top + avatarRect.height / 2) / cardRect.height,
+                rx: (avatarRect.width / 2) / cardRect.width,
+                ry: (avatarRect.height / 2) / cardRect.height,
+              }
+            : null,
+        }
+      })
+      expect(domCheck.imgAttrs.length).toBeGreaterThan(0)
+      for (const attr of domCheck.imgAttrs) {
+        expect(attr.decodingAttr).toBe("sync")
+        expect(attr.decodingProp).toBe("sync")
+        expect(attr.loadingAttr).toBe("eager")
+        expect(attr.loadingProp).toBe("eager")
+      }
+      expect(domCheck.avatarNorm).not.toBeNull()
+
+      const downloadBtn = dialog.getByRole("button", { name: "Download" })
+      await expect(downloadBtn).toBeEnabled({ timeout: 15_000 })
+      const beforeCount = await page.evaluate(
+        () => (window as Window & { __capturedSharePngs?: Blob[] }).__capturedSharePngs?.length ?? 0,
+      )
+      await downloadBtn.tap()
+      await expect.poll(
+        () => page.evaluate(
+          () => (window as Window & { __capturedSharePngs?: Blob[] }).__capturedSharePngs?.length ?? 0,
+        ),
+        { timeout: 20_000 },
+      ).toBe(beforeCount + 1)
+
+      const sample = await page.evaluate(async ({ norm, index }) => {
+        const blobs = (window as Window & { __capturedSharePngs?: Blob[] }).__capturedSharePngs ?? []
+        const blob = blobs[index]
+        if (!blob) throw new Error("Captured share PNG blob missing")
+        const url = URL.createObjectURL(blob)
+        try {
+          const img = new Image()
+          img.decoding = "sync"
+          await new Promise<void>((resolve, reject) => {
+            img.onload = () => resolve()
+            img.onerror = () => reject(new Error("Failed to decode captured share PNG"))
+            img.src = url
+          })
+          const canvas = document.createElement("canvas")
+          canvas.width = img.naturalWidth
+          canvas.height = img.naturalHeight
+          const ctx = canvas.getContext("2d")
+          if (!ctx) throw new Error("2D context unavailable")
+          ctx.drawImage(img, 0, 0)
+
+          const cx = norm.cx * canvas.width
+          const cy = norm.cy * canvas.height
+          const innerR = Math.max(2, Math.min(norm.rx * canvas.width, norm.ry * canvas.height) * 0.65)
+          const minX = Math.max(0, Math.floor(cx - innerR))
+          const maxX = Math.min(canvas.width - 1, Math.ceil(cx + innerR))
+          const minY = Math.max(0, Math.floor(cy - innerR))
+          const maxY = Math.min(canvas.height - 1, Math.ceil(cy + innerR))
+          const data = ctx.getImageData(minX, minY, maxX - minX + 1, maxY - minY + 1).data
+          const stride = maxX - minX + 1
+          let total = 0
+          let vivid = 0
+          for (let py = minY; py <= maxY; py += 1) {
+            for (let px = minX; px <= maxX; px += 1) {
+              const dx = px - cx
+              const dy = py - cy
+              if (dx * dx + dy * dy > innerR * innerR) continue
+              const offset = ((py - minY) * stride + (px - minX)) * 4
+              const r = data[offset]!
+              const g = data[offset + 1]!
+              const b = data[offset + 2]!
+              const a = data[offset + 3]!
+              total += 1
+              if (a >= 220 && r >= 190 && g <= 130 && b <= 80 && r - b >= 130) {
+                vivid += 1
+              }
+            }
+          }
+          return { total, vivid, ratio: total > 0 ? vivid / total : 0 }
+        } finally {
+          URL.revokeObjectURL(url)
+        }
+      }, { norm: domCheck.avatarNorm!, index: beforeCount })
+
+      vividRatios.push(Number(sample.ratio.toFixed(4)))
+      expect(
+        sample.ratio,
+        `WebKit share capture #${run + 1}/6 avatar vivid pixel ratio (${sample.vivid}/${sample.total})`,
+      ).toBeGreaterThan(0.7)
+
+      await page.keyboard.press("Escape")
+      await expect(dialog).toBeHidden({ timeout: 10_000 })
+      const cancelSelection = page.getByRole("button", { name: "Cancel message selection" })
+      if (await cancelSelection.isVisible()) {
+        await cancelSelection.tap()
+      }
+      await expect(toolbar).toHaveCount(0)
+    }
+
+    expect(vividRatios).toHaveLength(6)
     await expectNoErrorOverlays(page)
     expect(trackers.pageErrors).toEqual([])
     expect(trackers.serverErrors).toEqual([])

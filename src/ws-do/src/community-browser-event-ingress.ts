@@ -89,6 +89,11 @@ export async function readCommunityBrowserEventRequest(
 
 export async function readCommunityBrowserEventBundleRequest(
   request: Request,
+  trustedClaims?: {
+    readonly operationId: CommunityDeliveryOperationId
+    readonly operationDigest: CommunityDeliveryDigest
+    readonly eventCount: number
+  } | null,
 ): Promise<
   | {
       ok: true
@@ -101,7 +106,10 @@ export async function readCommunityBrowserEventBundleRequest(
 > {
   const parsed = await readBoundedJsonRequest(request, MESSAGE_DELIVERY_BODY_MAX_BYTES)
   if (!parsed.ok) return parsed
-  if (request.headers.get(COMMUNITY_CONTRACT_HEADER) !== String(BUSINESS_SCHEMA_VERSION)) return { ok: false, reason: "invalid-payload", type: "unknown", byteCount: parsed.byteCount }
+  const invalid = (): CommunityBrowserEventIngressFailure => ({
+    ok: false, reason: "invalid-payload", type: "unknown", byteCount: parsed.byteCount,
+  })
+  if (request.headers.get(COMMUNITY_CONTRACT_HEADER) !== String(BUSINESS_SCHEMA_VERSION)) return invalid()
   if (
     typeof parsed.value !== "object"
     || parsed.value === null
@@ -111,7 +119,7 @@ export async function readCommunityBrowserEventBundleRequest(
     || !Object.prototype.hasOwnProperty.call(parsed.value, "operationDigest")
     || !Object.prototype.hasOwnProperty.call(parsed.value, "events")
   ) {
-    return { ok: false, reason: "invalid-payload", type: "unknown", byteCount: parsed.byteCount }
+    return invalid()
   }
   const input = parsed.value as {
     communityContract?: unknown
@@ -119,27 +127,66 @@ export async function readCommunityBrowserEventBundleRequest(
     operationDigest?: unknown
     events?: unknown
   }
-  if (
-    input.communityContract !== BUSINESS_SCHEMA_VERSION
-    || !isCommunityDeliveryOperationId(input.operationId)
-    || !isCommunityDeliveryDigest(input.operationDigest)
-  ) {
-    return { ok: false, reason: "invalid-payload", type: "unknown", byteCount: parsed.byteCount }
-  }
   const events = input.events
   if (
-    !Array.isArray(events)
+    input.communityContract !== BUSINESS_SCHEMA_VERSION
+    || !Array.isArray(events)
     || events.length === 0
     || events.length > MESSAGE_DELIVERY_MAX_EVENTS_PER_USER
   ) {
-    return { ok: false, reason: "invalid-payload", type: "unknown", byteCount: parsed.byteCount }
+    return invalid()
+  }
+  if (trustedClaims) {
+    if (
+      input.operationId !== trustedClaims.operationId
+      || input.operationDigest !== trustedClaims.operationDigest
+      || events.length !== trustedClaims.eventCount
+    ) {
+      return invalid()
+    }
+    const decodedEvents: CommunityWsEvent[] = []
+    const envelopes: CommunityBrowserEventEnvelope[] = []
+    const bodies: string[] = []
+    for (const raw of events) {
+      if (
+        typeof raw !== "object"
+        || raw === null
+        || Array.isArray(raw)
+        || (raw as { schemaVersion?: unknown }).schemaVersion !== BUSINESS_SCHEMA_VERSION
+        || typeof (raw as { type?: unknown }).type !== "string"
+      ) {
+        return invalid()
+      }
+      const envelope = raw as CommunityBrowserEventEnvelope
+      const { schemaVersion: _schemaVersion, ...event } = envelope
+      decodedEvents.push(event as CommunityWsEvent)
+      envelopes.push(envelope)
+      bodies.push(JSON.stringify(envelope))
+    }
+    return {
+      ok: true,
+      operationId: trustedClaims.operationId,
+      operationDigest: trustedClaims.operationDigest,
+      prepared: {
+        contract: BUSINESS_SCHEMA_VERSION,
+        events: decodedEvents,
+        envelopes,
+        bodies,
+        digest: trustedClaims.operationDigest,
+      },
+      eventCount: decodedEvents.length,
+    }
+  }
+  if (!isCommunityDeliveryOperationId(input.operationId) || !isCommunityDeliveryDigest(input.operationDigest)) {
+    return invalid()
   }
   const decoded = events.map(event => decodeCommunityBrowserEvent(event))
-  if (decoded.some(event => !event.ok)) return { ok: false, reason: "invalid-payload", type: "unknown", byteCount: parsed.byteCount }
-  const prepared = await prepareValidatedCommunityDeliveryEvents(decoded.flatMap(result => result.ok ? [result.event] : []), BUSINESS_SCHEMA_VERSION)
-  if (!prepared.ok || prepared.prepared.digest !== input.operationDigest) {
-    return { ok: false, reason: "invalid-payload", type: "unknown", byteCount: parsed.byteCount }
-  }
+  if (decoded.some(event => !event.ok)) return invalid()
+  const prepared = await prepareValidatedCommunityDeliveryEvents(
+    decoded.flatMap(result => result.ok ? [result.event] : []),
+    BUSINESS_SCHEMA_VERSION,
+  )
+  if (!prepared.ok || prepared.prepared.digest !== input.operationDigest) return invalid()
   return {
     ok: true,
     operationId: input.operationId,

@@ -13,7 +13,13 @@ const mocks = vi.hoisted(() => ({
       push: unknown,
       events?: ReadonlyArray<{ id: string }>,
       opts?: { onEventOutcome?: (ev: { id: string }, outcome: string) => void },
-    ) => Promise<{ attempted: number; dispatched: number; blocked: number; dispatchedBotIds: string[] }>
+    ) => Promise<{
+      attempted: number
+      dispatched: number
+      blocked: number
+      dispatchedBotIds: string[]
+      disabledScheduleCount?: number
+    }>
   >(
     async (
       _db: unknown,
@@ -31,6 +37,7 @@ const mocks = vi.hoisted(() => ({
       dispatched: number
       blocked: number
       dispatchedBotIds: string[]
+      disabledScheduleCount?: number
     }>
   >(async () => ({
     attempted: 0,
@@ -450,6 +457,112 @@ describe("OwnerScheduleDurableObject", () => {
       mocks.enqueuePrivateInboxEvent.mockReset()
       mocks.dispatchBotPrivateInboxEventsBatch.mockReset()
       mocks.resyncBotPrivateInboxForBots.mockReset()
+    }
+  })
+
+  it("re-syncs alarm post-dispatch in alarm() and /resync-bots only when schedules auto-disable", async () => {
+    mocks.dispatchBotPrivateInboxEventsBatch.mockReset()
+    mocks.resyncBotPrivateInboxForBots.mockReset()
+    mocks.getEarliestNextRunMs.mockReset()
+    const writeDataPoint = vi.fn()
+    const { obj, ctx } = makeHarness({ storedOwner: "owner-1", writeDataPoint })
+    const nextFutureMs = 1_800_000_000_000
+
+    try {
+      // 1. Happy path in alarm(): disabledScheduleCount absent -> syncAlarmFromD1 runs ONCE only
+      const cOk = makeClaimed("ok")
+      mocks.listDueEventsForOwner.mockResolvedValueOnce([cOk.event] as never)
+      mocks.claimDueEventOccurrences.mockResolvedValueOnce([cOk])
+      mocks.getEarliestNextRunMs.mockResolvedValueOnce(nextFutureMs)
+      mocks.dispatchBotPrivateInboxEventsBatch.mockImplementationOnce(async (_db, _push, evs, opts) => {
+        for (const ev of evs ?? []) opts?.onEventOutcome?.(ev, "dispatched")
+        return { attempted: 1, dispatched: 1, blocked: 0, dispatchedBotIds: ["bot-1"] }
+      })
+      await obj.alarm()
+      expect(mocks.getEarliestNextRunMs).toHaveBeenCalledTimes(1)
+      expect(ctx.storage.deleteAlarm).not.toHaveBeenCalled()
+
+      // 2. source_message_deleted in alarm() runs syncAlarmFromD1 twice, clears alarm, emits errorCode
+      mocks.getEarliestNextRunMs.mockClear()
+      writeDataPoint.mockClear()
+      const cDel = makeClaimed("del")
+      mocks.listDueEventsForOwner.mockResolvedValueOnce([cDel.event] as never)
+      mocks.claimDueEventOccurrences.mockResolvedValueOnce([cDel])
+      mocks.getEarliestNextRunMs
+        .mockResolvedValueOnce(nextFutureMs)
+        .mockResolvedValueOnce(null)
+      mocks.dispatchBotPrivateInboxEventsBatch.mockImplementationOnce(async (_db, _push, evs, opts) => {
+        for (const ev of evs ?? []) {
+          opts?.onEventOutcome?.(
+            { ...ev, lastError: "source_message_deleted" } as never,
+            "blocked_access",
+          )
+        }
+        return {
+          attempted: 1,
+          dispatched: 0,
+          blocked: 1,
+          dispatchedBotIds: [],
+          disabledScheduleCount: 1,
+        }
+      })
+      await obj.alarm()
+      expect(mocks.getEarliestNextRunMs).toHaveBeenCalledTimes(2)
+      expect(ctx.storage.deleteAlarm).toHaveBeenCalledTimes(1)
+      expect(ctx.storage.deleteAll).toHaveBeenCalledTimes(1)
+      expect(writeDataPoint).toHaveBeenCalledWith(
+        expect.objectContaining({
+          blobs: expect.arrayContaining(["schedule.alarm_fire", "source_message_deleted"]),
+        }),
+      )
+
+      // 3. /resync-bots: 0 disabled -> 1 syncAlarmFromD1; >0 disabled -> 2 syncAlarmFromD1 + deleteAlarm
+      mocks.getEarliestNextRunMs.mockClear()
+      ;(ctx.storage.deleteAlarm as ReturnType<typeof vi.fn>).mockClear()
+      mocks.getEarliestNextRunMs.mockResolvedValueOnce(nextFutureMs)
+      mocks.resyncBotPrivateInboxForBots.mockResolvedValueOnce({
+        attempted: 1,
+        dispatched: 1,
+        blocked: 0,
+        dispatchedBotIds: ["bot-1"],
+      })
+      const resOk = await obj.fetch(
+        new Request("http://internal/resync-bots", {
+          method: "POST",
+          headers: { "content-type": "application/json", "X-Alook-Schedule-Owner": "owner-1" },
+          body: JSON.stringify({ ownerUserId: "owner-1", botIds: ["bot-1"] }),
+        }),
+      )
+      expect(resOk.status).toBe(200)
+      expect(mocks.getEarliestNextRunMs).toHaveBeenCalledTimes(1)
+      expect(ctx.storage.deleteAlarm).not.toHaveBeenCalled()
+
+      mocks.getEarliestNextRunMs.mockClear()
+      mocks.getEarliestNextRunMs
+        .mockResolvedValueOnce(nextFutureMs)
+        .mockResolvedValueOnce(null)
+      mocks.resyncBotPrivateInboxForBots.mockResolvedValueOnce({
+        attempted: 1,
+        dispatched: 0,
+        blocked: 1,
+        dispatchedBotIds: [],
+        disabledScheduleCount: 1,
+      })
+      const resDel = await obj.fetch(
+        new Request("http://internal/resync-bots", {
+          method: "POST",
+          headers: { "content-type": "application/json", "X-Alook-Schedule-Owner": "owner-1" },
+          body: JSON.stringify({ ownerUserId: "owner-1", botIds: ["bot-1"] }),
+        }),
+      )
+      expect(resDel.status).toBe(200)
+      expect(mocks.getEarliestNextRunMs).toHaveBeenCalledTimes(2)
+      expect(ctx.storage.deleteAlarm).toHaveBeenCalledTimes(1)
+    } finally {
+      mocks.claimDueEventOccurrences.mockReset()
+      mocks.dispatchBotPrivateInboxEventsBatch.mockReset()
+      mocks.resyncBotPrivateInboxForBots.mockReset()
+      mocks.getEarliestNextRunMs.mockReset()
     }
   })
 })

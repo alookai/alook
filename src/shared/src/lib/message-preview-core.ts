@@ -2,6 +2,7 @@ import type { Root } from "mdast"
 import { ATTACHMENT_DISPLAY_MODE_STICKER, truncateMessagePreview } from "../constants/community"
 import { chatMarkdownProcessor } from "./chat-markdown"
 import {
+  createBacktickScanState,
   findMatchingBacktickClose,
   getCodeFenceOpener,
   matchInlineQuote,
@@ -128,6 +129,7 @@ function normalizeMultilineInlineQuotes(content: string): string {
   const lastClosePos = content.lastIndexOf('"]]')
   if (lastClosePos === -1) return content
   const n = content.length
+  const backticks = createBacktickScanState()
   let out = ""
   let plainStart = 0
   let i = 0
@@ -171,7 +173,7 @@ function normalizeMultilineInlineQuotes(content: string): string {
     if (c === 96) {
       let run = 0
       while (i + run < n && content.charCodeAt(i + run) === 96) run += 1
-      const closeEnd = findMatchingBacktickClose(content, i + run, run)
+      const closeEnd = findMatchingBacktickClose(content, i + run, run, backticks)
       i = closeEnd !== -1 ? closeEnd : i + run
       continue
     }

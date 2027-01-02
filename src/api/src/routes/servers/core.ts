@@ -29,6 +29,7 @@ import {
   requireHumanAuth,
 } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
+import { deferDisabledScheduleAlarms } from "../../services/daemon-im-audit"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastReadStateRevisions,
@@ -424,6 +425,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
     })
     if (!result.deleted) return apiError(c, 404, "server_not_found", "server not found")
 
+    await deferDisabledScheduleAlarms(c.env, result.disabledSchedules, executionCtx)
     const fanoutDeps = makeFanoutDeps(c, db)
     await broadcastReadStateRevisions(fanoutDeps, result.readStateRevisions)
 

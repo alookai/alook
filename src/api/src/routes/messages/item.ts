@@ -13,6 +13,7 @@ import { Hono } from "hono"
 import { apiError } from "../../middleware/api-error"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { apiErrorResponse } from "../../services/api-error"
+import { deferDisabledScheduleAlarms } from "../../services/daemon-im-audit"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastDeliveriesSafe,
@@ -261,9 +262,11 @@ export const messageItemRoutes = new Hono<AppEnv>()
         openerSeq: message.seq,
         forumChannelId: forum.id,
         childChannelId: child.id,
+        serverId: forum.serverId,
       })
 
       if (result.deleted) {
+        await deferDisabledScheduleAlarms(c.env, result.disabledSchedules, tryGetExecutionCtx(c))
         void broadcastReadStateRevisions(fanoutDeps, result.readStateRevisions)
         const event = {
           type: WS_EVENTS.CHANNEL_DELETE,
@@ -317,7 +320,9 @@ export const messageItemRoutes = new Hono<AppEnv>()
     })
 
     if (result.deleted) {
-      await cleanupOrEnqueueCommunityMedia(db, c.env.COMMUNITY_MEDIA, tryGetExecutionCtx(c), {
+      const execCtx = tryGetExecutionCtx(c)
+      await deferDisabledScheduleAlarms(c.env, result.disabledSchedules, execCtx)
+      await cleanupOrEnqueueCommunityMedia(db, c.env.COMMUNITY_MEDIA, execCtx, {
         keys: result.orphanedR2Keys,
         warning: {
           event: "community_message_media_cleanup_failed",
