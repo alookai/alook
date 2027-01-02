@@ -3,8 +3,11 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 import { listOwnedSkillPages, type SkillPageListItem } from "@/lib/community/media/page-bundle-api"
+import { communityKeys } from "@/lib/query-keys"
+import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
 
 export type SkillPickerCandidate = {
   id: string
@@ -14,7 +17,6 @@ export type SkillPickerCandidate = {
 
 const SLASH_SKILL_LIMIT = 6
 const OWNED_SKILLS_STALE_TIME_MS = 60_000
-const OWNED_SKILLS_QUERY_KEY = ["community", "owned-skill-pages"] as const
 const FALLBACK_QUERY_CLIENT = new QueryClient()
 
 const toCandidate = (skill: SkillPageListItem): SkillPickerCandidate => ({
@@ -57,11 +59,14 @@ export function useComposerSkillPicker({
   const pendingPage = pendingEntry?.scope === scope ? pendingEntry.page : null
   const pendingPageRef = useRef<AlookPageEmbed | null>(null)
   const queryClient = useContext(QueryClientContext)
+  const registry = useOptionalCommunityDbRegistry()
+  const accountId = registry?.scopeId ?? "anon"
   const skillsQuery = useQuery<SkillPageListItem[]>(
     {
-      queryKey: OWNED_SKILLS_QUERY_KEY,
+      queryKey: communityKeys.ownedSkillPages(accountId),
       enabled: Boolean(queryClient && enabled && armed),
       staleTime: OWNED_SKILLS_STALE_TIME_MS,
+      refetchOnWindowFocus: false,
       retry: false,
       queryFn: ({ signal }) => listOwnedSkillPages({ limit: 50, signal }),
     },
@@ -81,6 +86,7 @@ export function useComposerSkillPicker({
   const clearPendingPage = useCallback(() => {
     pendingPageRef.current = null
     setPendingEntry(null)
+    notifyAutoReloadBlockerChanged()
   }, [])
   const selectSlashSkill = useCallback((skill: SkillPickerCandidate) => {
     onClearSlashQuery()
@@ -93,6 +99,7 @@ export function useComposerSkillPicker({
     }
     pendingPageRef.current = next
     setPendingEntry({ scope, page: next })
+    notifyAutoReloadBlockerChanged()
     trackAnalyticsEvent({
       kind: "operation",
       name: "composer.skill_attach",

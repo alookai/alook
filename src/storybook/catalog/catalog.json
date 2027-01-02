@@ -6990,7 +6990,6 @@
       "source": "src/web/src/components/community/pages/alook-doc-reader.tsx",
       "application": "Web",
       "candidates": [
-        "AlookDocProse",
         "AlookDocReader",
         "CodeBlockView",
         "SkillEditorialHeader"
@@ -7009,7 +7008,6 @@
       "application": "Web",
       "candidates": [
         "AlookDocSheetSurface",
-        "BundleNavToggle",
         "LazyAlookDocEditor"
       ],
       "kind": "composition",
@@ -7114,7 +7112,8 @@
         "PageBundleAssetViewer",
         "PageBundleFileTree",
         "PageBundleFileTreeRail",
-        "PageBundleMobileFileDrawer"
+        "PageBundleMobileFileDrawer",
+        "PageBundleNavToggle"
       ],
       "kind": "composition",
       "examples": [

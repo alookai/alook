@@ -13,8 +13,12 @@ import {
 } from "@/lib/community/media/open-artifact"
 import { revokePageShareWriter } from "@/lib/community/media/page-bundle-api"
 
-export function usePageSharePopover(pageId: string, options?: { enabled?: boolean }) {
+export function usePageSharePopover(
+  pageId: string,
+  options?: { enabled?: boolean; pageKind?: string },
+) {
   const canLoadShare = options?.enabled ?? true
+  const pageKind = options?.pageKind
   const [open, setOpen] = useState(false)
   const [share, setShare] = useState<PageShareState | null>(null)
   const [loading, setLoading] = useState(false)
@@ -24,6 +28,17 @@ export function usePageSharePopover(pageId: string, options?: { enabled?: boolea
   const [revokingUserIds, setRevokingUserIds] = useState<readonly string[]>([])
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const loadControllerRef = useRef<AbortController | null>(null)
+  const prevPageIdRef = useRef(pageId)
+
+  useEffect(() => {
+    if (prevPageIdRef.current === pageId) return
+    prevPageIdRef.current = pageId
+    loadControllerRef.current?.abort()
+    setShare(null)
+    setLoading(false)
+    setError(null)
+    setRevokingUserIds([])
+  }, [pageId])
 
   useEffect(() => {
     return () => {
@@ -34,11 +49,11 @@ export function usePageSharePopover(pageId: string, options?: { enabled?: boolea
 
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     setOpen(nextOpen)
-    if (!nextOpen || !canLoadShare || share !== null || loading) return
+    if (!nextOpen || !canLoadShare || loading) return
     loadControllerRef.current?.abort()
     const controller = new AbortController()
     loadControllerRef.current = controller
-    setLoading(true)
+    if (share === null) setLoading(true)
     setError(null)
     fetchPageShareState(pageId, { signal: controller.signal })
       .then((next) => {
@@ -81,7 +96,7 @@ export function usePageSharePopover(pageId: string, options?: { enabled?: boolea
       const result = await measureAnalyticsOperation(
         "page.writer_revoke",
         () => revokePageShareWriter(pageId, userId),
-        { surface: "page_share" },
+        { surface: "page_share", ...(pageKind ? { target: pageKind } : {}) },
       )
       setShare((current) => (current ? { ...current, writers: result.writers } : current))
     } catch (err) {
@@ -91,7 +106,7 @@ export function usePageSharePopover(pageId: string, options?: { enabled?: boolea
     } finally {
       setRevokingUserIds((current) => current.filter((id) => id !== userId))
     }
-  }, [pageId, revokingUserIds])
+  }, [pageId, pageKind, revokingUserIds])
 
   const handleCopy = useCallback(async () => {
     if (!share?.shareUrl) return

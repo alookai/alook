@@ -28,7 +28,7 @@ import {
   type DocHeading,
   type DocNode,
 } from "@alook/shared/doc-markdown-ast"
-import type { AlookSkillMeta } from "@alook/shared/skill-markdown"
+import { parseSkillFrontmatter, type AlookSkillMeta } from "@alook/shared/skill-markdown"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import styles from "./alook-doc-editorial.module.css"
@@ -362,18 +362,6 @@ export function SkillEditorialHeader({
   )
 }
 
-export function AlookDocProse({ markdown }: { markdown: string }) {
-  const rendered = useMemo(
-    () => renderDocBlocks(fallbackTextToDocJson(markdown).content, new Map<string, number>(), "asset-md"),
-    [markdown],
-  )
-  return (
-    <div className={`${styles.prose} ${styles.readerProse}`}>
-      {markdown.trim() ? rendered : <p className="text-muted-foreground">{community_pages_doc_empty()}</p>}
-    </div>
-  )
-}
-
 function scrollToDocHeading(id: string): void {
   const el = document.getElementById(id)
   if (el) {
@@ -409,12 +397,13 @@ export function AlookDocReader({
         headings: externalHeadings ?? extractDocHeadings(externalDoc),
       }
     }
-    const doc = fallbackTextToDocJson(markdown)
+    const body = isSkill ? parseSkillFrontmatter(markdown).bodyMarkdown : markdown
+    const doc = fallbackTextToDocJson(body)
     return {
       doc,
       headings: externalHeadings ?? extractDocHeadings(doc),
     }
-  }, [externalDoc, markdown, externalHeadings])
+  }, [externalDoc, isSkill, markdown, externalHeadings])
 
   const totalBlocks = parsed.doc.content?.length ?? 0
   const codeLanguages = useMemo(() => collectDocCodeLanguages(parsed.doc), [parsed.doc])

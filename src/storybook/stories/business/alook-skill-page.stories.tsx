@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { useEffect, useRef, useState } from "react"
-import { fn } from "storybook/test"
+import { expect, fn } from "storybook/test"
 import { AccountFixtures, BusinessFixtures } from "../../preview/business-fixtures"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
 import { PageSharePopover, type PageShareWriterSummary } from "@/components/community/messages/media/page-share-popover"
@@ -370,10 +370,15 @@ export const DesktopSkillTreeCollapsed: Story = {
 }
 
 export const MobileCardAndComposer: Story = {
+  globals: { viewport: { value: "mobile1" } },
   render: () => <CardAndComposerShowcase mobile={true} />,
+  play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+  },
 }
 
 export const MobileSkillSheetDefault: Story = {
+  globals: { viewport: { value: "mobile1" } },
   render: () => (
     <SkillSheetShowcase
       mobile={true}
@@ -381,9 +386,13 @@ export const MobileSkillSheetDefault: Story = {
       mobileTreeOpen={false}
     />
   ),
+  play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+  },
 }
 
 export const MobileSkillSheetDrawerOpen: Story = {
+  globals: { viewport: { value: "mobile1" } },
   render: () => (
     <SkillSheetShowcase
       mobile={true}
@@ -391,9 +400,13 @@ export const MobileSkillSheetDrawerOpen: Story = {
       mobileTreeOpen={true}
     />
   ),
+  play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+  },
 }
 
 export const MobileSkillSheetCodeFile: Story = {
+  globals: { viewport: { value: "mobile1" } },
   render: () => (
     <SkillSheetShowcase
       mobile={true}
@@ -401,6 +414,9 @@ export const MobileSkillSheetCodeFile: Story = {
       mobileTreeOpen={false}
     />
   ),
+  play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+  },
 }
 
 const sampleShareWriters: PageShareWriterSummary[] = [

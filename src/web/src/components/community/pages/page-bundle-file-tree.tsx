@@ -3,7 +3,8 @@
 import * as m from "#paraglide/messages"
 import { useMemo } from "react"
 import {
-  Blocks, ChevronRight, Download, File, FileCode2, FileText, Folder, Trash2, XIcon,
+  Blocks, ChevronRight, Download, File, FileCode2, FileText, Folder,
+  PanelLeft, PanelLeftClose, Trash2, XIcon,
 } from "@/components/icons/lucide"
 import { useEscapeKeyDismiss } from "@/hooks/community/use-page-bundle-files"
 import { Button } from "@/components/ui/button"
@@ -15,16 +16,50 @@ import { Textarea } from "@/components/ui/textarea"
 import type { AlookSkillAssetItem } from "@/lib/community/media/open-artifact"
 import {
   bundleAssetExtOf,
-  formatBundleAssetSize,
-  isMarkdownBundleAsset,
   isPreviewableBundleAsset,
   PROSE_EXTS,
   SKILL_ENTRY_PATH,
   TEXT_EXT_LANG,
 } from "@/lib/community/media/page-bundle-api"
+import { formatBytes } from "@/lib/query-persister"
 import { cn } from "@/lib/utils"
-import { AlookDocProse, CodeBlockView, SkillEditorialHeader } from "./alook-doc-reader"
+import { CodeBlockView, SkillEditorialHeader } from "./alook-doc-reader"
 import styles from "./alook-doc-editorial.module.css"
+
+const BUNDLE_NAV_BTN_CLASS = cn(
+  "size-8 rounded-lg bg-transparent text-muted-foreground hover:bg-foreground/6",
+  "hover:text-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground",
+  "dark:hover:bg-white/8",
+)
+
+export function PageBundleNavToggle({
+  expanded,
+  slot,
+  visibilityClass,
+  onClick,
+}: {
+  expanded: boolean
+  slot: string
+  visibilityClass: string
+  onClick: () => void
+}) {
+  return (
+    <IconButton
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      data-skill-nav-toggle={slot}
+      aria-expanded={expanded}
+      tooltip={expanded ? m.community_pages_skill_hide_files() : m.community_pages_skill_show_files()}
+      onClick={onClick}
+      className={cn(visibilityClass, BUNDLE_NAV_BTN_CLASS)}
+    >
+      {expanded
+        ? <PanelLeftClose className="size-4" aria-hidden="true" />
+        : <PanelLeft className="size-4" aria-hidden="true" />}
+    </IconButton>
+  )
+}
 
 function BundleAssetIcon({ path, className }: { path: string; className: string }) {
   if (path === SKILL_ENTRY_PATH) return <Blocks className={className} aria-hidden="true" />
@@ -57,6 +92,7 @@ function groupBundleFiles(assets: readonly AlookSkillAssetItem[]) {
 
 const ROW_BASE = cn(
   "flex w-full min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-left font-mono text-xs leading-snug",
+  "max-md:min-h-11 max-md:py-2.5",
   "outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
 )
 const ROW_ACTIVE = "bg-foreground/8 font-medium text-foreground dark:bg-white/10"
@@ -149,8 +185,8 @@ export function PageBundleFileTreeRail(props: TreeProps) {
 }
 
 export function PageBundleMobileFileDrawer({
-  open, onClose, onSelectPath, ...treeProps
-}: TreeProps & { open: boolean; onClose: () => void }) {
+  open, embedded = false, onClose, onSelectPath, ...treeProps
+}: TreeProps & { open: boolean; embedded?: boolean; onClose: () => void }) {
   useEscapeKeyDismiss(open, onClose)
 
   const heading = m.community_onboarding_machine_files_label()
@@ -159,12 +195,14 @@ export function PageBundleMobileFileDrawer({
       role="dialog"
       aria-modal={open || undefined}
       aria-hidden={!open || undefined}
+      inert={!open}
       aria-label={heading}
       data-slot="skill-mobile-file-drawer"
       data-open={open ? "true" : "false"}
       className={cn(
         "absolute inset-0 z-20 flex flex-col bg-background transition-transform duration-200",
-        "ease-out motion-reduce:transition-none md:hidden",
+        "ease-out motion-reduce:transition-none",
+        !embedded && "md:hidden",
         open ? "translate-x-0" : "pointer-events-none -translate-x-full",
       )}
     >
@@ -274,11 +312,7 @@ export function PageBundleAssetViewer({
             </div>
           ) : previewable ? (
             <div data-slot="skill-file-preview">
-              {isMarkdownBundleAsset(asset) ? (
-                <AlookDocProse markdown={previewText} />
-              ) : (
-                <CodeBlockView borderless language={language} code={previewText} />
-              )}
+              <CodeBlockView borderless language={language} code={previewText} />
             </div>
           ) : (
             <div className="flex flex-col items-center gap-3 rounded-2xl bg-muted/35 p-6 text-center">
@@ -322,7 +356,7 @@ export function PageBundleAssetViewer({
                 )}
               </div>
               <span className="shrink-0 text-xs leading-snug tabular-nums text-muted-foreground">
-                {formatBundleAssetSize(asset.size)}
+                {formatBytes(asset.size)}
               </span>
             </div>
           )}

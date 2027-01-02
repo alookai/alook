@@ -84,10 +84,9 @@ export function PageSharePopover({
   const [previewWriters, setPreviewWriters] = useState<readonly PageShareWriterSummary[]>(
     () => preview?.writers ?? [],
   )
-  const live = usePageSharePopover(pageId, { enabled: !preview && canManageShare })
-
   const resolvedPage = page ?? { id: pageId, type: "page", title: community_messages_artifact_close_label() }
   const pageKind = describePageType(resolvedPage.type).kind
+  const live = usePageSharePopover(pageId, { enabled: !preview && canManageShare, pageKind })
   const isHtmlPage = pageKind === "page" || pageKind === "game"
   const showPublicSection = preview ? (preview.canManageShare ?? canManageShare) : canManageShare
   const open = preview ? previewOpen : live.open

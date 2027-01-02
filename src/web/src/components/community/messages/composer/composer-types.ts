@@ -99,6 +99,7 @@ type ComposerBaseProps = {
   mode?: ComposerMode
   placeholder?: string
   enableMemes?: boolean
+  enableSlashSkills?: boolean
   hideAttach?: boolean
   preserveFocusOnSend?: boolean
   disableSlotQuoteTarget?: boolean

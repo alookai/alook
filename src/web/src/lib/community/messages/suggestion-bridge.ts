@@ -139,11 +139,13 @@ export function createSuggestionBridge<
         if (queryRef) queryRef.current = query
         const nextItems = props.items ?? []
         const getRect = resolveGetRect(props)
+        const leadingCount = leadingItems?.getItems().length ?? 0
+        const totalCount = leadingCount + nextItems.length
         setPopup((cur) => ({
           ...cur,
           items: nextItems,
           query,
-          selectedIndex: cur.selectedIndex < nextItems.length ? cur.selectedIndex : 0,
+          selectedIndex: cur.selectedIndex < totalCount ? cur.selectedIndex : 0,
           command: commandFor(props),
           getRect,
         }))

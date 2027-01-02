@@ -36,7 +36,8 @@ export function useEscapeKeyDismiss(active: boolean, onClose: () => void) {
 }
 
 export function usePageBundleFiles({
-  pageId, pageType, sourceMessageId, rawAssets, canEdit, initialSelectedPath, initialPreviewTextByPath,
+  pageId, pageType, sourceMessageId, rawAssets, canEdit,
+  initialSelectedPath, initialPreviewTextByPath, onBundleMutated,
 }: {
   pageId: string | null
   pageType: string | undefined
@@ -45,6 +46,7 @@ export function usePageBundleFiles({
   canEdit: boolean
   initialSelectedPath?: string
   initialPreviewTextByPath?: Readonly<Record<string, string>>
+  onBundleMutated?: () => void
 }) {
   const [selectedPath, setSelectedPath] = useState(initialSelectedPath ?? SKILL_ENTRY_PATH)
   const [deletedPaths, setDeletedPaths] = useState<ReadonlySet<string>>(() => new Set())
@@ -58,10 +60,26 @@ export function usePageBundleFiles({
   const [reloadNonce, setReloadNonce] = useState(0)
   const loadedRef = useRef(loaded)
   loadedRef.current = loaded
+  const prevPageIdRef = useRef(pageId)
+
+  useEffect(() => {
+    if (prevPageIdRef.current === pageId) return
+    prevPageIdRef.current = pageId
+    setSelectedPath(initialSelectedPath ?? SKILL_ENTRY_PATH)
+    setDeletedPaths(new Set())
+    setSizeByPath({})
+    setLoaded(
+      Object.fromEntries(Object.entries(initialPreviewTextByPath ?? {}).map(([k, text]) => [k, { text }])),
+    )
+    setLoadState({ path: null, error: null })
+    setEdit(null)
+    setPendingDelete(null)
+    setReloadNonce(0)
+  }, [initialPreviewTextByPath, initialSelectedPath, pageId])
 
   const assets = useMemo(
     () => rawAssets
-      .filter((a) => !deletedPaths.has(a.path))
+      .filter((a) => a.path !== SKILL_ENTRY_PATH && !deletedPaths.has(a.path))
       .map((a) => (sizeByPath[a.path] !== undefined ? { ...a, size: sizeByPath[a.path]! } : a)),
     [deletedPaths, rawAssets, sizeByPath],
   )
@@ -129,6 +147,7 @@ export function usePageBundleFiles({
       setLoaded((cur) => ({ ...cur, [selectedAsset.path]: { text: nextText, etag: saved.etag } }))
       setSizeByPath((cur) => ({ ...cur, [selectedAsset.path]: saved.size }))
       setEdit(null)
+      onBundleMutated?.()
       toast.success(m.community_pages_skill_file_saved())
     } catch (err) {
       if (err instanceof PageAssetConflictError) {
@@ -139,7 +158,7 @@ export function usePageBundleFiles({
         toast.error(formatPagesError(err, m.community_pages_skill_file_save_error()))
       }
     }
-  }, [edit?.saving, pageId, pageType, selectedAsset, sourceMessageId])
+  }, [edit?.saving, onBundleMutated, pageId, pageType, selectedAsset, sourceMessageId])
 
   const reloadConflictAsset = useCallback(async () => {
     if (!pageId || !selectedAsset) return
@@ -168,12 +187,13 @@ export function usePageBundleFiles({
         setEdit(null)
       }
       setPendingDelete(null)
+      onBundleMutated?.()
       toast.success(m.community_pages_skill_file_deleted())
     } catch (err) {
       setPendingDelete({ asset: target, deleting: false })
       toast.error(formatPagesError(err, m.community_pages_skill_file_delete_error()))
     }
-  }, [pageId, pageType, pendingDelete, selectedPath, sourceMessageId])
+  }, [onBundleMutated, pageId, pageType, pendingDelete, selectedPath, sourceMessageId])
 
   const downloadAsset = useCallback((asset: PageBundleAssetItem) => {
     if (!pageId || typeof document === "undefined") return

@@ -244,7 +244,8 @@ export const previewNetworkHandlers = [
       const skillMarkdown = [
         "## Workflow",
         "",
-        "Run `scripts/collect_prs.py` against the previous release tag, group user-visible changes, and draft plain-language notes.",
+        "Run `scripts/collect_prs.py` against the previous release tag, group user-visible changes, "
+          + "and draft plain-language notes.",
         "",
         "- Group items into **Highlights**, **Fixes**, and **Upgrade Notes**.",
         "- Keep each bullet under 18 words with clear user impact.",
@@ -326,7 +327,8 @@ export const previewNetworkHandlers = [
         ],
         skillMeta: {
           name: "release-notes-helper",
-          description: "Drafts crisp weekly release notes from merged PRs, grouping highlights, fixes, and upgrade steps.",
+          description:
+            "Drafts crisp weekly release notes from merged PRs, grouping highlights, fixes, and upgrade steps.",
         },
         etag: "etag_skill_release_notes_1",
         updatedAt: "2027-01-01T14:20:00.000Z",

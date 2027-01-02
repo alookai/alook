@@ -4,9 +4,11 @@ import { ApiError } from "@/lib/errors"
 import {
   buildPageAssetUrl,
   deletePageBundleAsset,
+  extractLeadingSkillFrontmatter,
   fetchPageBundleAssetText,
   listOwnedSkillPages,
   PageAssetConflictError,
+  prependSkillFrontmatter,
   revokePageShareWriter,
   savePageBundleAssetText,
 } from "./page-bundle-api"
@@ -16,7 +18,7 @@ afterEach(() => {
 })
 
 describe("page-bundle-api", () => {
-  it("validates and encodes safe asset paths and builds asset URLs with optional sourceMessageId", () => {
+  it("validates safe asset paths and builds asset URLs with optional sourceMessageId", () => {
     expect(() => buildPageAssetUrl("pg_1", "../secret.txt")).toThrow(/Invalid page asset path/)
     expect(() => buildPageAssetUrl("pg_1", "")).toThrow(/Invalid page asset path/)
     expect(buildPageAssetUrl("pg_1", "scripts/run.py")).toBe(
@@ -24,6 +26,53 @@ describe("page-bundle-api", () => {
     )
     expect(buildPageAssetUrl("pg_1", "scripts/run.py", "msg_9")).toBe(
       "/api/community/pages/pg_1/assets/scripts/run.py?sourceMessageId=msg_9",
+    )
+  })
+
+  it("extracts and re-prepends leading YAML frontmatter verbatim across delimiters and CRLF", () => {
+    const fm = "---\nname: release-notes-helper\ndescription: Weekly notes\ncustom: kept\n---\n\n"
+    expect(extractLeadingSkillFrontmatter(`${fm}# Body`)).toBe(fm)
+    expect(extractLeadingSkillFrontmatter("\uFEFF---\r\nname: bom\r\n...\r\n# Body")).toBe(
+      "---\nname: bom\n...\n\n",
+    )
+    expect(extractLeadingSkillFrontmatter("# Plain markdown without frontmatter")).toBe("")
+    expect(extractLeadingSkillFrontmatter("---\nunclosed: true\n# Body")).toBe("")
+
+    expect(prependSkillFrontmatter("---\nname: sk\n---\n\n", "# Updated")).toBe(
+      "---\nname: sk\n---\n\n# Updated",
+    )
+    expect(prependSkillFrontmatter("---\nname: sk\n---\n\n", "---\nname: already\n---\n\n# Body")).toBe(
+      "---\nname: already\n---\n\n# Body",
+    )
+    expect(prependSkillFrontmatter("", "# Plain")).toBe("# Plain")
+  })
+
+  it("exercises webInternalTransport.fetchPageAssetRaw and savePageAssetRaw directly", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("print('raw')", { status: 200 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 201 }))
+
+    const readRes = await webInternalTransport.fetchPageAssetRaw(
+      "/api/community/pages/pg_1/assets/scripts/run.py",
+    )
+    expect(await readRes.text()).toBe("print('raw')")
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining("/api/community/pages/pg_1/assets/scripts/run.py"),
+      expect.objectContaining({ credentials: "include" }),
+    )
+
+    const form = new FormData()
+    form.set("path", "scripts/run.py")
+    const saveRes = await webInternalTransport.savePageAssetRaw(
+      "/api/community/pages/pg_1/assets",
+      form,
+    )
+    expect(saveRes.status).toBe(201)
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("/api/community/pages/pg_1/assets"),
+      expect.objectContaining({ method: "POST", body: form, credentials: "include" }),
     )
   })
 
@@ -41,7 +90,7 @@ describe("page-bundle-api", () => {
     ])
   })
 
-  it("fetches raw asset text and strips weak/quoted ETag headers, throwing ApiError on failure", async () => {
+  it("fetches raw asset text, strips weak/quoted ETag headers, and throws ApiError on failure", async () => {
     vi.spyOn(webInternalTransport, "fetchPageAssetRaw")
       .mockResolvedValueOnce(
         new Response("print('ok')", { status: 200, headers: { etag: 'W/"abc-123"' } }),
@@ -53,7 +102,7 @@ describe("page-bundle-api", () => {
     await expect(fetchPageBundleAssetText("pg_1", "scripts/missing.py")).rejects.toBeInstanceOf(ApiError)
   })
 
-  it("saves asset text via multipart POST, maps 409 asset_etag_conflict, and throws ApiError on other errors", async () => {
+  it("saves asset text via multipart POST and maps 409 asset_etag_conflict or ApiError", async () => {
     const spy = vi.spyOn(webInternalTransport, "savePageAssetRaw")
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ path: "scripts/run.py", size: 42, etag: "etag-2" }), { status: 201 }),

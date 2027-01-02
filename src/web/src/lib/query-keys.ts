@@ -17,6 +17,7 @@ export const communityKeys = {
   all: ["community"] as const,
   forumPostCounts: (serverId: string) => [...communityKeys.all, "forum-post-counts", serverId] as const,
   selfProfile: () => [...communityKeys.all, "self-profile"] as const,
+  ownedSkillPages: (accountId: string) => [...communityKeys.all, "owned-skill-pages", accountId] as const,
   communityDbCollection: (accountId: string, collection: string) =>
     [...communityKeys.all, "db", accountId, collection] as const,
 

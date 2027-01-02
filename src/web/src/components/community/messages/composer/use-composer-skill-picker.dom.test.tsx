@@ -1,8 +1,12 @@
-import { createRef } from "react"
+import { createRef, forwardRef } from "react"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { EditorContent } from "@tiptap/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@/test/react-dom-harness"
+import { renderCommunity } from "@/test/community-owner-harness"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import {
   EMPTY_CHANNEL_REF_STATE,
@@ -14,10 +18,20 @@ import { acceptMessageIntent } from "@/lib/community/messages/message-send-inten
 import { createSuggestionBridge } from "@/lib/community/messages/suggestion-bridge"
 import * as bundleApi from "@/lib/community/media/page-bundle-api"
 import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
+import { communityKeys } from "@/lib/query-keys"
+import {
+  isDocumentCleanForAutoUpdate,
+  registerAutoReloadCleanlinessProbe,
+} from "@/lib/service-worker/auto-reload-guard"
 import { ChannelRefList } from "./composer-suggestion-popups"
 import { ComposerView } from "./composer-view"
+import type { ComposerHandle, ComposerProps } from "./composer-types"
+import { useComposerController } from "./use-composer-controller"
 import { useComposerSuggestions } from "./use-composer-suggestions"
-import { rankSlashSkillItems, useComposerSkillPicker } from "@/hooks/community/use-composer-skill-picker"
+import {
+  rankSlashSkillItems,
+  useComposerSkillPicker,
+} from "@/hooks/community/use-composer-skill-picker"
 
 const SKILLS: bundleApi.SkillPageListItem[] = [
   { id: "sk_1", type: "skill", title: "Release Notes Helper", excerpt: "Drafts weekly changelogs from PRs." },
@@ -47,6 +61,34 @@ async function readBeaconEvents(sendBeacon: ReturnType<typeof stubSendBeacon>) {
   return batches.flatMap((b) => b.events)
 }
 
+const ControllerHarness = forwardRef<
+  ComposerHandle,
+  ComposerProps & { onView?: (view: ReturnType<typeof useComposerController>) => void }
+>(function ControllerHarness({ onView, ...props }, ref) {
+  const view = useComposerController(props, ref)
+  onView?.(view)
+  return (
+    <div data-testid="controller-harness">
+      <EditorContent editor={view.editor} />
+      <button
+        type="button"
+        data-testid="pick-first-skill"
+        onClick={() => view.onSelectSlashSkill?.({ id: SKILLS[0]!.id, title: SKILLS[0]!.title })}
+      >
+        pick
+      </button>
+      <button
+        type="button"
+        data-testid="clear-pending-skill"
+        onClick={() => view.onRemovePendingPage?.()}
+      >
+        clear
+      </button>
+      <span data-testid="send-disabled">{String(view.sendDisabled)}</span>
+    </div>
+  )
+})
+
 afterEach(() => {
   resetAnalyticsFoundationForTests()
   vi.restoreAllMocks()
@@ -61,7 +103,7 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
     expect(rankSlashSkillItems(SKILLS, "server/chan")).toEqual([])
   })
 
-  it("opens Channels immediately at 0ms, merges Alook Skills when resolved, and stays regression-free at 0 skills", () => {
+  it("opens Channels immediately at 0ms, merges Alook Skills when resolved, and stays clean at 0 skills", () => {
     const channelState: ChannelRefPopupState = {
       items: [
         { id: "ch_1", name: "general", serverId: "sv_1", serverName: "Studio", serverDiscriminator: "4012" },
@@ -72,7 +114,6 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
     }
     const onSelectSkill = vi.fn()
 
-    // 0 skills -> zero group headings (100% regression-free)
     const { rerender } = render(
       <ChannelRefList state={channelState} presentation={{ status: "ready" }} skills={[]} />,
     )
@@ -82,7 +123,6 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
     expect(popup.textContent).not.toContain("Alook Skills")
     expect(popup.textContent).not.toContain("Channels")
 
-    // Skills resolve asynchronously -> merge above Channels with ZERO divider lines
     rerender(
       <ChannelRefList
         state={channelState}
@@ -105,7 +145,7 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
     expect(onSelectSkill).toHaveBeenCalledWith(expect.objectContaining({ id: "sk_1" }))
   })
 
-  it("lazy-arms skill fetch on / intent, replaces pending skill on 2nd pick, emits WAE, and skips when disabled", async () => {
+  it("lazy-arms skill fetch, scopes cache by accountId, disables window-focus refetch, and emits WAE", async () => {
     const sendBeacon = stubSendBeacon()
     let resolveFetch!: (items: bundleApi.SkillPageListItem[]) => void
     const listSpy = vi.spyOn(bundleApi, "listOwnedSkillPages")
@@ -122,16 +162,22 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
       { initialProps: { enabled: true, scope: "ch_1", query: "" }, wrapper },
     )
 
-    // Never fetches until armed by / intent
     expect(listSpy).not.toHaveBeenCalled()
     act(() => { result.current.armSkillFetch() })
     await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(1))
     expect(result.current.slashSkills).toEqual([])
 
+    // Verify account-scoped query key and refetchOnWindowFocus: false
+    const query = queryClient.getQueryCache().find({
+      queryKey: communityKeys.ownedSkillPages("anon"),
+    })
+    expect(query).toBeDefined()
+    expect(communityKeys.ownedSkillPages("acct_a")).not.toEqual(communityKeys.ownedSkillPages("acct_b"))
+    expect((query?.options as { refetchOnWindowFocus?: boolean } | undefined)?.refetchOnWindowFocus).toBe(false)
+
     await act(async () => { resolveFetch(SKILLS) })
     await waitFor(() => expect(result.current.slashSkills).toHaveLength(3))
 
-    // Selecting skill clears /query, mounts pendingPage, emits WAE, and 2nd pick replaces
     act(() => { result.current.selectSlashSkill(result.current.slashSkills[0]!) })
     expect(onClearSlashQuery).toHaveBeenCalledTimes(1)
     expect(result.current.pendingPage?.id).toBe("sk_1")
@@ -139,11 +185,9 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
     act(() => { result.current.selectSlashSkill(result.current.slashSkills[1]!) })
     expect(result.current.pendingPage?.id).toBe("sk_2")
 
-    // Scope change resets pendingPage
     rerender({ enabled: true, scope: "ch_2", query: "" })
     expect(result.current.pendingPage).toBeNull()
 
-    // Disabled (forumThreadBody) returns empty skills
     rerender({ enabled: false, scope: "ch_2", query: "" })
     expect(result.current.slashSkills).toEqual([])
 
@@ -154,7 +198,7 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
     for (const ev of attachEvents) expect(parseAnalyticsEvent(ev)).not.toBeNull()
   })
 
-  it("renders monochrome PendingSkillChip in ComposerView and threads page through send & optimistic preview", () => {
+  it("renders monochrome PendingSkillChip in ComposerView and threads page into optimistic preview", () => {
     const page: AlookPageEmbed = {
       kind: "alook_page",
       id: "sk_1",
@@ -195,7 +239,6 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
     fireEvent.click(screen.getByRole("button", { name: /remove skill/i }))
     expect(onRemovePendingPage).toHaveBeenCalledTimes(1)
 
-    // Optimistic preview plumbing with empty text + attached skill page
     const acceptSpy = vi.fn(() => true)
     const runtime = {
       messageStream: { actions: { accept: acceptSpy } },
@@ -216,7 +259,7 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
     )
   })
 
-  it("wires enableSlashSkills through useComposerSuggestions and selects leading skills on Enter", async () => {
+  it("keeps selectedIndex across Skills->Channels onUpdate and selects skill on Enter with 0 channels", async () => {
     vi.spyOn(bundleApi, "listOwnedSkillPages").mockResolvedValue(SKILLS)
     const deleteRange = vi.fn(() => ({ run: vi.fn() }))
     const focus = vi.fn(() => ({ deleteRange }))
@@ -236,7 +279,6 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
       },
     } as unknown as import("@tiptap/react").Editor
     const editorRef = { current: fakeEditor }
-    const onChannelRefIntent = vi.fn()
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -252,32 +294,38 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
         channelRefCandidates: [
           { id: "ch_1", name: "general", serverId: "sv_1", serverName: "Studio", serverDiscriminator: "4012" },
         ],
-        onChannelRefIntent,
+        onChannelRefIntent: vi.fn(),
         enableSlashSkills: true,
       }),
       { wrapper },
     )
 
-    // Arm slash skill fetch via channelRefExtension plugin intent
     const pluginKey = result.current.channelRefExtension.options.suggestion.pluginKey as {
       getState?: (state: unknown) => unknown
     }
     vi.spyOn(pluginKey, "getState").mockReturnValue({ active: true, range: { from: 1, to: 4 } })
 
     const onSelectLeading = vi.fn()
+    const channelCommand = vi.fn()
+    const singleChannel = {
+      id: "ch_1", name: "general", serverId: "sv_1", serverName: "Studio", serverDiscriminator: "4012",
+    }
     const popupRef: { current: ChannelRefPopupState } = {
       current: {
-        items: [{ id: "ch_1", name: "general", serverId: "sv_1", serverName: "Studio", serverDiscriminator: "4012" }],
+        items: [singleChannel],
         selectedIndex: 0,
-        command: vi.fn(),
+        command: channelCommand,
         getRect: makeRect,
       },
     }
+    const setPopup = vi.fn((next: ChannelRefPopupState | ((c: ChannelRefPopupState) => ChannelRefPopupState)) => {
+      popupRef.current = typeof next === "function" ? next(popupRef.current) : next
+    })
     const bridge = createSuggestionBridge({
       editorRef,
       eligible: () => true,
       popupRef,
-      setPopup: vi.fn(),
+      setPopup,
       emptyState: EMPTY_CHANNEL_REF_STATE,
       mapSelectedItem: toChannelRefCommandProps,
       invokeCommand: (raw, val) => raw(val),
@@ -287,13 +335,126 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
       },
     })
     const renderer = bridge()
-    const keyEvent = new KeyboardEvent("keydown", { key: "Enter", cancelable: true })
-    expect(renderer.onKeyDown({ event: keyEvent, view: fakeEditor.view })).toBe(true)
+
+    // ArrowDown moves from skill index 0 to channel index 1; onUpdate must NOT snap back to 0!
+    renderer.onKeyDown({
+      event: new KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true }),
+      view: fakeEditor.view,
+    })
+    expect(popupRef.current.selectedIndex).toBe(1)
+    renderer.onUpdate({
+      editor: fakeEditor,
+      items: [singleChannel],
+      query: "",
+      command: channelCommand,
+      clientRect: makeRect,
+    })
+    expect(popupRef.current.selectedIndex).toBe(1)
+
+    // With 0 channels and 1 leading skill, Enter selects the leading skill cleanly
+    popupRef.current = { items: [], selectedIndex: 0, command: channelCommand, getRect: makeRect }
+    const enterSkillOnly = new KeyboardEvent("keydown", { key: "Enter", cancelable: true })
+    expect(renderer.onKeyDown({ event: enterSkillOnly, view: fakeEditor.view })).toBe(true)
     expect(onSelectLeading).toHaveBeenCalledWith(SKILLS[0])
 
-    // Triggering selectSlashSkill deletes range and exits active suggestion
     act(() => { result.current.selectSlashSkill(SKILLS[0]!) })
     expect(deleteRange).toHaveBeenCalledWith({ from: 1, to: 4 })
     expect(result.current.pendingPage?.id).toBe("sk_1")
+  })
+
+  it("integrates pendingPage with dirty state, auto-reload blocker, restoreDraft, and skill-only Enter", async () => {
+    const unregisterProbe = registerAutoReloadCleanlinessProbe(() => true)
+    const listSpy = vi.spyOn(bundleApi, "listOwnedSkillPages").mockResolvedValue(SKILLS)
+    const onDirty = vi.fn()
+    const onAcceptSend = vi.fn(() => true)
+    const ref = createRef<ComposerHandle>()
+    let latestView: ReturnType<typeof useComposerController> | null = null
+
+    try {
+      renderCommunity(
+        <ControllerHarness
+          ref={ref}
+          channel="general"
+          context="channel"
+          members={[]}
+          channelRefCandidates={[]}
+          sendContract="accepted"
+          onAcceptSend={onAcceptSend}
+          onDirty={onDirty}
+          enableSlashSkills={true}
+          onView={(v) => { latestView = v }}
+        />,
+      )
+
+      await waitFor(() => expect(latestView?.editor).toBeTruthy())
+      expect(ref.current?.isEmpty()).toBe(true)
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+
+      // Attaching pending skill marks dirty, blocks auto-reload, enables send, and blocks restoreDraft
+      fireEvent.click(screen.getByTestId("pick-first-skill"))
+      await waitFor(() => expect(onDirty).toHaveBeenLastCalledWith(true))
+      expect(ref.current?.isEmpty()).toBe(false)
+      expect(screen.getByTestId("send-disabled").textContent).toBe("false")
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+      expect(ref.current?.restoreDraft("should not overwrite")).toBe(false)
+
+      // Clearing pending skill restores clean state
+      fireEvent.click(screen.getByTestId("clear-pending-skill"))
+      await waitFor(() => expect(onDirty).toHaveBeenLastCalledWith(false))
+      expect(ref.current?.isEmpty()).toBe(true)
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+
+      // Real `/` typing with 0 channels arms skill fetch; Enter selects skill instead of sending "/release"
+      const editor = latestView!.editor!
+      act(() => {
+        editor.view.dom.focus()
+        editor.commands.focus()
+        editor.commands.insertContent("/release")
+      })
+      await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(1))
+      await waitFor(() => expect(latestView?.slashSkills.length).toBeGreaterThan(0))
+
+      const enterEvent = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+      act(() => {
+        editor.view.dom.dispatchEvent(enterEvent)
+      })
+      expect(onAcceptSend).not.toHaveBeenCalled()
+      await waitFor(() => expect(latestView?.pendingPage?.id).toBe("sk_1"))
+    } finally {
+      unregisterProbe()
+    }
+  })
+
+  it("keeps slash skills opt-in: enabled on Channel & DM hosts, disabled by default on Inbox & Task hosts", () => {
+    const listSpy = vi.spyOn(bundleApi, "listOwnedSkillPages").mockResolvedValue(SKILLS)
+    const ref = createRef<ComposerHandle>()
+    let latestView: ReturnType<typeof useComposerController> | null = null
+    renderCommunity(
+      <ControllerHarness
+        ref={ref}
+        channel="inbox-reply"
+        context="channel"
+        members={[]}
+        channelRefCandidates={[]}
+        sendContract="accepted"
+        onAcceptSend={vi.fn(() => true)}
+        onView={(v) => { latestView = v }}
+      />,
+    )
+    expect(latestView?.slashSkills).toEqual([])
+    expect(listSpy).not.toHaveBeenCalled()
+
+    // Explicit host opt-in audit across all <Composer> hosts
+    const root = resolve(process.cwd(), "src/components/community")
+    const channelHost = readFileSync(resolve(root, "channels/channel-message-surface.tsx"), "utf8")
+    const dmHost = readFileSync(resolve(root, "channels/dm/dm-view.tsx"), "utf8")
+    const inboxHost = readFileSync(resolve(root, "shell/inbox/inbox-reply-composer.tsx"), "utf8")
+    const taskHost = readFileSync(resolve(root, "tasks/task-detail-view.tsx"), "utf8")
+    const forumHost = readFileSync(resolve(root, "channels/forum/create-forum-thread.tsx"), "utf8")
+    expect(channelHost).toContain("enableSlashSkills")
+    expect(dmHost).toContain("enableSlashSkills")
+    expect(inboxHost).not.toContain("enableSlashSkills")
+    expect(taskHost).not.toContain("enableSlashSkills")
+    expect(forumHost).not.toContain("enableSlashSkills")
   })
 })

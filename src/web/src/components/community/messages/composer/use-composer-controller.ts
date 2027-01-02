@@ -109,6 +109,7 @@ export function useComposerController(
     mode = "chat",
     placeholder,
     enableMemes = false,
+    enableSlashSkills = false,
     hideAttach = false,
     preserveFocusOnSend = true,
     onDirty,
@@ -261,9 +262,12 @@ export function useComposerController(
   const suggestions = useComposerSuggestions({
     editorRef, canSuggest, scope, isComposingRef, members, context, mentionCandidates,
     channelRefCandidates, channelRefCandidateSource, onChannelRefIntent,
-    enableSlashSkills: !isForumThreadBody && !hideAttach,
+    enableSlashSkills: enableSlashSkills && !isForumThreadBody && !hideAttach,
   })
-  const { resetPopups, bindEditor, refreshBackOwner, pendingPage, pendingPageRef, clearPendingPage } = suggestions
+  const {
+    resetPopups, bindEditor, refreshBackOwner, pendingPage, pendingPageRef, clearPendingPage,
+    slashSkillsRef,
+  } = suggestions
   useLayoutEffect(() => {
     refreshBackOwnerRef.current = refreshBackOwner
   }, [refreshBackOwner])
@@ -290,11 +294,13 @@ export function useComposerController(
   const emitDirtyTransition = useCallback((targetEditor: Editor | null, sendableOverride?: boolean) => {
     if (!targetEditor) return
     const sendable = sendableOverride ?? hasSendableContent(targetEditor.state.doc)
-    const next = sendable || latestRef.current.pendingFiles.length > 0
+    const next = sendable
+      || latestRef.current.pendingFiles.length > 0
+      || Boolean(pendingPageRef?.current)
     if (next === protocol.get().previousHasContent) return
     protocol.setState((state) => ({ ...state, previousHasContent: next }))
     latestRef.current.onDirty?.(next)
-  }, [protocol])
+  }, [pendingPageRef, protocol])
 
   const syncCommittedDraft = useCallback((target: Editor, sendable: boolean) => {
     emitDirtyTransition(target, sendable)
@@ -361,7 +367,8 @@ export function useComposerController(
           hoverCapable: latestRef.current.hoverCapable,
           channelRefOpen:
             suggestions.channelRefPopupRef.current.command !== null
-            && suggestions.channelRefPopupRef.current.items.length > 0,
+            && (suggestions.channelRefPopupRef.current.items.length > 0
+              || slashSkillsRef.current.length > 0),
           isForumThreadBody: latestRef.current.isForumThreadBody,
           mentionOpen:
             suggestions.mentionPopupRef.current.command !== null
@@ -467,6 +474,7 @@ export function useComposerController(
       setComposing,
       suggestions.channelRefPopupRef,
       suggestions.mentionPopupRef,
+      slashSkillsRef,
     ],
   )
   const editor = useEditor({
@@ -588,6 +596,7 @@ export function useComposerController(
     if (hasContent && (currentEditor.isFocused || !persistedChannelDraft)) return true
     if (latestRef.current.replyingTo) return true
     if (latestRef.current.readPendingFiles().length > 0) return true
+    if (pendingPageRef?.current) return true
     if (sendInFlightRef.current || isComposingRef.current || Boolean(currentEditor.view?.composing)) return true
     return false
   })
@@ -653,15 +662,23 @@ export function useComposerController(
   }, [draftKey, editor, isForumThreadBody, protocol, resetPopups, suppressSuggestions, syncDocState])
 
   const previousPendingCountRef = useRef(pendingFiles.length)
+  const previousPendingPageIdRef = useRef(pendingPage?.id ?? null)
   const skipPendingDraftChangeRef = useRef(false)
   useEffect(() => {
     emitDirtyTransition(editor)
-    if (previousPendingCountRef.current !== pendingFiles.length) {
+    const nextPageId = pendingPage?.id ?? null
+    const filesChanged = previousPendingCountRef.current !== pendingFiles.length
+    const pageChanged = previousPendingPageIdRef.current !== nextPageId
+    if (filesChanged || pageChanged) {
       previousPendingCountRef.current = pendingFiles.length
-      if (skipPendingDraftChangeRef.current) skipPendingDraftChangeRef.current = false
-      else if (!protocol.get().suppress) latestRef.current.onDraftChange?.()
+      previousPendingPageIdRef.current = nextPageId
+      if (filesChanged && !pageChanged && skipPendingDraftChangeRef.current) {
+        skipPendingDraftChangeRef.current = false
+      } else if (!protocol.get().suppress) {
+        latestRef.current.onDraftChange?.()
+      }
     }
-  }, [pendingFiles, editor, emitDirtyTransition, protocol])
+  }, [pendingFiles, pendingPage, editor, emitDirtyTransition, protocol])
 
   const pickerKeyboard = useMemo(() => createComposerFilePickerKeyboard(editor,
     () => protocol.get().active && protocol.get().scope === scope,
@@ -857,7 +874,11 @@ export function useComposerController(
     restoreDraft: (text, restoredAttachments) => {
       const hasAttachments = Boolean(restoredAttachments?.length && !protocol.get().hideAttach)
       if (!protocol.get().active || !editor || (!text && !hasAttachments)) return false
-      if (hasSendableContent(editor.state.doc) || latestRef.current.readPendingFiles().length > 0) return false
+      if (
+        hasSendableContent(editor.state.doc)
+        || latestRef.current.readPendingFiles().length > 0
+        || pendingPageRef?.current
+      ) return false
       if (text) suppressSuggestions(() => {
         editor.commands.setContent(buildPlainTextComposerDoc(text), { emitUpdate: true })
         syncDocState(editor)

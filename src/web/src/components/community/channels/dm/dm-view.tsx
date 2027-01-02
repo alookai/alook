@@ -898,6 +898,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
           ref={composerRef}
           sendContract="accepted"
           enableMemes
+          enableSlashSkills
           channel={displayName}
           channelType={metadata.data?.type}
           context={isGroupDm ? "channel" : "dm-contacts"}

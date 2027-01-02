@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import { act, fireEvent, screen, waitFor, within } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
+import { DesktopPaneItemContext } from "@/contexts/community/desktop-pane-context"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
 import { PageSharePopover } from "@/components/community/messages/media/page-share-popover"
 import * as openArtifact from "@/lib/community/media/open-artifact"
 import * as bundleApi from "@/lib/community/media/page-bundle-api"
 import { tid } from "@/lib/community/testids"
-import { formatBundleAssetSize } from "@/lib/community/media/page-bundle-api"
 import { AlookDocSheetSurface } from "./alook-doc-sheet-body"
 
 vi.mock("./alook-doc-editor", () => ({
@@ -84,8 +84,8 @@ function renderSkillSheet(
   docPayload: openArtifact.AlookDocPayload,
   extra: Partial<Parameters<typeof AlookDocSheetSurface>[0]> = {},
 ) {
-  vi.spyOn(openArtifact, "fetchDocContent").mockResolvedValue(docPayload)
-  return renderCommunity(
+  const fetchDocSpy = vi.spyOn(openArtifact, "fetchDocContent").mockResolvedValue(docPayload)
+  const rendered = renderCommunity(
     <AlookDocSheetSurface
       openNonce={1}
       page={SKILL_PAGE}
@@ -101,6 +101,7 @@ function renderSkillSheet(
       {...extra}
     />,
   )
+  return { ...rendered, fetchDocSpy }
 }
 
 beforeEach(() => {
@@ -147,8 +148,73 @@ describe("Surface 1: OpenArtifactCard for skill pages", () => {
 })
 
 describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
-  it("renders collapsible file tree, toggles desktop rail & mobile drawer, and has zero Add file inputs", async () => {
-    const { container } = renderSkillSheet(makeSkillDoc())
+  it("preserves SKILL.md YAML frontmatter across edit saves and 409 conflict reloads", async () => {
+    const fmV1 = "---\nname: release-notes-helper\ndescription: v1\ncustom: keep-me\n---"
+    const fmV2 = "---\nname: release-notes-helper\ndescription: v2-server\ncustom: updated\n---"
+    const saveDocSpy = vi.spyOn(openArtifact, "saveDocContent")
+      .mockRejectedValueOnce(new openArtifact.AlookDocConflictError("conflict", {
+        title: "Release Notes Helper",
+        markdown: `${fmV2}\n\n# Server Body`,
+        etag: "doc-etag-2",
+        updatedAt: "2027-01-01T13:00:00Z",
+      }))
+      .mockResolvedValueOnce(makeSkillDoc({
+        id: "pg_skill_fm",
+        markdown: `${fmV2}\n\n# Edited Markdown\n\nUpdated body.`,
+        etag: "doc-etag-3",
+      }))
+
+    renderSkillSheet(
+      makeSkillDoc({
+        id: "pg_skill_fm",
+        markdown: `${fmV1}\n\n# Original Body`,
+        assets: [],
+      }),
+      { page: { ...SKILL_PAGE, id: "pg_skill_fm" } },
+    )
+
+    const editBtn = await screen.findByTestId(tid.docEditButton)
+    fireEvent.click(editBtn)
+    const editor = await screen.findByTestId("mock-doc-editor")
+    fireEvent.click(within(editor).getByRole("button", { name: "mark-dirty" }))
+    fireEvent.click(screen.getByTestId(tid.docSaveButton))
+
+    await waitFor(() => {
+      expect(saveDocSpy).toHaveBeenNthCalledWith(
+        1,
+        "pg_skill_fm",
+        expect.objectContaining({
+          markdown: `${fmV1}\n\n# Edited Markdown\n\nUpdated body.`,
+          ifMatch: "doc-etag-1",
+        }),
+      )
+      expect(screen.getByRole("button", { name: /reload/i })).toBeTruthy()
+    })
+
+    // Reloading conflict updates doc.markdown to fmV2; next save preserves fmV2 verbatim
+    fireEvent.click(screen.getByRole("button", { name: /reload/i }))
+    const reloadedEditor = await screen.findByTestId("mock-doc-editor")
+    fireEvent.click(within(reloadedEditor).getByRole("button", { name: "mark-dirty" }))
+    fireEvent.click(screen.getByTestId(tid.docSaveButton))
+
+    await waitFor(() => {
+      expect(saveDocSpy).toHaveBeenNthCalledWith(
+        2,
+        "pg_skill_fm",
+        expect.objectContaining({
+          markdown: `${fmV2}\n\n# Edited Markdown\n\nUpdated body.`,
+          ifMatch: "doc-etag-2",
+        }),
+      )
+    })
+  })
+
+  it("renders collapsible tree, marks closed drawer inert, deduplicates SKILL.md, and has no Add file", async () => {
+    const withEntryDup: bundleApi.PageBundleAssetItem[] = [
+      { path: bundleApi.SKILL_ENTRY_PATH, size: 120, contentType: "text/markdown" },
+      ...SAMPLE_ASSETS,
+    ]
+    const { container } = renderSkillSheet(makeSkillDoc({ assets: withEntryDup }))
 
     await waitFor(() => {
       expect(container.querySelector('[data-slot="skill-file-tree-rail"]')).not.toBeNull()
@@ -158,6 +224,8 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
 
     const rail = container.querySelector('[data-slot="skill-file-tree-rail"]') as HTMLElement
     expect(rail.className).toContain("rounded-tr-2xl")
+    // SKILL.md is deduplicated when backend assets include SKILL.md
+    expect(within(rail).getAllByRole("button", { name: "SKILL.md" })).toHaveLength(1)
 
     // Collapsible folder expands by default and collapses on click
     const scriptsFolder = within(rail).getByRole("button", { name: "scripts" })
@@ -173,7 +241,9 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
     })
 
     // Desktop PanelLeft toggle hides and restores rail
-    const desktopToggle = container.querySelector('[data-skill-nav-toggle="skill-sidebar-toggle"]') as HTMLButtonElement
+    const desktopToggle = container.querySelector(
+      '[data-skill-nav-toggle="skill-sidebar-toggle"]',
+    ) as HTMLButtonElement
     expect(desktopToggle.getAttribute("aria-expanded")).toBe("true")
     fireEvent.click(desktopToggle)
     expect(container.querySelector('[data-slot="skill-file-tree-rail"]')).toBeNull()
@@ -181,17 +251,57 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
     fireEvent.click(desktopToggle)
     expect(container.querySelector('[data-slot="skill-file-tree-rail"]')).not.toBeNull()
 
-    // Mobile full-screen slide-over drawer opens, closes on Escape, and closes on file selection
-    const mobileToggle = container.querySelector('[data-skill-nav-toggle="skill-mobile-drawer-toggle"]') as HTMLButtonElement
+    // Closed mobile drawer is inert; open drawer drops inert and closes on Escape / file select
+    const mobileToggle = container.querySelector(
+      '[data-skill-nav-toggle="skill-mobile-drawer-toggle"]',
+    ) as HTMLButtonElement
     const drawer = container.querySelector('[data-slot="skill-mobile-file-drawer"]') as HTMLElement
     expect(drawer.getAttribute("data-open")).toBe("false")
+    expect(drawer.hasAttribute("inert")).toBe(true)
     fireEvent.click(mobileToggle)
     expect(drawer.getAttribute("data-open")).toBe("true")
+    expect(drawer.hasAttribute("inert")).toBe(false)
     fireEvent.keyDown(window, { key: "Escape" })
     expect(drawer.getAttribute("data-open")).toBe("false")
+    expect(drawer.hasAttribute("inert")).toBe(true)
     fireEvent.click(mobileToggle)
-    expect(drawer.getAttribute("data-open")).toBe("true")
     fireEvent.click(within(drawer).getByRole("button", { name: "SKILL.md" }))
+    expect(drawer.getAttribute("data-open")).toBe("false")
+  })
+
+  it("renders embedded Side Panel drawer toggle and keeps rail collapsed by default", async () => {
+    vi.spyOn(openArtifact, "fetchDocContent").mockResolvedValue(makeSkillDoc({ id: "pg_skill_embedded" }))
+    const { container } = renderCommunity(
+      <DesktopPaneItemContext.Provider value={{ active: true, close: vi.fn(), guard: () => () => {} }}>
+        <AlookDocSheetSurface
+          openNonce={1}
+          page={{ ...SKILL_PAGE, id: "pg_skill_embedded" }}
+          open={true}
+          fullscreen={false}
+          onToggleFullscreen={vi.fn()}
+          onClose={vi.fn()}
+          titleSlot={(title, srOnly) => (
+            <span className={srOnly ? "sr-only" : undefined}>{title}</span>
+          )}
+          tocTrigger={() => <span />}
+          shareTrigger={() => <span />}
+        />
+      </DesktopPaneItemContext.Provider>,
+    )
+
+    const embeddedToggle = await waitFor(() => {
+      const btn = container.querySelector('[data-skill-nav-toggle="skill-embedded-drawer-toggle"]')
+      expect(btn).not.toBeNull()
+      return btn as HTMLButtonElement
+    })
+    expect(container.querySelector('[data-slot="skill-file-tree-rail"]')).toBeNull()
+    const drawer = container.querySelector('[data-slot="skill-mobile-file-drawer"]') as HTMLElement
+    expect(drawer.className).not.toContain("md:hidden")
+    expect(drawer.getAttribute("data-open")).toBe("false")
+
+    fireEvent.click(embeddedToggle)
+    expect(drawer.getAttribute("data-open")).toBe("true")
+    fireEvent.click(within(drawer).getByRole("button", { name: "collect_prs.py" }))
     expect(drawer.getAttribute("data-open")).toBe("false")
   })
 
@@ -206,7 +316,7 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
     expect(container.querySelector('[data-skill-nav-toggle="skill-mobile-drawer-toggle"]')).toBeNull()
   })
 
-  it("previews code via fetch text, saves with If-Match + WAE, handles 409 conflict, and deletes with ConfirmDialog", async () => {
+  it("previews code, saves with If-Match + invalidation + WAE, handles 409, and confirms delete", async () => {
     const sendBeacon = stubSendBeacon()
     const fetchTextSpy = vi.spyOn(bundleApi, "fetchPageBundleAssetText")
       .mockResolvedValueOnce({ text: "print('v1')", etag: "etag-py-1" })
@@ -221,12 +331,13 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       .mockRejectedValueOnce(new Error("delete failed"))
       .mockResolvedValueOnce(undefined)
 
-    const { container } = renderSkillSheet(makeSkillDoc())
+    const { container, fetchDocSpy } = renderSkillSheet(makeSkillDoc())
     const rail = await waitFor(() => {
       const el = container.querySelector('[data-slot="skill-file-tree-rail"]')
       expect(el).not.toBeNull()
       return el as HTMLElement
     })
+    const initialDocFetches = fetchDocSpy.mock.calls.length
 
     fireEvent.click(within(rail).getByRole("button", { name: "collect_prs.py" }))
     await waitFor(() => {
@@ -238,7 +349,7 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
     )
     expect(container.querySelector('[data-slot="skill-asset-actions"]')?.textContent).toContain("2.4\u00A0KB")
 
-    // Edit -> 409 conflict -> Reload error -> Reload ok -> Overwrite / Save error / Save success
+    // Edit -> 409 conflict -> Overwrite error (Save stays enabled!) -> Reload error -> Reload ok -> Save ok
     fireEvent.click(screen.getByTestId(tid.docEditButton))
     const textarea = screen.getByLabelText("collect_prs.py") as HTMLTextAreaElement
     fireEvent.change(textarea, { target: { value: "print('local-v2')" } })
@@ -251,7 +362,6 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       expect(screen.getByRole("button", { name: /reload/i })).toBeTruthy()
     })
 
-    // Overwrite action from conflict banner sends server etag (fails with non-conflict error)
     fireEvent.click(screen.getByRole("button", { name: /overwrite/i }))
     await waitFor(() => {
       expect(saveTextSpy).toHaveBeenLastCalledWith(
@@ -259,8 +369,8 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
         expect.objectContaining({ path: "scripts/collect_prs.py", ifMatch: "etag-py-2" }),
       )
     })
+    expect((screen.getByTestId(tid.docSaveButton) as HTMLButtonElement).disabled).toBe(false)
 
-    // Trigger conflict again -> reload failure -> reload success -> save success
     fireEvent.click(screen.getByTestId(tid.docSaveButton))
     await waitFor(() => expect(screen.getByRole("button", { name: /reload/i })).toBeTruthy())
 
@@ -282,9 +392,10 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       )
       expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("print('v3')")
     })
-    expect(container.querySelector('[data-slot="skill-asset-actions"]')?.textContent).toContain("3.0\u00A0KB")
+    expect(container.querySelector('[data-slot="skill-asset-actions"]')?.textContent).toContain("3\u00A0KB")
+    await waitFor(() => expect(fetchDocSpy.mock.calls.length).toBeGreaterThan(initialDocFetches))
 
-    // Delete via ConfirmDialog: cancel first, then fail once, then succeed
+    // Delete via ConfirmDialog: cancel first, then fail once, then succeed + invalidate doc query
     const actions = container.querySelector('[data-slot="skill-asset-actions"]') as HTMLElement
     fireEvent.click(within(actions).getByRole("button", { name: /delete/i }))
     const cancelDialog = await screen.findByRole("alertdialog")
@@ -310,34 +421,48 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
     for (const ev of events) expect(parseAnalyticsEvent(ev)).not.toBeNull()
   })
 
-  it("renders markdown asset via AlookDocProse/AlookDocEditor, hides Edit on binary/oversized, and blocks read-only edits", async () => {
+  it("edits .md assets in Textarea without deadlock, falls back eyebrow to title, and blocks read-only", async () => {
     const fetchTextSpy = vi.spyOn(bundleApi, "fetchPageBundleAssetText")
       .mockResolvedValue({ text: "# Style Guide\n\nKeep it concise.", etag: "etag-md-1" })
 
-    const { container, unmount } = renderSkillSheet(makeSkillDoc())
+    // skillMeta absent -> eyebrow falls back to doc.title
+    const { container, unmount } = renderSkillSheet(
+      makeSkillDoc({ id: "pg_skill_md_unified", skillMeta: undefined }),
+      { page: { ...SKILL_PAGE, id: "pg_skill_md_unified" } },
+    )
     const rail = await waitFor(() => {
       const el = container.querySelector('[data-slot="skill-file-tree-rail"]')
       expect(el).not.toBeNull()
       return el as HTMLElement
     })
 
-    // .md file opens AlookDocProse, enters AlookDocEditor, and saves via onSave
     const mdSaveSpy = vi.spyOn(bundleApi, "savePageBundleAssetText")
+      .mockRejectedValueOnce(new Error("transient save fail"))
       .mockResolvedValueOnce({ path: "references/style-guide.md", size: 64, etag: "etag-md-2" })
     fireEvent.click(within(rail).getByRole("button", { name: "style-guide.md" }))
     await waitFor(() => {
       expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Style Guide")
     })
+    expect(container.querySelector('[data-slot="skill-asset-header"]')?.textContent).toContain(
+      "Release Notes Helper/references/",
+    )
+
     fireEvent.click(screen.getByTestId(tid.docEditButton))
-    const mdEditor = await waitFor(() => screen.getByTestId("mock-doc-editor"))
-    fireEvent.click(within(mdEditor).getByRole("button", { name: "mark-dirty" }))
-    fireEvent.click(within(mdEditor).getByRole("button", { name: "trigger-save" }))
+    expect(screen.queryByTestId("mock-doc-editor")).toBeNull()
+    const mdTextarea = screen.getByLabelText("style-guide.md") as HTMLTextAreaElement
+    fireEvent.change(mdTextarea, { target: { value: "# Style Guide\n\nUpdated line." } })
+    fireEvent.click(screen.getByTestId(tid.docSaveButton))
+    await waitFor(() => expect(mdSaveSpy).toHaveBeenCalledTimes(1))
+    // Save button stays enabled after failed save (no deadlock)
+    expect((screen.getByTestId(tid.docSaveButton) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByTestId(tid.docSaveButton))
     await waitFor(() => {
-      expect(mdSaveSpy).toHaveBeenCalledWith(
-        SKILL_PAGE.id,
+      expect(mdSaveSpy).toHaveBeenNthCalledWith(
+        2,
+        "pg_skill_md_unified",
         expect.objectContaining({
           path: "references/style-guide.md",
-          text: "# Edited Markdown\n\nUpdated body.",
+          text: "# Style Guide\n\nUpdated line.",
         }),
       )
     })
@@ -375,21 +500,32 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       .queryByRole("button", { name: /delete/i })).toBeNull()
   })
 
-  it("handles fetch error + retry, Cmd/Ctrl+S shortcut, download link, and byte/KB/MB formatting", async () => {
-    expect(formatBundleAssetSize(512)).toBe("512\u00A0B")
-    expect(formatBundleAssetSize(2458)).toBe("2.4\u00A0KB")
-    expect(formatBundleAssetSize(24 * 1024)).toBe("24\u00A0KB")
-    expect(formatBundleAssetSize(2 * 1024 * 1024)).toBe("2.0\u00A0MB")
-
+  it("resets selected bundle file on pageId switch and handles fetch retry, download, and Cmd+S", async () => {
     const fetchTextSpy = vi.spyOn(bundleApi, "fetchPageBundleAssetText")
       .mockRejectedValueOnce(new Error("boom"))
       .mockResolvedValueOnce({ text: "hello root", etag: "etag-txt-1" })
     const saveTextSpy = vi.spyOn(bundleApi, "savePageBundleAssetText")
       .mockResolvedValueOnce({ path: "notes.txt", size: 12, etag: "etag-txt-2" })
+    const pageA = { ...SKILL_PAGE, id: "pg_skill_retry" }
+    const pageB = { ...SKILL_PAGE, id: "pg_skill_other", title: "Other Skill" }
+    vi.spyOn(openArtifact, "fetchDocContent").mockImplementation(async (id) =>
+      id === pageB.id
+        ? makeSkillDoc({ id: pageB.id, title: pageB.title })
+        : makeSkillDoc({ id: pageA.id }),
+    )
 
-    const { container } = renderSkillSheet(
-      makeSkillDoc({ id: "pg_skill_retry" }),
-      { page: { ...SKILL_PAGE, id: "pg_skill_retry" } },
+    const { container, rerender } = renderCommunity(
+      <AlookDocSheetSurface
+        openNonce={1}
+        page={pageA}
+        open={true}
+        fullscreen={false}
+        onToggleFullscreen={vi.fn()}
+        onClose={vi.fn()}
+        titleSlot={(title, srOnly) => <span className={srOnly ? "sr-only" : undefined}>{title}</span>}
+        tocTrigger={() => <span />}
+        shareTrigger={() => <span />}
+      />,
     )
     const rail = await waitFor(() => {
       const el = container.querySelector('[data-slot="skill-file-tree-rail"]')
@@ -405,11 +541,9 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("hello root")
     })
 
-    // Download button creates anchor without throwing
     const actions = container.querySelector('[data-slot="skill-asset-actions"]') as HTMLElement
     fireEvent.click(within(actions).getByRole("button", { name: /download/i }))
 
-    // Edit + Cmd+S shortcut saves directly
     fireEvent.click(screen.getByTestId(tid.docEditButton))
     const textarea = screen.getByLabelText("notes.txt") as HTMLTextAreaElement
     fireEvent.change(textarea, { target: { value: "updated root" } })
@@ -420,6 +554,25 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
         expect.objectContaining({ path: "notes.txt", text: "updated root", ifMatch: "etag-txt-1" }),
       )
     })
+
+    // Switching pageId resets selection back to SKILL.md
+    rerender(
+      <AlookDocSheetSurface
+        openNonce={2}
+        page={pageB}
+        open={true}
+        fullscreen={false}
+        onToggleFullscreen={vi.fn()}
+        onClose={vi.fn()}
+        titleSlot={(title, srOnly) => <span className={srOnly ? "sr-only" : undefined}>{title}</span>}
+        tocTrigger={() => <span />}
+        shareTrigger={() => <span />}
+      />,
+    )
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-metadata-header"]')).not.toBeNull()
+      expect(container.querySelector('[data-slot="skill-asset-header"]')).toBeNull()
+    })
   })
 })
 
@@ -429,20 +582,36 @@ describe("Surface 5: PageSharePopover Can edit writers list", () => {
     { userId: "u_toni", handle: "Toni#6453", displayName: "Toni", isBot: true },
   ]
 
-  it("hides Can edit when writers is empty or viewer cannot manage share, with zero add-writer form", async () => {
-    vi.spyOn(openArtifact, "fetchPageShareState").mockResolvedValue({
-      canManage: true,
-      publicAccess: true,
-      shareUrl: "https://alook.ai/p/1",
-      writers: [],
-    })
+  it("hides Can edit when writers is empty or viewer cannot manage share, and refreshes on reopen", async () => {
+    const shareSpy = vi.spyOn(openArtifact, "fetchPageShareState")
+      .mockResolvedValueOnce({
+        canManage: true,
+        publicAccess: true,
+        shareUrl: "https://alook.ai/p/1",
+        writers: [],
+      })
+      .mockResolvedValueOnce({
+        canManage: true,
+        publicAccess: true,
+        shareUrl: "https://alook.ai/p/1",
+        writers: [writers[0]!],
+      })
     const { unmount } = renderCommunity(
       <PageSharePopover pageId={SKILL_PAGE.id} page={SKILL_PAGE} canManageShare={true} />,
     )
-    fireEvent.click(screen.getByTestId(tid.openArtifactShareTrigger))
+    const trigger = screen.getByTestId(tid.openArtifactShareTrigger)
+    fireEvent.click(trigger)
     await waitFor(() => expect(screen.getByTestId(tid.openArtifactShareUrl)).toBeTruthy())
     expect(document.querySelector('[data-slot="page-share-writers"]')).toBeNull()
     expect(document.querySelector('input[type="text"]')).toBeNull()
+
+    // Close and reopen -> refreshes writers from server without stale cache
+    fireEvent.click(trigger)
+    fireEvent.click(trigger)
+    await waitFor(() => {
+      expect(shareSpy).toHaveBeenCalledTimes(2)
+      expect(document.querySelector('[data-slot="page-share-writers"]')?.textContent).toContain("Maya Chen")
+    })
     unmount()
 
     renderCommunity(
@@ -456,7 +625,7 @@ describe("Surface 5: PageSharePopover Can edit writers list", () => {
     expect(document.querySelector('[data-slot="page-share-writers"]')).toBeNull()
   })
 
-  it("renders Can edit list, revokes writer via DELETE + WAE, and handles revoke failure gracefully", async () => {
+  it("renders Can edit list, revokes writer via DELETE + WAE target, and handles revoke failure", async () => {
     const sendBeacon = stubSendBeacon()
     vi.spyOn(openArtifact, "fetchPageShareState").mockResolvedValue({
       canManage: true,
@@ -484,7 +653,6 @@ describe("Surface 5: PageSharePopover Can edit writers list", () => {
     expect(section.textContent).toContain("#2208")
     expect(section.textContent).toContain("Toni")
 
-    // First revoke shows in-flight disabled button, then removes row
     const rows = section.querySelectorAll('[data-slot="page-share-writer-row"]')
     const firstBtn = within(rows[0] as HTMLElement).getByRole("button") as HTMLButtonElement
     fireEvent.click(firstBtn)
@@ -498,9 +666,9 @@ describe("Surface 5: PageSharePopover Can edit writers list", () => {
       expect(section.querySelectorAll('[data-slot="page-share-writer-row"]')).toHaveLength(1)
     })
 
-    // Second revoke fails -> preserves row and shows error alert
-    const remainingBtn = within(section.querySelector('[data-slot="page-share-writer-row"]') as HTMLElement)
-      .getByRole("button")
+    const remainingBtn = within(
+      section.querySelector('[data-slot="page-share-writer-row"]') as HTMLElement,
+    ).getByRole("button")
     fireEvent.click(remainingBtn)
     await waitFor(() => {
       expect(screen.getByRole("alert")).toBeTruthy()
@@ -511,6 +679,7 @@ describe("Surface 5: PageSharePopover Can edit writers list", () => {
     const events = await readBeaconEvents(sendBeacon)
     const revokeEvents = events.filter((e) => e.name === "page.writer_revoke")
     expect(revokeEvents.map((e) => e.outcome)).toEqual(["ok", "error"])
+    expect(revokeEvents.every((e) => e.target === "skill")).toBe(true)
     for (const ev of revokeEvents) expect(parseAnalyticsEvent(ev)).not.toBeNull()
   })
 

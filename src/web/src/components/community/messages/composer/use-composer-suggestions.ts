@@ -116,18 +116,34 @@ export function useComposerSuggestions({
 
   const [channelRefPopupState, setChannelRefPopup] =
     useAtom(useCreateAtom<ChannelRefPopupState>(EMPTY_CHANNEL_REF_STATE))
+  const channelRefCandidatesRef = useRef(channelRefCandidates)
+  const onChannelRefIntentRef = useRef<(() => void) | undefined>(undefined)
+  const selectSlashSkillRef = useRef<(skill: SkillPickerCandidate) => void>(() => {})
+  const clearSlashRangeRef = useRef<() => void>(() => {})
+  const skillPicker = useComposerSkillPicker({
+    enabled: enableSlashSkills,
+    scope,
+    query: channelRefPopupState.command ? (channelRefPopupState.query ?? "") : "",
+    onClearSlashQuery: useCallback(() => { clearSlashRangeRef.current() }, []),
+  })
+  const leadingSkillCount = skillPicker.slashSkills.length
   const channelRefPopup = useMemo(() => {
     if (!channelRefPopupState.command) return channelRefPopupState
     const items = rankChannelRefItems(channelRefCandidates, channelRefPopupState.query ?? "")
-    if (channelRefItemsEqual(channelRefPopupState.items, items)) return channelRefPopupState
+    const totalCount = leadingSkillCount + items.length
+    const clampedIndex = channelRefPopupState.selectedIndex < totalCount
+      ? channelRefPopupState.selectedIndex
+      : 0
+    if (
+      channelRefItemsEqual(channelRefPopupState.items, items)
+      && clampedIndex === channelRefPopupState.selectedIndex
+    ) return channelRefPopupState
     return {
       ...channelRefPopupState,
       items,
-      selectedIndex: channelRefPopupState.selectedIndex < items.length
-        ? channelRefPopupState.selectedIndex
-        : 0,
+      selectedIndex: clampedIndex,
     }
-  }, [channelRefCandidates, channelRefPopupState])
+  }, [channelRefCandidates, channelRefPopupState, leadingSkillCount])
   const channelRefPopupRef = useRef(channelRefPopup)
   const channelRefQueryRef = useRef("")
   const publishChannelRef = useCallback((next: ChannelRefPopupState | ((current: ChannelRefPopupState) => ChannelRefPopupState)) => {
@@ -162,16 +178,6 @@ export function useComposerSuggestions({
     }),
   )
 
-  const channelRefCandidatesRef = useRef(channelRefCandidates)
-  const onChannelRefIntentRef = useRef<(() => void) | undefined>(undefined)
-  const selectSlashSkillRef = useRef<(skill: SkillPickerCandidate) => void>(() => {})
-  const clearSlashRangeRef = useRef<() => void>(() => {})
-  const skillPicker = useComposerSkillPicker({
-    enabled: enableSlashSkills,
-    scope,
-    query: channelRefPopupState.command ? (channelRefPopupState.query ?? "") : "",
-    onClearSlashQuery: useCallback(() => { clearSlashRangeRef.current() }, []),
-  })
   useEffect(() => {
     channelRefCandidatesRef.current = channelRefCandidates
   }, [channelRefCandidates])
@@ -363,6 +369,7 @@ export function useComposerSuggestions({
     channelRefPopupRef,
     channelRefExtension,
     slashSkills: skillPicker.slashSkills,
+    slashSkillsRef: skillPicker.slashSkillsRef,
     selectSlashSkill: skillPicker.selectSlashSkill,
     pendingPage: skillPicker.pendingPage,
     pendingPageRef: skillPicker.pendingPageRef,
