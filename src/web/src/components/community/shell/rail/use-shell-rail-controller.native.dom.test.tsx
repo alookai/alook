@@ -202,7 +202,7 @@ describe("actual native Rail controller continuation", () => {
     const { view, resolve } = await mount(true)
     fireEvent.contextMenu(view.getByTestId(tid.serverIcon("s1")))
     fireEvent.click(await view.findByRole("menuitem", { name: /^Leave server$/ }))
-    const dialog = await view.findByRole("dialog")
+    const dialog = await view.findByRole("alertdialog")
     fireEvent.click(within(dialog).getByRole("button", { name: /^Leave server$/ }))
     await waitFor(() => expect(api.mock.calls.some(([path]) => path.endsWith("/leave"))).toBe(true))
     fireEvent.click(view.getByTestId(tid.serverIcon("s2")))
