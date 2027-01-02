@@ -20,12 +20,12 @@ export interface PageSurfaceColor {
   readonly isDark: boolean
 }
 
+const MAX_SURFACE_COLOR_LEN = 64
 const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i
-const RGB_COLOR_RE = new RegExp(
-  "^rgba?\\(\\s*(\\d{1,3})\\s*[,\\s]\\s*(\\d{1,3})\\s*[,\\s]\\s*(\\d{1,3})"
-  + "(?:\\s*[,/]\\s*(\\d*(?:\\.\\d+)?%?))?\\s*\\)$",
-  "i",
-)
+const RGB_COMMA_RE =
+  /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*((?:\d+(?:\.\d+)?|\.\d+)%?))?\s*\)$/i
+const RGB_SPACE_RE =
+  /^rgba?\(\s*(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(?:\s*\/\s*((?:\d+(?:\.\d+)?|\.\d+)%?))?\s*\)$/i
 
 function linearizeChannel(channel: number): number {
   const s = channel / 255
@@ -35,6 +35,7 @@ function linearizeChannel(channel: number): number {
 export function parsePageSurfaceColor(raw: unknown): PageSurfaceColor | null {
   if (typeof raw !== "string") return null
   const value = raw.trim()
+  if (!value || value.length > MAX_SURFACE_COLOR_LEN) return null
   let r: number
   let g: number
   let b: number
@@ -48,7 +49,7 @@ export function parsePageSurfaceColor(raw: unknown): PageSurfaceColor | null {
     g = Number.parseInt(full.slice(2, 4), 16)
     b = Number.parseInt(full.slice(4, 6), 16)
   } else {
-    const rgb = RGB_COLOR_RE.exec(value)
+    const rgb = RGB_COMMA_RE.exec(value) ?? RGB_SPACE_RE.exec(value)
     if (!rgb) return null
     r = Number(rgb[1])
     g = Number(rgb[2])
@@ -60,7 +61,7 @@ export function parsePageSurfaceColor(raw: unknown): PageSurfaceColor | null {
     }
   }
   const luminance = 0.2126 * linearizeChannel(r) + 0.7152 * linearizeChannel(g) + 0.0722 * linearizeChannel(b)
-  return { background: `rgb(${r}, ${g}, ${b})`, isDark: luminance < 0.45 }
+  return { background: `rgb(${r}, ${g}, ${b})`, isDark: luminance < 0.198 }
 }
 
 export function usePageInteractiveBridge(opts: {

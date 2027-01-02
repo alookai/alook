@@ -280,7 +280,7 @@ export function OpenArtifactSheet({
   const displayedSourceMessageId = open ? resolvedSourceMessageId : retainedTarget?.sourceMessageId
   const displayedNonce = open ? openSession.nonce : (retainedTarget?.openNonce ?? openSession.nonce)
   const pageKey = activePageKey ?? retainedTarget?.pageKey ?? "none"
-  const activeGameSurface = open && displayedPage?.type === "game" && gameSurface.key === pageKey
+  const activeGameSurface = displayedPage?.type === "game" && gameSurface.key === pageKey
     ? gameSurface.color
     : null
   const handleGameSurfaceChange = useCallback(

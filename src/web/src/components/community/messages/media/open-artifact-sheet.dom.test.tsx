@@ -1,10 +1,11 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { focusManager, onlineManager } from "@tanstack/react-query"
 import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import { act, fireEvent, mockElementGeometry, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
+import { useApplicationOwner } from "@/lib/application-owner"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { ApiError } from "@/lib/errors"
 import * as apiClient from "@/lib/api/client"
@@ -1825,5 +1826,80 @@ describe("OpenArtifactSheet", () => {
     })
     expect(header.getAttribute("data-surface-tone")).toBe("dark")
     expect(header.style.backgroundColor).toBe("rgb(15, 23, 42)")
+  })
+
+  it("retains Game surface color during close exit animation and clears it immediately on Retry", async () => {
+    vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce(viewerTokenFixture("game-exit-1", { staticDirect: true, canManageShare: true }))
+      .mockRejectedValueOnce(new ApiError("Host unavailable", 503))
+      .mockResolvedValueOnce(viewerTokenFixture("game-exit-2", { staticDirect: true, canManageShare: true }))
+
+    let queryClientRef: ReturnType<typeof useApplicationOwner>["queryClient"] | null = null
+    function Harness({ open }: { open: boolean }) {
+      const owner = useApplicationOwner()
+      useEffect(() => {
+        queryClientRef = owner.queryClient
+      }, [owner.queryClient])
+      return (
+        <OpenArtifactSheet
+          page={{ kind: "alook_page", id: "pg_game_exit_retry", type: "game", title: "Starlight Rally" }}
+          open={open}
+          onOpenChange={vi.fn()}
+        />
+      )
+    }
+
+    const view = renderCommunity(<Harness open />)
+    const frame = (await waitFor(() => screen.getByTestId(tid.openArtifactFrame))) as HTMLIFrameElement
+    const sheet = screen.getByTestId(tid.openArtifactSheet)
+    const header = sheet.querySelector("header")!
+    const fakeWin = { postMessage: vi.fn() } as unknown as Window
+    Object.defineProperty(frame, "contentWindow", { configurable: true, value: fakeWin })
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeWin,
+        data: { channel: "alook-page-v1", event: "frame.ready", backgroundColor: "#0f172a" },
+      }))
+    })
+    expect(sheet.style.backgroundColor).toBe("rgb(15, 23, 42)")
+    expect(header.style.backgroundColor).toBe("rgb(15, 23, 42)")
+    expect(header.getAttribute("data-surface-tone")).toBe("dark")
+
+    // 1. Force a 503 refetch failure while dark surface is active, then click Retry -> clears surface color immediately
+    await act(async () => {
+      await queryClientRef!.refetchQueries()
+    })
+    const retryButton = await waitFor(() => screen.getByTestId(tid.openArtifactRetry))
+    fireEvent.click(retryButton)
+
+    expect(sheet.style.backgroundColor).toBe("")
+    expect(header.style.backgroundColor).toBe("")
+    expect(header.getAttribute("data-surface-tone")).toBeNull()
+
+    const recoveredFrame = (await waitFor(() => screen.getByTestId(tid.openArtifactFrame))) as HTMLIFrameElement
+    expect(recoveredFrame.getAttribute("src")).toContain("game-exit-2")
+    expect(sheet.style.backgroundColor).toBe("")
+    expect(header.style.backgroundColor).toBe("")
+
+    // 2. Re-apply dark surface on recovered frame, then close -> retains dark color during exit animation (no white flash)
+    const fakeRecoveredWin = { postMessage: vi.fn() } as unknown as Window
+    Object.defineProperty(recoveredFrame, "contentWindow", { configurable: true, value: fakeRecoveredWin })
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeRecoveredWin,
+        data: { channel: "alook-page-v1", event: "frame.ready", backgroundColor: "#0f172a" },
+      }))
+    })
+    expect(sheet.style.backgroundColor).toBe("rgb(15, 23, 42)")
+    expect(header.style.backgroundColor).toBe("rgb(15, 23, 42)")
+
+    view.rerender(<Harness open={false} />)
+    expect(sheet.style.backgroundColor).toBe("rgb(15, 23, 42)")
+    expect(header.style.backgroundColor).toBe("rgb(15, 23, 42)")
+    expect(header.getAttribute("data-surface-tone")).toBe("dark")
+    view.unmount()
   })
 })

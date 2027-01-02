@@ -2007,7 +2007,7 @@ describe("static HTML page host", () => {
       bodyBg = "rgba(0, 0, 0, 0)",
       htmlBg = "rgba(0, 0, 0, 0)",
       childBg = null,
-      childRect = { top: 0, width: 390, height: 600 },
+      childRect = { top: 0, bottom: 600, width: 390, height: 600 },
       metaTheme = null,
       innerWidth = 390,
       throwStyle = false,
@@ -2072,8 +2072,11 @@ describe("static HTML page host", () => {
       origin: "*",
     });
 
-    // 3. full-width top firstElementChild is used when body and html are transparent; narrow child is skipped
-    const fromChild = runSurfaceSdk({ childBg: "rgb(15, 23, 42)", childRect: { top: 0, width: 390, height: 500 } });
+    // 3. full-width visible top firstElementChild is used; narrow, off-screen bottom, or vw=0 are skipped
+    const fromChild = runSurfaceSdk({
+      childBg: "rgb(15, 23, 42)",
+      childRect: { top: 0, bottom: 500, width: 390, height: 500 },
+    });
     expect(fromChild.posted[0]?.msg).toEqual({
       channel: "alook-page-v1",
       event: "frame.ready",
@@ -2082,7 +2085,7 @@ describe("static HTML page host", () => {
 
     const narrowChild = runSurfaceSdk({
       childBg: "rgb(15, 23, 42)",
-      childRect: { top: 0, width: 120, height: 500 },
+      childRect: { top: 0, bottom: 500, width: 120, height: 500 },
       metaTheme: "#0f172a",
     });
     expect(narrowChild.posted[0]?.msg).toEqual({
@@ -2091,11 +2094,45 @@ describe("static HTML page host", () => {
       backgroundColor: "#0f172a",
     });
 
-    // 4. invalid / transparent values and throwing getComputedStyle fall back cleanly (omit backgroundColor)
+    const offscreenBottomChild = runSurfaceSdk({
+      childBg: "rgb(15, 23, 42)",
+      childRect: { top: -50, bottom: 20, width: 390, height: 70 },
+    });
+    expect(offscreenBottomChild.posted).toEqual([
+      { msg: { channel: "alook-page-v1", event: "frame.ready" }, origin: "*" },
+    ]);
+
+    const zeroViewportChild = runSurfaceSdk({
+      innerWidth: 0,
+      childBg: "rgb(15, 23, 42)",
+      childRect: { top: 0, bottom: 500, width: 390, height: 500 },
+    });
+    expect(zeroViewportChild.posted).toEqual([
+      { msg: { channel: "alook-page-v1", event: "frame.ready" }, origin: "*" },
+    ]);
+
+    // 4. valid space/slash and leading-dot alpha work; empty alpha, invalid, throwing, and 120KB ReDoS payloads fail safe
+    const fromSpaceSlash = runSurfaceSdk({ bodyBg: "rgb(15 23 42 / .95)" });
+    expect(fromSpaceSlash.posted[0]?.msg).toEqual({
+      channel: "alook-page-v1",
+      event: "frame.ready",
+      backgroundColor: "rgb(15 23 42 / .95)",
+    });
+
+    const emptyAlpha = runSurfaceSdk({ bodyBg: "rgba(15, 23, 42, )" });
+    expect(emptyAlpha.posted).toEqual([{ msg: { channel: "alook-page-v1", event: "frame.ready" }, origin: "*" }]);
+
     const invalidMeta = runSurfaceSdk({ metaTheme: "url(javascript:alert(1))" });
     expect(invalidMeta.posted).toEqual([{ msg: { channel: "alook-page-v1", event: "frame.ready" }, origin: "*" }]);
 
     const throwing = runSurfaceSdk({ bodyBg: "rgb(255, 255, 255)", throwStyle: true });
     expect(throwing.posted).toEqual([{ msg: { channel: "alook-page-v1", event: "frame.ready" }, origin: "*" }]);
+
+    const maliciousSpaces = `rgb(1${" ".repeat(120_000)}2 3)`;
+    const t0 = performance.now();
+    const redosBody = runSurfaceSdk({ bodyBg: maliciousSpaces, metaTheme: maliciousSpaces });
+    const elapsedMs = performance.now() - t0;
+    expect(redosBody.posted).toEqual([{ msg: { channel: "alook-page-v1", event: "frame.ready" }, origin: "*" }]);
+    expect(elapsedMs).toBeLessThan(20);
   });
 });

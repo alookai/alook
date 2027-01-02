@@ -639,15 +639,25 @@ describe("usePageInteractiveBridge", () => {
     }
   })
 
-  it("parses valid opaque surface colors with WCAG luminance and rejects injection or translucent values", () => {
+  it("parses valid opaque surface colors with WCAG 0.198 threshold and rejects ReDoS, injection, or translucent values", () => {
     expect(parsePageSurfaceColor("#fff")).toEqual({ background: "rgb(255, 255, 255)", isDark: false })
     expect(parsePageSurfaceColor("#ffffff")).toEqual({ background: "rgb(255, 255, 255)", isDark: false })
     expect(parsePageSurfaceColor("#f6f2e9")).toEqual({ background: "rgb(246, 242, 233)", isDark: false })
+    expect(parsePageSurfaceColor("#d4a373")).toEqual({ background: "rgb(212, 163, 115)", isDark: false })
+    expect(parsePageSurfaceColor("#b0b0b0")).toEqual({ background: "rgb(176, 176, 176)", isDark: false })
+    expect(parsePageSurfaceColor("#f59e0b")).toEqual({ background: "rgb(245, 158, 11)", isDark: false })
+    expect(parsePageSurfaceColor("#38bdf8")).toEqual({ background: "rgb(56, 189, 248)", isDark: false })
     expect(parsePageSurfaceColor("#0f172a")).toEqual({ background: "rgb(15, 23, 42)", isDark: true })
+    expect(parsePageSurfaceColor("#1e3a8a")).toEqual({ background: "rgb(30, 58, 138)", isDark: true })
+    expect(parsePageSurfaceColor("#374151")).toEqual({ background: "rgb(55, 65, 81)", isDark: true })
     expect(parsePageSurfaceColor("rgb(15, 23, 42)")).toEqual({ background: "rgb(15, 23, 42)", isDark: true })
     expect(parsePageSurfaceColor("rgba(255, 255, 255, 0.95)")).toEqual({
       background: "rgb(255, 255, 255)",
       isDark: false,
+    })
+    expect(parsePageSurfaceColor("rgba(15, 23, 42, .95)")).toEqual({
+      background: "rgb(15, 23, 42)",
+      isDark: true,
     })
     expect(parsePageSurfaceColor("rgb(246 242 233 / 95%)")).toEqual({
       background: "rgb(246, 242, 233)",
@@ -662,6 +672,10 @@ describe("usePageInteractiveBridge", () => {
       "transparent",
       "rgba(0, 0, 0, 0)",
       "rgba(0, 0, 0, 0.89)",
+      "rgba(15, 23, 42, )",
+      "rgba(15, 23, 42, %)",
+      "rgb(15 23 42 / )",
+      "rgb(15, 23 42)",
       "rgb(255 255 255 / 50%)",
       "rgb(256, 0, 0)",
       "url(javascript:alert(1))",
@@ -670,6 +684,17 @@ describe("usePageInteractiveBridge", () => {
     ]) {
       expect(parsePageSurfaceColor(bad)).toBeNull()
     }
+
+    const redosPayloads = [
+      `rgb(1${" ".repeat(120_000)}2 3)`,
+      `rgba(255,${" ".repeat(120_000)}255, 255, 1)`,
+      `rgb(${"1 ".repeat(60_000)})`,
+    ]
+    const start = performance.now()
+    for (const payload of redosPayloads) {
+      expect(parsePageSurfaceColor(payload)).toBeNull()
+    }
+    expect(performance.now() - start).toBeLessThan(20)
   })
 
   it("forwards trusted frame.ready and frame.theme surface colors and rejects untrusted origins or sources", () => {
