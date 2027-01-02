@@ -590,7 +590,7 @@ it("uses common_status_unavailable instead of pricing_action_unavailable for una
     scope: { kind: "machine_backend", machineId: "m1", agentBackendId: "claude" },
     capability: "supported",
     runtimeState: "healthy",
-    snapshot: { status: "error" },
+    snapshot: { status: "error", code: "unavailable" },
   }
   const emptyCodex = quotaEntry([], "available", "codex")
   setLocale("ko")
