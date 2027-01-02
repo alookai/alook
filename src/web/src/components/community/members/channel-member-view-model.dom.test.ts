@@ -6,13 +6,17 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { canonicalChannelMembershipRow, channelMembershipKey } from "@/lib/community-db/schema"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { communityKeys } from "@/lib/query-keys"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import * as m from "#paraglide/messages"
 import { setLocale } from "#paraglide/runtime"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { AddMembersDialog } from "./add-members-dialog"
-import { useChannelMemberViewModel } from "./channel-member-view-model"
+import { preloadAddMembersDialog, useChannelMemberViewModel } from "./channel-member-view-model"
+
+beforeAll(async () => {
+  await preloadAddMembersDialog()
+})
 import { useAddableMembers, useChannelMembers } from "@/hooks/community/use-channel-members"
 
 const mocks = vi.hoisted(() => ({

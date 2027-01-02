@@ -1,11 +1,12 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { webInternalTransport } from "@/lib/alook-sdk"
 import {
   emitOwnerAuthRequired,
   getAccountProtectionEnabled,
+  getActiveOwnerUserId,
   getPersistedAccountProtectionHint,
   hasAuthorizedDeviceCertHint,
   onOwnerAuthRequired,
@@ -33,6 +34,17 @@ export function ownerSecurityServerQueryOptions<
     },
     staleTime: 60_000,
   }
+}
+
+export function getCachedOwnerSecurityServer<
+  T = { inventory?: { rootKeyId?: string | null; primaryDeviceLabel?: string | null } | null },
+>(
+  qc: QueryClient,
+  viewerId?: string | null,
+): T | undefined {
+  const key = ownerSecurityServerQueryOptions(viewerId?.trim() || getActiveOwnerUserId() || "").queryKey
+  return qc.getQueryData<T>(key)
+    ?? qc.getQueryData<{ server?: T }>(communityKeys.ownerSecurityInventory())?.server
 }
 
 async function ensureWebDevicePairedOnProtectedBoot(

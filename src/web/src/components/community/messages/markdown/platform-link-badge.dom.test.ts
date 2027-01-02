@@ -1,6 +1,6 @@
 import React from "react"
 import { describe, expect, it } from "vitest"
-import { render, screen } from "@/test/react-dom-harness"
+import { render, screen, waitFor } from "@/test/react-dom-harness"
 import { AlookLogoMark } from "../../../brand/alook-logo-mark"
 import { PlatformLinkBadge } from "./platform-link-badge"
 
@@ -153,5 +153,25 @@ describe("PlatformLinkBadge", () => {
     expect(blocked).not.toBeNull()
     expect(blocked).toHaveTextContent("Click here")
     unmount()
+  })
+
+  it("lazy-loads external brand SVG icons with 1 stable .platform-link-badge-icon slot throughout", async () => {
+    const view = render(React.createElement(
+      PlatformLinkBadge,
+      { href: "https://github.com/alookai/alook/pull/595", target: "_blank" },
+      "PR #595",
+    ))
+
+    const link = screen.getByRole("link", { name: "PR #595 — GitHub: https://github.com/alookai/alook/pull/595" })
+    expect(link.querySelectorAll("svg.platform-link-badge-icon")).toHaveLength(1)
+
+    await waitFor(() => {
+      const svg = link.querySelector("svg.platform-link-badge-icon")
+      expect(svg).not.toBeNull()
+      // Simple Icons GitHub mark renders a single <path> with viewBox 0 0 24 24 and no Lucide class
+      expect(svg?.getAttribute("class")).not.toContain("lucide")
+    })
+    expect(link.querySelectorAll("svg")).toHaveLength(1)
+    view.unmount()
   })
 })

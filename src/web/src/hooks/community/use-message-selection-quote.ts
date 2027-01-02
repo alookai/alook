@@ -109,13 +109,18 @@ export function useMessageSelectionQuote({
 
     const syncActiveSelectionFromDom = () => {
       const selection = typeof window !== "undefined" ? window.getSelection() : null
-      if (!selection || !selection.anchorNode || selection.isCollapsed) {
-        if (!pointerSelecting) setActiveSelectionMessageId(null)
-        return
-      }
       if (
-        !container.contains(selection.anchorNode)
-        && (!selection.focusNode || !container.contains(selection.focusNode))
+        !selection
+        || !selection.anchorNode
+        || (
+          selection.anchorNode === selection.focusNode
+          && selection.anchorOffset === selection.focusOffset
+        )
+        || (
+          !container.contains(selection.anchorNode)
+          && (!selection.focusNode || !container.contains(selection.focusNode))
+        )
+        || selection.isCollapsed
       ) {
         if (!pointerSelecting) setActiveSelectionMessageId(null)
         return

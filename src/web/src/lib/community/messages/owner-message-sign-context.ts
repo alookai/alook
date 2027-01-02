@@ -1,7 +1,15 @@
+import type { QueryClient } from "@tanstack/react-query"
 import { formatCanonicalRef } from "@alook/shared/community-cli-contract"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { authClient } from "@/lib/auth-session"
-import type { OwnerSignSpec } from "@/lib/owner-auth/egress-stub"
+import {
+  getAccountProtectionEnabled,
+  getPersistedAccountProtectionHint,
+  hasAuthorizedDeviceCertHint,
+  isOwnerSigningActive,
+  type OwnerSignSpec,
+} from "@/lib/owner-auth/egress-stub"
+import { communityKeys } from "@/lib/query-keys"
 
 const fmtHandle = (name?: string | null, disc?: string | null): string | null => {
   const n = name?.trim().replace(/^@/, "")
@@ -28,16 +36,31 @@ function viewerHandle(registry: CommunityDbRegistry | null | undefined, viewerId
   return readSessionOwnerHandle(viewerId)
 }
 
+function findDmPeerHandleForChannel(
+  registry: CommunityDbRegistry,
+  targetChannelId: string,
+  viewerId: string,
+): string | null {
+  for (const m of registry.collections.channelMemberships.values()) {
+    if (m.channelId !== targetChannelId || m.relation !== "access" || m.userId === viewerId) continue
+    const p = registry.collections.profiles.get(m.userId)
+    const handle = fmtHandle(p?.name, p?.discriminator)?.toLowerCase()
+    if (handle) return handle
+  }
+  return null
+}
+
 function dmPeerHandle(
   registry: CommunityDbRegistry | null | undefined,
   dmRootId: string,
   viewerId?: string | null,
+  fallbackChannelId?: string | null,
 ): string | null {
   if (!registry || !viewerId) return null
-  for (const m of registry.collections.channelMemberships.values()) {
-    if (m.channelId !== dmRootId || m.relation !== "access" || m.userId === viewerId) continue
-    const p = registry.collections.profiles.get(m.userId)
-    return fmtHandle(p?.name, p?.discriminator)?.toLowerCase() ?? null
+  const primary = findDmPeerHandleForChannel(registry, dmRootId, viewerId)
+  if (primary) return primary
+  if (fallbackChannelId && fallbackChannelId !== dmRootId) {
+    return findDmPeerHandleForChannel(registry, fallbackChannelId, viewerId)
   }
   return null
 }
@@ -85,7 +108,9 @@ export function resolveCanonicalMessageSignSpec(
   const isDm = ch.type === "dm" || parent?.type === "dm"
   const peerSegment = isDm ? (viewerHandle(registry, viewerId) ?? undefined) : undefined
   const dmRootId = ch.type === "dm" ? ch.id : parent?.id
-  const dmRecipientHandle = isDm && dmRootId ? (dmPeerHandle(registry, dmRootId, viewerId) ?? undefined) : undefined
+  const dmRecipientHandle = isDm && dmRootId
+    ? (dmPeerHandle(registry, dmRootId, viewerId, ch.id) ?? undefined)
+    : undefined
   if (isDm && (!peerSegment || !dmRecipientHandle)) return null
   const srv = ch.serverId ? registry?.collections.servers.get(ch.serverId) : undefined
   const conversationRef = formatCanonicalRef({
@@ -104,4 +129,82 @@ export function resolveCanonicalMessageSignSpec(
   const seq = reply?.replyToSeq ?? registry?.collections.messages.get(replyId)?.seq
   if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= 0) return null
   return { kind: "message", conversationRef, replyToRef: `#${seq}`, ...extra }
+}
+
+function isOwnerSignLikelyRequired(viewerId?: string | null): boolean {
+  return isOwnerSigningActive(viewerId)
+    || getAccountProtectionEnabled(viewerId) === true
+    || hasAuthorizedDeviceCertHint(viewerId)
+    || getPersistedAccountProtectionHint(viewerId) === true
+}
+
+/**
+ * Resolves message signing metadata synchronously when warm; on cold DM/sidechat
+ * cache misses while owner signing/protection is active, hydrates the DM list
+ * once before failing closed.
+ */
+export async function resolveOrHydrateCanonicalMessageSignSpec(
+  queryClient: QueryClient,
+  registry: CommunityDbRegistry | null | undefined,
+  channelId: string,
+  viewerId?: string | null,
+  reply?: { replyToId?: string | null; replyToSeq?: number | null },
+  options?: { isDmScope?: boolean },
+): Promise<OwnerSignSpec | null> {
+  const warm = resolveCanonicalMessageSignSpec(registry, channelId, viewerId, reply)
+  if (warm || !registry) return warm
+  const ch = registry.collections.channels.get(channelId)
+  const mayNeedDmHydration = options?.isDmScope === false || ch?.type === "group_dm"
+    ? false
+    : Boolean(
+        options?.isDmScope === true
+        || !ch
+        || ch.type === "dm"
+        || (ch.type === "thread" && ch.serverId === null),
+      )
+  if (!mayNeedDmHydration || !isOwnerSignLikelyRequired(viewerId)) return null
+  try {
+    const { dmsProjectedQueryFn } = await import("@/hooks/community/use-dms")
+    await queryClient.query({
+      queryKey: communityKeys.dms(),
+      queryFn: dmsProjectedQueryFn(queryClient),
+      staleTime: 0,
+    })
+    await preloadCanonicalMessageSignContext(registry)
+  } catch {
+    return null
+  }
+  return resolveCanonicalMessageSignSpec(registry, channelId, viewerId, reply)
+}
+
+export async function loadCanonicalMessageSignSpec(
+  queryClient: QueryClient,
+  registry: CommunityDbRegistry | null | undefined,
+  channelId: string,
+  viewerId: string | null | undefined,
+  assertAlive: () => void,
+  reply?: { replyToId?: string | null; replyToSeq?: number | null },
+  options?: { isDmScope?: boolean },
+): Promise<OwnerSignSpec | null> {
+  await preloadCanonicalMessageSignContext(registry)
+  assertAlive()
+  const signSpec = await resolveOrHydrateCanonicalMessageSignSpec(
+    queryClient,
+    registry,
+    channelId,
+    viewerId,
+    reply,
+    options,
+  )
+  assertAlive()
+  return signSpec
+}
+
+export function extractPositiveOpenerSeq(data: unknown, cachedSeq?: number): number | undefined {
+  const raw = typeof data === "object" && data !== null && "openerSeq" in data
+    ? (data as { openerSeq?: unknown }).openerSeq
+    : undefined
+  if (typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0) return raw
+  if (typeof cachedSeq === "number" && Number.isSafeInteger(cachedSeq) && cachedSeq > 0) return cachedSeq
+  return undefined
 }

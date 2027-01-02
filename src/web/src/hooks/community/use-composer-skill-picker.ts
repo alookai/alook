@@ -4,8 +4,8 @@ import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } f
 import { QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
-import { listOwnedSkillPages, type SkillPageListItem } from "@/lib/community/media/page-bundle-api"
+import type { AlookPageEmbed } from "@/lib/community/media/open-artifact-meta"
+import type { SkillPageListItem } from "@/lib/community/media/page-bundle-api"
 import { communityKeys } from "@/lib/query-keys"
 import { notifyAutoReloadBlockerChanged } from "@/lib/service-worker/auto-reload-guard"
 
@@ -68,7 +68,10 @@ export function useComposerSkillPicker({
       staleTime: OWNED_SKILLS_STALE_TIME_MS,
       refetchOnWindowFocus: false,
       retry: false,
-      queryFn: ({ signal }) => listOwnedSkillPages({ limit: 50, signal }),
+      queryFn: async ({ signal }) => {
+        const { listOwnedSkillPages } = await import("@/lib/community/media/page-bundle-api")
+        return listOwnedSkillPages({ limit: 50, signal })
+      },
     },
     queryClient ?? FALLBACK_QUERY_CLIENT,
   )

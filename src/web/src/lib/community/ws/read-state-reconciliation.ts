@@ -1,3 +1,4 @@
+import { useEffect } from "react"
 import { isDesktop, isMobile, type CommunityInboxChanged } from "@alook/shared"
 import { CancelledError, queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
@@ -12,7 +13,13 @@ import {
   publishCommunityLiveSnapshot,
 } from "@/lib/community-db/sync"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { conversationReadRetryPolicy, isConversationAccessError } from "@/lib/community/navigation/conversation-read"
+import {
+  conversationReadRetryPolicy,
+  getOfflineAwareErrorBackoffInterval,
+  isConversationAccessError,
+  resetOfflineAwareErrorBackoff,
+  subscribeOnlineErrorRecovery,
+} from "@/lib/community/navigation/conversation-read"
 import {
   dismissDesktopSystemNotificationConversation,
   resolveShownDesktopNotificationConversation,
@@ -214,17 +221,21 @@ function accountReadStateOptions(
   })
 }
 
+const isPollableReadStateError = (error: unknown) =>
+  !isConversationAccessError(error) && !isAbortError(error)
+
 export function useAccountReadState(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient()
+  const enabled = options?.enabled ?? true
+  useEffect(() => (
+    enabled
+      ? subscribeOnlineErrorRecovery(queryClient, communityKeys.accountReadStateSnapshot(), isPollableReadStateError)
+      : undefined
+  ), [enabled, queryClient])
   return useQuery({
     ...accountReadStateOptions(queryClient),
-    enabled: options?.enabled ?? true,
-    refetchInterval: (query) =>
-      query.state.status === "error"
-      && !isConversationAccessError(query.state.error)
-      && !isAbortError(query.state.error)
-        ? 5_000
-        : false,
+    enabled,
+    refetchInterval: (query) => getOfflineAwareErrorBackoffInterval(query, isPollableReadStateError),
     refetchOnWindowFocus: false,
   })
 }
@@ -244,6 +255,7 @@ export async function reconcileAccountReadState(
   const query = queryClient
     .getQueryCache()
     .find({ queryKey: communityKeys.accountReadStateSnapshot(), exact: true })
+  resetOfflineAwareErrorBackoff(query)
   if (query && (options.targetRevision ?? -1) > targetRevision(queryClient)) {
     query.setOptions({
       ...query.options,

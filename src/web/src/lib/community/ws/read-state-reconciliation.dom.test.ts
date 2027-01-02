@@ -54,3 +54,65 @@ it("measures attention.sync (surface: read_state) on read-state fetch ok and err
     analytics.restore()
   }
 })
+
+it("gates read-state error polling when offline and recovers immediately on browser online event", async () => {
+  const onLineDesc = Object.getOwnPropertyDescriptor(navigator, "onLine")
+  const setOnline = (value: boolean) => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value })
+  }
+  const owner = await createCommunityQueryOwner("viewer-offline")
+  vi.useFakeTimers()
+  let requests = 0
+  let online = false
+  apiFetch.mockImplementation(async () => {
+    requests += 1
+    if (!online) throw new Error("network offline")
+    return {
+      revision: 12,
+      readStates: [
+        {
+          channelId: "c1",
+          lastReadMessageId: "m12",
+          lastReadAt: "2027-01-02T00:00:00.000Z",
+          lastReadSeq: 12,
+        },
+      ],
+    }
+  })
+  const wrapper = ({ children }: PropsWithChildren) =>
+    createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, retainOwner: true },
+      children,
+    )
+  setOnline(false)
+  const rendered = renderHook(useAccountReadState, { wrapper })
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const afterInitialFail = requests
+    expect(afterInitialFail).toBe(1)
+
+    // While offline, advancing 30s must NOT amplify failed /read-state polling requests
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(requests).toBe(afterInitialFail)
+
+    // Browser online event resets backoff and triggers immediate recovery refetch
+    online = true
+    setOnline(true)
+    await act(async () => {
+      window.dispatchEvent(new Event("online"))
+      await vi.advanceTimersByTimeAsync(50)
+    })
+    expect(requests).toBeGreaterThan(afterInitialFail)
+    expect(owner.registry.collections.readStates.get("c1")?.lastReadSeq).toBe(12)
+  } finally {
+    rendered.unmount()
+    disposeAccountReadStateReconciliation(owner.client)
+    await owner.client.cancelQueries()
+    vi.useRealTimers()
+    await owner.registry.cleanup()
+    owner.client.clear()
+    if (onLineDesc) Object.defineProperty(navigator, "onLine", onLineDesc)
+    else Reflect.deleteProperty(navigator, "onLine")
+  }
+})

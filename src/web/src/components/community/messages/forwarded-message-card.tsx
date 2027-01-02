@@ -14,7 +14,7 @@ import {
 import { Avatar } from "@/components/community/community-avatar"
 import { Card } from "@/components/ui/card"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { describePageType } from "@/lib/community/media/open-artifact"
+import { describePageType } from "@/lib/community/media/open-artifact-meta"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"

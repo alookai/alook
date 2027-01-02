@@ -1,11 +1,3 @@
-import { community_messages_artifact_close_label } from "#paraglide/messages/community_messages_artifact_close_label"
-import {
-  community_messages_artifact_type_dashboard,
-} from "#paraglide/messages/community_messages_artifact_type_dashboard"
-import { community_messages_artifact_type_game } from "#paraglide/messages/community_messages_artifact_type_game"
-import { community_messages_artifact_type_skill } from "#paraglide/messages/community_messages_artifact_type_skill"
-import { community_onboarding_agent_doc_label } from "#paraglide/messages/community_onboarding_agent_doc_label"
-import { community_onboarding_gallery_slides } from "#paraglide/messages/community_onboarding_gallery_slides"
 import { community_pages_artifact_access_desc } from "#paraglide/messages/community_pages_artifact_access_desc"
 import { community_pages_artifact_access_title } from "#paraglide/messages/community_pages_artifact_access_title"
 import { community_pages_artifact_open_error_desc } from "#paraglide/messages/community_pages_artifact_open_error_desc"
@@ -17,7 +9,7 @@ import { community_pages_artifact_signin_title } from "#paraglide/messages/commu
 import { community_pages_artifact_temp_desc } from "#paraglide/messages/community_pages_artifact_temp_desc"
 import { community_pages_artifact_temp_title } from "#paraglide/messages/community_pages_artifact_temp_title"
 import { z } from "zod"
-import { ALOOK_DOC_PAGE_KINDS, type AlookDocPageKind, type AlookPageEmbed } from "@alook/shared"
+import { ALOOK_DOC_PAGE_KINDS } from "@alook/shared"
 import { webSdk } from "@/lib/alook-sdk"
 import type { DocHeading, DocNode } from "@alook/shared/doc-markdown-ast"
 import { ApiError, CommunityResourceError, getErrorDomainCode, getErrorMessage } from "@/lib/errors"
@@ -28,21 +20,14 @@ import {
 } from "./page-bundle-api"
 import { PAGES_ERROR_MAP } from "./pages-error-map"
 
-const ALOOK_PAGE_EMBED_KIND = "alook_page" as const
-
-const AlookPageEmbedSchema = z.object({
-  kind: z.literal(ALOOK_PAGE_EMBED_KIND),
-  id: z.string().trim().min(1),
-  type: z.string().trim().min(1),
-  title: z.string().trim().min(1),
-  excerpt: z.string().trim().min(1).max(240).optional(),
-})
-
-export type { AlookPageEmbed } from "@alook/shared"
-
-export type AlookPageOpenTarget = AlookPageEmbed & {
-  sourceMessageId?: string
-}
+export {
+  PAGE_VIEWER_PREFETCH_TTL_MS,
+  buildPageCoverUrl,
+  describePageType,
+  extractAlookPagesFromEmbeds,
+  type AlookPageEmbed,
+  type AlookPageOpenTarget,
+} from "./open-artifact-meta"
 
 const DocNodeSchema = z.custom<DocNode>(
   (value) => typeof value === "object" && value !== null && (value as { type?: unknown }).type === "doc",
@@ -146,8 +131,6 @@ const PageViewerTokenResponseSchema = z.object({
 
 export type PageViewerTokenResponse = z.infer<typeof PageViewerTokenResponseSchema>
 
-export const PAGE_VIEWER_PREFETCH_TTL_MS = 30_000
-
 const PageShareStateSchema = z.object({
   canManage: z.boolean(),
   publicAccess: z.boolean(),
@@ -157,38 +140,8 @@ const PageShareStateSchema = z.object({
 
 export type PageShareState = z.infer<typeof PageShareStateSchema>
 
-export function extractAlookPagesFromEmbeds(
-  embeds: readonly unknown[] | undefined,
-): { pages: AlookPageEmbed[]; otherEmbeds: unknown[] } {
-  if (!embeds || embeds.length === 0) return { pages: [], otherEmbeds: [] }
-  const pages: AlookPageEmbed[] = []
-  const otherEmbeds: unknown[] = []
-  const seenIds = new Set<string>()
-  for (const entry of embeds) {
-    if (
-      typeof entry === "object"
-      && entry !== null
-      && (entry as { kind?: unknown }).kind === ALOOK_PAGE_EMBED_KIND
-    ) {
-      const parsed = AlookPageEmbedSchema.safeParse(entry)
-      if (parsed.success && !seenIds.has(parsed.data.id)) {
-        seenIds.add(parsed.data.id)
-        pages.push(parsed.data)
-      }
-      continue
-    }
-    otherEmbeds.push(entry)
-  }
-  return { pages, otherEmbeds }
-}
-
-function pageQuerySuffix(sourceMessageId?: string): string {
-  const trimmed = sourceMessageId?.trim()
-  return trimmed ? `?sourceMessageId=${encodeURIComponent(trimmed)}` : ""
-}
-
-export function buildPageCoverUrl(pageId: string, sourceMessageId?: string): string {
-  return `/api/community/pages/${encodeURIComponent(pageId)}/cover${pageQuerySuffix(sourceMessageId)}`
+export function parsePageViewerTokenResponse(data: unknown): PageViewerTokenResponse {
+  return PageViewerTokenResponseSchema.parse(data)
 }
 
 export async function fetchPageViewerToken(
@@ -196,7 +149,7 @@ export async function fetchPageViewerToken(
   options?: { signal?: AbortSignal; sourceMessageId?: string },
 ): Promise<PageViewerTokenResponse> {
   const data = await webSdk.pages.getViewerToken(pageId, options?.sourceMessageId, { signal: options?.signal })
-  return PageViewerTokenResponseSchema.parse(data)
+  return parsePageViewerTokenResponse(data)
 }
 
 export async function fetchPageShareState(
@@ -355,26 +308,4 @@ export async function uploadPageAsset(
     { signal: options?.signal },
   )
   return UploadPageAssetResponseSchema.parse(raw)
-}
-
-export function describePageType(type?: string): {
-  kind: "page" | "game" | "skill" | AlookDocPageKind
-  label: string
-} {
-  if (type === "docs") {
-    return { kind: "docs", label: community_onboarding_agent_doc_label() }
-  }
-  if (type === "slides") {
-    return { kind: "slides", label: community_onboarding_gallery_slides() }
-  }
-  if (type === "dashboard") {
-    return { kind: "dashboard", label: community_messages_artifact_type_dashboard() }
-  }
-  if (type === "skill") {
-    return { kind: "skill", label: community_messages_artifact_type_skill() }
-  }
-  if (type === "game") {
-    return { kind: "game", label: community_messages_artifact_type_game() }
-  }
-  return { kind: "page", label: community_messages_artifact_close_label() }
 }

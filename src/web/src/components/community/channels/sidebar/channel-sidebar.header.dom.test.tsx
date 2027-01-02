@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest"
+import { beforeAll, expect, it, vi } from "vitest"
 import { fireEvent, render, setupUser, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -6,6 +6,17 @@ import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { tid } from "@/lib/community/testids"
 import { ChannelSidebar } from "./channel-sidebar"
 import { useChannelTree } from "./use-channel-tree"
+
+vi.mock("../../shell/shell-overlays-bundle", async () => ({
+  CreateChannelDialog: (await import("../../settings/create-channel-dialog")).CreateChannelDialog,
+  CreateCategoryDialog: (await import("../../settings/create-category-dialog")).CreateCategoryDialog,
+  CategorySettingsDialog: (await import("../../settings/category-settings-dialog")).CategorySettingsDialog,
+  InviteDialog: (await import("../../social/invite-dialog")).InviteDialog,
+  ChannelAddMembersDialog: (await import("../../members/channel-add-members-dialog")).ChannelAddMembersDialog,
+}))
+beforeAll(async () => {
+  await import("../../shell/shell-overlays-bundle")
+})
 
 it("preserves disabled header nodes, retires an open menu and restores only qualified actions", async () => {
   const { client, registry } = await createCommunityQueryOwner()

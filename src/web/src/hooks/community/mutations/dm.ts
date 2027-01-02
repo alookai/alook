@@ -5,13 +5,19 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import { communityKeys } from "@/lib/query-keys"
-import { completeCommunityPublication, publishCommunityChannelFields } from "@/lib/community-db/sync"
+import {
+  completeCommunityPublication,
+  publishCommunityChannelFields,
+  publishCommunityDmCreated,
+} from "@/lib/community-db/sync"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { useOptimisticChannelPinMutation } from "./channel-pin"
 import { webSdk } from "@/lib/alook-sdk"
 
 export type CreateOrGetDmArgs = { userId: string; assertActive?: ActiveViewGuard }
-export type CreateOrGetDmResult = { conversation: { id: string } }
+export type CreateOrGetDmResult = {
+  conversation: { id: string; createdAt?: string; lastMessageAt?: string | null }
+}
 export type PinDmArgs = { channelId: string; pinned: boolean; assertActive?: ActiveViewGuard }
 
 export function usePinDm() {
@@ -40,6 +46,30 @@ export function useCreateOrGetDm() {
         (options) => webSdk.channels.create<CreateOrGetDmResult>({ type: "dm", userId }, options),
         { signal: assertActive?.signal, assertActive },
       )
+      origin.assert(original)
+      const dmId = result.conversation?.id
+      if (origin.registry && original.viewerId && dmId) {
+        await origin.registry.ready
+        origin.assert(original)
+        await Promise.all([
+          origin.registry.collections.channels.preload(),
+          origin.registry.collections.channelMemberships.preload(),
+        ])
+        origin.assert(original)
+        await completeCommunityPublication(
+          queryClient,
+          () => publishCommunityDmCreated(
+            queryClient,
+            {
+              id: dmId,
+              peerUserId: userId,
+              createdAt: result.conversation.createdAt,
+              lastMessageAt: result.conversation.lastMessageAt,
+            },
+            { token: original, signal: assertActive?.signal },
+          ),
+        )
+      }
       origin.assert(original)
       for (const resource of resources) if (queryClient.getQueryCache().find({ queryKey: resource.queryKey, exact: true }) === resource) void queryClient.invalidateQueries({ queryKey: resource.queryKey, exact: true }, { cancelRefetch: false })
       origin.assert(original)

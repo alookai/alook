@@ -1,15 +1,20 @@
 "use client"
 
 import { useCallback, useContext, useMemo, useState } from "react"
-import * as m from "#paraglide/messages"
+import {
+  community_shell_sidebar_pin_conversation_failed,
+} from "#paraglide/messages/community_shell_sidebar_pin_conversation_failed"
+import {
+  community_shell_sidebar_unpin_conversation_failed,
+} from "#paraglide/messages/community_shell_sidebar_unpin_conversation_failed"
 import { QueryClientContext } from "@tanstack/react-query"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { overlayLoad } from "@/lib/overlay-load"
 import { startChannelSwitchTimer } from "@/lib/community/navigation/channel-switch-telemetry"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { dmHref, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
-import { CreateBotSheet } from "@/components/community/bots/create-bot-sheet"
-import { CreateGroupDmDialog } from "@/components/community/channels/dm/create-group-dm-dialog"
 import { useDms } from "@/hooks/community/use-dms"
 import { usePinDm } from "@/hooks/community/mutations/dm"
 import { useFriends, useFriendsPresence } from "@/hooks/community/use-friends"
@@ -18,6 +23,14 @@ import { useInboxUnreads } from "@/hooks/community/use-inbox"
 import { useRouteChannelProjection } from "@/lib/community-db/projections"
 import type { DM } from "@/lib/community/models/people"
 import { toastApiError } from "@/lib/api/client"
+
+const createGroupDmDialogLazy = createPreloadableLazy(
+  () => import("@/components/community/channels/dm/create-group-dm-dialog")
+    .then((module) => module.CreateGroupDmDialog),
+)
+const createBotSheetLazy = createPreloadableLazy(
+  () => import("@/components/community/bots/create-bot-sheet").then((module) => module.CreateBotSheet),
+)
 
 export function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommitted: boolean }) {
   const communityRuntime = useCommunityRuntime()
@@ -128,8 +141,8 @@ function MeDmSidebar({
           toastApiError(
             error,
             nextPinned
-              ? m.community_shell_sidebar_pin_conversation_failed()
-              : m.community_shell_sidebar_unpin_conversation_failed(),
+              ? community_shell_sidebar_pin_conversation_failed()
+              : community_shell_sidebar_unpin_conversation_failed(),
           ),
       },
     )
@@ -165,14 +178,16 @@ function MeDmSidebar({
         botsActive={botsActive}
       />
       {createGroupOpen && (
-        <CreateGroupDmDialog
+        <createGroupDmDialogLazy.Component
+          loadControl={overlayLoad(() => setCreateGroupOpen(false))}
           open
           onOpenChange={setCreateGroupOpen}
           onCreated={(conversation) => enterDm(conversation.id)}
         />
       )}
       {createBotOpen && (
-        <CreateBotSheet
+        <createBotSheetLazy.Component
+          loadControl={overlayLoad(() => setCreateBotOpen(false))}
           open
           onOpenChange={setCreateBotOpen}
         />

@@ -46,10 +46,11 @@ export function useFlipMorph(
       prevRectRef.current = null
       return
     }
+    if (!keyChanged) return
     const nextRect = captureFlightRect(element)
     const prevRect = prevRectRef.current
     prevRectRef.current = nextRect
-    if (!keyChanged || !prevRect || !nextRect) return
+    if (!prevRect || !nextRect) return
     if (prefersReducedMotion() || typeof element.animate !== "function") return
     const fromTransform = computeFlightTransform(prevRect, nextRect)
     if (!fromTransform) return

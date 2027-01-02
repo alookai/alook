@@ -1,9 +1,10 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { errors_account_check_failed } from "#paraglide/messages/errors_account_check_failed"
 import { errors_lazy_target_app } from "#paraglide/messages/errors_lazy_target_app"
 import { stripInternalRedirectQueryParams } from "@alook/shared/safe-redirect"
 import { useEffect, useState } from "react"
-import * as m from "#paraglide/messages"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { discoverDocumentUpdate, isChunkLoadError, reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
 import { useAutoReloadCleanlinessProbe } from "@/hooks/use-auto-reload-blocker"
@@ -143,7 +144,7 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
 
   if (!currentUser) return <CommunityAccountPendingFrame pathname={pathname}>
     {session.error || signOutFailed ? <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8" role="alert">
-      <p>{m.errors_account_check_failed()}</p>
+      <p>{errors_account_check_failed()}</p>
       <Button
         variant="outline"
         onClick={() => {
@@ -155,7 +156,7 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
           void session.refetch()
         }}
       >
-        {m.common_action_retry()}
+        {common_action_retry()}
       </Button>
     </div> : undefined}
   </CommunityAccountPendingFrame>

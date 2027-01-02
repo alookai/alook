@@ -32,7 +32,7 @@ import {
   describePageType,
   type AlookPageEmbed,
   type AlookPageOpenTarget,
-} from "@/lib/community/media/open-artifact"
+} from "@/lib/community/media/open-artifact-meta"
 import { tid } from "@/lib/community/testids"
 import { useUiHandlers } from "@/stores/community"
 import { preloadAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"

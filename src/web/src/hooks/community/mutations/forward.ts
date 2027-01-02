@@ -7,10 +7,7 @@ import type { CommunityMessageResource } from "@alook/shared"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import { webSdk } from "@/lib/alook-sdk"
-import {
-  preloadCanonicalMessageSignContext,
-  resolveCanonicalMessageSignSpec,
-} from "@/lib/community/messages/owner-message-sign-context"
+import { loadCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
 import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { resolveMessageConversationType } from "./messages"
@@ -63,10 +60,16 @@ export function useSignedTargetMessageMutation<TArgs extends SignedTargetBaseArg
       const { targetChannelId, nonce, original, assertActive } = intent
       origin.assert(original)
       assertActive?.()
-      await preloadCanonicalMessageSignContext(origin.registry)
-      origin.assert(original)
-      assertActive?.()
-      const signSpec = resolveCanonicalMessageSignSpec(origin.registry, targetChannelId, original.viewerId)
+      const signSpec = await loadCanonicalMessageSignSpec(
+        queryClient,
+        origin.registry,
+        targetChannelId,
+        original.viewerId,
+        () => {
+          origin.assert(original)
+          assertActive?.()
+        },
+      )
       const result = await execute(intent, {
         run: (fn) =>
           origin.runWith(

@@ -835,14 +835,67 @@ function publishCreatedTreeRow<N extends "channels" | "categories">(
 
 export function publishCommunityCreatedChannel(queryClient: QueryClient, input: Parameters<typeof canonicalChannelRow>[0], proof: CommunityFreshQueryProof) {
   return withCommunityQueryProof(queryClient, proof, (registry) => {
-  const row = canonicalChannelRow(input, proof.token.registry!.collections.channels.get(input.id))
+  const existing = proof.token.registry!.collections.channels.get(input.id)
+  const row = canonicalChannelRow(input, existing)
   publishCreatedTreeRow(queryClient, "channels", row, proof)
+  if (existing && existing.openerSeq === undefined && row.openerSeq !== undefined) {
+    withCanonicalWriteContext(queryClient, { kind: "event" }, () => upsertRows(
+      registry, "channels", [{ ...existing, openerSeq: row.openerSeq }],
+    ))
+  }
   void afterCanonicalWrites(registry, () => {
   if (!registry.accountId || !readCommunityCollectionRow(registry, "channels", row.id)) return
   withCanonicalWriteContext(queryClient, { kind: "event" }, () => upsertRows(
     registry, "channelMemberships", [canonicalChannelMembershipRow(row.id, registry.accountId!, "access", { source: "inherited" })],
   ))
   })
+  })
+}
+
+export function publishCommunityDmCreated(
+  queryClient: QueryClient,
+  input: { id: string; peerUserId: string; createdAt?: string; lastMessageAt?: string | null },
+  proof: CommunityFreshQueryProof,
+) {
+  assertCommunityLiveSnapshotTokenCurrent(queryClient, proof.token, proof.signal)
+  const registry = proof.token.registry!
+  if (!registry.accountId) return
+  const existing = registry.collections.channels.get(input.id)
+  const createdAt = input.createdAt ?? existing?.createdAt ?? new Date().toISOString()
+  const row = canonicalChannelRow({
+    id: input.id,
+    type: "dm",
+    serverId: null,
+    categoryId: null,
+    name: null,
+    topic: existing?.topic ?? "",
+    parentChannelId: null,
+    parentMessageId: null,
+    creatorId: existing?.creatorId ?? null,
+    position: existing?.position ?? 0,
+    archived: existing?.archived ?? false,
+    createdAt,
+    lastMessageAt: input.lastMessageAt !== undefined ? input.lastMessageAt : (existing?.lastMessageAt ?? null),
+    messageCount: existing?.messageCount ?? 0,
+    pending: false,
+  }, existing)
+  withCanonicalWriteContext(queryClient, { kind: "event" }, () => {
+    notifyManager.batch(() => {
+      const existingScope = registry.runtime.ws.get().channelAccessScopes.get(input.id)
+      if (!existingScope || (existingScope.generation === 0 && !existingScope.revoked)) {
+        registry.runtime.ws.actions.rememberChannelAccess(null, input.id, null, { expectGrantEcho: true })
+      }
+      upsertRows(registry, "channels", [row])
+      const memberIds = [
+        registry.accountId!,
+        ...(input.peerUserId && input.peerUserId !== registry.accountId ? [input.peerUserId] : []),
+      ]
+      upsertRows(
+        registry,
+        "channelMemberships",
+        memberIds.map((userId) => canonicalChannelMembershipRow(input.id, userId, "access", { source: "added" })),
+      )
+    })
   })
 }
 

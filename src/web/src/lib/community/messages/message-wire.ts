@@ -14,7 +14,7 @@ import {
 import { MessageEmbedSchema, type Msg, type CanonicalMessage } from "@/lib/community/models/message"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { presentMessageAttachment } from "@/lib/community/media/attachment-presentation"
-import { extractAlookPagesFromEmbeds } from "@/lib/community/media/open-artifact"
+import { extractAlookPagesFromEmbeds } from "@/lib/community/media/open-artifact-meta"
 
 type UiEmbed = NonNullable<Msg["embeds"]>[number]
 const richContentSchema = CommunityMessageResourceSchema.pick({ attachments: true, embeds: true }).strip()

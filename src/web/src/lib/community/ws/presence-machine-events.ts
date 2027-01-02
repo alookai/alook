@@ -42,7 +42,7 @@ import {
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { getAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
-import { getCachedOwnerSecurityServer } from "@/hooks/community/use-owner-security-inventory"
+import { getCachedOwnerSecurityServer } from "@/hooks/community/use-owner-auth-host-gate"
 import { hasVisibleBotServerCache, isViewerOwnedBotId } from "@/lib/community/bots/bot-cache-lifecycle"
 import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
 import { finishBotSteerAck, observeTaskDetailSteerSignal } from "@/lib/community/analytics/bot-interaction-spans"

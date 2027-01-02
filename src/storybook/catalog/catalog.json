@@ -6052,8 +6052,23 @@
       "source": "src/web/src/components/community/messages/markdown/platform-link-badge.tsx",
       "application": "Web",
       "candidates": [
-        "Icon",
         "PlatformLinkBadge"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-full-message-markdown--rich",
+          "region": "GitHub link in actual markdown renderer"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/platform-link-brand-icons.tsx",
+      "application": "Web",
+      "candidates": [
+        "Icon",
+        "PlatformBrandIcon"
       ],
       "kind": "composition",
       "examples": [

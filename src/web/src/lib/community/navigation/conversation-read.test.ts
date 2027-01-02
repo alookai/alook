@@ -1,5 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { CONVERSATION_READ_TIMEOUT_MS, ConversationReadTimeoutError, isConversationAccessError, isConversationAnchorMissingError, retryConversationRead, withConversationReadDeadline } from "./conversation-read"
+import {
+  CONVERSATION_READ_TIMEOUT_MS,
+  ConversationReadTimeoutError,
+  conversationReadRetryPolicy,
+  getOfflineAwareErrorBackoffInterval,
+  isConversationAccessError,
+  isConversationAnchorMissingError,
+  isNavigatorOffline,
+  resetOfflineAwareErrorBackoff,
+  retryConversationRead,
+  withConversationReadDeadline,
+} from "./conversation-read"
 import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
 
 beforeEach(() => vi.useFakeTimers())
@@ -80,6 +91,57 @@ describe("conversation read deadline", () => {
     } finally {
       if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor)
       else Reflect.deleteProperty(AbortSignal, "any")
+    }
+  })
+
+  it("backs off error polling exponentially, pauses while navigator.onLine is false, and resets on recovery or explicit reset", () => {
+    const onLineDesc = Object.getOwnPropertyDescriptor(navigator, "onLine")
+    const setOnline = (value: boolean) => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value })
+    }
+    try {
+      setOnline(true)
+      expect(isNavigatorOffline()).toBe(false)
+      const query = { state: { status: "error", error: new Error("net"), errorUpdatedAt: 100, dataUpdatedAt: 0 } }
+      const shouldPoll = () => true
+
+      expect(getOfflineAwareErrorBackoffInterval(query, shouldPoll)).toBe(5_000)
+      // Same errorUpdatedAt does not double-increment backoff
+      expect(getOfflineAwareErrorBackoffInterval(query, shouldPoll)).toBe(5_000)
+      query.state.errorUpdatedAt = 200
+      expect(getOfflineAwareErrorBackoffInterval(query, shouldPoll)).toBe(10_000)
+      query.state.errorUpdatedAt = 300
+      expect(getOfflineAwareErrorBackoffInterval(query, shouldPoll)).toBe(20_000)
+      query.state.errorUpdatedAt = 400
+      expect(getOfflineAwareErrorBackoffInterval(query, shouldPoll)).toBe(40_000)
+      query.state.errorUpdatedAt = 500
+      expect(getOfflineAwareErrorBackoffInterval(query, shouldPoll)).toBe(60_000)
+      query.state.errorUpdatedAt = 600
+      expect(getOfflineAwareErrorBackoffInterval(query, shouldPoll)).toBe(60_000)
+
+      // Explicit reset brings backoff back to 5s
+      resetOfflineAwareErrorBackoff(query)
+      resetOfflineAwareErrorBackoff(undefined)
+      expect(getOfflineAwareErrorBackoffInterval(query, shouldPoll)).toBe(5_000)
+
+      // Offline pauses polling and blocks retry amplification
+      setOnline(false)
+      expect(isNavigatorOffline()).toBe(true)
+      expect(getOfflineAwareErrorBackoffInterval(query, shouldPoll)).toBe(false)
+      expect(conversationReadRetryPolicy(3)(0, new Error("offline"))).toBe(false)
+
+      // Online resumes; success resets backoff
+      setOnline(true)
+      expect(conversationReadRetryPolicy(3)(0, new Error("transient"))).toBe(true)
+      query.state.status = "success"
+      expect(getOfflineAwareErrorBackoffInterval(query, shouldPoll)).toBe(false)
+      query.state.status = "error"
+      query.state.dataUpdatedAt = 700
+      query.state.errorUpdatedAt = 800
+      expect(getOfflineAwareErrorBackoffInterval(query, shouldPoll)).toBe(5_000)
+    } finally {
+      if (onLineDesc) Object.defineProperty(navigator, "onLine", onLineDesc)
+      else Reflect.deleteProperty(navigator, "onLine")
     }
   })
 

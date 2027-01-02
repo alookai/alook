@@ -20,14 +20,36 @@ describe("open-artifact", () => {
   })
 
   it("extracts deduplicated alook_page embeds including game type and preserves unrelated embeds", () => {
-    const page1 = { kind: "alook_page", id: "pg_1", type: "page", title: "Launch brief" }
+    const page1 = { kind: "alook_page", id: "pg_1", type: "page", title: "Launch brief", excerpt: "  Summary text  " }
     const page1Dup = { kind: "alook_page", id: "pg_1", type: "page", title: "Launch brief" }
     const game1 = { kind: "alook_page", id: "pg_game", type: "game", title: "Starlight Rally" }
     const pageInvalid = { kind: "alook_page", id: "", type: "page", title: "Broken" }
+    const pageBadExcerpt = {
+      kind: "alook_page",
+      id: "pg_bad_ex",
+      type: "docs",
+      title: "Too long",
+      excerpt: "x".repeat(241),
+    }
+    const pageNonStringId = { kind: "alook_page", id: 123, type: "page", title: "Bad id" }
     const link = { title: "Docs", url: "https://example.com" }
 
-    const result = extractAlookPagesFromEmbeds([page1, page1Dup, game1, pageInvalid, link])
-    expect(result.pages).toEqual([page1, game1])
+    expect(extractAlookPagesFromEmbeds(undefined)).toEqual({ pages: [], otherEmbeds: [] })
+    expect(extractAlookPagesFromEmbeds([])).toEqual({ pages: [], otherEmbeds: [] })
+
+    const result = extractAlookPagesFromEmbeds([
+      page1,
+      page1Dup,
+      game1,
+      pageInvalid,
+      pageBadExcerpt,
+      pageNonStringId,
+      link,
+    ])
+    expect(result.pages).toEqual([
+      { kind: "alook_page", id: "pg_1", type: "page", title: "Launch brief", excerpt: "Summary text" },
+      game1,
+    ])
     expect(result.otherEmbeds).toEqual([link])
   })
 
@@ -56,6 +78,7 @@ describe("open-artifact", () => {
     expect(describePageType("docs")).toEqual({ kind: "docs", label: "Doc" })
     expect(describePageType("slides")).toEqual({ kind: "slides", label: "Slides" })
     expect(describePageType("dashboard")).toEqual({ kind: "dashboard", label: "Dashboard" })
+    expect(describePageType("skill")).toEqual({ kind: "skill", label: "Skill" })
     expect(describePageType("game")).toEqual({ kind: "game", label: "Game" })
     expect(describePageType("page")).toEqual({ kind: "page", label: "Page" })
     expect(describePageType("")).toEqual({ kind: "page", label: "Page" })
