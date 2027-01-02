@@ -284,7 +284,17 @@ export function WeChatQrPanel({
           <h3 className="text-base font-medium">{webhook.name}</h3>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
-          {community_bots_webhook_wechat_machine_note({ machine: machineLabel })}
+          {(() => {
+            const note = community_bots_webhook_wechat_machine_note({ machine: "\u0000" })
+            const [before, after = ""] = note.split("\u0000")
+            return (
+              <>
+                {before}
+                <span className="font-medium text-foreground">{machineLabel}</span>
+                {after}
+              </>
+            )
+          })()}
         </p>
       </div>
 

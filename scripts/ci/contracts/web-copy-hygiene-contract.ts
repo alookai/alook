@@ -68,6 +68,8 @@ const ENGLISH_HOMOGRAPH_ALLOWLIST: ReadonlySet<string> = new Set([
   "tools_codex_save_prefix",
   "home_faq_replay_play", // video replay "Play" vs community_messages_action_play (play a game)
   "community_messages_action_play",
+  "common_status_unavailable", // status label "Unavailable" vs pricing action button
+  "pricing_action_unavailable",
 ])
 const EXPECTED_SCHEMA_URL = "https://inlang.com/schema/inlang-message-format"
 const MESSAGE_KEY_RE =

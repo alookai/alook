@@ -204,7 +204,7 @@ export function TrustedDevicesSection({
                 iconTone={ICON_TONES.online}
                 kind="computer"
                 title={primaryDevice.deviceLabel}
-                subtitle={<span className="truncate">{primarySubtitle}</span>}
+                subtitle={<span className="block truncate">{primarySubtitle}</span>}
                 badges={
                   <Badge
                     variant="ghost"

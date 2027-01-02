@@ -1,5 +1,8 @@
 import React from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { common_status_unavailable } from "#paraglide/messages/common_status_unavailable"
+import { pricing_action_unavailable } from "#paraglide/messages/pricing_action_unavailable"
+import { setLocale } from "#paraglide/runtime"
 import { render as renderDom, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
@@ -87,11 +90,23 @@ describe("AdvancedSettings cache size", () => {
   it("shows unavailable when IndexedDB cannot be read", async () => {
     cache.size.mockRejectedValue(new Error("IndexedDB unavailable"))
 
-    render(<AdvancedSettings />)
-
+    const first = render(<AdvancedSettings />)
     await waitFor(() => {
       expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent("Unavailable")
     })
+    first.unmount()
+
+    setLocale("ko")
+    try {
+      const second = render(<AdvancedSettings />)
+      await waitFor(() => {
+        expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent(common_status_unavailable())
+      })
+      expect(screen.getByTestId(tid.settingsCacheSize)).not.toHaveTextContent(pricing_action_unavailable())
+      second.unmount()
+    } finally {
+      setLocale("en")
+    }
   })
 
   it("shows 0 B after clearing and before the reload frame", async () => {

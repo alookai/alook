@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { expect, waitFor } from "storybook/test"
 import type {
   BotCreationPayload,
   BotTriggerRequestPayload,
@@ -292,4 +293,40 @@ export const HiddenCharsExposedLight: Story = {
 export const HiddenCharsExposedDark: Story = {
   globals: { theme: "dark" },
   render: () => <ApprovalCardsShowcase hidden={true} />,
+}
+
+export const EmailApprovalKoSingleLineLabels: Story = {
+  globals: { theme: "light", viewport: { value: "mobile1" } },
+  beforeEach: () => {
+    const target = globalThis as { __ALOOK_LOCALE__?: string }
+    const previous = target.__ALOOK_LOCALE__
+    target.__ALOOK_LOCALE__ = "ko"
+    return () => {
+      if (previous === undefined) delete target.__ALOOK_LOCALE__
+      else target.__ALOOK_LOCALE__ = previous
+    }
+  },
+  render: () => (
+    <Fixtures>
+      <div className="min-h-screen bg-background p-4">
+        <div className="mx-auto max-w-md">
+          <EmailSendApprovalCard embed={EMAIL_CLEAN} botName="Maia" canDecide />
+        </div>
+      </div>
+    </Fixtures>
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+    await waitFor(async () => {
+      const dts = [...canvasElement.querySelectorAll<HTMLElement>("dl dt")]
+      await expect(dts.length).toBeGreaterThanOrEqual(2)
+      await expect(dts[0]!.textContent?.trim()).toBe("보낸 사람") // cjk-fixture
+      await expect(dts[1]!.textContent?.trim()).toBe("받는 사람") // cjk-fixture
+      for (const dt of dts) {
+        const rect = dt.getBoundingClientRect()
+        const lineHeight = parseFloat(getComputedStyle(dt).lineHeight) || 16
+        await expect(rect.height).toBeLessThanOrEqual(lineHeight * 1.5)
+      }
+    })
+  },
 }

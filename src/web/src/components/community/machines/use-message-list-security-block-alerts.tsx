@@ -33,7 +33,7 @@ const INLINE_BTN = [
   "relative inline-flex items-center rounded-sm text-xs font-medium",
   "transition-colors motion-reduce:transition-none",
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-  "before:absolute before:-inset-y-2 before:-inset-x-1.5 before:content-[''] sm:before:hidden",
+  "before:absolute before:-inset-y-3.5 before:-inset-x-1.5 before:content-[''] sm:before:hidden",
 ].join(" ")
 
 export const trackOwnerSecurityBlockAction = (
@@ -116,7 +116,7 @@ export function OwnerMessageBlockedNotice({
         )}
       </p>
       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{formatOwnerSecurityBlockReason(item)}</p>
-      <div className="mt-2 flex flex-wrap items-center gap-3">
+      <div className="mt-2 flex flex-wrap items-center gap-4 sm:gap-3">
         {primary ? (
           <button type="button" onClick={primary.onClick} className={cn(INLINE_BTN, "text-foreground hover:underline")}>
             {primary.label}

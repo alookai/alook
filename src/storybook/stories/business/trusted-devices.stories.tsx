@@ -145,6 +145,41 @@ export const TrustedDevicesMobile: Story = {
   },
 }
 
+export const TrustedDevicesMobileJa: Story = {
+  globals: { viewport: { value: "mobile1" } },
+  beforeEach: () => {
+    const target = globalThis as { __ALOOK_LOCALE__?: string }
+    const previous = target.__ALOOK_LOCALE__
+    target.__ALOOK_LOCALE__ = "ja"
+    return () => {
+      if (previous === undefined) delete target.__ALOOK_LOCALE__
+      else target.__ALOOK_LOCALE__ = previous
+    }
+  },
+  render: () => <TrustedDevicesDemo viewerRole="mobile_or_web" />,
+  play: async ({ canvasElement }) => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+    const prevFontSize = document.documentElement.style.fontSize
+    document.documentElement.style.fontSize = "125%"
+    try {
+      await waitFor(async () => {
+        await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+          document.documentElement.clientWidth,
+        )
+        const primaryCard = canvasElement.querySelector<HTMLElement>('[data-testid="trusted-primary-device-row"]')
+        const target = primaryCard ?? canvasElement
+        await expect(target.scrollWidth).toBeLessThanOrEqual(target.clientWidth)
+        const title = [...canvasElement.querySelectorAll<HTMLElement>("span, p, div")]
+          .find((el) => el.childElementCount === 0 && el.textContent?.trim() === "MacBook Pro")
+        await expect(title).not.toBeUndefined()
+        await expect(title!.getBoundingClientRect().width).toBeGreaterThanOrEqual(60)
+      })
+    } finally {
+      document.documentElement.style.fontSize = prevFontSize
+    }
+  },
+}
+
 export const MobileWaiting: Story = {
   globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({ phase: "waiting" }),

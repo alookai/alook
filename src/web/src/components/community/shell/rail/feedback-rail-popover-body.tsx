@@ -239,7 +239,7 @@ export function ZenFeedbackCardBody({
             </svg>
           </div>
           <div className="space-y-1">
-            <p className="font-brand leading-none font-medium text-foreground" style={{ fontSize: 29 }}>
+            <p className="py-0.5 -my-0.5 font-brand text-3xl leading-tight font-medium text-foreground">
               {m.community_shell_feedback_sent_title()}
             </p>
             <p className="text-13 text-muted-foreground">{m.community_shell_feedback_sent_subtitle()}</p>
@@ -274,7 +274,8 @@ export function ZenFeedbackCardBody({
                           onClick={onDismissReply}
                           aria-label={m.community_shell_feedback_reply_dismiss()}
                           className={cn(
-                            "ml-auto -mr-1 grid size-6 shrink-0 place-items-center rounded-full",
+                            "relative ml-auto -mr-1 grid size-6 shrink-0 place-items-center rounded-full",
+                            "before:absolute before:-inset-2.5 before:content-[''] sm:before:hidden",
                             "text-muted-foreground transition-colors duration-150",
                             "hover:bg-foreground/5 hover:text-foreground",
                             "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",

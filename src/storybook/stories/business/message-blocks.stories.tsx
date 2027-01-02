@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { expect, waitFor } from "storybook/test"
 import { BusinessFixtures } from "../../preview/business-fixtures"
 import { HtmlAttachmentPreview } from "@/components/community/messages/media/html-attachment-preview"
 import { ChannelPill, MentionPill, ServerPill } from "@/components/community/messages/markdown/inline-marks"
@@ -206,6 +207,13 @@ export const Code: Story = {
 
 export const Mermaid: Story = {
   render: () => <MessageBody text={mermaidMarkdown} />,
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      const header = canvasElement.querySelector<HTMLElement>('[data-streamdown="mermaid-block"] > div:first-child')
+      await expect(header).not.toBeNull()
+      await expect(getComputedStyle(header!).borderBottomWidth).toBe("0px")
+    })
+  },
 }
 
 export const AllBlocks: Story = {
