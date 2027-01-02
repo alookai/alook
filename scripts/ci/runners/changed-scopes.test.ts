@@ -51,11 +51,13 @@ function nativeRepository() {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", env: cleanGitEnvironment() })
   git("init", "--quiet")
   writeFileSync(join(root, ".git/info/exclude"), "/node_modules\n/src/web/node_modules\n")
-  git("config", "user.name", "Native task fixture")
-  git("config", "user.email", "native-tasks@example.test")
-  git("config", "commit.gpgsign", "false")
   mkdirSync(join(root, "fixture-hooks"))
-  git("config", "core.hooksPath", join(root, "fixture-hooks"))
+  for (const [k, v] of [
+    ["user.name", "Native task fixture"],
+    ["user.email", "native-tasks@example.test"],
+    ["commit.gpgsign", "false"],
+    ["core.hooksPath", join(root, "fixture-hooks")],
+  ]) git("config", k, v)
   git("add", ".")
   git("commit", "--quiet", "-m", "native task input baseline")
   const base = git("rev-parse", "HEAD").trim()
@@ -150,43 +152,73 @@ afterAll(() => {
 
 const sha = (character: string) => character.repeat(40)
 const modified = (...paths: string[]) => paths.map((path) => ({ status: "M", path }))
-
-function plan(paths: string[], options = {}) {
-  return buildExecutionPlan(modified(...paths), {
-    baseSha: sha("a"),
-    headSha: sha("b"),
-    ...options,
-  })
-}
+const plan = (paths: string[], options = {}) =>
+  buildExecutionPlan(modified(...paths), { baseSha: sha("a"), headSha: sha("b"), ...options })
 
 function resignPlan(value) {
   const { plan_hash: _ignored, ...unsigned } = value
-  return {
-    ...value,
-    plan_hash: createHash("sha256").update(stablePlanJson(unsigned)).digest("hex"),
+  return { ...value, plan_hash: createHash("sha256").update(stablePlanJson(unsigned)).digest("hex") }
+}
+
+function resignMutated(base: ReturnType<typeof plan>, mutate: (draft: ReturnType<typeof plan>) => void) {
+  const draft = structuredClone(base)
+  mutate(draft)
+  return resignPlan(draft)
+}
+
+function mutateManifest(
+  manifest: ReturnType<typeof loadScopeManifest>,
+  mutate: (draft: ReturnType<typeof loadScopeManifest>) => void,
+) {
+  const draft = structuredClone(manifest)
+  mutate(draft)
+  return draft
+}
+
+const matrixSpecs = (result: ReturnType<typeof plan>): string[] =>
+  (JSON.parse(projectPlan(result).e2e_matrix) as { include: Array<{ specs: string[] }> })
+    .include.flatMap((entry) => entry.specs)
+
+function withWorkspaceFixture(
+  fn: (fixture: ReturnType<typeof workspaceFixture>) => void,
+  options?: Parameters<typeof workspaceFixture>[0],
+) {
+  const fixture = workspaceFixture(options)
+  try {
+    fn(fixture)
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true })
   }
 }
 
-function workspaceFixture({
-  codecov = (source: string) => source,
-} = {}) {
+function withGitDiffFixture(fn: (fixture: ReturnType<typeof gitDiffFixture>) => void, changedPath?: string) {
+  const fixture = gitDiffFixture(changedPath)
+  try {
+    fn(fixture)
+  } finally {
+    fixture.cleanup()
+  }
+}
+
+function withEnvVar(name: string, fn: () => void) {
+  const previous = process.env[name]
+  try {
+    fn()
+  } finally {
+    if (previous === undefined) delete process.env[name]
+    else process.env[name] = previous
+  }
+}
+
+function workspaceFixture({ codecov = (source: string) => source } = {}) {
   const manifest = loadScopeManifest()
   const root = mkdtempSync(join(tmpdir(), "alook-ci-workspace-"))
-  writeFileSync(
-    join(root, "pnpm-workspace.yaml"),
-    readFileSync("pnpm-workspace.yaml", "utf8"),
-  )
-  writeFileSync(
-    join(root, "codecov.yml"),
-    codecov(readFileSync("codecov.yml", "utf8")),
-  )
+  writeFileSync(join(root, "pnpm-workspace.yaml"), readFileSync("pnpm-workspace.yaml", "utf8"))
+  writeFileSync(join(root, "codecov.yml"), codecov(readFileSync("codecov.yml", "utf8")))
   for (const scopePackage of manifest.packages) {
     const packageRoot = join(root, scopePackage.root)
     mkdirSync(packageRoot, { recursive: true })
-    writeFileSync(
-      join(packageRoot, "package.json"),
-      readFileSync(join(scopePackage.root, "package.json"), "utf8"),
-    )
+    writeFileSync(join(packageRoot, "package.json"), readFileSync(join(scopePackage.root, "package.json"), "utf8"))
   }
   for (const path of [
     ...manifest.smoke_tests,
@@ -199,15 +231,12 @@ function workspaceFixture({
   return { manifest, root }
 }
 
-function localGitEnvironmentNames() {
-  return execFileSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" })
+const cleanGitEnvironment = () => {
+  const environment = { ...process.env }
+  const names = execFileSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" })
     .split(/\r?\n/)
     .filter(Boolean)
-}
-
-function cleanGitEnvironment() {
-  const environment = { ...process.env }
-  for (const name of localGitEnvironmentNames()) delete environment[name]
+  for (const name of names) delete environment[name]
   return environment
 }
 
@@ -217,49 +246,62 @@ function runFixtureCli(args: string[], root = nativeRepository().root) {
   })
 }
 
+const ciContract = (name: string) => `scripts/ci/contracts/${name}.test.ts`
+
 const BASE_CI_CONTRACTS = [
-  "exported-type-uniqueness-contract",
-  "file-line-limit-contract",
-  "filename-convention-contract",
-  "oxlint-tsc-config",
-  "process-kill-safety-contract",
-  "runtime-perf-antipattern-contract",
-  "test-tamper-pattern-contract",
-  "vitest-fake-timers-idb-contract",
-  "vitest-mock-import-order-contract",
-  "worker-analytics-contract",
-  "worker-cron-contract",
-  "worker-secrets-store-contract",
+  "exported-type-uniqueness-contract", "file-line-limit-contract", "filename-convention-contract",
+  "oxlint-tsc-config", "process-kill-safety-contract", "runtime-perf-antipattern-contract",
+  "test-tamper-pattern-contract", "vitest-fake-timers-idb-contract", "vitest-mock-import-order-contract",
+  "worker-analytics-contract", "worker-cron-contract", "worker-secrets-store-contract",
 ]
 
-function ciContracts(...extra: string[]): string[] {
-  return [...BASE_CI_CONTRACTS, ...extra]
-    .map((name) => `scripts/ci/contracts/${name}.test.ts`)
-    .sort()
-}
+const WEB_SRC_CI_CONTRACTS = [
+  "bot-running-ssot-contract", "brand-font-ssot-contract", "css-testid-prefix-collision-contract",
+  "d1-deprecated-column-contract", "d1-destructive-migration-contract", "desktop-keepalive-listener-contract",
+  "dom-translation-safety-contract", "ime-keydown-contract", "message-preview-hygiene-contract",
+  "primitive-touch-and-tabs-contract", "web-api-import-boundary-contract", "web-copy-hygiene-contract",
+  "web-error-localization-contract", "web-i18n-ast-contract", "web-icon-button-tooltip-contract",
+  "web-sdk-transport-contract", "worker-edge-cache-origin-contract", "worker-github-api-egress-contract",
+]
 
-function allManifestUiSpecs(manifest: ReturnType<typeof loadScopeManifest>): string[] {
-  return [
-    ...Object.values(manifest.ui.contracts).flat() as string[],
-    ...manifest.ui.groups.flatMap((group: { specs: string[] }) => group.specs),
-  ]
-}
+const WORKER_DB_CI_CONTRACTS = [
+  "actor-egress-contract", "brand-font-ssot-contract", "canonical-ref-contract",
+  "d1-deprecated-column-contract", "d1-destructive-migration-contract", "message-preview-hygiene-contract",
+  "rate-limit-policy-contract", "system-message-type-contract", "worker-edge-cache-origin-contract",
+  "worker-github-api-egress-contract", "workers-stream-and-r2-contract",
+]
+
+const DESKTOP_RELEASE_CONTRACTS = [
+  "scripts/ci/release/compile-macos-icon.test.ts",
+  "scripts/ci/release/verify-windows-pe-imports.test.ts",
+]
+
+const ciContracts = (...extra: string[]): string[] => [...BASE_CI_CONTRACTS, ...extra].map(ciContract).sort()
+
+const allManifestUiSpecs = (manifest: ReturnType<typeof loadScopeManifest>): string[] => [
+  ...Object.values(manifest.ui.contracts).flat() as string[],
+  ...manifest.ui.groups.flatMap((group: { specs: string[] }) => group.specs),
+]
 
 function turboDryTasks(root: string, ...tasks: string[]) {
-  return JSON.parse(
-    execFileSync(
-      process.execPath,
-      [realpathSync(join(root, "scripts/ci/runners/run-turbo.mjs")), "run", ...tasks, "--dry=json"],
-      { cwd: root, env: cleanGitEnvironment(), encoding: "utf8" },
-    ),
-  ).tasks as Array<{ taskId: string; hash: string; dependencies: string[]; outputs: string[] }>
+  const script = realpathSync(join(root, "scripts/ci/runners/run-turbo.mjs"))
+  const raw = execFileSync(process.execPath, [script, "run", ...tasks, "--dry=json"], {
+    cwd: root, env: cleanGitEnvironment(), encoding: "utf8",
+  })
+  return JSON.parse(raw).tasks as Array<{
+    taskId: string, hash: string, dependencies: string[], outputs: string[]
+  }>
 }
 
-function turboDryTask(root: string, task: string) {
-  return turboDryTasks(root, task).find((entry) => entry.taskId === task)!
-}
+const turboDryTask = (root: string, task: string) =>
+  turboDryTasks(root, task).find((entry) => entry.taskId === task)!
 
-function withScopeCliOutputs(fn: (paths: { directory: string; output: string; planFile: string; summary: string }) => void) {
+const gitHead = (root: string) =>
+  execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, env: cleanGitEnvironment(), encoding: "utf8" }).trim()
+
+function withScopeCliOutputs(
+  fn: (paths: { directory: string, output: string, planFile: string, summary: string }) => void,
+) {
   const directory = mkdtempSync(join(tmpdir(), "alook-ci-scope-"))
   try {
     fn({
@@ -273,41 +315,47 @@ function withScopeCliOutputs(fn: (paths: { directory: string; output: string; pl
   }
 }
 
+function ensureNodeModulesSymlinks(root: string) {
+  const linkType = process.platform === "win32" ? "junction" : "dir"
+  for (const rel of ["node_modules", "src/web/node_modules"]) {
+    const dest = join(root, rel)
+    if (!existsSync(dest)) symlinkSync(resolve(import.meta.dirname, "../../..", rel), dest, linkType)
+  }
+}
+
 function gitDiffFixture(changedPath = "src/app/src/commands/inbox.ts") {
   const baseline = nativeRepository()
-  let root: string
-  let gitDir: string
-  let ownedShared = false
-  if (!reusableGitWorktree) {
-    root = mkdtempSync(join(tmpdir(), "alook-ci-git-"))
-    execFileSync("git", ["worktree", "add", "--quiet", "--detach", root, baseline.compatibilityBase], { cwd: baseline.root, env: cleanGitEnvironment(), stdio: "ignore" })
-    if (!existsSync(join(root, "node_modules"))) symlinkSync(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir")
-    symlinkSync(resolve(import.meta.dirname, "../../../src/web/node_modules"), join(root, "src/web/node_modules"), process.platform === "win32" ? "junction" : "dir")
-    gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: root, env: cleanGitEnvironment(), encoding: "utf8" }).trim()
-    reusableGitWorktree = { root, gitDir, busy: true }
-    ownedShared = true
-  } else if (!reusableGitWorktree.busy) {
-    reusableGitWorktree.busy = true
-    ownedShared = true
-    root = reusableGitWorktree.root
-    gitDir = reusableGitWorktree.gitDir
-    execFileSync("git", ["checkout", "--quiet", "--force", "--detach", baseline.compatibilityBase], { cwd: root, env: cleanGitEnvironment(), stdio: "ignore" })
-    execFileSync("git", ["clean", "-fdq", "-e", "/node_modules", "-e", "/src/web/node_modules"], { cwd: root, env: cleanGitEnvironment(), stdio: "ignore" })
-    if (!existsSync(join(root, "node_modules"))) symlinkSync(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir")
-    if (!existsSync(join(root, "src/web/node_modules"))) symlinkSync(resolve(import.meta.dirname, "../../../src/web/node_modules"), join(root, "src/web/node_modules"), process.platform === "win32" ? "junction" : "dir")
-  } else {
-    root = mkdtempSync(join(tmpdir(), "alook-ci-git-"))
-    execFileSync("git", ["worktree", "add", "--quiet", "--detach", root, baseline.compatibilityBase], { cwd: baseline.root, env: cleanGitEnvironment(), stdio: "ignore" })
-    if (!existsSync(join(root, "node_modules"))) symlinkSync(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir")
-    symlinkSync(resolve(import.meta.dirname, "../../../src/web/node_modules"), join(root, "src/web/node_modules"), process.platform === "win32" ? "junction" : "dir")
-    gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: root, env: cleanGitEnvironment(), encoding: "utf8" }).trim()
+  const gitOpts = { env: cleanGitEnvironment(), stdio: "ignore" as const }
+  const createWorktree = () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-ci-git-"))
+    execFileSync("git", ["worktree", "add", "--quiet", "--detach", dir, baseline.compatibilityBase], {
+      cwd: baseline.root, ...gitOpts,
+    })
+    ensureNodeModulesSymlinks(dir)
+    const gDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], {
+      cwd: dir, env: cleanGitEnvironment(), encoding: "utf8",
+    }).trim()
+    return { root: dir, gitDir: gDir }
   }
-  const runGit = (...args: string[]) => execFileSync("git", args, { cwd: root, env: cleanGitEnvironment(), stdio: "ignore" })
-  const commit = (message: string) => runGit("-c", "user.name=Alook CI", "-c", "user.email=ci@alook.local",
-    "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message)
+  const reuse = reusableGitWorktree && !reusableGitWorktree.busy
+  const wt = reuse ? reusableGitWorktree! : createWorktree()
+  const ownedShared = reuse || !reusableGitWorktree
+  if (!reusableGitWorktree) reusableGitWorktree = { ...wt, busy: true }
+  else if (reuse) {
+    reusableGitWorktree.busy = true
+    execFileSync("git", ["checkout", "--quiet", "--force", "--detach", baseline.compatibilityBase], {
+      cwd: wt.root, ...gitOpts,
+    })
+    execFileSync("git", ["clean", "-fdq", "-e", "/node_modules", "-e", "/src/web/node_modules"], {
+      cwd: wt.root, ...gitOpts,
+    })
+    ensureNodeModulesSymlinks(wt.root)
+  }
+  const { root, gitDir } = wt
+  const runGit = (...args: string[]) => execFileSync("git", args, { cwd: root, ...gitOpts })
   const packagePath = join(root, "src/web/package.json")
-  const pkg = JSON.parse(readFileSync(packagePath, "utf8"))
   if (changedPath === "src/web/package.json") {
+    const pkg = JSON.parse(readFileSync(packagePath, "utf8"))
     pkg.dependencies["react-resizable-panels"] = "4.12.4"
     writeFileSync(packagePath, JSON.stringify(pkg))
   } else {
@@ -315,17 +363,17 @@ function gitDiffFixture(changedPath = "src/app/src/commands/inbox.ts") {
     writeFileSync(join(root, changedPath), "export const fixture = true\\n")
   }
   runGit("add", changedPath)
-  commit("changed input")
+  runGit(
+    "-c", "user.name=Alook CI", "-c", "user.email=ci@alook.local",
+    "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "changed input",
+  )
   return {
     changedPath,
     root,
     gitDir,
     cleanup: () => {
-      if (ownedShared && reusableGitWorktree) {
-        reusableGitWorktree.busy = false
-      } else {
-        execFileSync("git", ["worktree", "remove", "--force", root], { cwd: baseline.root, env: cleanGitEnvironment(), stdio: "ignore" })
-      }
+      if (ownedShared && reusableGitWorktree) reusableGitWorktree.busy = false
+      else execFileSync("git", ["worktree", "remove", "--force", root], { cwd: baseline.root, ...gitOpts })
     },
   }
 }
@@ -402,21 +450,15 @@ describe("canonical execution plan", () => {
 
   it.each([
     {
-      path: "src/web/src/hooks/community/use-friends.ts",
-      owner: "@alook/web",
-      unitRoot: "src/web",
+      path: "src/web/src/hooks/community/use-friends.ts", owner: "@alook/web", unitRoot: "src/web",
       consumers: ["04-dm.spec.ts", "07-invite.spec.ts"],
     },
     {
-      path: "src/web/src/lib/community/ws/presence-machine-events.ts",
-      owner: "@alook/web",
-      unitRoot: "src/web",
+      path: "src/web/src/lib/community/ws/presence-machine-events.ts", owner: "@alook/web", unitRoot: "src/web",
       consumers: ["07-invite.spec.ts", "30-bot-lifecycle-audit-modal.spec.ts"],
     },
     {
-      path: "src/ws-do/src/ws-durable/presence-typing.ts",
-      owner: "@alook/ws-do",
-      unitRoot: "src/ws-do",
+      path: "src/ws-do/src/ws-durable/presence-typing.ts", owner: "@alook/ws-do", unitRoot: "src/ws-do",
       consumers: ["07-invite.spec.ts"],
     },
   ])("keeps cross-feature browser consumers for $path through the existing full UI fallback", ({ path, owner, unitRoot, consumers }) => {
@@ -426,8 +468,7 @@ describe("canonical execution plan", () => {
     expect(result.packages.direct).toEqual([owner])
     expect(result.suites.unit).toContain(unitRoot)
     expect(result.ui.specs).toEqual(["all"])
-    const matrix = JSON.parse(projectPlan(result).e2e_matrix)
-    expect(matrix.include.flatMap((entry) => entry.specs)).toEqual(expect.arrayContaining(
+    expect(matrixSpecs(result)).toEqual(expect.arrayContaining(
       consumers.map((spec) => `src/test/e2e-ui/${spec}`),
     ))
     expect(plan(["src/web/src/components/community/shell/user-bar/user-bar.tsx", path]).ui.specs).toEqual(["all"])
@@ -448,7 +489,7 @@ describe("canonical execution plan", () => {
     expect(result.full).toBe(false)
     expect(result.ui.specs).not.toContain("all")
     expect(result.ui.specs).toContain(consumer)
-    expect(JSON.parse(projectPlan(result).e2e_matrix).include.flatMap(entry => entry.specs)).toContain("src/test/e2e-ui/" + consumer)
+    expect(matrixSpecs(result)).toContain(`src/test/e2e-ui/${consumer}`)
     expect(plan([path, "src/web/src/lib/billing/service.ts"]).ui.specs).toEqual(["all"])
   })
 
@@ -457,8 +498,7 @@ describe("canonical execution plan", () => {
     expect(result.full).toBe(false)
     expect(result.ui.specs).not.toContain("all")
     expect(result.ui.specs).toContain("07-invite.spec.ts")
-    expect(JSON.parse(projectPlan(result).e2e_matrix).include.flatMap((entry) => entry.specs))
-      .toContain("src/test/e2e-ui/07-invite.spec.ts")
+    expect(matrixSpecs(result)).toContain("src/test/e2e-ui/07-invite.spec.ts")
   })
 
   it("selects the complete history continuity journey for ordinary message changes", () => {
@@ -466,8 +506,7 @@ describe("canonical execution plan", () => {
     expect(result.full).toBe(false)
     expect(result.ui.specs).not.toContain("all")
     expect(result.ui.specs).toContain("55-history-reading-continuity.spec.ts")
-    const matrix = JSON.parse(projectPlan(result).e2e_matrix).include
-    expect(matrix.flatMap(entry => entry.specs)).toContain("src/test/e2e-ui/55-history-reading-continuity.spec.ts")
+    expect(matrixSpecs(result)).toContain("src/test/e2e-ui/55-history-reading-continuity.spec.ts")
   })
 
   it("unions localized UI features with key journeys without selecting unrelated browser groups", () => {
@@ -615,17 +654,13 @@ describe("canonical execution plan", () => {
 
   it("rejects a correctly rehashed plan that drops smoke or claims an inconsistent execution mode", () => {
     const original = plan(["src/web/src/components/home/hero.tsx"], { mainSmoke: true })
-    const dropped = structuredClone(original)
-    dropped.suites.smoke.pop()
-    expect(() => validateExecutionPlan(resignPlan(dropped))).toThrow("complete smoke set")
-    const wrongMode = { ...original, execution_mode: "full" }
-    expect(() => validateExecutionPlan(resignPlan(wrongMode))).toThrow("mode")
-    const unknown = structuredClone(original)
-    unknown.suites.smoke.push("unknown.test.ts")
-    expect(() => validateExecutionPlan(resignPlan(unknown))).toThrow("smoke tests")
-    const skipped = structuredClone(original)
-    skipped.jobs.test_linux = false
-    expect(() => validateExecutionPlan(resignPlan(skipped))).toThrow("complete selected behavior")
+    expect(() => validateExecutionPlan(resignMutated(original, (d) => { d.suites.smoke.pop() })))
+      .toThrow("complete smoke set")
+    expect(() => validateExecutionPlan(resignPlan({ ...original, execution_mode: "full" }))).toThrow("mode")
+    expect(() => validateExecutionPlan(resignMutated(original, (d) => { d.suites.smoke.push("unknown.test.ts") })))
+      .toThrow("smoke tests")
+    expect(() => validateExecutionPlan(resignMutated(original, (d) => { d.jobs.test_linux = false })))
+      .toThrow("complete selected behavior")
   })
 
   it("keeps benchmark-only changes out of product jobs while retaining diff evidence", () => {
@@ -858,22 +893,22 @@ describe("canonical execution plan", () => {
     expect(contractTest.jobs.test_linux).toBe(true)
     expect(contractTest.jobs.db_query_check).toBe(false)
     expect(contractTest.jobs.ui_e2e).toBe(false)
-    expect(contractTest.suites.ci_contracts).toEqual(["scripts/ci/contracts/file-line-limit-contract.test.ts"])
+    expect(contractTest.suites.ci_contracts).toEqual([ciContract("file-line-limit-contract")])
 
     const contractHelper = plan(["scripts/ci/contracts/file-line-limit-contract.ts"])
     expect(contractHelper.full).toBe(false)
-    expect(contractHelper.suites.ci_contracts).toEqual(["scripts/ci/contracts/file-line-limit-contract.test.ts"])
+    expect(contractHelper.suites.ci_contracts).toEqual([ciContract("file-line-limit-contract")])
 
     const lineRatchet = plan(["scripts/ci/fixtures/file-line-limit-ratchet.json"])
     expect(lineRatchet.full).toBe(false)
     expect(lineRatchet.jobs.test_linux).toBe(true)
     expect(lineRatchet.jobs.db_query_check).toBe(false)
     expect(lineRatchet.jobs.ui_e2e).toBe(false)
-    expect(lineRatchet.suites.ci_contracts).toEqual(["scripts/ci/contracts/file-line-limit-contract.test.ts"])
+    expect(lineRatchet.suites.ci_contracts).toEqual([ciContract("file-line-limit-contract")])
 
     const viewRatchet = plan(["scripts/ci/fixtures/web-view-effect-ratchet.json"])
     expect(viewRatchet.full).toBe(false)
-    expect(viewRatchet.suites.ci_contracts).toEqual(["scripts/ci/contracts/web-view-effect-contract.test.ts"])
+    expect(viewRatchet.suites.ci_contracts).toEqual([ciContract("web-view-effect-contract")])
     expect(viewRatchet.jobs.db_query_check).toBe(false)
     expect(viewRatchet.jobs.ui_e2e).toBe(false)
 
@@ -883,7 +918,7 @@ describe("canonical execution plan", () => {
     expect(urlFixture.jobs.rust).toBe(true)
     expect(urlFixture.jobs.db_query_check).toBe(false)
     expect(urlFixture.jobs.ui_e2e).toBe(false)
-    expect(urlFixture.suites.ci_contracts).toEqual(["scripts/ci/contracts/adversarial-url-fixture-contract.test.ts"])
+    expect(urlFixture.suites.ci_contracts).toEqual([ciContract("adversarial-url-fixture-contract")])
 
     for (const guardedUrlFile of [
       "src/desktop/src-tauri/src/native_command_guard.rs",
@@ -892,9 +927,7 @@ describe("canonical execution plan", () => {
     ]) {
       const guardedPlan = plan([guardedUrlFile])
       expect(guardedPlan.full, guardedUrlFile).toBe(false)
-      expect(guardedPlan.suites.ci_contracts, guardedUrlFile).toContain(
-        "scripts/ci/contracts/adversarial-url-fixture-contract.test.ts",
-      )
+      expect(guardedPlan.suites.ci_contracts, guardedUrlFile).toContain(ciContract("adversarial-url-fixture-contract"))
     }
 
     for (const androidProguardFile of [
@@ -904,9 +937,7 @@ describe("canonical execution plan", () => {
       const androidPlan = plan([androidProguardFile])
       expect(androidPlan.full, androidProguardFile).toBe(false)
       expect(androidPlan.jobs.test_linux, androidProguardFile).toBe(true)
-      expect(androidPlan.suites.ci_contracts, androidProguardFile).toContain(
-        "scripts/ci/contracts/android-r8-proguard-contract.test.ts",
-      )
+      expect(androidPlan.suites.ci_contracts, androidProguardFile).toContain(ciContract("android-r8-proguard-contract"))
     }
 
     for (const guardedPiiRouteFile of [
@@ -922,9 +953,7 @@ describe("canonical execution plan", () => {
     ]) {
       const piiPlan = plan([guardedPiiRouteFile])
       expect(piiPlan.full, guardedPiiRouteFile).toBe(false)
-      expect(piiPlan.suites.ci_contracts, guardedPiiRouteFile).toContain(
-        "scripts/ci/contracts/proxy-route-pii-contract.test.ts",
-      )
+      expect(piiPlan.suites.ci_contracts, guardedPiiRouteFile).toContain(ciContract("proxy-route-pii-contract"))
     }
 
     for (const guardedDaemonSecFile of [
@@ -934,9 +963,7 @@ describe("canonical execution plan", () => {
     ]) {
       const secPlan = plan([guardedDaemonSecFile])
       expect(secPlan.full, guardedDaemonSecFile).toBe(false)
-      expect(secPlan.suites.ci_contracts, guardedDaemonSecFile).toContain(
-        "scripts/ci/contracts/daemon-security-contract.test.ts",
-      )
+      expect(secPlan.suites.ci_contracts, guardedDaemonSecFile).toContain(ciContract("daemon-security-contract"))
     }
 
     const stagingWorkflow = plan([".github/workflows/staging-loadtest.yml"])
@@ -947,15 +974,12 @@ describe("canonical execution plan", () => {
     expect(stagingWorkflow.jobs.ui_e2e).toBe(false)
     expect(stagingWorkflow.jobs.rust).toBe(false)
     expect(stagingWorkflow.jobs.static_checks).toBe(false)
-    expect(stagingWorkflow.suites.ci_contracts).toEqual(["scripts/ci/contracts/workflow-contract.test.ts"])
+    expect(stagingWorkflow.suites.ci_contracts).toEqual([ciContract("workflow-contract")])
     expect(unitShardCount(stagingWorkflow)).toBe(1)
 
-    const stagingWithBenchmark = plan([
-      ".github/workflows/staging-route-benchmark.yml",
-      "src/benchmark/src/route.ts",
-    ])
+    const stagingWithBenchmark = plan([".github/workflows/staging-route-benchmark.yml", "src/benchmark/src/route.ts"])
     expect(stagingWithBenchmark.full).toBe(false)
-    expect(stagingWithBenchmark.suites.ci_contracts).toEqual(["scripts/ci/contracts/workflow-contract.test.ts"])
+    expect(stagingWithBenchmark.suites.ci_contracts).toEqual([ciContract("workflow-contract")])
     expect(stagingWithBenchmark.jobs.db_query_check).toBe(false)
 
     for (const failClosedPath of [
@@ -1012,20 +1036,12 @@ describe("canonical execution plan", () => {
     expect(undeclared.full_reason).toBe("unknown_path")
     expect(undeclared.suites.integration).toEqual(["daemon", "web"])
 
-    const trailingSlashManifest = structuredClone(loadScopeManifest())
-    const daemonPathSuite = trailingSlashManifest.path_suites.find((entry) => (
-      entry.root === "tests/integration/daemon"
-    ))
-    expect(daemonPathSuite).toBeDefined()
-    daemonPathSuite!.root += "/"
-    const canonicalized = buildExecutionPlan(
-      modified("tests/integration/daemon/lifecycle.test.ts"),
-      {
-        baseSha: sha("a"),
-        headSha: sha("b"),
-        manifest: trailingSlashManifest,
-      },
-    )
+    const trailingSlashManifest = mutateManifest(loadScopeManifest(), (d) => {
+      const daemonPathSuite = d.path_suites.find((entry) => entry.root === "tests/integration/daemon")
+      expect(daemonPathSuite).toBeDefined()
+      daemonPathSuite!.root += "/"
+    })
+    const canonicalized = plan(["tests/integration/daemon/lifecycle.test.ts"], { manifest: trailingSlashManifest })
     expect(canonicalized.full).toBe(false)
     expect(canonicalized.suites.integration).toEqual(["daemon"])
   })
@@ -1035,19 +1051,9 @@ describe("canonical execution plan", () => {
 
     expect(result.change_class).toBe("shared")
     expect(result.packages.affected).toEqual([
-      "@alook/agent-driver",
-      "@alook/api",
-      "@alook/app",
-      "@alook/computer-driver",
-      "@alook/daemon",
-      "@alook/email-worker",
-      "@alook/queue-worker",
-      "@alook/sdk",
-      "@alook/shared",
-      "@alook/storybook",
-      "@alook/test-utils",
-      "@alook/web",
-      "@alook/ws-do",
+      "@alook/agent-driver", "@alook/api", "@alook/app", "@alook/computer-driver", "@alook/daemon",
+      "@alook/email-worker", "@alook/queue-worker", "@alook/sdk", "@alook/shared", "@alook/storybook",
+      "@alook/test-utils", "@alook/web", "@alook/ws-do",
     ])
     expect(result.suites.integration).toEqual(["daemon", "web"])
     expect(result.suites.windows).toEqual(["app", "daemon"])
@@ -1191,9 +1197,9 @@ describe("canonical execution plan", () => {
       expect(plan([path]).jobs.update_gate, path).toBe(false)
     }
     expect(plan([".github/workflows/ci.yml"]).jobs.update_gate).toBe(true)
-    const altered = structuredClone(plan(["src/web/src/app/sw.ts"]))
-    altered.jobs.update_gate = false
-    expect(() => validateExecutionPlan(resignPlan(altered))).toThrow("projections do not match")
+    expect(() => validateExecutionPlan(resignMutated(plan(["src/web/src/app/sw.ts"]), (d) => {
+      d.jobs.update_gate = false
+    }))).toThrow("projections do not match")
   })
 
   it("routes resizable-panels compatibility specs into e2e-ui from the dependency diff", () => {
@@ -1212,15 +1218,13 @@ describe("canonical execution plan", () => {
     expect(scopedChanged.compatibility.resizable_panels).toBe(true)
     expect(scopedChanged.ui.specs).toContain("53-mobile-inbox-surface.spec.ts")
 
-    const altered = structuredClone(scopedChanged)
-    altered.ui.specs = altered.ui.specs.filter((spec) => spec !== "53-mobile-inbox-surface.spec.ts")
-    expect(() => validateExecutionPlan(resignPlan(altered)))
-      .toThrow("do not match")
+    expect(() => validateExecutionPlan(resignMutated(scopedChanged, (d) => {
+      d.ui.specs = d.ui.specs.filter((spec) => spec !== "53-mobile-inbox-surface.spec.ts")
+    }))).toThrow("do not match")
 
-    const missingFlag = structuredClone(changed)
-    delete missingFlag.compatibility.resizable_panels
-    expect(() => validateExecutionPlan(resignPlan(missingFlag)))
-      .toThrow("compatibility flag is required")
+    expect(() => validateExecutionPlan(resignMutated(changed, (d) => {
+      delete d.compatibility.resizable_panels
+    }))).toThrow("compatibility flag is required")
   })
 
   it("rejects every stale identifier in an otherwise authentic signed plan", () => {
@@ -1234,18 +1238,20 @@ describe("canonical execution plan", () => {
       ["suites", "integration", "integration suite"],
       ["suites", "linux", "linux suite"],
     ]) {
-      const altered = structuredClone(current)
-      altered[section][key] = ["future"]
-      expect(() => validateExecutionPlan(resignPlan(altered))).toThrow(expected)
+      expect(() => validateExecutionPlan(resignMutated(current, (d) => { d[section][key] = ["future"] })))
+        .toThrow(expected)
     }
 
-    const staleUi = structuredClone(current)
-    staleUi.ui.specs = ["future.spec.ts"]
-    expect(() => validateExecutionPlan(resignPlan(staleUi))).toThrow("UI spec")
+    expect(() => validateExecutionPlan(resignMutated(current, (d) => { d.ui.specs = ["future.spec.ts"] })))
+      .toThrow("UI spec")
   })
 })
 
 describe("coverage name-status contract", () => {
+  const fullCoveragePlan = (path: string) => createExecutionPlan(modified(path), {
+    forceFull: true, nativeTasks: { inventory: nativeInventory, affected: nativeInventory },
+  })
+
   it("excludes E2E support files according to Web's Vitest project boundary", () => {
     const webConfig = readFileSync("src/web/vitest.config.mts", "utf8")
     expect(webConfig).toContain('"src/test/e2e/**"')
@@ -1283,9 +1289,6 @@ describe("coverage name-status contract", () => {
   })
 
   it("requires only files selected by the actual coverage globs", () => {
-    const coveragePlan = (path: string) => createExecutionPlan(modified(path), {
-      forceFull: true, nativeTasks: { inventory: nativeInventory, affected: nativeInventory },
-    })
     for (const path of [
       "src/app/scripts/app-packed-artifact.mjs",
       "src/app/scripts/bundle-daemon.mjs",
@@ -1297,13 +1300,12 @@ describe("coverage name-status contract", () => {
       "src/web/src/components/community/bots/bot-list-types.ts",
       "src/web/src/test/community-link-mock.tsx",
     ]) {
-      expect(coveragePlan(path).coverage.required_changed_files).toEqual([])
+      expect(fullCoveragePlan(path).coverage.required_changed_files).toEqual([])
     }
 
-    expect(
-      coveragePlan("src/web/src/components/community/bots/bot-card-view.tsx").coverage.required_changed_files,
-    ).toEqual(["src/web/src/components/community/bots/bot-card-view.tsx"])
-    expect(coveragePlan("scripts/ci/runners/changed-scopes.mjs").coverage.required_changed_files)
+    expect(fullCoveragePlan("src/web/src/components/community/bots/bot-card-view.tsx").coverage.required_changed_files)
+      .toEqual(["src/web/src/components/community/bots/bot-card-view.tsx"])
+    expect(fullCoveragePlan("scripts/ci/runners/changed-scopes.mjs").coverage.required_changed_files)
       .toEqual(["scripts/ci/runners/changed-scopes.mjs"])
   })
 
@@ -1342,14 +1344,8 @@ describe("coverage name-status contract", () => {
     expect(smoke.coverage.include_roots).toEqual([])
     expect(smoke.coverage.required_changed_files).toEqual([])
 
-    const fullPlan = createExecutionPlan(modified(serverScript), {
-      forceFull: true,
-      nativeTasks: { inventory: nativeInventory, affected: nativeInventory },
-    })
-    expect(fullPlan.coverage.include_roots).toEqual(expect.arrayContaining([
-      desktopRoot,
-      "scripts/ci/**/*.mjs",
-    ]))
+    const fullPlan = fullCoveragePlan(serverScript)
+    expect(fullPlan.coverage.include_roots).toEqual(expect.arrayContaining([desktopRoot, "scripts/ci/**/*.mjs"]))
     expect(fullPlan.coverage.required_changed_files).toEqual([serverScript])
   })
 
@@ -1410,21 +1406,19 @@ describe("coverage name-status contract", () => {
 describe("scope manifest", () => {
   it("rejects broken smoke and feature definitions before selecting jobs", () => {
     const original = loadScopeManifest()
-    const noFallback = structuredClone(original)
-    noFallback.ui.full_prefixes = []
-    expect(() => validateScopeManifest(noFallback)).toThrow("full-scope prefixes")
-    const missingSpec = structuredClone(original)
-    missingSpec.ui.groups[0].specs.push("missing.spec.ts")
-    expect(() => validateScopeManifest(missingSpec)).toThrow("unknown UI spec")
-    const duplicatedGroup = structuredClone(original)
-    duplicatedGroup.ui.groups.push(structuredClone(duplicatedGroup.ui.groups[0]))
-    expect(() => validateScopeManifest(duplicatedGroup)).toThrow("group names")
-    const outside = structuredClone(original)
-    outside.smoke_tests.push("../outside.test.ts")
-    expect(() => validateScopeManifest(outside)).toThrow("main smoke tests")
-    const missingSmoke = structuredClone(original)
-    missingSmoke.smoke_tests.push("src/web/src/missing-main-smoke.test.ts")
-    expect(() => validateScopeManifest(missingSmoke)).toThrow("missing main smoke test")
+    expect(() => validateScopeManifest(mutateManifest(original, (d) => { d.ui.full_prefixes = [] })))
+      .toThrow("full-scope prefixes")
+    expect(() => validateScopeManifest(mutateManifest(original, (d) => {
+      d.ui.groups[0].specs.push("missing.spec.ts")
+    }))).toThrow("unknown UI spec")
+    expect(() => validateScopeManifest(mutateManifest(original, (d) => {
+      d.ui.groups.push(structuredClone(d.ui.groups[0]))
+    }))).toThrow("group names")
+    expect(() => validateScopeManifest(mutateManifest(original, (d) => { d.smoke_tests.push("../outside.test.ts") })))
+      .toThrow("main smoke tests")
+    expect(() => validateScopeManifest(mutateManifest(original, (d) => {
+      d.smoke_tests.push("src/web/src/missing-main-smoke.test.ts")
+    }))).toThrow("missing main smoke test")
   })
   it("matches workspace package manifests and the complete UI inventory", () => {
     const manifest = loadScopeManifest()
@@ -1434,23 +1428,20 @@ describe("scope manifest", () => {
 
   it("rejects invalid versions, registries, packages, paths, targets, and specs", () => {
     const manifest = loadScopeManifest()
-    const mutateAndValidate = (mutate: (draft: ReturnType<typeof loadScopeManifest>) => void) => {
-      const draft = structuredClone(manifest)
-      mutate(draft)
-      return () => validateScopeManifest(draft)
-    }
+    const mutateAndValidate = (mutate: (draft: ReturnType<typeof loadScopeManifest>) => void) =>
+      () => validateScopeManifest(mutateManifest(manifest, mutate))
 
     expect(() => validateScopeManifest({ ...manifest, schema_version: manifest.schema_version + 1 }))
       .toThrow("schema/policy")
-    expect(() => validateScopeManifest({ ...manifest, packages: [] }))
-      .toThrow("packages are required")
+    expect(() => validateScopeManifest({ ...manifest, packages: [] })).toThrow("packages are required")
     expect(mutateAndValidate((d) => { d.packages[1].name = d.packages[0].name })).toThrow("names must be unique")
     expect(mutateAndValidate((d) => { d.packages[0].windows_suites = ["future"] })).toThrow("windows suite")
     expect(mutateAndValidate((d) => { d.suites.windows.push(d.suites.windows[0]) })).toThrow("IDs must be unique")
     expect(mutateAndValidate((d) => { d.suites.windows.push("future") })).toThrow("registry")
     expect(mutateAndValidate((d) => { d.packages[1].root = d.packages[0].root })).toThrow("root")
     expect(mutateAndValidate((d) => { d.path_suites.push(structuredClone(d.path_suites[0])) })).toThrow("path suite roots")
-    expect(mutateAndValidate((d) => { d.path_suites[0].integration_suites = ["future"] })).toThrow("path integration suite")
+    expect(mutateAndValidate((d) => { d.path_suites[0].integration_suites = ["future"] }))
+      .toThrow("path integration suite")
     expect(mutateAndValidate((d) => { d.packages.pop() })).toThrow("pnpm-workspace")
     expect(mutateAndValidate((d) => { d.packages[0].name = "@alook/future" })).toThrow("package manifest mismatch")
     expect(mutateAndValidate((d) => {
@@ -1461,31 +1452,29 @@ describe("scope manifest", () => {
     expect(mutateAndValidate((d) => { d.codecov_targets.shared.path = "src/other-shared" })).toThrow("Codecov target")
     expect(() => validateScopeManifest(manifest, { specs: [] })).toThrow("unknown UI spec")
     expect(mutateAndValidate((d) => { d.ci_contract_tests = [] })).toThrow("CI contract tests")
-    expect(mutateAndValidate((d) => { d.ci_contract_tests.push(structuredClone(d.ci_contract_tests[0])) })).toThrow("CI contract test files must be unique")
-    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].file = "src/web/bad.test.ts" })).toThrow("invalid CI contract test path")
-    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].file = "scripts/ci/nonexistent-contract.test.ts" })).toThrow("missing CI contract test")
-    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].prefixes = ["../outside"] })).toThrow("invalid CI contract prefixes")
-    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].prefixes = ["docs/"] })).toThrow("invalid CI contract prefixes")
+    expect(mutateAndValidate((d) => { d.ci_contract_tests.push(structuredClone(d.ci_contract_tests[0])) }))
+      .toThrow("CI contract test files must be unique")
+    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].file = "src/web/bad.test.ts" }))
+      .toThrow("invalid CI contract test path")
+    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].file = "scripts/ci/nonexistent-contract.test.ts" }))
+      .toThrow("missing CI contract test")
+    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].prefixes = ["../outside"] }))
+      .toThrow("invalid CI contract prefixes")
+    expect(mutateAndValidate((d) => { d.ci_contract_tests[0].prefixes = ["docs/"] }))
+      .toThrow("invalid CI contract prefixes")
     expect(mutateAndValidate((d) => { d.ci_contract_tests[0].prefixes = ["tests/utils/"] })).not.toThrow()
-    expect(mutateAndValidate((d) => { d.full_only_ci_contract_tests = "scripts/ci/contracts/queue-migration.test.ts" })).toThrow("full-only CI contract tests must be an array")
-    expect(mutateAndValidate((d) => { d.full_only_ci_contract_tests = ["scripts/ci/runners/not-contract.test.ts"] })).toThrow("invalid full-only CI contract test path")
+    expect(mutateAndValidate((d) => { d.full_only_ci_contract_tests = ciContract("queue-migration") }))
+      .toThrow("full-only CI contract tests must be an array")
+    expect(mutateAndValidate((d) => { d.full_only_ci_contract_tests = ["scripts/ci/runners/not-contract.test.ts"] }))
+      .toThrow("invalid full-only CI contract test path")
     expect(mutateAndValidate((d) => {
-      d.full_only_ci_contract_tests = [
-        "scripts/ci/contracts/queue-migration.test.ts",
-        "scripts/ci/contracts/queue-migration.test.ts",
-      ]
+      d.full_only_ci_contract_tests = [ciContract("queue-migration"), ciContract("queue-migration")]
     })).toThrow("full-only CI contract test files must be unique")
     expect(mutateAndValidate((d) => {
-      d.full_only_ci_contract_tests = [
-        ...d.full_only_ci_contract_tests,
-        "scripts/ci/contracts/missing-full-only.test.ts",
-      ]
+      d.full_only_ci_contract_tests = [...d.full_only_ci_contract_tests, ciContract("missing-full-only")]
     })).toThrow("missing full-only CI contract test")
     expect(mutateAndValidate((d) => {
-      d.full_only_ci_contract_tests = [
-        ...d.full_only_ci_contract_tests,
-        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
-      ]
+      d.full_only_ci_contract_tests = [...d.full_only_ci_contract_tests, ciContract("web-icon-button-tooltip-contract")]
     })).toThrow("both ci_contract_tests and full_only_ci_contract_tests")
   })
 
@@ -1495,25 +1484,17 @@ describe("scope manifest", () => {
       "scripts/ci/contracts/orphan-contract.test.mts",
       "scripts/ci/contracts/orphan-contract.test.mjs",
     ]) {
-      const { manifest, root } = workspaceFixture()
-      try {
+      withWorkspaceFixture(({ manifest, root }) => {
         writeFileSync(join(root, orphanFile), "")
         expect(() => validateScopeManifest(manifest, { root, specs: allManifestUiSpecs(manifest) })).toThrow(orphanFile)
-      } finally {
-        rmSync(root, { recursive: true, force: true })
-      }
+      })
     }
   })
 
   it("validates the same Codecov contracts from a CRLF checkout", () => {
-    const { manifest, root } = workspaceFixture({
-      codecov: (source) => source.replaceAll(/\r?\n/g, "\r\n"),
-    })
-    try {
+    withWorkspaceFixture(({ manifest, root }) => {
       expect(() => validateScopeManifest(manifest, { root, specs: allManifestUiSpecs(manifest) })).not.toThrow()
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
+    }, { codecov: (source) => source.replaceAll(/\r?\n/g, "\r\n") })
   })
 
   it("rejects malformed Codecov sections and package test contracts", () => {
@@ -1522,26 +1503,21 @@ describe("scope manifest", () => {
       (source: string) => source.replace(/^      ([^:\n]+):$/m, "      future:"),
       (source: string) => source.replace("informational: true", "informational: false"),
     ]) {
-      const { manifest, root } = workspaceFixture({ codecov })
-      try {
+      withWorkspaceFixture(({ manifest, root }) => {
         expect(() => validateScopeManifest(manifest, { root, specs: allManifestUiSpecs(manifest) })).toThrow("codecov.yml")
-      } finally {
-        rmSync(root, { recursive: true, force: true })
-      }
+      }, { codecov })
     }
 
-    const { manifest, root } = workspaceFixture()
-    try {
+    withWorkspaceFixture(({ manifest, root }) => {
       const unitPackage = manifest.packages.find((entry) => entry.unit_root)
       expect(unitPackage).toBeDefined()
       const packagePath = join(root, unitPackage!.root, "package.json")
       const packageManifest = JSON.parse(readFileSync(packagePath, "utf8"))
       delete packageManifest.scripts.test
       writeFileSync(packagePath, JSON.stringify(packageManifest))
-      expect(() => validateScopeManifest(manifest, { root, specs: allManifestUiSpecs(manifest) })).toThrow("declares test scope")
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
+      expect(() => validateScopeManifest(manifest, { root, specs: allManifestUiSpecs(manifest) }))
+        .toThrow("declares test scope")
+    })
 
     for (const badKnip of [
       undefined, "", "true", "echo ok", "knip || true", "knip --no-exit-code",
@@ -1549,8 +1525,7 @@ describe("scope manifest", () => {
       "knip --production", "knip --exclude files", "knip --fix", "knip > /dev/null",
       "knip\u00a0--strict", "knip\n--strict",
     ]) {
-      const { manifest: knipManifest, root: knipRoot } = workspaceFixture()
-      try {
+      withWorkspaceFixture(({ manifest: knipManifest, root: knipRoot }) => {
         const knipPkg = knipManifest.packages.find((entry) => entry.knip)!
         const pkgPath = join(knipRoot, knipPkg.root, "package.json")
         const pkgJson = JSON.parse(readFileSync(pkgPath, "utf8"))
@@ -1561,19 +1536,15 @@ describe("scope manifest", () => {
           root: knipRoot,
           specs: allManifestUiSpecs(knipManifest),
         })).toThrow("declares knip scope")
-      } finally {
-        rmSync(knipRoot, { recursive: true, force: true })
-      }
+      })
     }
   })
 })
 
 describe("compatibility and CLI fail-closed behavior", () => {
   it("keeps Web Knip independent of Blog builds while mapping worker declarations", () => {
-    const fixture = gitDiffFixture()
-    const previous = process.env.WORKERS_CI_COMMIT_SHA
-    const dry = (task: string) => turboDryTasks(fixture.root, task)
-    try {
+    withGitDiffFixture((fixture) => withEnvVar("WORKERS_CI_COMMIT_SHA", () => {
+      const dry = (task: string) => turboDryTasks(fixture.root, task)
       process.env.WORKERS_CI_COMMIT_SHA = "a".repeat(40)
       const web = dry("@alook/web#knip")
       const unrelated = dry("@alook/agent-driver#knip")
@@ -1584,18 +1555,14 @@ describe("compatibility and CLI fail-closed behavior", () => {
       expect(unrelated.map(task => task.taskId)).not.toContain("@alook/web#knip")
       process.env.WORKERS_CI_COMMIT_SHA = "b".repeat(40)
       expect(dry("@alook/web#knip").find(task => task.taskId === "@alook/web#knip")!.hash).toBe(knip.hash)
-      expect(dry("@alook/agent-driver#knip").find(task => task.taskId === "@alook/agent-driver#knip")!.hash).toBe(unrelated.find(task => task.taskId === "@alook/agent-driver#knip")!.hash)
-    } finally {
-      if (previous === undefined) delete process.env.WORKERS_CI_COMMIT_SHA
-      else process.env.WORKERS_CI_COMMIT_SHA = previous
-      fixture.cleanup()
-    }
+      expect(dry("@alook/agent-driver#knip").find(task => task.taskId === "@alook/agent-driver#knip")!.hash)
+        .toBe(unrelated.find(task => task.taskId === "@alook/agent-driver#knip")!.hash)
+    }))
   })
 
   it("ignores generated Web outputs through the capture public alias and hashes real public and capture inputs", () => {
-    const fixture = gitDiffFixture()
-    const dry = () => turboDryTask(fixture.root, "@alook/web#build")
-    try {
+    withGitDiffFixture((fixture) => {
+      const dry = () => turboDryTask(fixture.root, "@alook/web#build")
       const web = join(fixture.root, "src/web")
       const alias = join(web, "readme-capture/public")
       rmSync(alias, { force: true })
@@ -1610,13 +1577,12 @@ describe("compatibility and CLI fail-closed behavior", () => {
       expect(changedPublic.hash).not.toBe(before.hash)
       writeFileSync(join(web, "readme-capture/next.config.ts"), "changed capture configuration")
       expect(dry().hash).not.toBe(changedPublic.hash)
-    } finally { fixture.cleanup() }
+    })
   })
 
   it("ignores untracked generated Blog images and hashes tracked manifests and canonical image inputs", () => {
-    const fixture = gitDiffFixture()
-    const dry = () => turboDryTask(fixture.root, "@alook/web#build:blog")
-    try {
+    withGitDiffFixture((fixture) => {
+      const dry = () => turboDryTask(fixture.root, "@alook/web#build:blog")
       const before = dry()
       const generated = join(fixture.root, "src/web/blog/public/blog/_generated")
       const manifest = join(fixture.root, "src/web/blog/src/lib/blog/image-assets.json")
@@ -1629,7 +1595,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       expect(changedManifest.hash).not.toBe(before.hash)
       writeFileSync(join(fixture.root, "src/web/blog/public", canonical), "changed canonical image bytes")
       expect(dry().hash).not.toBe(changedManifest.hash)
-    } finally { fixture.cleanup() }
+    })
   })
 
   it.each([
@@ -1637,41 +1603,41 @@ describe("compatibility and CLI fail-closed behavior", () => {
     "src/web/src/lib/blog-worker-client.ts",
     "src/web/package.json",
   ])("selects and invalidates the App filesystem contract for %s", path => {
-    const fixture = gitDiffFixture()
-    const dry = () => turboDryTask(fixture.root, "@alook/app#test")
-    try {
-      const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" }).trim()
+    withGitDiffFixture((fixture) => {
+      const dry = () => turboDryTask(fixture.root, "@alook/app#test")
+      const head = gitHead(fixture.root)
       const before = dry()
       const file = join(fixture.root, path)
       const bytes = readFileSync(file, "utf8")
-      writeFileSync(file, path.endsWith("package.json") ? JSON.stringify({ ...JSON.parse(bytes), nativeAppContractFixture: true }) : bytes + "\n// changed borrowed runtime source\n")
+      const updated = path.endsWith("package.json")
+        ? JSON.stringify({ ...JSON.parse(bytes), nativeAppContractFixture: true })
+        : bytes + "\n// changed borrowed runtime source\n"
+      writeFileSync(file, updated)
       const facts = queryNativeTasks({ root: fixture.root, baseSha: head, headSha: head })
       expect(facts.reason).toBeNull()
       expect(facts.affected.map(task => task.fullName)).toContain("@alook/app#test")
       expect(dry().hash).not.toBe(before.hash)
-      expect(createExecutionPlan([{ status: "M", path }], { nativeTasks: facts }).suites.unit_tasks).toContain("@alook/app#test")
-    } finally { fixture.cleanup() }
+      expect(createExecutionPlan([{ status: "M", path }], { nativeTasks: facts }).suites.unit_tasks)
+        .toContain("@alook/app#test")
+    })
   })
 
   it("keeps an unrelated Web component outside the App filesystem task and cache", () => {
-    const fixture = gitDiffFixture()
-    const dry = () => turboDryTask(fixture.root, "@alook/app#test")
-    try {
-      const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" }).trim()
+    withGitDiffFixture((fixture) => {
+      const dry = () => turboDryTask(fixture.root, "@alook/app#test")
+      const head = gitHead(fixture.root)
       const before = dry()
       writeFileSync(join(fixture.root, "src/web/src/components/home/landing-content.ts"), "export const unrelated = true\n")
       const facts = queryNativeTasks({ root: fixture.root, baseSha: head, headSha: head })
       expect(facts.reason).toBeNull()
       expect(facts.affected.map(task => task.fullName)).not.toContain("@alook/app#test")
       expect(dry().hash).toBe(before.hash)
-    } finally { fixture.cleanup() }
+    })
   })
 
   it("hashes the real Worker-CI telemetry release input in both builds", () => {
-    const fixture = gitDiffFixture("src/web/src/lib/worker-source-input-fixture.ts")
-    const previous = process.env.WORKERS_CI_COMMIT_SHA
-    const dry = () => turboDryTasks(fixture.root, "@alook/web#build", "@alook/web#build:blog")
-    try {
+    withGitDiffFixture((fixture) => withEnvVar("WORKERS_CI_COMMIT_SHA", () => {
+      const dry = () => turboDryTasks(fixture.root, "@alook/web#build", "@alook/web#build:blog")
       process.env.WORKERS_CI_COMMIT_SHA = "a".repeat(40)
       const before = dry()
       process.env.WORKERS_CI_COMMIT_SHA = "b".repeat(40)
@@ -1679,54 +1645,61 @@ describe("compatibility and CLI fail-closed behavior", () => {
       for (const id of ["@alook/web#build", "@alook/web#build:blog"]) {
         expect(after.find(task => task.taskId === id)!.hash).not.toBe(before.find(task => task.taskId === id)!.hash)
       }
-    } finally {
-      if (previous === undefined) delete process.env.WORKERS_CI_COMMIT_SHA
-      else process.env.WORKERS_CI_COMMIT_SHA = previous
-      fixture.cleanup()
-    }
+    }), "src/web/src/lib/worker-source-input-fixture.ts")
   })
 
   it("invalidates builds when their shared repository Git policy changes", () => {
-    const fixture = gitDiffFixture("src/app/src/policy-input-fixture.ts")
-    const tasks = ["@alook/agent-driver#build", "@alook/web#build"]
-    const dry = () => turboDryTasks(fixture.root, ...tasks)
-    try {
+    withGitDiffFixture((fixture) => {
+      const tasks = ["@alook/agent-driver#build", "@alook/web#build"]
+      const dry = () => turboDryTasks(fixture.root, ...tasks)
       const before = dry()
       const path = join(fixture.root, "scripts/ci/runners/repository-git.mjs")
       writeFileSync(path, readFileSync(path, "utf8") + "\n")
       const after = dry()
-      for (const id of tasks) expect(after.find(task => task.taskId === id)!.hash).not.toBe(before.find(task => task.taskId === id)!.hash)
-    } finally { fixture.cleanup() }
+      for (const id of tasks) {
+        expect(after.find(task => task.taskId === id)!.hash).not.toBe(before.find(task => task.taskId === id)!.hash)
+      }
+    }, "src/app/src/policy-input-fixture.ts")
   })
 
   it("invalidates the driver build for root LICENSE and declares its ignored license output", () => {
-    const fixture = gitDiffFixture("src/daemon/agent-driver/src/license-input-fixture.ts")
-    const dry = () => turboDryTask(fixture.root, "@alook/agent-driver#build")
-    try {
+    withGitDiffFixture((fixture) => {
+      const dry = () => turboDryTask(fixture.root, "@alook/agent-driver#build")
       const before = dry()
       writeFileSync(join(fixture.root, "LICENSE"), "changed root license input")
       const after = dry()
       expect(after.hash).not.toBe(before.hash)
       expect(after.outputs).toEqual(expect.arrayContaining(["dist/**", "LICENSE"]))
-    } finally { fixture.cleanup() }
+    }, "src/daemon/agent-driver/src/license-input-fixture.ts")
   })
 
   it("reports native conservative fallback as full instead of a successful localized query", () => {
-    const fixture = gitDiffFixture("src/web/src/lib/native-fallback-fixture.ts")
-    try {
+    withGitDiffFixture((fixture) => {
       const file = join(fixture.root, "turbo.json")
       const config = JSON.parse(readFileSync(file, "utf8"))
       config.tasks["@alook/web#test"].inputs.push("!public/{sw.js,sw.js.map,community-shell/**}")
       writeFileSync(file, JSON.stringify(config))
-      const git = (...args: string[]) => execFileSync("git", args, { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })
+      const git = (...args: string[]) => execFileSync("git", args, {
+        cwd: fixture.root,
+        env: cleanGitEnvironment(),
+        encoding: "utf8",
+      })
       git("add", "turbo.json")
-      git("-c", "user.name=Native fallback fixture", "-c", "user.email=native@example.test", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "native invalid glob input")
+      git(
+        "-c", "user.name=Native fallback fixture",
+        "-c", "user.email=native@example.test",
+        "-c", "commit.gpgsign=false",
+        "commit", "--quiet", "-m", "native invalid glob input",
+      )
       const head = git("rev-parse", "HEAD").trim()
       const nativeTasks = queryNativeTasks({ root: fixture.root, baseSha: head, headSha: head })
       expect(nativeTasks.reason).toBe("native_affected_fallback")
-      const result = createExecutionPlan([{ status: "M", path: "src/web/src/lib/native-fallback-fixture.ts" }], { baseSha: head, headSha: head, nativeTasks })
+      const result = createExecutionPlan(
+        [{ status: "M", path: "src/web/src/lib/native-fallback-fixture.ts" }],
+        { baseSha: head, headSha: head, nativeTasks },
+      )
       expect(result).toMatchObject({ full: true, full_reason: "native_affected_fallback" })
-    } finally { fixture.cleanup() }
+    }, "src/web/src/lib/native-fallback-fixture.ts")
   })
 
   describe("workflow scope events", () => {
@@ -1794,21 +1767,12 @@ describe("compatibility and CLI fail-closed behavior", () => {
       dependencies: version ? { "react-resizable-panels": version } : {},
     })
 
-    expect(packageDependencyVersionChanged(
-      manifest("4.12.3"),
-      manifest("4.12.3"),
-      "react-resizable-panels",
-    )).toBe(false)
-    expect(packageDependencyVersionChanged(
-      manifest("4.12.3"),
-      manifest("4.13.3"),
-      "react-resizable-panels",
-    )).toBe(true)
-    expect(packageDependencyVersionChanged(
-      manifest(),
-      manifest("4.13.3"),
-      "react-resizable-panels",
-    )).toBe(true)
+    const depChanged = (from?: string, to?: string) =>
+      packageDependencyVersionChanged(manifest(from), manifest(to), "react-resizable-panels")
+
+    expect(depChanged("4.12.3", "4.12.3")).toBe(false)
+    expect(depChanged("4.12.3", "4.13.3")).toBe(true)
+    expect(depChanged(undefined, "4.13.3")).toBe(true)
   })
 
   it("keeps classifyPaths as a canonical-plan adapter", () => {
@@ -1823,17 +1787,13 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "tauri-ipc-error-parity-contract",
         "workflow-contract",
       ),
-      "scripts/ci/release/compile-macos-icon.test.ts",
-      "scripts/ci/release/verify-windows-pe-imports.test.ts",
+      ...DESKTOP_RELEASE_CONTRACTS,
     ].sort())
     expect(result.ui.specs).toEqual([])
   })
 
   it("scopes Cargo Dependabot manifest and lock updates to Rust and desktop contracts without affecting non-desktop PRs", () => {
-    const cargoUpdate = plan([
-      "src/desktop/src-tauri/Cargo.toml",
-      "src/desktop/src-tauri/Cargo.lock",
-    ])
+    const cargoUpdate = plan(["src/desktop/src-tauri/Cargo.toml", "src/desktop/src-tauri/Cargo.lock"])
     expect(cargoUpdate.full).toBe(false)
     expect(cargoUpdate.jobs.rust).toBe(true)
     expect(cargoUpdate.jobs.test_linux).toBe(true)
@@ -1844,13 +1804,8 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(cargoUpdate.jobs.auth_build).toBe(false)
     expect(cargoUpdate.jobs.blog_build).toBe(false)
     expect(cargoUpdate.suites.ci_contracts).toEqual([
-      ...ciContracts(
-        "native-oauth-desktop",
-        "native-oauth-mobile",
-        "workflow-contract",
-      ),
-      "scripts/ci/release/compile-macos-icon.test.ts",
-      "scripts/ci/release/verify-windows-pe-imports.test.ts",
+      ...ciContracts("native-oauth-desktop", "native-oauth-mobile", "workflow-contract"),
+      ...DESKTOP_RELEASE_CONTRACTS,
     ].sort())
 
     const nonDesktop = plan(["src/daemon/src/config.ts"])
@@ -1862,208 +1817,65 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/web/src/components/community/messages/example.tsx",
       ciContracts(
-        "bot-running-ssot-contract",
-        "brand-font-ssot-contract",
-        "canonical-ref-contract",
-        "community-architecture-contract",
-        "css-testid-prefix-collision-contract",
-        "d1-deprecated-column-contract",
-        "d1-destructive-migration-contract",
-        "desktop-keepalive-listener-contract",
-        "dom-translation-safety-contract",
-        "ime-keydown-contract",
-        "message-preview-hygiene-contract",
-        "native-webview-external-link-contract",
-        "primitive-touch-and-tabs-contract",
-        "web-api-import-boundary-contract",
-        "web-copy-hygiene-contract",
-        "web-error-localization-contract",
-        "web-i18n-ast-contract",
-        "web-icon-button-tooltip-contract",
-        "web-sdk-transport-contract",
-        "web-view-effect-contract",
-        "worker-edge-cache-origin-contract",
-        "worker-github-api-egress-contract",
+        ...WEB_SRC_CI_CONTRACTS, "canonical-ref-contract", "community-architecture-contract",
+        "native-webview-external-link-contract", "web-view-effect-contract",
       ),
     ],
     [
       "src/web/blog/src/app/page.tsx",
       ciContracts(
-        "brand-font-ssot-contract",
-        "css-testid-prefix-collision-contract",
-        "web-api-import-boundary-contract",
-        "web-copy-hygiene-contract",
-        "web-view-effect-contract",
-        "worker-edge-cache-origin-contract",
+        "brand-font-ssot-contract", "css-testid-prefix-collision-contract", "web-api-import-boundary-contract",
+        "web-copy-hygiene-contract", "web-view-effect-contract", "worker-edge-cache-origin-contract",
       ),
     ],
     [
       "src/shared/src/db/queries/messages.ts",
       ciContracts(
-        "actor-egress-contract",
-        "brand-font-ssot-contract",
-        "canonical-ref-contract",
-        "d1-deprecated-column-contract",
-        "d1-destructive-migration-contract",
-        "d1-dynamic-bind-contract",
-        "message-preview-hygiene-contract",
-        "rate-limit-policy-contract",
-        "shared-extensionless-import-contract",
-        "soft-delete-message-fk-contract",
-        "system-message-type-contract",
-        "worker-edge-cache-origin-contract",
-        "worker-github-api-egress-contract",
-        "workers-stream-and-r2-contract",
+        ...WORKER_DB_CI_CONTRACTS, "d1-dynamic-bind-contract",
+        "shared-extensionless-import-contract", "soft-delete-message-fk-contract",
       ),
     ],
     [
       "src/web/src/app/api/community/channels/route.ts",
       ciContracts(
-        "bot-running-ssot-contract",
-        "brand-font-ssot-contract",
-        "css-testid-prefix-collision-contract",
-        "d1-deprecated-column-contract",
-        "d1-destructive-migration-contract",
-        "d1-mutation-primary-session-contract",
-        "desktop-keepalive-listener-contract",
-        "dom-translation-safety-contract",
-        "ime-keydown-contract",
-        "message-preview-hygiene-contract",
-        "primitive-touch-and-tabs-contract",
-        "web-api-import-boundary-contract",
-        "web-copy-hygiene-contract",
-        "web-error-localization-contract",
-        "web-i18n-ast-contract",
-        "web-icon-button-tooltip-contract",
-        "web-sdk-transport-contract",
-        "web-view-effect-contract",
-        "webview-route-policy-contract",
-        "worker-edge-cache-origin-contract",
-        "worker-github-api-egress-contract",
+        ...WEB_SRC_CI_CONTRACTS, "d1-mutation-primary-session-contract",
+        "web-view-effect-contract", "webview-route-policy-contract",
       ),
     ],
     [
       "src/web/src/lib/community/server/create-server.server.ts",
       ciContracts(
-        "bot-running-ssot-contract",
-        "brand-font-ssot-contract",
-        "canonical-ref-contract",
-        "community-architecture-contract",
-        "css-testid-prefix-collision-contract",
-        "d1-deprecated-column-contract",
-        "d1-destructive-migration-contract",
-        "d1-mutation-primary-session-contract",
-        "desktop-keepalive-listener-contract",
-        "dom-translation-safety-contract",
-        "ime-keydown-contract",
-        "message-preview-hygiene-contract",
-        "native-webview-external-link-contract",
-        "primitive-touch-and-tabs-contract",
+        ...WEB_SRC_CI_CONTRACTS, "canonical-ref-contract", "community-architecture-contract",
+        "d1-mutation-primary-session-contract", "native-webview-external-link-contract",
         "tauri-ipc-error-parity-contract",
-        "web-api-import-boundary-contract",
-        "web-copy-hygiene-contract",
-        "web-error-localization-contract",
-        "web-i18n-ast-contract",
-        "web-icon-button-tooltip-contract",
-        "web-sdk-transport-contract",
-        "worker-edge-cache-origin-contract",
-        "worker-github-api-egress-contract",
       ),
     ],
     [
       "src/web/eslint.config.mjs",
-      ciContracts(
-        "canonical-ref-contract",
-        "eslint-deprecation",
-        "web-icon-button-tooltip-contract",
-      ),
+      ciContracts("canonical-ref-contract", "eslint-deprecation", "web-icon-button-tooltip-contract"),
     ],
     [
       "src/daemon/src/config.ts",
       ciContracts(
-        "canonical-ref-contract",
-        "cli-cold-start-contract",
-        "d1-deprecated-column-contract",
-        "d1-destructive-migration-contract",
-        "daemon-security-contract",
-        "subprocess-env-hygiene-contract",
+        "canonical-ref-contract", "cli-cold-start-contract", "d1-deprecated-column-contract",
+        "d1-destructive-migration-contract", "daemon-security-contract", "subprocess-env-hygiene-contract",
       ),
     ],
     ["src/page-host/wrangler.jsonc", ciContracts()],
     ["src/email-worker/wrangler.toml", ciContracts("workflow-contract")],
     [
       "src/web/src/components/brand/technostalgia-community.css",
-      ciContracts(
-        "bot-running-ssot-contract",
-        "brand-font-ssot-contract",
-        "css-testid-prefix-collision-contract",
-        "d1-deprecated-column-contract",
-        "d1-destructive-migration-contract",
-        "desktop-keepalive-listener-contract",
-        "dom-translation-safety-contract",
-        "ime-keydown-contract",
-        "message-preview-hygiene-contract",
-        "primitive-touch-and-tabs-contract",
-        "theme-pack-contract",
-        "web-api-import-boundary-contract",
-        "web-copy-hygiene-contract",
-        "web-error-localization-contract",
-        "web-i18n-ast-contract",
-        "web-icon-button-tooltip-contract",
-        "web-sdk-transport-contract",
-        "web-view-effect-contract",
-        "worker-edge-cache-origin-contract",
-        "worker-github-api-egress-contract",
-      ),
+      ciContracts(...WEB_SRC_CI_CONTRACTS, "theme-pack-contract", "web-view-effect-contract"),
     ],
-    [
-      "src/web/src/lib/theme/registry.ts",
-      ciContracts(
-        "bot-running-ssot-contract",
-        "brand-font-ssot-contract",
-        "css-testid-prefix-collision-contract",
-        "d1-deprecated-column-contract",
-        "d1-destructive-migration-contract",
-        "desktop-keepalive-listener-contract",
-        "dom-translation-safety-contract",
-        "ime-keydown-contract",
-        "message-preview-hygiene-contract",
-        "primitive-touch-and-tabs-contract",
-        "theme-pack-contract",
-        "web-api-import-boundary-contract",
-        "web-copy-hygiene-contract",
-        "web-error-localization-contract",
-        "web-i18n-ast-contract",
-        "web-icon-button-tooltip-contract",
-        "web-sdk-transport-contract",
-        "worker-edge-cache-origin-contract",
-        "worker-github-api-egress-contract",
-      ),
-    ],
+    ["src/web/src/lib/theme/registry.ts", ciContracts(...WEB_SRC_CI_CONTRACTS, "theme-pack-contract")],
     [
       "src/api/src/routes/health.ts",
       ciContracts(
-        "actor-egress-contract",
-        "api-error-code-contract",
-        "bot-wake-contract",
-        "brand-font-ssot-contract",
-        "canonical-ref-contract",
-        "d1-deprecated-column-contract",
-        "d1-destructive-migration-contract",
-        "d1-mutation-primary-session-contract",
-        "message-preview-hygiene-contract",
-        "rate-limit-policy-contract",
-        "system-message-type-contract",
-        "web-api-import-boundary-contract",
-        "worker-edge-cache-origin-contract",
-        "worker-github-api-egress-contract",
-        "workers-stream-and-r2-contract",
+        ...WORKER_DB_CI_CONTRACTS, "api-error-code-contract", "bot-wake-contract",
+        "d1-mutation-primary-session-contract", "web-api-import-boundary-contract",
       ),
     ],
-    [
-      "src/api/wrangler.toml",
-      ciContracts("canonical-ref-contract", "workflow-contract"),
-    ],
+    ["src/api/wrangler.toml", ciContracts("canonical-ref-contract", "workflow-contract")],
     ["README.md", []],
   ])("matches source-scanning CI contract tests incrementally for %s", (path, expectedContracts) => {
     const result = plan([path])
@@ -2078,13 +1890,11 @@ describe("compatibility and CLI fail-closed behavior", () => {
     "src/web/blog/custom-worker.ts",
     "src/web/auth/src/index.ts",
     "scripts/ci/contracts/worker-edge-cache-origin-contract.ts",
-    "scripts/ci/contracts/worker-edge-cache-origin-contract.test.ts",
+    ciContract("worker-edge-cache-origin-contract"),
   ])("selects worker-edge-cache-origin-contract in affected mode for %s", (path) => {
     const result = plan([path])
     expect(result.full).toBe(false)
-    expect(result.suites.ci_contracts).toContain(
-      "scripts/ci/contracts/worker-edge-cache-origin-contract.test.ts",
-    )
+    expect(result.suites.ci_contracts).toContain(ciContract("worker-edge-cache-origin-contract"))
   })
 
   it.each([
@@ -2092,24 +1902,22 @@ describe("compatibility and CLI fail-closed behavior", () => {
     "src/shared/src/db/queries/community/message-delete.ts",
     "src/web/migrations/0146_bot_trigger_request.sql",
     "scripts/ci/contracts/soft-delete-message-fk-contract.ts",
-    "scripts/ci/contracts/soft-delete-message-fk-contract.test.ts",
+    ciContract("soft-delete-message-fk-contract"),
   ])("selects soft-delete-message-fk-contract in affected mode for single-file change %s", (path) => {
     const result = plan([path])
     expect(result.full).toBe(false)
-    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/soft-delete-message-fk-contract.test.ts")
+    expect(result.suites.ci_contracts).toContain(ciContract("soft-delete-message-fk-contract"))
   })
 
   it.each([
     "src/web/migrations/0187_drop_community_server_official.sql",
     "src/shared/src/db/community-schema.ts",
     "scripts/ci/contracts/d1-destructive-migration-contract.ts",
-    "scripts/ci/contracts/d1-destructive-migration-contract.test.ts",
+    ciContract("d1-destructive-migration-contract"),
   ])("selects d1-destructive-migration-contract in affected mode for single-file change %s", (path) => {
     const result = plan([path])
     expect(result.full).toBe(false)
-    expect(result.suites.ci_contracts).toContain(
-      "scripts/ci/contracts/d1-destructive-migration-contract.test.ts",
-    )
+    expect(result.suites.ci_contracts).toContain(ciContract("d1-destructive-migration-contract"))
   })
 
   it.each([
@@ -2119,13 +1927,11 @@ describe("compatibility and CLI fail-closed behavior", () => {
     "src/daemon/src/clones/runtime.ts",
     "src/ws-do/src/ws-durable/machine-ready.ts",
     "scripts/ci/contracts/write-fence-contract.ts",
-    "scripts/ci/contracts/write-fence-contract.test.ts",
+    ciContract("write-fence-contract"),
   ])("selects write-fence-contract in affected mode for single-file change %s", (path) => {
     const result = plan([path])
     expect(result.full).toBe(false)
-    expect(result.suites.ci_contracts).toContain(
-      "scripts/ci/contracts/write-fence-contract.test.ts",
-    )
+    expect(result.suites.ci_contracts).toContain(ciContract("write-fence-contract"))
   })
 
   it.each([
@@ -2144,7 +1950,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
   ])("selects theme-pack-contract in affected mode for single-file change %s", (path) => {
     const result = plan([path])
     expect(result.full).toBe(false)
-    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/theme-pack-contract.test.ts")
+    expect(result.suites.ci_contracts).toContain(ciContract("theme-pack-contract"))
   })
 
   it.each([
@@ -2154,9 +1960,9 @@ describe("compatibility and CLI fail-closed behavior", () => {
   ])("selects web-icon-button-tooltip-contract in affected mode for %s", (path) => {
     const result = plan([path])
     expect(result.full).toBe(false)
-    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts")
-    expect(result.suites.ci_contracts).not.toContain("scripts/ci/contracts/queue-migration.test.ts")
-    expect(result.suites.ci_contracts).not.toContain("scripts/ci/contracts/workspace-version-cohort.test.ts")
+    expect(result.suites.ci_contracts).toContain(ciContract("web-icon-button-tooltip-contract"))
+    expect(result.suites.ci_contracts).not.toContain(ciContract("queue-migration"))
+    expect(result.suites.ci_contracts).not.toContain(ciContract("workspace-version-cohort"))
   })
 
   it.each([
@@ -2166,15 +1972,15 @@ describe("compatibility and CLI fail-closed behavior", () => {
   ])("selects oxlint-tsc-config contract in affected mode for %s", (path) => {
     const result = plan([path])
     expect(result.full).toBe(false)
-    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/oxlint-tsc-config.test.ts")
+    expect(result.suites.ci_contracts).toContain(ciContract("oxlint-tsc-config"))
   })
 
   it.each([
-    ["src/web/.dev.vars.example", "scripts/ci/contracts/predev.test.ts", "scripts/ci/contracts/generate-readme-badges.test.ts"],
-    ["src/api/.dev.vars.example", "scripts/ci/contracts/predev.test.ts", "scripts/ci/contracts/generate-readme-badges.test.ts"],
-    ["src/email-worker/.dev.vars.example", "scripts/ci/contracts/predev.test.ts", "scripts/ci/contracts/generate-readme-badges.test.ts"],
-    ["src/queue-worker/.dev.vars.example", "scripts/ci/contracts/predev.test.ts", "scripts/ci/contracts/generate-readme-badges.test.ts"],
-    ["src/web/src/app/favicon.ico", "scripts/ci/contracts/generate-readme-badges.test.ts", "scripts/ci/contracts/predev.test.ts"],
+    ["src/web/.dev.vars.example", ciContract("predev"), ciContract("generate-readme-badges")],
+    ["src/api/.dev.vars.example", ciContract("predev"), ciContract("generate-readme-badges")],
+    ["src/email-worker/.dev.vars.example", ciContract("predev"), ciContract("generate-readme-badges")],
+    ["src/queue-worker/.dev.vars.example", ciContract("predev"), ciContract("generate-readme-badges")],
+    ["src/web/src/app/favicon.ico", ciContract("generate-readme-badges"), ciContract("predev")],
   ])("selects root script contract in affected mode for %s", (path, expectedContract, unrelatedContract) => {
     const result = plan([path])
     expect(result.full).toBe(false)
@@ -2184,8 +1990,8 @@ describe("compatibility and CLI fail-closed behavior", () => {
   })
 
   it.each([
-    "scripts/ci/contracts/predev.test.ts",
-    "scripts/ci/contracts/generate-readme-badges.test.ts",
+    ciContract("predev"),
+    ciContract("generate-readme-badges"),
   ])("scopes direct edits to %s incrementally without db_query_check", (path) => {
     const result = plan([path])
     expect(result.full).toBe(false)
@@ -2200,23 +2006,20 @@ describe("compatibility and CLI fail-closed behavior", () => {
     const mainSmoke = plan(["src/web/src/components/community/messages/example.tsx"], { mainSmoke: true })
     expect(mainSmoke.suites.ci_contracts).toEqual([])
 
-    const tamperedUnknown = structuredClone(communityView)
-    tamperedUnknown.suites.ci_contracts.push("scripts/ci/not-declared.test.ts")
-    expect(() => validateExecutionPlan(resignPlan(tamperedUnknown))).toThrow("CI contract tests")
+    expect(() => validateExecutionPlan(resignMutated(communityView, (d) => {
+      d.suites.ci_contracts.push("scripts/ci/not-declared.test.ts")
+    }))).toThrow("CI contract tests")
 
-    const tamperedMainSmoke = structuredClone(mainSmoke)
-    tamperedMainSmoke.suites.ci_contracts = ["scripts/ci/contracts/web-view-effect-contract.test.ts"]
-    expect(() => validateExecutionPlan(resignPlan(tamperedMainSmoke))).toThrow("CI contract tests")
+    expect(() => validateExecutionPlan(resignMutated(mainSmoke, (d) => {
+      d.suites.ci_contracts = [ciContract("web-view-effect-contract")]
+    }))).toThrow("CI contract tests")
   })
 
   it("writes a full plan when the diff cannot be resolved", () => {
     withScopeCliOutputs(({ output, planFile, summary }) => {
-      runFixtureCli(["--ui-shards", "1",
-        "--base", "missing-base",
-        "--head", "missing-head",
-        "--output", output,
-        "--plan-file", planFile,
-        "--summary", summary,
+      runFixtureCli([
+        "--ui-shards", "1", "--base", "missing-base", "--head", "missing-head",
+        "--output", output, "--plan-file", planFile, "--summary", summary,
       ])
       const values = readFileSync(output, "utf8")
       const writtenPlan = JSON.parse(readFileSync(planFile, "utf8"))
@@ -2233,21 +2036,12 @@ describe("compatibility and CLI fail-closed behavior", () => {
 
   it("writes every canonical artifact for an explicit diagnostic full run", () => {
     withScopeCliOutputs(({ output, planFile, summary }) => {
-      runFixtureCli(["--ui-shards", "1",
-        "--force-full",
-        "--diagnostic-only",
-        "--output", output,
-        "--plan-file", planFile,
-        "--summary", summary,
+      runFixtureCli([
+        "--ui-shards", "1", "--force-full", "--diagnostic-only",
+        "--output", output, "--plan-file", planFile, "--summary", summary,
       ])
-
       const writtenPlan = JSON.parse(readFileSync(planFile, "utf8"))
-      expect(writtenPlan).toMatchObject({
-        full: true,
-        full_reason: "forced",
-        diagnostic_only: true,
-        changes: [],
-      })
+      expect(writtenPlan).toMatchObject({ full: true, full_reason: "forced", diagnostic_only: true, changes: [] })
       expect(readFileSync(output, "utf8")).toContain(`plan_hash=${writtenPlan.plan_hash}`)
       expect(readFileSync(summary, "utf8")).toContain("- none")
       expect(readFileSync(summary, "utf8")).not.toContain("Fail-closed reason:")
@@ -2255,10 +2049,12 @@ describe("compatibility and CLI fail-closed behavior", () => {
   })
 
   it("reads a real Git diff and prints its canonical plan when no output file is requested", () => {
-    const fixture = gitDiffFixture()
-    const summary = join(fixture.root, "summary.md")
-    try {
-      const written = runFixtureCli(["--ui-shards", "1", "--base", "HEAD^", "--head", "HEAD", "--main-smoke", "--summary", summary], fixture.root)
+    withGitDiffFixture((fixture) => {
+      const summary = join(fixture.root, "summary.md")
+      const written = runFixtureCli(
+        ["--ui-shards", "1", "--base", "HEAD^", "--head", "HEAD", "--main-smoke", "--summary", summary],
+        fixture.root,
+      )
       const writtenPlan = JSON.parse(written)
       expect(writtenPlan.full).toBe(false)
       expect(writtenPlan.execution_mode).toBe("main-smoke")
@@ -2266,29 +2062,24 @@ describe("compatibility and CLI fail-closed behavior", () => {
       expect(writtenPlan.head_sha).toBe("HEAD")
       expect(writtenPlan.changes).toEqual([{ status: "A", path: fixture.changedPath }])
       expect(readFileSync(summary, "utf8")).toContain(fixture.changedPath)
-    } finally {
-      fixture.cleanup()
-    }
+    })
   })
 
   it.each([
     ["src/benchmark/src/cli.mjs", false],
     ["src/web/auth/index.ts", false],
   ])("applies main-push policy through the actual CLI diff for %s", (path, full) => {
-    const fixture = gitDiffFixture(String(path))
-    const output = join(fixture.root, "projection")
-    const planFile = join(fixture.root, "plan.json")
-    try {
-      execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/runners/changed-scopes.mjs")), "--ui-shards", "1", "--base", "HEAD^", "--head", "HEAD", "--main-smoke", "--output", output, "--plan-file", planFile], {
-        cwd: fixture.root,
-        env: cleanGitEnvironment(),
-      })
+    withGitDiffFixture((fixture) => {
+      const output = join(fixture.root, "projection")
+      const planFile = join(fixture.root, "plan.json")
+      runFixtureCli([
+        "--ui-shards", "1", "--base", "HEAD^", "--head", "HEAD",
+        "--main-smoke", "--output", output, "--plan-file", planFile,
+      ], fixture.root)
       const result = JSON.parse(readFileSync(planFile, "utf8"))
       expect(result.full).toBe(full)
       expect(result.changes).toEqual([{ status: "M", path }])
-    } finally {
-      fixture.cleanup()
-    }
+    }, String(path))
   })
 
   describe("actual package-version diff", () => {
@@ -2299,10 +2090,10 @@ describe("compatibility and CLI fail-closed behavior", () => {
     it("enables the compatibility gate", () => {
       const output = join(fixture.root, "projection")
       const planFile = join(fixture.root, "plan.json")
-      execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/runners/changed-scopes.mjs")), "--ui-shards", "1", "--base", "HEAD^", "--head", "HEAD", "--output", output, "--plan-file", planFile], {
-        cwd: fixture.root,
-        env: cleanGitEnvironment(),
-      })
+      runFixtureCli([
+        "--ui-shards", "1", "--base", "HEAD^", "--head", "HEAD",
+        "--output", output, "--plan-file", planFile,
+      ], fixture.root)
       const result = JSON.parse(readFileSync(planFile, "utf8"))
       expect(result.compatibility.resizable_panels).toBe(true)
       expect(result.jobs.ui_e2e).toBe(true)
@@ -2326,81 +2117,71 @@ describe("compatibility and CLI fail-closed behavior", () => {
       jobs: { test_linux: true },
       full: false,
       paths: ["src/web/src/components/a.tsx"],
-      changes: [{ status: "M", path: "src/web/src/components/a.tsx" }],
+      changes: modified("src/web/src/components/a.tsx"),
       suites: { smoke: [], unit_tasks: ["@alook/web#test"], linux: [] },
     }
+    const planWith = (paths: string[], extra: Record<string, unknown> = {}) => ({
+      ...base,
+      paths,
+      changes: modified(...paths),
+      ...extra,
+    })
     expect(unitShardCount({ ...base, jobs: { test_linux: false } })).toBe(0)
     expect(createUnitMatrix({ ...base, jobs: { test_linux: false } })).toEqual({ include: [] })
     expect(unitShardCount({ ...base, suites: { ...base.suites, smoke: ["src/shared/src/refs.test.ts"] } })).toBe(1)
     expect(unitShardCount(base)).toBe(1)
-    expect(unitShardCount({ ...base, paths: ["src/web/src/components/new.tsx"], changes: [{ status: "A", path: "src/web/src/components/new.tsx" }] })).toBe(1)
+    expect(unitShardCount({
+      ...base,
+      paths: ["src/web/src/components/new.tsx"],
+      changes: [{ status: "A", path: "src/web/src/components/new.tsx" }],
+    })).toBe(1)
     for (const corePath of [
       "src/web/src/hooks/use-chat.ts",
       "src/web/src/stores/community/chat.ts",
       "src/web/src/lib/a.ts",
       "src/web/src/contexts/auth-context.tsx",
     ]) {
-      expect(unitShardCount({
-        ...base,
-        paths: [corePath],
-        changes: [{ status: "M", path: corePath }],
-      }), corePath).toBe(4)
+      expect(unitShardCount(planWith([corePath])), corePath).toBe(4)
     }
     for (const coreTestOnlyPath of [
       "src/web/src/hooks/use-foo.test.ts",
       "src/web/src/hooks/community/use-chat.dom.test.tsx",
       "src/web/src/lib/a.spec.ts",
     ]) {
-      expect(unitShardCount({
-        ...base,
-        paths: [coreTestOnlyPath],
-        changes: [{ status: "M", path: coreTestOnlyPath }],
-      }), coreTestOnlyPath).toBe(1)
+      expect(unitShardCount(planWith([coreTestOnlyPath])), coreTestOnlyPath).toBe(1)
     }
-    expect(unitShardCount({
-      ...base,
-      paths: ["src/web/src/hooks/use-foo.ts", "src/web/src/hooks/use-foo.test.ts"],
-      changes: [
-        { status: "M", path: "src/web/src/hooks/use-foo.ts" },
-        { status: "M", path: "src/web/src/hooks/use-foo.test.ts" },
-      ],
-    })).toBe(4)
-    expect(unitShardCount({
-      ...base,
-      paths: ["src/web/src/lib/a.ts"],
-      changes: [{ status: "M", path: "src/web/src/lib/a.ts" }],
+    expect(unitShardCount(planWith(["src/web/src/hooks/use-foo.ts", "src/web/src/hooks/use-foo.test.ts"]))).toBe(4)
+    expect(unitShardCount(planWith(["src/web/src/lib/a.ts"], {
       suites: { smoke: [], unit_tasks: ["@alook/daemon#test"], linux: [] },
-    })).toBe(1)
+    }))).toBe(1)
     expect(unitShardCount({ ...base, changes: [{ status: "D", path: "src/web/src/lib/old.ts" }] })).toBe(12)
-    expect(unitShardCount({ ...base, changes: [{ status: "R100", old_path: "src/web/src/lib/a.ts", path: "src/web/src/lib/b.ts" }] })).toBe(12)
-    expect(unitShardCount({ ...base, paths: ["src/web/vitest.dom.config.mts"], changes: [{ status: "M", path: "src/web/vitest.dom.config.mts" }] })).toBe(12)
+    expect(unitShardCount({
+      ...base,
+      changes: [{ status: "R100", old_path: "src/web/src/lib/a.ts", path: "src/web/src/lib/b.ts" }],
+    })).toBe(12)
+    expect(unitShardCount(planWith(["src/web/vitest.dom.config.mts"]))).toBe(12)
     expect(unitShardCount({ ...base, full: true })).toBe(12)
     expect(hasRuntimeUnitTasks({ ...base, full: true })).toBe(true)
     expect(hasRuntimeUnitTasks(base)).toBe(false)
-    expect(hasRuntimeUnitTasks({ ...base, suites: { ...base.suites, smoke: ["src/shared/src/refs.test.ts"] }, full: true })).toBe(false)
-    expect(hasRuntimeUnitTasks({ ...base, suites: { ...base.suites, unit_tasks: ["@alook/ws-do#test:runtime"] } })).toBe(true)
+    expect(hasRuntimeUnitTasks({
+      ...base,
+      suites: { ...base.suites, smoke: ["src/shared/src/refs.test.ts"] },
+      full: true,
+    })).toBe(false)
+    expect(hasRuntimeUnitTasks({
+      ...base,
+      suites: { ...base.suites, unit_tasks: ["@alook/ws-do#test:runtime"] },
+    })).toBe(true)
     expect(createUnitMatrix({ ...base, full: true })).toEqual({
       include: Array.from({ length: 12 }, (_, index) => ({ shard: index + 1, total: 13 })),
     })
     const manyNonCoreWebPaths = Array.from({ length: 25 }, (_, i) => `src/web/src/components/f${i}.tsx`)
-    expect(unitShardCount({
-      ...base,
-      paths: manyNonCoreWebPaths,
-      changes: manyNonCoreWebPaths.map((path) => ({ status: "M", path })),
-    })).toBe(2)
-    const manyWithCorePath = [...manyNonCoreWebPaths, "src/web/src/hooks/use-shared.ts"]
-    expect(unitShardCount({
-      ...base,
-      paths: manyWithCorePath,
-      changes: manyWithCorePath.map((path) => ({ status: "M", path })),
-    })).toBe(4)
+    expect(unitShardCount(planWith(manyNonCoreWebPaths))).toBe(2)
+    expect(unitShardCount(planWith([...manyNonCoreWebPaths, "src/web/src/hooks/use-shared.ts"]))).toBe(4)
 
-    const sharedFanOutPlan = {
-      ...base,
-      paths: ["src/shared/src/community-capabilities.ts"],
-      changes: [{ status: "M", path: "src/shared/src/community-capabilities.ts" }],
+    const sharedFanOutPlan = planWith(["src/shared/src/community-capabilities.ts"], {
       suites: { smoke: [], unit_tasks: ["@alook/shared#test", "@alook/web#test"], linux: [] },
-    }
+    })
     expect(unitShardCount(sharedFanOutPlan)).toBe(12)
     expect(createUnitMatrix(sharedFanOutPlan).include).toHaveLength(12)
 
@@ -2520,20 +2301,16 @@ function findContractManifestPrefixGaps(manifest: ReturnType<typeof loadScopeMan
 describe("CI contract manifest coverage meta-contract", () => {
   it("registers every scripts/ci/contracts/*.test.ts and covers every scanned repo directory", () => {
     expect(findContractManifestPrefixGaps(loadScopeManifest())).toEqual([])
-    expect(plan(["tests/integration/daemon/vitest.config.mts"]).suites.ci_contracts)
-      .toContain("scripts/ci/contracts/daemon-vitest-shared-alias-contract.test.ts")
-    expect(plan(["src/shared/package.json"]).suites.ci_contracts)
-      .toContain("scripts/ci/contracts/daemon-vitest-shared-alias-contract.test.ts")
-    expect(plan(["src/ws-do/src/routes/health.ts"]).suites.ci_contracts)
-      .toContain("scripts/ci/contracts/rate-limit-policy-contract.test.ts")
-    expect(plan(["src/ws-do/src/ws-durable/user-auth.ts"]).suites.ci_contracts)
-      .toContain("scripts/ci/contracts/ws-socket-io-contract.test.ts")
-    expect(plan(["src/page-host/wrangler.jsonc"]).suites.ci_contracts)
-      .toContain("scripts/ci/contracts/worker-analytics-contract.test.ts")
-    expect(plan(["src/shared/src/analytics/events.ts"]).suites.ci_contracts)
-      .toContain("scripts/ci/contracts/worker-analytics-contract.test.ts")
-    expect(plan(["src/web/src/lib/query-persister.cold-restore.test.ts"]).suites.ci_contracts)
-      .toContain("scripts/ci/contracts/vitest-fake-timers-idb-contract.test.ts")
+    const contractsFor = (path: string) => plan([path]).suites.ci_contracts
+    expect(contractsFor("tests/integration/daemon/vitest.config.mts"))
+      .toContain(ciContract("daemon-vitest-shared-alias-contract"))
+    expect(contractsFor("src/shared/package.json")).toContain(ciContract("daemon-vitest-shared-alias-contract"))
+    expect(contractsFor("src/ws-do/src/routes/health.ts")).toContain(ciContract("rate-limit-policy-contract"))
+    expect(contractsFor("src/ws-do/src/ws-durable/user-auth.ts")).toContain(ciContract("ws-socket-io-contract"))
+    expect(contractsFor("src/page-host/wrangler.jsonc")).toContain(ciContract("worker-analytics-contract"))
+    expect(contractsFor("src/shared/src/analytics/events.ts")).toContain(ciContract("worker-analytics-contract"))
+    expect(contractsFor("src/web/src/lib/query-persister.cold-restore.test.ts"))
+      .toContain(ciContract("vitest-fake-timers-idb-contract"))
     const waeReportPlan = plan(["scripts/analytics/wae-report.mjs"])
     expect(waeReportPlan.full).toBe(true)
     expect(waeReportPlan.full_reason).toBe("policy_change")

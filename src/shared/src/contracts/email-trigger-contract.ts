@@ -4,32 +4,20 @@ import {
   EMAIL_ADDRESS_MAX_LENGTH,
   EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH,
   EMAIL_FOLDER_MAX_LENGTH,
-  EMAIL_LOCAL_PART_MAX_LENGTH,
   EMAIL_MAX_ATTACHMENTS,
-  EMAIL_OUTBOUND_POLICIES,
-  EMAIL_READ_SCOPES,
   EMAIL_SNIPPET_MAX_LENGTH,
   EMAIL_SUBJECT_MAX_LENGTH,
   EmailIdStr,
   EmailOutboundPolicySchema,
   EmailReadScopeSchema,
-  EmailSendApprovalCardCreateSchema,
-  EmailSendApprovalEmbedSchema,
-  EmailSendApprovalStatusSchema,
   EmailSha256HexSchema,
-  MailSendApprovalAttachmentSummarySchema,
   MailSendApprovalSummarySchema,
   SafeEmailHeaderStringSchema,
   StrictEmailAddressSchema,
   containsForbiddenHeaderChars,
-  extractEmailSendApprovalEmbed,
-  normalizeStrictEmailAddress,
   safeTrimmedHeader,
   type EmailOutboundPolicy,
   type EmailReadScope,
-  type EmailSendApprovalEmbed,
-  type EmailSendApprovalStatus,
-  type MailSendApprovalSummary,
 } from "./email-send-approval-embed";
 export {
   EMAIL_ADDRESS_MAX_LENGTH,
@@ -58,7 +46,7 @@ export {
   type EmailSendApprovalEmbed,
   type EmailSendApprovalStatus,
   type MailSendApprovalSummary,
-};
+} from "./email-send-approval-embed";
 
 export const EMAIL_CONNECTOR_CAPABILITY = "email-connector-v1";
 export const EMAIL_OAUTH_CAPABILITY = "email-oauth-v1";

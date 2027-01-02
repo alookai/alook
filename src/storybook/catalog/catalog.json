@@ -9300,12 +9300,8 @@
       "source": "src/web/src/components/community/shell/web-desktop-download-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "LazyPairMachineSheet",
         "PlatformBadgeIcon",
         "WebDesktopDownloadDialog",
-        "WebDesktopDownloadPrompt",
-        "WebDesktopDownloadPromptGate",
-        "WebDesktopDownloadPromptLive",
         "WebMobileWelcomeDialog"
       ],
       "kind": "direct",

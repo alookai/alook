@@ -332,6 +332,57 @@ function setupDeferredTokens() {
   return { first, second }
 }
 
+const latestSocket = () => MockWebSocket.instances.at(-1)!
+
+async function advanceAndFlush(ms: number) {
+  await vi.advanceTimersByTimeAsync(ms)
+  await flushPromises()
+}
+
+async function dialAfter(ms: number) {
+  setupTokenFetch()
+  await advanceAndFlush(ms)
+  return latestSocket()
+}
+
+function stubWindowLocation(location: Record<string, unknown>) {
+  const prev = mockWindow.location
+  onTestCleanup(() => {
+    mockWindow.location = prev
+  })
+  mockWindow.location = location as unknown as typeof mockWindow.location
+}
+
+function stubMathRandom(value: number) {
+  const spy = vi.spyOn(Math, "random").mockReturnValue(value)
+  onTestCleanup(() => spy.mockRestore())
+  return spy
+}
+
+const WIN_DESKTOP = { clientType: "desktop", platform: "windows" } as const
+
+const probeMatch = (target: string, outcome: string, extra?: Record<string, unknown>) =>
+  expect.objectContaining({
+    kind: "operation",
+    name: "ws.network_probe",
+    surface: "native",
+    target,
+    outcome,
+    ...extra,
+  })
+
+async function setupAnalyticsSpy(eventName: string, resetModules = true) {
+  if (resetModules) vi.resetModules()
+  const analytics = await import("@/lib/analytics-foundation")
+  const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
+  onTestCleanup(() => {
+    cleanupAllEffects()
+    trackSpy.mockRestore()
+  })
+  const events = () => trackSpy.mock.calls.map((c) => c[0]).filter((e) => e.name === eventName)
+  return { trackSpy, events }
+}
+
 function installNativeLifecycleMock(
   config: { registrationId?: number; suspended?: boolean } | ((command: string) => Promise<unknown>) = {},
 ) {
@@ -352,7 +403,8 @@ function installNativeLifecycleMock(
     __TAURI__: { core: { Channel, invoke } },
     __ALOOK_NATIVE_RUNTIME__: { formFactor: "mobile" },
   })
-  return { channels, invoke }
+  const emit = (payload?: unknown) => channels[0]!.onmessage(payload)
+  return { channels, invoke, emit }
 }
 
 function resetHookCounters() {
@@ -464,15 +516,11 @@ describe("useUserWs", () => {
 
   async function closeAndAdvanceReconnect(ws: MockWebSocket, delayMs = 2_000, code?: number, reason?: string) {
     ws.simulateClose(code, reason)
-    setupTokenFetch()
-    await vi.advanceTimersByTimeAsync(delayMs)
-    await flushPromises()
-    return MockWebSocket.instances.at(-1)!
+    return dialAfter(delayMs)
   }
 
   async function advanceValidationTimeout(mod: Awaited<ReturnType<typeof startHook>>) {
-    await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS)
-    await flushPromises()
+    await advanceAndFlush(mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS)
   }
 
   async function mountSdkReconnectOpen() {
@@ -952,8 +1000,7 @@ describe("useUserWs", () => {
     expect(phases.at(-1)).toBe("reconnecting")
 
     // Reconnect backoff must proceed normally (not treated as permanent/auth rejection).
-    await vi.advanceTimersByTimeAsync(1_500)
-    await flushPromises()
+    await advanceAndFlush(1_500)
     expect(MockWebSocket.instances).toHaveLength(2)
     MockWebSocket.instances[1]!.authenticate()
     expect(phases.at(-1)).toBe("authenticated")
@@ -1210,8 +1257,7 @@ describe("useUserWs", () => {
 
     expect(signal).toBeInstanceOf(AbortSignal)
     expect(signal?.aborted).toBe(false)
-    await vi.advanceTimersByTimeAsync(10_000)
-    await flushPromises()
+    await advanceAndFlush(10_000)
     expect(signal?.aborted).toBe(true)
 
     effectCleanup?.()
@@ -1782,8 +1828,7 @@ describe("useUserWs", () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(first.closed).toBe(true)
 
-    await vi.advanceTimersByTimeAsync(2_000)
-    await flushPromises()
+    await advanceAndFlush(2_000)
     expect(mockFetch).toHaveBeenCalledTimes(fetchCount + 1)
     expect(MockWebSocket.instances).toHaveLength(2)
   })
@@ -1928,8 +1973,7 @@ describe("useUserWs", () => {
     ws.authenticate()
 
     dispatchHiddenToVisible()
-    await vi.advanceTimersByTimeAsync(1_000)
-    await flushPromises()
+    await advanceAndFlush(1_000)
 
     expect(onDisconnect).toHaveBeenCalledOnce()
     expectReplacedOnce(ws)
@@ -2445,22 +2489,22 @@ describe("useUserWs", () => {
   })
 
   it("parks on native suspend even with visible DOM and retains an early native resume until visible", async () => {
-    const { channels, invoke } = installNativeLifecycleMock({ registrationId: 1 })
+    const { invoke, emit } = installNativeLifecycleMock({ registrationId: 1 })
     const onForeground = vi.fn()
     const onConnectionStateChange = vi.fn()
     const { ws } = await mountAuthenticated({ onForeground, onConnectionStateChange })
     const sent = ws.sent.length
-    channels[0]!.onmessage("suspended")
+    emit("suspended")
     dispatchWindowFocus()
     await vi.advanceTimersByTimeAsync(40_000)
     expect(ws.sent).toHaveLength(sent)
     expect(ws.closed).toBe(false)
     expect(onConnectionStateChange).toHaveBeenLastCalledWith("suspended")
     mockDocument.visibilityState = "hidden"
-    channels[0]!.onmessage("resumed")
+    emit("resumed")
     expect(onForeground).not.toHaveBeenCalled()
     setVisibility("visible")
-    channels[0]!.onmessage("resumed")
+    emit("resumed")
     mockDocument.dispatch("resume")
     dispatchPageShow(true)
     expect(onForeground).toHaveBeenCalledOnce()
@@ -2468,21 +2512,21 @@ describe("useUserWs", () => {
     expect(MockWebSocket.instances).toHaveLength(1)
     cleanupAllEffects()
     expect(invoke).toHaveBeenLastCalledWith("window_lifecycle_unlisten", { registrationId: 1 })
-    channels[0]!.onmessage("resumed")
+    emit("resumed")
     expect(onForeground).toHaveBeenCalledOnce()
   })
 
   it("keeps DOM recovery available when native lifecycle channel registration fails", async () => {
     const registration = deferred<{ registrationId: number; suspended: boolean }>()
-    const { channels } = installNativeLifecycleMock(() => registration.promise)
+    const { emit } = installNativeLifecycleMock(() => registration.promise)
     const onForeground = vi.fn()
     const onConnectionStateChange = vi.fn()
     const { ws } = await mountAuthenticated({ onForeground, onConnectionStateChange })
-    channels[0]!.onmessage("suspended")
+    emit("suspended")
     registration.reject(new Error("permission denied"))
     await flushPromises()
     dispatchHiddenToVisible()
-    channels[0]!.onmessage("suspended")
+    emit("suspended")
     expect(onForeground).toHaveBeenCalledOnce()
     expect(connectionPings(ws)).toHaveLength(1)
     expect(MockWebSocket.instances).toEqual([ws])
@@ -2522,13 +2566,13 @@ describe("useUserWs", () => {
   })
 
   it("skips connection.ping and reconnects immediately after long native suspend", async () => {
-    const { channels } = installNativeLifecycleMock({ registrationId: 9 })
+    const { emit } = installNativeLifecycleMock({ registrationId: 9 })
     const onForeground = vi.fn()
     const { mod, ws: first } = await mountAuthenticated({ onForeground })
 
-    channels[0]!.onmessage("suspended")
+    emit("suspended")
     await vi.advanceTimersByTimeAsync(mod.WS_LONG_SUSPEND_RECONNECT_MS)
-    channels[0]!.onmessage("resumed")
+    emit("resumed")
     await flushPromises()
 
     expect(onForeground).toHaveBeenCalledOnce()
@@ -2543,7 +2587,7 @@ describe("useUserWs", () => {
   })
 
   it("uses short foreground validation timeout and reconnects with zero backoff on short-suspend zombie socket", async () => {
-    vi.spyOn(Math, "random").mockReturnValue(0.99)
+    stubMathRandom(0.99)
     const { mod, ws: first } = await mountAuthenticated()
 
     setVisibility("hidden")
@@ -2557,15 +2601,13 @@ describe("useUserWs", () => {
     expect(first.closed).toBe(false)
     expect(MockWebSocket.instances).toHaveLength(1)
 
-    await vi.advanceTimersByTimeAsync(1)
-    await flushPromises()
+    await advanceAndFlush(1)
     expectReplacedOnce(first)
   })
 
   it("sends throttled connection.ping every 10m in foreground and raw ping in between without waking while backgrounded", async () => {
     const { mod, ws } = await mountAuthenticated()
 
-    // Simulate 31 minutes of continuous foreground viewing, answering every ping/connection.ping.
     const totalTicks = Math.floor((31 * 60_000) / 15_000)
     for (let tick = 0; tick < totalTicks; tick++) {
       const beforeLen = ws.sent.length
@@ -2586,7 +2628,6 @@ describe("useUserWs", () => {
     expect(connectionPings(ws)).toHaveLength(3)
     expect(rawPings(ws)).toHaveLength(totalTicks - 3)
 
-    // Going to background stops heartbeat pings completely (zero DO wakes while hidden).
     const pingsBeforeHidden = connectionPings(ws).length
     const rawBeforeHidden = rawPings(ws).length
     setVisibility("hidden")
@@ -2596,15 +2637,13 @@ describe("useUserWs", () => {
   })
 
   it("reuses the SDK session on port-offset single-runtime stacks (3000 -> 3100) while preserving split-port discovery (8789)", async () => {
-    const originalLocation = mockWindow.location
+    stubWindowLocation({ origin: "http://localhost:3100", port: "3100" })
     onTestCleanup(() => {
-      mockWindow.location = originalLocation
       vi.stubEnv("NEXT_PUBLIC_WS_DO_PORT", "8789")
       vi.resetModules()
     })
     vi.stubEnv("NEXT_PUBLIC_WS_DO_PORT", "3000")
     vi.resetModules()
-    mockWindow.location = { origin: "http://localhost:3100", port: "3100" } as typeof mockWindow.location
     mockSdkSession.set(sdkSession("user-1", "sdk-s1", "tok-u1"))
 
     const mod = await mountHook(vi.fn(), { viewerUserId: "user-1", communityContract: BUSINESS_SCHEMA_VERSION })
@@ -2612,15 +2651,13 @@ describe("useUserWs", () => {
     expect(MockWebSocket.instances).toHaveLength(1)
     expect(MockWebSocket.instances[0]!.url).toBe("ws://localhost:3100/api/ws/user?userId=user-1")
 
-    // Switching viewerUserId resets wsPortRef to the same-origin port (3100), not 3000.
     mockSdkSession.set(sdkSession("user-2", "sdk-s2", "tok-u2"))
     resetHookCounters()
     mod.useUserWs(vi.fn(), { viewerUserId: "user-2", communityContract: BUSINESS_SCHEMA_VERSION })
     await flushPromises()
     expect(mockFetch).not.toHaveBeenCalled()
-    expect(MockWebSocket.instances.at(-1)!.url).toBe("ws://localhost:3100/api/ws/user?userId=user-2")
+    expect(latestSocket().url).toBe("ws://localhost:3100/api/ws/user?userId=user-2")
 
-    // Split-port local dev (NEXT_PUBLIC_WS_DO_PORT=8789) keeps bootstrap /api/ws/token discovery.
     resetMockState()
     vi.stubEnv("NEXT_PUBLIC_WS_DO_PORT", "8789")
     vi.resetModules()
@@ -2631,8 +2668,7 @@ describe("useUserWs", () => {
     await mountHook(vi.fn(), { viewerUserId: "user-1", communityContract: BUSINESS_SCHEMA_VERSION })
     expect(mockFetch).toHaveBeenCalledTimes(1)
     expect(mockFetch).toHaveBeenCalledWith(
-      "/api/ws/token",
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      "/api/ws/token", expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
     expect(MockWebSocket.instances[0]!.url).toBe("ws://localhost:8789/api/ws/user?userId=user-1")
   })
@@ -2839,12 +2875,11 @@ describe("useUserWs", () => {
     const { resetClientErrorTelemetryForTests } = await import("@alook/shared/client-errors")
     const { reconcileOnlineManager } = await import("./use-user-ws-helpers")
     const sentBeacons: Array<{ url: string; body: string }> = []
-    const prevLocation = mockWindow.location
     const nav = mockNavigator as { onLine: boolean; sendBeacon?: (url: string, data?: Blob) => boolean }
     const prevSendBeacon = nav.sendBeacon
     resetClientErrorTelemetryForTests()
+    stubWindowLocation({ origin: "https://alook.ai", hostname: "alook.ai", pathname: "/c/channels/s1/c1" })
     onTestCleanup(() => {
-      mockWindow.location = prevLocation
       if (prevSendBeacon === undefined) delete nav.sendBeacon
       else nav.sendBeacon = prevSendBeacon
       Reflect.deleteProperty(mockWindow, "__ALOOK_NATIVE_RUNTIME__")
@@ -2852,24 +2887,17 @@ describe("useUserWs", () => {
       mockNavigator.onLine = true
       resetClientErrorTelemetryForTests()
     })
-    mockWindow.location = {
-      origin: "https://alook.ai",
-      hostname: "alook.ai",
-      pathname: "/c/channels/s1/c1",
-    } as unknown as typeof mockWindow.location
     nav.sendBeacon = (url: string, data?: Blob) => {
       if (data) void data.text().then((body) => sentBeacons.push({ url, body }))
       return true
     }
 
-    // Normal online traffic: onlineManager already online -> zero telemetry
     mockNavigator.onLine = true
     onlineManager.setOnline(true)
     reconcileOnlineManager()
     await flushPromises()
     expect(sentBeacons).toHaveLength(0)
 
-    // Actually offline: navigator.onLine === false -> zero telemetry and stays offline
     mockNavigator.onLine = false
     onlineManager.setOnline(false)
     reconcileOnlineManager()
@@ -2877,7 +2905,6 @@ describe("useUserWs", () => {
     expect(onlineManager.isOnline()).toBe(false)
     expect(sentBeacons).toHaveLength(0)
 
-    // Genuine self-heal while navigator.onLine === true -> flips online and emits sync_online_reconciled once
     Object.assign(mockWindow, { __ALOOK_NATIVE_RUNTIME__: { appVersion: "0.2.7" } })
     mockNavigator.onLine = true
     reconcileOnlineManager()
@@ -2896,21 +2923,15 @@ describe("useUserWs", () => {
       state: expect.objectContaining({ shellVersion: "0.2.7" }),
     })
 
-    // Repeated calls while healthy online emit zero additional events
     reconcileOnlineManager()
     await flushPromises()
     expect(sentBeacons).toHaveLength(1)
   })
 
   it("emits ws.connect telemetry for initial, reconnect, token/connect errors & timeouts, and tears down cleanly without spurious errors", async () => {
-    const analytics = await import("@/lib/analytics-foundation")
     const mod = await import("./use-user-ws")
-    const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
-    const wsEvents = () =>
-      trackSpy.mock.calls
-        .map((c) => c[0])
-        .filter((e) => e.name === "ws.connect")
-        .map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode ?? ""])
+    const { trackSpy, events } = await setupAnalyticsSpy("ws.connect", false)
+    const wsEvents = () => events().map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode ?? ""])
     const cleanupEffect = () => {
       effectCleanup?.()
       effectCleanup = null
@@ -2930,7 +2951,6 @@ describe("useUserWs", () => {
       cleanupEffect()
     }
 
-    // 1. Initial connect ok -> disconnect -> reconnect ok
     const { ws: ws1 } = await mountAuthenticated({ viewerUserId: "user-1" })
     expect(wsEvents()).toEqual([["operation", "ws.connect", "initial", "ok", ""]])
     const ws2 = await closeAndAdvanceReconnect(ws1, 1_500, 1006)
@@ -2940,7 +2960,6 @@ describe("useUserWs", () => {
       ["operation", "ws.connect", "reconnect", "ok", ""],
     ])
 
-    // 2. Clean teardown on visibility hidden / offline / unmount emits ZERO extra errors
     await closeAndAdvanceReconnect(ws2, 1_500, 1006)
     expect(MockWebSocket.instances).toHaveLength(3)
     setVisibility("hidden")
@@ -2952,61 +2971,43 @@ describe("useUserWs", () => {
     cleanupEffect()
     expect(wsEvents()).toHaveLength(2)
 
-    // 3-7. Token & connect failure / timeout telemetry cases
     await runFailureCase(
-      () => mockFetch.mockResolvedValueOnce({ ok: false, status: 503 } as Response),
-      "error",
-      "http_503",
+      () => mockFetch.mockResolvedValueOnce({ ok: false, status: 503 } as Response), "error", "http_503",
     )
     await runFailureCase(() => mockFetch.mockRejectedValueOnce(new Error("dns fail")), "error", "token_fetch_failed")
     await runFailureCase(
       () => mockFetch.mockImplementationOnce(() => new Promise(() => {})),
-      "timeout",
-      "token_timeout",
-      () => vi.advanceTimersByTimeAsync(10_000),
+      "timeout", "token_timeout", () => vi.advanceTimersByTimeAsync(10_000),
     )
     await runFailureCase(
-      () => mockFetch.mockResolvedValueOnce(tokenResponse("wrong-user", "tok-x")),
-      "error",
-      "viewer_mismatch",
+      () => mockFetch.mockResolvedValueOnce(tokenResponse("wrong-user", "tok-x")), "error", "viewer_mismatch",
     )
     await runFailureCase(
-      setupTokenFetch,
-      "timeout",
-      "connect_timeout",
+      setupTokenFetch, "timeout", "connect_timeout",
       () => vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS),
     )
-    await runFailureCase(setupTokenFetch, "error", "ws_close_1006", () => {
-      MockWebSocket.instances[0]!.simulateClose(1006)
-    })
+    await runFailureCase(
+      setupTokenFetch, "error", "ws_close_1006", () => MockWebSocket.instances[0]!.simulateClose(1006),
+    )
     await runFailureCase(setupTokenFetch, "error", "contract_mismatch", () => {
       const ws = MockWebSocket.instances[0]!
       ws.simulateOpen()
       ws.simulateMessage({ type: "auth.error", communityContract: BUSINESS_SCHEMA_VERSION + 1 })
     })
-    await runFailureCase(
-      () => {
-        setupTokenFetch()
-        vi.stubGlobal("WebSocket", class { constructor() { throw new Error("ws blocked") } })
-      },
-      "error",
-      "ws_create_failed",
-    )
+    await runFailureCase(() => {
+      setupTokenFetch()
+      vi.stubGlobal("WebSocket", class { constructor() { throw new Error("ws blocked") } })
+    }, "error", "ws_create_failed")
     vi.stubGlobal("WebSocket", MockWebSocket)
   })
 
   it("uses 1-RTT cookie upgrade URL on non-local origins and falls back cleanly on unauthenticated 101", async () => {
-    const prevLocation = mockWindow.location
+    stubWindowLocation({ origin: "https://alook.ai", hostname: "alook.ai", pathname: "/c" })
     onTestCleanup(() => {
-      mockWindow.location = prevLocation
+      cleanupAllEffects()
       vi.unstubAllEnvs()
     })
     vi.stubEnv("NODE_ENV", "production")
-    mockWindow.location = {
-      origin: "https://alook.ai",
-      hostname: "alook.ai",
-      pathname: "/c",
-    } as unknown as typeof mockWindow.location
 
     const mountProd = async () => {
       resetMockState()
@@ -3015,7 +3016,6 @@ describe("useUserWs", () => {
       return MockWebSocket.instances[0]!
     }
 
-    // 1. Cold start: session atom pending, viewerUserId known -> opens WS directly without /api/ws/token
     const ws1 = await mountProd()
     expect(mockFetch).not.toHaveBeenCalled()
     expect(MockWebSocket.instances).toHaveLength(1)
@@ -3028,21 +3028,18 @@ describe("useUserWs", () => {
     await vi.advanceTimersByTimeAsync(1_000)
     expect(mockFetch).not.toHaveBeenCalled()
 
-    // 2. Real ws-do fallback: unauthenticated 101 -> 400ms timer -> /api/ws/token -> { type: "auth" }
     cleanupAllEffects()
     const wsUnauth = await mountProd()
     mockFetch.mockResolvedValueOnce(tokenResponse("user-1", "fallback-tok"))
     wsUnauth.simulateOpen()
     expect(wsUnauth.sent).toEqual([])
-    await vi.advanceTimersByTimeAsync(400)
-    await flushPromises()
+    await advanceAndFlush(400)
     expect(fetchedUrls()).toEqual(["/api/ws/token"])
     expect(MockWebSocket.instances).toHaveLength(1)
     expect(wsUnauth.sent).toEqual([authFrame("fallback-tok")])
     wsUnauth.authOk()
     cleanupAllEffects()
 
-    // 3. Revoked session with stale Better Auth cookieCache (s1) must NOT ping-pong
     resetMockState()
     mockSdkSession.set(sdkSession("user-1", "s1", "revoked-tok"))
     mockFetch.mockResolvedValueOnce({ ok: false, status: 401 } as Response)
@@ -3052,27 +3049,23 @@ describe("useUserWs", () => {
     wsStale.simulateOpen()
     expect(wsStale.sent).toEqual([authFrame("revoked-tok")])
     wsStale.simulateClose(1008, "Unauthorized")
-    await vi.advanceTimersByTimeAsync(1_500)
-    await flushPromises()
+    await advanceAndFlush(1_500)
     expect(mockFetch).toHaveBeenCalledTimes(1)
     expect(String(mockFetch.mock.calls[0]?.[0])).toContain("/api/ws/token?refresh=1")
     expect(MockWebSocket.instances).toHaveLength(1)
-    cleanupAllEffects()
   })
 
   it(
     "probes live sockets on native network_changed, escalates dead ones, and ignores hidden or offline states",
     async () => {
-      const { channels } = installNativeLifecycleMock({ registrationId: 42 })
+      const { emit } = installNativeLifecycleMock({ registrationId: 42 })
       const onNetworkChange = vi.fn()
       const { mod, ws } = await mountAuthenticated({ onNetworkChange })
 
-      // 1. Live foreground socket: network_changed probes with connection.ping first (zero eager onNetworkChange).
-      channels[0]!.onmessage("network_changed")
+      emit("network_changed")
       expect(onNetworkChange).not.toHaveBeenCalled()
       expect(connectionPings(ws)).toHaveLength(1)
 
-      // If dead socket does not answer validation within validationTimeoutMs, escalates once and reconnects.
       setupTokenFetch()
       await advanceValidationTimeout(mod)
       expect(ws.closed).toBe(true)
@@ -3080,24 +3073,22 @@ describe("useUserWs", () => {
       expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
       expect(MockWebSocket.instances).toHaveLength(2)
 
-      // 2. While sleeping in reconnect backoff, network_changed (after unauth cooldown) wakes immediately.
       const ws2 = MockWebSocket.instances[1]!
       ws2.simulateOpen()
       setupTokenFetch()
       await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_UNAUTH_RECONNECT_COOLDOWN_MS)
-      channels[0]!.onmessage("network_changed")
+      emit("network_changed")
       await flushPromises()
       expect(onNetworkChange).toHaveBeenCalledTimes(2)
       expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
       expect(ws2.closed).toBe(true)
-      const ws3 = MockWebSocket.instances.at(-1)!
+      const ws3 = latestSocket()
       expect(ws3).not.toBe(ws2)
 
-      // 3. Backgrounded or offline: native network_changed is ignored (zero DO wakes / callbacks).
       ws3.authenticate()
       setVisibility("hidden")
       await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS)
-      channels[0]!.onmessage("network_changed")
+      emit("network_changed")
       expect(onNetworkChange).toHaveBeenCalledTimes(2)
       expect(connectionPings(ws3)).toHaveLength(0)
 
@@ -3105,7 +3096,7 @@ describe("useUserWs", () => {
       answerLatestPing(ws3, 1)
       mockNavigator.onLine = false
       await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS)
-      channels[0]!.onmessage("network_changed")
+      emit("network_changed")
       expect(onNetworkChange).toHaveBeenCalledTimes(2)
     },
   )
@@ -3123,31 +3114,25 @@ describe("useUserWs", () => {
       const fakeConnection = {
         type: "wifi",
         effectiveType: "4g",
-        addEventListener: vi.fn((event: string, fn: EventListener) => {
-          if (event === "change") listeners.add(fn)
-        }),
+        addEventListener: vi.fn((event: string, fn: EventListener) => { if (event === "change") listeners.add(fn) }),
         removeEventListener: vi.fn((event: string, fn: EventListener) => {
           if (event === "change") listeners.delete(fn)
         }),
       }
-      const dispatchConnectionChange = () => {
-        for (const fn of [...listeners]) fn(new Event("change"))
-      }
+      const dispatchChange = () => { for (const fn of [...listeners]) fn(new Event("change")) }
       navRecord.connection = fakeConnection
 
       const onNetworkChange = vi.fn()
       const { mod, ws } = await mountAuthenticated({ onNetworkChange })
       expect(fakeConnection.addEventListener).toHaveBeenCalledWith("change", expect.any(Function))
 
-      // 1. Harmless rtt/downlink jitter with unchanged (type, effectiveType) is ignored.
-      dispatchConnectionChange()
+      dispatchChange()
       await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS + 100)
       expect(onNetworkChange).not.toHaveBeenCalled()
       expect(connectionPings(ws)).toHaveLength(0)
 
-      // 2. Real interface switch (wifi -> cellular) is debounced then probes WS; healthy pong keeps queries untouched.
       fakeConnection.type = "cellular"
-      dispatchConnectionChange()
+      dispatchChange()
       await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS - 1)
       expect(connectionPings(ws)).toHaveLength(0)
       await vi.advanceTimersByTimeAsync(1)
@@ -3156,17 +3141,15 @@ describe("useUserWs", () => {
       answerLatestPing(ws, 1)
       expect(onNetworkChange).not.toHaveBeenCalled()
 
-      // 3. Another rapid switch within healthy-probe cooldown is suppressed without sending another ping.
       fakeConnection.type = "wifi"
-      dispatchConnectionChange()
+      dispatchChange()
       await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS)
       expect(connectionPings(ws)).toHaveLength(1)
       expect(onNetworkChange).not.toHaveBeenCalled()
 
-      // 4. After healthy-probe cooldown, unmount removes listener & cancels pending debounce cleanly.
       await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS)
       fakeConnection.type = "cellular"
-      dispatchConnectionChange()
+      dispatchChange()
       cleanupAllEffects()
       expect(fakeConnection.removeEventListener).toHaveBeenCalledWith("change", expect.any(Function))
       expect(listeners.size).toBe(0)
@@ -3181,13 +3164,11 @@ describe("useUserWs", () => {
     const onForeground = vi.fn()
     const { ws } = await mountAuthenticated({ onValidated, onForeground })
 
-    // 1. Bare window "online" without preceding "offline" validates WS and invokes onValidated on pong.
     goOnline()
     expect(onForeground).not.toHaveBeenCalled()
     answerLatestPing(ws, 1)
     expect(onValidated).toHaveBeenCalledTimes(1)
 
-    // 2. Normal foreground visibility validation uses onForeground and does NOT double-fire onValidated.
     dispatchHiddenToVisible()
     expect(onForeground).toHaveBeenCalledTimes(1)
     answerLatestPing(ws, 2)
@@ -3195,487 +3176,307 @@ describe("useUserWs", () => {
   })
 
   it("uses 8s reconnect timeout with backoff, retires sockets on wake, and drops sleep-jump timeouts", async () => {
-    vi.resetModules()
-    const analytics = await import("@/lib/analytics-foundation")
-    const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
-    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.99)
+    const { events } = await setupAnalyticsSpy("ws.connect")
+    stubMathRandom(0.99)
     const intervalSpy = vi.spyOn(globalThis, "setInterval")
-    const wsTimeouts = () => trackSpy.mock.calls
-      .map((c) => c[0])
-      .filter((e) => e.name === "ws.connect" && e.errorCode === "connect_timeout")
-    try {
-      const { channels } = installNativeLifecycleMock(async (command) => (
-        command === "window_lifecycle_listen" ? { registrationId: 77, suspended: false } : undefined
-      ))
-      const { mod, ws: ws1 } = await mountAuthenticated()
-      expect(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS).toBe(10_000)
-      expect(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS).toBe(8_000)
+    onTestCleanup(() => intervalSpy.mockRestore())
+    const wsTimeouts = () => events().filter((e) => e.errorCode === "connect_timeout")
+    const { emit } = installNativeLifecycleMock({ registrationId: 77 })
+    const { mod, ws: ws1 } = await mountAuthenticated()
+    expect(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS).toBe(10_000)
+    expect(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS).toBe(8_000)
 
-      // 1. First reconnect attempt times out at 8s and waits in jittered backoff (no immediate retry).
-      setupTokenFetch()
-      ws1.simulateClose(1006)
-      await vi.advanceTimersByTimeAsync(990)
-      await flushPromises()
-      const ws2 = MockWebSocket.instances[1]!
-      await vi.advanceTimersByTimeAsync(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS - 1)
-      expect(ws2.closed).toBe(false)
-      await vi.advanceTimersByTimeAsync(1)
-      await flushPromises()
-      expect(ws2.closed).toBe(true)
-      expect(wsTimeouts()).toHaveLength(1)
-      expect(MockWebSocket.instances).toHaveLength(2)
+    ws1.simulateClose(1006)
+    const ws2 = await dialAfter(990)
+    await vi.advanceTimersByTimeAsync(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS - 1)
+    expect(ws2.closed).toBe(false)
+    await advanceAndFlush(1)
+    expect(ws2.closed).toBe(true)
+    expect(wsTimeouts()).toHaveLength(1)
+    expect(MockWebSocket.instances).toHaveLength(2)
 
-      // Backoff fires at ~1_980ms (window=2000 * 0.99) to dial ws3.
-      setupTokenFetch()
-      await vi.advanceTimersByTimeAsync(2_000)
-      await flushPromises()
-      expect(MockWebSocket.instances).toHaveLength(3)
+    const ws3 = await dialAfter(2_000)
+    expect(MockWebSocket.instances).toHaveLength(3)
+    expect(ws3.readyState).toBe(MockWebSocket.CONNECTING)
 
-      // 2. Native OS resume retires an in-flight CONNECTING socket instead of stalling until connect timeout.
-      const ws3 = MockWebSocket.instances[2]!
-      expect(ws3.readyState).toBe(MockWebSocket.CONNECTING)
-      setupTokenFetch()
-      channels[0]!.onmessage("resumed")
-      await flushPromises()
-      expect(ws3.closed).toBe(true)
-      expect(MockWebSocket.instances).toHaveLength(4)
+    setupTokenFetch()
+    emit("resumed")
+    await flushPromises()
+    expect(ws3.closed).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(4)
 
-      // 3. Sentinel 30s+ sleep gap retires an awaiting-auth socket immediately even when connectTimeout is unelapsed.
-      const ws4 = MockWebSocket.instances[3]!
-      setupTokenFetch()
-      const sentinelTick = findSentinelTick(intervalSpy, mod.WS_FOREGROUND_SENTINEL_INTERVAL_MS)
-      vi.setSystemTime(Date.now() + mod.WS_FOREGROUND_SUSPENSION_GAP_MS + 1)
-      sentinelTick()
-      await flushPromises()
-      expect(ws4.closed).toBe(true)
-      expect(MockWebSocket.instances).toHaveLength(5)
+    const ws4 = MockWebSocket.instances[3]!
+    setupTokenFetch()
+    const sentinelTick = findSentinelTick(intervalSpy, mod.WS_FOREGROUND_SENTINEL_INTERVAL_MS)
+    vi.setSystemTime(Date.now() + mod.WS_FOREGROUND_SUSPENSION_GAP_MS + 1)
+    sentinelTick()
+    await flushPromises()
+    expect(ws4.closed).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(5)
 
-      // 4. Wall-clock sleep jump during connect timer clears telemetry (no spurious connect_timeout) and re-dials.
-      const ws5 = MockWebSocket.instances[4]!
-      const timeoutsBeforeSleep = wsTimeouts().length
-      setupTokenFetch()
-      vi.setSystemTime(Date.now() + 30_000)
-      await vi.advanceTimersByTimeAsync(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS)
-      await flushPromises()
-      expect(ws5.closed).toBe(true)
-      expect(wsTimeouts()).toHaveLength(timeoutsBeforeSleep)
-      expect(MockWebSocket.instances).toHaveLength(6)
+    const ws5 = MockWebSocket.instances[4]!
+    const timeoutsBeforeSleep = wsTimeouts().length
+    vi.setSystemTime(Date.now() + 30_000)
+    await dialAfter(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS)
+    expect(ws5.closed).toBe(true)
+    expect(wsTimeouts()).toHaveLength(timeoutsBeforeSleep)
+    expect(MockWebSocket.instances).toHaveLength(6)
 
-      // 5. A fresh socket opened synchronously inside onForeground is not retired by wakeRecovery,
-      // even when another socket was already awaiting auth before resumed fired.
-      for (const entry of effectMemo.values()) entry.cleanup?.()
-      resetMockState()
-      mockSdkSession.set(sdkSession())
-      setupTokenFetch()
-      const { channels: channels2 } = installNativeLifecycleMock(async (command) => (
-        command === "window_lifecycle_listen" ? { registrationId: 78, suspended: false } : undefined
-      ))
-      let triggerReconnectInFg = false
-      await mountHook(vi.fn(), {
-        viewerUserId: "user-1",
-        onForeground: () => {
-          if (triggerReconnectInFg) latestHookResult!.reconnectNow()
-        },
-      })
-      const initialWs = MockWebSocket.instances[0]!
-      initialWs.authenticate()
-      initialWs.simulateClose(1006)
-      triggerReconnectInFg = true
-      channels2[0]!.onmessage("resumed")
-      await flushPromises()
-      expect(MockWebSocket.instances).toHaveLength(2)
-      const awaitingWs = MockWebSocket.instances[1]!
-      expect(awaitingWs.closed).toBe(false)
+    cleanupAllEffects()
+    resetMockState()
+    mockSdkSession.set(sdkSession())
+    setupTokenFetch()
+    const { emit: emit2 } = installNativeLifecycleMock({ registrationId: 78 })
+    let triggerReconnectInFg = false
+    await mountHook(vi.fn(), {
+      viewerUserId: "user-1",
+      onForeground: () => { if (triggerReconnectInFg) latestHookResult!.reconnectNow() },
+    })
+    const initialWs = MockWebSocket.instances[0]!
+    initialWs.authenticate()
+    initialWs.simulateClose(1006)
+    triggerReconnectInFg = true
+    emit2("resumed")
+    await flushPromises()
+    expect(MockWebSocket.instances).toHaveLength(2)
+    const awaitingWs = MockWebSocket.instances[1]!
+    expect(awaitingWs.closed).toBe(false)
 
-      // Now socket #2 is already isAwaitingAuth; resumed triggers onForeground -> reconnectNow()
-      // which synchronously opens socket #3 (higher generation) that resumed MUST NOT retire.
-      channels2[0]!.onmessage("resumed")
-      await flushPromises()
-      expect(awaitingWs.closed).toBe(true)
-      expect(MockWebSocket.instances).toHaveLength(3)
-      expect(MockWebSocket.instances[2]!.closed).toBe(false)
-    } finally {
-      for (const entry of effectMemo.values()) entry.cleanup?.()
-      intervalSpy.mockRestore()
-      randomSpy.mockRestore()
-      trackSpy.mockRestore()
-    }
+    emit2("resumed")
+    await flushPromises()
+    expect(awaitingWs.closed).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(3)
+    expect(MockWebSocket.instances[2]!.closed).toBe(false)
   })
 
   it(
     "gates healthy sockets under 500ms native network_changed storms and rolls up suppressed telemetry per 60s",
     async () => {
-      vi.resetModules()
-      const analytics = await import("@/lib/analytics-foundation")
-      const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
-      const probeEvents = () => trackSpy.mock.calls
-        .map((c) => c[0])
-        .filter((e) => e.name === "ws.network_probe")
-      try {
-        const { channels } = installNativeLifecycleMock({ registrationId: 91 })
-        const onNetworkChange = vi.fn()
-        const onValidated = vi.fn()
-        const { mod, ws } = await mountAuthenticated({ onNetworkChange, onValidated })
+      const { events: probeEvents } = await setupAnalyticsSpy("ws.network_probe")
+      const { emit } = installNativeLifecycleMock({ registrationId: 91 })
+      const onNetworkChange = vi.fn()
+      const onValidated = vi.fn()
+      const { mod, ws } = await mountAuthenticated({ onNetworkChange, onValidated })
 
-        // First probe starts; rapid burst 100ms later while validating coalesces without a 2nd ping.
-        channels[0]!.onmessage("network_changed")
-        await vi.advanceTimersByTimeAsync(100)
-        channels[0]!.onmessage("network_changed")
-        expect(connectionPings(ws)).toHaveLength(1)
-        answerLatestPing(ws, 1)
+      emit("network_changed")
+      await vi.advanceTimersByTimeAsync(100)
+      emit("network_changed")
+      expect(connectionPings(ws)).toHaveLength(1)
+      answerLatestPing(ws, 1)
 
-        // Simulate 19 additional 500ms bursts inside the 10s healthy cooldown window (total 20x storm).
-        for (let i = 0; i < 19; i += 1) {
-          await vi.advanceTimersByTimeAsync(500)
-          channels[0]!.onmessage("network_changed")
-        }
-        expect(connectionPings(ws)).toHaveLength(1)
-        expect(onNetworkChange).not.toHaveBeenCalled()
-        expect(onValidated).not.toHaveBeenCalled()
-
-        // No per-event WAE flood during the first <60s window: only the single healthy probe was emitted.
-        const beforeSummary = probeEvents()
-        expect(beforeSummary).toHaveLength(1)
-        expect(beforeSummary[0]).toMatchObject({
-          kind: "operation",
-          name: "ws.network_probe",
-          surface: "native",
-          target: "healthy",
-          outcome: "ok",
-        })
-
-        // Keep spamming across the 60s rollup boundary and answer each allowed 10s probe cleanly.
-        for (let step = 0; step < 105; step += 1) {
-          await vi.advanceTimersByTimeAsync(500)
-          const pingsBefore = connectionPings(ws).length
-          channels[0]!.onmessage("network_changed")
-          const pingsAfter = connectionPings(ws).length
-          if (pingsAfter > pingsBefore) answerLatestPing(ws, pingsAfter)
-        }
-        expect(onNetworkChange).not.toHaveBeenCalled()
-        expect(onValidated).not.toHaveBeenCalled()
-        expect(connectionPings(ws).length).toBeLessThanOrEqual(7)
-
-        const rolledUp = probeEvents().filter((e) => e.target?.startsWith("suppressed_"))
-        expect(rolledUp.length).toBeGreaterThanOrEqual(2)
-        expect(rolledUp).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              surface: "native",
-              target: "suppressed_validating",
-              outcome: "ok",
-              value: 1,
-            }),
-            expect.objectContaining({
-              surface: "native",
-              target: "suppressed_cooldown",
-              outcome: "ok",
-            }),
-          ]),
-        )
-        const cooldownSummary = rolledUp.find((e) => e.target === "suppressed_cooldown")
-        expect(cooldownSummary?.value).toBeGreaterThan(50)
-
-        for (const event of probeEvents()) {
-          const parsed = parseAnalyticsEvent(event, { clientType: "desktop", platform: "windows" })
-          expect(parsed).not.toBeNull()
-        }
-        expect(mod.WS_NETWORK_PROBE_SUPPRESSED_SUMMARY_MS).toBe(60_000)
-      } finally {
-        cleanupAllEffects()
-        trackSpy.mockRestore()
+      for (let i = 0; i < 19; i += 1) {
+        await vi.advanceTimersByTimeAsync(500)
+        emit("network_changed")
       }
+      expect(connectionPings(ws)).toHaveLength(1)
+      expect(onNetworkChange).not.toHaveBeenCalled()
+      expect(onValidated).not.toHaveBeenCalled()
+
+      const beforeSummary = probeEvents()
+      expect(beforeSummary).toHaveLength(1)
+      expect(beforeSummary[0]).toMatchObject({
+        kind: "operation", name: "ws.network_probe", surface: "native", target: "healthy", outcome: "ok",
+      })
+
+      for (let step = 0; step < 105; step += 1) {
+        await vi.advanceTimersByTimeAsync(500)
+        const pingsBefore = connectionPings(ws).length
+        emit("network_changed")
+        const pingsAfter = connectionPings(ws).length
+        if (pingsAfter > pingsBefore) answerLatestPing(ws, pingsAfter)
+      }
+      expect(onNetworkChange).not.toHaveBeenCalled()
+      expect(onValidated).not.toHaveBeenCalled()
+      expect(connectionPings(ws).length).toBeLessThanOrEqual(7)
+
+      const rolledUp = probeEvents().filter((e) => e.target?.startsWith("suppressed_"))
+      expect(rolledUp.length).toBeGreaterThanOrEqual(2)
+      expect(rolledUp).toEqual(expect.arrayContaining([
+        probeMatch("suppressed_validating", "ok", { value: 1 }),
+        probeMatch("suppressed_cooldown", "ok"),
+      ]))
+      expect(rolledUp.find((e) => e.target === "suppressed_cooldown")?.value).toBeGreaterThan(50)
+
+      for (const event of probeEvents()) expect(parseAnalyticsEvent(event, WIN_DESKTOP)).not.toBeNull()
+      expect(mod.WS_NETWORK_PROBE_SUPPRESSED_SUMMARY_MS).toBe(60_000)
     },
   )
 
   it(
     "escalates half-open timeout and mid-probe remote close once with dead_socket telemetry",
     async () => {
-      vi.resetModules()
-      const analytics = await import("@/lib/analytics-foundation")
-      const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
-      const probeEvents = () => trackSpy.mock.calls
-        .map((c) => c[0])
-        .filter((e) => e.name === "ws.network_probe")
-      try {
-        const { channels } = installNativeLifecycleMock({ registrationId: 92 })
-        const onNetworkChange = vi.fn()
-        const onDisconnect = vi.fn()
-        const { mod, ws } = await mountAuthenticated({ onNetworkChange, onDisconnect })
+      const { events: probeEvents } = await setupAnalyticsSpy("ws.network_probe")
+      const { emit } = installNativeLifecycleMock({ registrationId: 92 })
+      const onNetworkChange = vi.fn()
+      const onDisconnect = vi.fn()
+      const { mod, ws } = await mountAuthenticated({ onNetworkChange, onDisconnect })
 
-        // 1. Half-open zombie socket: validation times out -> dead_socket (timeout / validation_timeout).
-        channels[0]!.onmessage("network_changed")
-        setupTokenFetch()
-        await advanceValidationTimeout(mod)
-        expect(onDisconnect).toHaveBeenCalledTimes(1)
-        expect(onNetworkChange).toHaveBeenCalledTimes(1)
-        expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
-        expect(probeEvents()).toContainEqual(
-          expect.objectContaining({
-            kind: "operation",
-            name: "ws.network_probe",
-            surface: "native",
-            target: "dead_socket",
-            outcome: "timeout",
-            errorCode: "validation_timeout",
-          }),
-        )
+      emit("network_changed")
+      setupTokenFetch()
+      await advanceValidationTimeout(mod)
+      expect(onDisconnect).toHaveBeenCalledTimes(1)
+      expect(onNetworkChange).toHaveBeenCalledTimes(1)
+      expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+      expect(probeEvents()).toContainEqual(
+        probeMatch("dead_socket", "timeout", { errorCode: "validation_timeout" }),
+      )
 
-        // 2. Real remote socket close mid-probe -> dead_socket (error / socket_closed) + immediate reconnect.
-        const ws2 = MockWebSocket.instances[1]!
-        ws2.authenticate()
-        channels[0]!.onmessage("network_changed")
-        setupTokenFetch()
-        ws2.simulateClose(1006, "")
-        await flushPromises()
-        expect(onDisconnect).toHaveBeenCalledTimes(2)
-        expect(onNetworkChange).toHaveBeenCalledTimes(2)
-        expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
-        expect(MockWebSocket.instances).toHaveLength(3)
-        expect(probeEvents()).toContainEqual(
-          expect.objectContaining({
-            kind: "operation",
-            name: "ws.network_probe",
-            surface: "native",
-            target: "dead_socket",
-            outcome: "error",
-            errorCode: "socket_closed",
-          }),
-        )
+      const ws2 = MockWebSocket.instances[1]!
+      ws2.authenticate()
+      emit("network_changed")
+      setupTokenFetch()
+      ws2.simulateClose(1006, "")
+      await flushPromises()
+      expect(onDisconnect).toHaveBeenCalledTimes(2)
+      expect(onNetworkChange).toHaveBeenCalledTimes(2)
+      expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+      expect(MockWebSocket.instances).toHaveLength(3)
+      expect(probeEvents()).toContainEqual(
+        probeMatch("dead_socket", "error", { errorCode: "socket_closed" }),
+      )
 
-        // 3. Intentional suspend mid-probe clears pendingNetworkValidation (0 spurious dead_socket).
-        const ws3 = MockWebSocket.instances[2]!
-        ws3.authenticate()
-        const probeCountBeforeSuspend = probeEvents().length
-        channels[0]!.onmessage("network_changed")
-        channels[0]!.onmessage("suspended")
-        ws3.simulateClose(1000, "")
-        await flushPromises()
-        expect(onNetworkChange).toHaveBeenCalledTimes(2)
-        expect(probeEvents()).toHaveLength(probeCountBeforeSuspend)
+      const ws3 = MockWebSocket.instances[2]!
+      ws3.authenticate()
+      const probeCountBeforeSuspend = probeEvents().length
+      emit("network_changed")
+      emit("suspended")
+      ws3.simulateClose(1000, "")
+      await flushPromises()
+      expect(onNetworkChange).toHaveBeenCalledTimes(2)
+      expect(probeEvents()).toHaveLength(probeCountBeforeSuspend)
 
-        for (const event of probeEvents()) {
-          expect(parseAnalyticsEvent(event, { clientType: "desktop", platform: "windows" })).not.toBeNull()
-        }
-      } finally {
-        cleanupAllEffects()
-        trackSpy.mockRestore()
-      }
+      for (const event of probeEvents()) expect(parseAnalyticsEvent(event, WIN_DESKTOP)).not.toBeNull()
     },
   )
 
   it(
     "protects fresh token and awaiting-auth handshakes from 500ms spam and throttles unauthenticated reconnects to 10s",
     async () => {
-      vi.resetModules()
-      const analytics = await import("@/lib/analytics-foundation")
-      const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
-      const probeEvents = () => trackSpy.mock.calls
-        .map((c) => c[0])
-        .filter((e) => e.name === "ws.network_probe")
-      try {
-        const { channels } = installNativeLifecycleMock({ registrationId: 93 })
-        const onNetworkChange = vi.fn()
-        const firstToken = deferred<Response>()
-        mockFetch.mockReturnValueOnce(firstToken.promise)
-        const mod = await mountHook(vi.fn(), { onNetworkChange })
+      const { events: probeEvents } = await setupAnalyticsSpy("ws.network_probe")
+      const { emit } = installNativeLifecycleMock({ registrationId: 93 })
+      const onNetworkChange = vi.fn()
+      const firstToken = deferred<Response>()
+      mockFetch.mockReturnValueOnce(firstToken.promise)
+      const mod = await mountHook(vi.fn(), { onNetworkChange })
 
-        // 1. Slow /api/ws/token (2s) under 500ms native spam: never aborted and completes auth cleanly.
-        for (let i = 0; i < 4; i += 1) {
-          await vi.advanceTimersByTimeAsync(500)
-          channels[0]!.onmessage("network_changed")
-        }
-        expect(mockFetch).toHaveBeenCalledTimes(1)
-        expect(onNetworkChange).not.toHaveBeenCalled()
-
-        firstToken.resolve(tokenResponse("user-1", "tok-slow"))
-        await flushPromises()
-        expect(MockWebSocket.instances).toHaveLength(1)
-
-        // 2. Fresh awaiting-auth socket (<4.5s total connect age) is also protected from 500ms spam.
-        const ws1 = MockWebSocket.instances[0]!
-        ws1.simulateOpen()
-        for (let i = 0; i < 3; i += 1) {
-          await vi.advanceTimersByTimeAsync(500)
-          channels[0]!.onmessage("network_changed")
-        }
-        expect(ws1.closed).toBe(false)
-        expect(onNetworkChange).not.toHaveBeenCalled()
-
-        // 3. Past 4.5s grace window on a stuck socket: triggers reconnect once and throttles next 10s.
-        setupTokenFetch()
-        await vi.advanceTimersByTimeAsync(1_500)
-        channels[0]!.onmessage("network_changed")
-        await flushPromises()
-        expect(ws1.closed).toBe(true)
-        expect(onNetworkChange).toHaveBeenCalledTimes(1)
-        expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
-        expect(MockWebSocket.instances).toHaveLength(2)
-        expect(probeEvents()).toContainEqual(
-          expect.objectContaining({
-            kind: "operation",
-            name: "ws.network_probe",
-            surface: "native",
-            target: "reconnect_triggered",
-            outcome: "ok",
-          }),
-        )
-
-        // Fail ws2 so controller enters reconnect backoff, then spam inside 10s cooldown -> suppressed.
-        const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.99)
-        try {
-          const ws2 = MockWebSocket.instances[1]!
-          ws2.simulateOpen()
-          ws2.simulateClose(1006, "")
-          await flushPromises()
-          for (let i = 0; i < 4; i += 1) {
-            await vi.advanceTimersByTimeAsync(200)
-            channels[0]!.onmessage("network_changed")
-          }
-          expect(onNetworkChange).toHaveBeenCalledTimes(1)
-          expect(MockWebSocket.instances).toHaveLength(2)
-        } finally {
-          randomSpy.mockRestore()
-        }
-
-        // Flushing on unmount emits rolled-up suppressed_connecting and suppressed_cooldown summaries.
-        cleanupAllEffects()
-        const summaries = probeEvents().filter((e) => e.target?.startsWith("suppressed_"))
-        expect(summaries).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              surface: "native",
-              target: "suppressed_connecting",
-              outcome: "ok",
-              value: 7,
-            }),
-            expect.objectContaining({
-              surface: "native",
-              target: "suppressed_cooldown",
-              outcome: "ok",
-              value: 4,
-            }),
-          ]),
-        )
-        for (const event of probeEvents()) {
-          expect(parseAnalyticsEvent(event, { clientType: "desktop", platform: "windows" })).not.toBeNull()
-        }
-        expect(mod.WS_NETWORK_UNAUTH_RECONNECT_COOLDOWN_MS).toBe(10_000)
-      } finally {
-        cleanupAllEffects()
-        trackSpy.mockRestore()
+      for (let i = 0; i < 4; i += 1) {
+        await vi.advanceTimersByTimeAsync(500)
+        emit("network_changed")
       }
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      expect(onNetworkChange).not.toHaveBeenCalled()
+
+      firstToken.resolve(tokenResponse("user-1", "tok-slow"))
+      await flushPromises()
+      expect(MockWebSocket.instances).toHaveLength(1)
+
+      const ws1 = MockWebSocket.instances[0]!
+      ws1.simulateOpen()
+      for (let i = 0; i < 3; i += 1) {
+        await vi.advanceTimersByTimeAsync(500)
+        emit("network_changed")
+      }
+      expect(ws1.closed).toBe(false)
+      expect(onNetworkChange).not.toHaveBeenCalled()
+
+      setupTokenFetch()
+      await vi.advanceTimersByTimeAsync(1_500)
+      emit("network_changed")
+      await flushPromises()
+      expect(ws1.closed).toBe(true)
+      expect(onNetworkChange).toHaveBeenCalledTimes(1)
+      expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+      expect(MockWebSocket.instances).toHaveLength(2)
+      expect(probeEvents()).toContainEqual(probeMatch("reconnect_triggered", "ok"))
+
+      stubMathRandom(0.99)
+      const ws2 = MockWebSocket.instances[1]!
+      ws2.simulateOpen()
+      ws2.simulateClose(1006, "")
+      await flushPromises()
+      for (let i = 0; i < 4; i += 1) {
+        await vi.advanceTimersByTimeAsync(200)
+        emit("network_changed")
+      }
+      expect(onNetworkChange).toHaveBeenCalledTimes(1)
+      expect(MockWebSocket.instances).toHaveLength(2)
+
+      cleanupAllEffects()
+      const summaries = probeEvents().filter((e) => e.target?.startsWith("suppressed_"))
+      expect(summaries).toEqual(expect.arrayContaining([
+        probeMatch("suppressed_connecting", "ok", { value: 7 }),
+        probeMatch("suppressed_cooldown", "ok", { value: 4 }),
+      ]))
+      for (const event of probeEvents()) expect(parseAnalyticsEvent(event, WIN_DESKTOP)).not.toBeNull()
+      expect(mod.WS_NETWORK_UNAUTH_RECONNECT_COOLDOWN_MS).toBe(10_000)
     },
   )
 
   it(
     "isolates window online pendingOnlineValidation from network_changed pendingNetworkValidation",
     async () => {
-      const { channels } = installNativeLifecycleMock({ registrationId: 94 })
+      const { emit } = installNativeLifecycleMock({ registrationId: 94 })
       const onNetworkChange = vi.fn()
       const onValidated = vi.fn()
       const { mod, ws } = await mountAuthenticated({ onNetworkChange, onValidated })
 
-      // 1. Healthy network_changed pong must NOT invoke onValidated or onNetworkChange.
-      channels[0]!.onmessage("network_changed")
+      emit("network_changed")
       answerLatestPing(ws, 1)
       expect(onValidated).not.toHaveBeenCalled()
       expect(onNetworkChange).not.toHaveBeenCalled()
 
-      // 2. When window "online" arrives mid-probe, pong satisfies both without calling onNetworkChange.
       await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS)
-      channels[0]!.onmessage("network_changed")
+      emit("network_changed")
       goOnline()
       expect(connectionPings(ws)).toHaveLength(2)
       answerLatestPing(ws, 2)
       expect(onValidated).toHaveBeenCalledTimes(1)
       expect(onNetworkChange).not.toHaveBeenCalled()
 
-      // 3. Viewer switch resets cooldown and flushes without spurious callbacks.
       await mountHook(vi.fn(), { viewerUserId: "user-2", onNetworkChange, onValidated })
       expect(onNetworkChange).not.toHaveBeenCalled()
     },
   )
 
   it("tags ws.connect target and dedupes consecutive outage connect_timeout while keeping auth_timeout", async () => {
-    vi.resetModules()
-    const analytics = await import("@/lib/analytics-foundation")
-    const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
-    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.5)
-    const wsEvents = () =>
-      trackSpy.mock.calls
-        .map((c) => c[0])
-        .filter((e) => e.name === "ws.connect")
-    try {
-      const { mod, ws: wsLive } = await mountAuthenticated()
-      trackSpy.mockClear()
+    const { trackSpy, events: wsEvents } = await setupAnalyticsSpy("ws.connect")
+    stubMathRandom(0.5)
+    const { mod, ws: wsLive } = await mountAuthenticated()
+    trackSpy.mockClear()
 
-      // Attempt 0 (first_attempt) -> 8s connect_timeout (emitted)
-      wsLive.simulateClose(1006)
-      setupTokenFetch()
-      await vi.advanceTimersByTimeAsync(500)
-      await flushPromises()
-      await vi.advanceTimersByTimeAsync(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS)
-      await flushPromises()
+    wsLive.simulateClose(1006)
+    await dialAfter(500)
+    await advanceAndFlush(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS)
 
-      // Attempt 1 (backoff_retry) -> 10s connect_timeout (emitted)
-      setupTokenFetch()
-      await vi.advanceTimersByTimeAsync(1_000)
-      await flushPromises()
-      await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
-      await flushPromises()
-
-      // Attempt 2 (backoff_retry) -> 10s connect_timeout (SUPPRESSED)
-      setupTokenFetch()
-      await vi.advanceTimersByTimeAsync(2_000)
-      await flushPromises()
-      await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
-      await flushPromises()
-
-      // Manual reconnectNow() resets suppression so next connect_timeout emits cleanly even at attempt >= 2.
-      setupTokenFetch()
-      latestHookResult!.reconnectNow()
-      await flushPromises()
-      await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
-      await flushPromises()
-
-      // Next retry opens, then auth_timeout (ALWAYS emitted!)
-      setupTokenFetch()
-      await vi.advanceTimersByTimeAsync(15_000)
-      await flushPromises()
-      const wsAuthHang = MockWebSocket.instances.at(-1)!
-      wsAuthHang.simulateOpen()
-      await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
-      await flushPromises()
-
-      // Next retry server close 1008 (ALWAYS emitted!)
-      setupTokenFetch()
-      await vi.advanceTimersByTimeAsync(15_000)
-      await flushPromises()
-      MockWebSocket.instances.at(-1)!.simulateClose(1008)
-      await flushPromises()
-
-      // Final retry recovers ok (ALWAYS emitted!)
-      setupTokenFetch()
-      await vi.advanceTimersByTimeAsync(15_000)
-      await flushPromises()
-      MockWebSocket.instances.at(-1)!.authenticate()
-
-      const emitted = wsEvents()
-      for (const ev of emitted) expect(parseAnalyticsEvent(ev)).not.toBeNull()
-      expect(emitted.map((e) => [e.surface, e.target, e.outcome, e.errorCode ?? ""])).toEqual([
-        ["reconnect", "first_attempt", "timeout", "connect_timeout"],
-        ["reconnect", "backoff_retry", "timeout", "connect_timeout"],
-        ["reconnect", "backoff_retry", "timeout", "connect_timeout"],
-        ["reconnect", "backoff_retry", "timeout", "auth_timeout"],
-        ["reconnect", "backoff_retry", "error", "ws_close_1008"],
-        ["reconnect", "backoff_retry", "ok", ""],
-      ])
-    } finally {
-      cleanupAllEffects()
-      randomSpy.mockRestore()
-      trackSpy.mockRestore()
+    for (const backoffMs of [1_000, 2_000]) {
+      await dialAfter(backoffMs)
+      await advanceAndFlush(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
     }
+
+    setupTokenFetch()
+    latestHookResult!.reconnectNow()
+    await flushPromises()
+    await advanceAndFlush(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
+
+    const wsAuthHang = await dialAfter(15_000)
+    wsAuthHang.simulateOpen()
+    await advanceAndFlush(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
+
+    ;(await dialAfter(15_000)).simulateClose(1008)
+    await flushPromises()
+
+    ;(await dialAfter(15_000)).authenticate()
+
+    const emitted = wsEvents()
+    for (const ev of emitted) expect(parseAnalyticsEvent(ev)).not.toBeNull()
+    expect(emitted.map((e) => [e.surface, e.target, e.outcome, e.errorCode ?? ""])).toEqual([
+      ["reconnect", "first_attempt", "timeout", "connect_timeout"],
+      ["reconnect", "backoff_retry", "timeout", "connect_timeout"],
+      ["reconnect", "backoff_retry", "timeout", "connect_timeout"],
+      ["reconnect", "backoff_retry", "timeout", "auth_timeout"],
+      ["reconnect", "backoff_retry", "error", "ws_close_1008"],
+      ["reconnect", "backoff_retry", "ok", ""],
+    ])
   })
 
   it("#6 intercepts community:owner.security_changed after assertCurrent and ignores retired sockets", async () => {
@@ -3691,119 +3492,93 @@ describe("useUserWs", () => {
     rememberActiveOwnerUserId("u-1")
     const events: Array<{ rootKeyId: string | null; protectionEnabled: boolean; updatedAt: number }> = []
     const unsub = onOwnerSecurityChanged((ev) => events.push(ev))
-    try {
-      ws.simulateMessage({
-        type: "community:owner.security_changed",
-        rootKeyId: "K".repeat(22),
-        protectionEnabled: true,
-        updatedAt: 1_760_000_000_000,
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-      })
-      expect(events).toEqual([{
-        rootKeyId: "K".repeat(22),
-        protectionEnabled: true,
-        updatedAt: 1_760_000_000_000,
-      }])
-      expect(getAccountProtectionEnabled("u-1")).toBe(true)
-      expect(onMessage).not.toHaveBeenCalled()
-
-      // P1-2b: after switching active account / retiring socket, late frames are ignored
-      cleanupAllEffects()
-      rememberActiveOwnerUserId("u-2")
-      ws.simulateMessage({
-        type: "community:owner.security_changed",
-        rootKeyId: "Z".repeat(22),
-        protectionEnabled: true,
-        updatedAt: 1_760_000_001_000,
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-      })
-      expect(events).toHaveLength(1)
-      expect(getAccountProtectionEnabled("u-2")).toBeUndefined()
-    } finally {
+    onTestCleanup(() => {
       unsub()
       resetOwnerStubForTest()
       cleanupAllEffects()
-    }
+    })
+
+    const secFrame = (ch: string, updatedAt: number) => ({
+      type: "community:owner.security_changed",
+      rootKeyId: ch.repeat(22),
+      protectionEnabled: true,
+      updatedAt,
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    })
+    ws.simulateMessage(secFrame("K", 1_760_000_000_000))
+    expect(events).toEqual([{ rootKeyId: "K".repeat(22), protectionEnabled: true, updatedAt: 1_760_000_000_000 }])
+    expect(getAccountProtectionEnabled("u-1")).toBe(true)
+    expect(onMessage).not.toHaveBeenCalled()
+
+    cleanupAllEffects()
+    rememberActiveOwnerUserId("u-2")
+    ws.simulateMessage(secFrame("Z", 1_760_000_001_000))
+    expect(events).toHaveLength(1)
+    expect(getAccountProtectionEnabled("u-2")).toBeUndefined()
   })
 
   it(
     "promotes Resumed-triggered validation on back-to-back native network_changed and handles hidden visibility",
     async () => {
-    const { channels } = installNativeLifecycleMock({ registrationId: 101 })
-    const onNetworkChange = vi.fn()
-    const { mod, ws } = await mountAuthenticated({ onNetworkChange })
+      const { emit } = installNativeLifecycleMock({ registrationId: 101 })
+      const onNetworkChange = vi.fn()
+      const { mod, ws } = await mountAuthenticated({ onNetworkChange })
+      onTestCleanup(cleanupAllEffects)
 
-    // 1. Short suspend -> Resumed + NetworkChanged back-to-back while socket is dead:
-    // Resumed starts validateConnection(); immediate network_changed promotes it instead of dropping.
-    channels[0]!.onmessage("suspended")
-    channels[0]!.onmessage("resumed")
-    channels[0]!.onmessage("network_changed")
-    expect(connectionPings(ws)).toHaveLength(1)
-    expect(onNetworkChange).not.toHaveBeenCalled()
+      emit("suspended")
+      emit("resumed")
+      emit("network_changed")
+      expect(connectionPings(ws)).toHaveLength(1)
+      expect(onNetworkChange).not.toHaveBeenCalled()
 
-    // Validation times out -> dead socket escalates to onNetworkChange({ willReconnect: true }).
-    setupTokenFetch()
-    await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
-    await flushPromises()
-    expect(onNetworkChange).toHaveBeenCalledTimes(1)
-    expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+      await dialAfter(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
+      expect(onNetworkChange).toHaveBeenCalledTimes(1)
+      expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
 
-    // Authenticate replacement socket.
-    const ws2 = MockWebSocket.instances[1]!
-    ws2.simulateOpen()
-    ws2.authenticate()
-    await flushPromises()
+      MockWebSocket.instances[1]!.authenticate()
+      await flushPromises()
 
-    // 2. Long suspend -> Resumed triggers immediate reconnect (isFreshConnecting), then back-to-back
-    // native network_changed cancels wedged queries once without double-reconnecting.
-    setupTokenFetch()
-    channels[0]!.onmessage("suspended")
-    await vi.advanceTimersByTimeAsync(mod.WS_LONG_SUSPEND_RECONNECT_MS + 100)
-    channels[0]!.onmessage("resumed")
-    channels[0]!.onmessage("network_changed")
-    await flushPromises()
-    expect(MockWebSocket.instances).toHaveLength(3)
-    expect(onNetworkChange).toHaveBeenCalledTimes(2)
-    expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+      setupTokenFetch()
+      emit("suspended")
+      await vi.advanceTimersByTimeAsync(mod.WS_LONG_SUSPEND_RECONNECT_MS + 100)
+      emit("resumed")
+      emit("network_changed")
+      await flushPromises()
+      expect(MockWebSocket.instances).toHaveLength(3)
+      expect(onNetworkChange).toHaveBeenCalledTimes(2)
+      expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
 
-    const ws3 = MockWebSocket.instances[2]!
-    ws3.simulateOpen()
-    ws3.authenticate()
-    await flushPromises()
+      const ws3 = MockWebSocket.instances[2]!
+      ws3.authenticate()
+      await flushPromises()
 
-    // 3. iOS visibilityState === "hidden" race: native resumed + network_changed arrive before
-    // WebKit flips visibilityState to "visible"; probe latches and runs when visibility becomes visible.
-    mockDocument.visibilityState = "hidden"
-    channels[0]!.onmessage("suspended")
-    channels[0]!.onmessage("resumed")
-    channels[0]!.onmessage("network_changed")
-    expect(connectionPings(ws3)).toHaveLength(0)
+      mockDocument.visibilityState = "hidden"
+      emit("suspended")
+      emit("resumed")
+      emit("network_changed")
+      expect(connectionPings(ws3)).toHaveLength(0)
 
-    setVisibility("visible")
-    expect(connectionPings(ws3)).toHaveLength(1)
-    answerLatestPing(ws3, 1)
-    expect(onNetworkChange).toHaveBeenCalledTimes(2)
-    cleanupAllEffects()
-  })
+      setVisibility("visible")
+      expect(connectionPings(ws3)).toHaveLength(1)
+      answerLatestPing(ws3, 1)
+      expect(onNetworkChange).toHaveBeenCalledTimes(2)
+    },
+  )
 
   it("supports foreground mutation_timeout probes with 10s cooldown, hidden guard, and cleanup", async () => {
     const onNetworkChange = vi.fn()
     const { mod, ws } = await mountAuthenticated({ onNetworkChange })
 
-    // Hidden document ignores mutation_timeout probe.
     mockDocument.visibilityState = "hidden"
     mod.triggerActiveUserWsNetworkProbe("mutation_timeout")
     expect(connectionPings(ws)).toHaveLength(0)
 
-    // Visible document probes once, respects 10s healthy cooldown, then probes again.
     mockDocument.visibilityState = "visible"
     mod.triggerActiveUserWsNetworkProbe("mutation_timeout")
     expect(connectionPings(ws)).toHaveLength(1)
-    // Duplicate while validating is deduped.
     mod.triggerActiveUserWsNetworkProbe("mutation_timeout")
     expect(connectionPings(ws)).toHaveLength(1)
     answerLatestPing(ws, 1)
-    // Within 10s healthy cooldown -> suppressed.
     mod.triggerActiveUserWsNetworkProbe("mutation_timeout")
     expect(connectionPings(ws)).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS)
@@ -3811,7 +3586,6 @@ describe("useUserWs", () => {
     expect(connectionPings(ws)).toHaveLength(2)
     answerLatestPing(ws, 2)
 
-    // Unmount clears the active probe slot cleanly.
     cleanupAllEffects()
     mod.triggerActiveUserWsNetworkProbe("mutation_timeout")
     expect(connectionPings(ws)).toHaveLength(2)

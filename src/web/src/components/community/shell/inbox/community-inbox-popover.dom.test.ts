@@ -60,87 +60,61 @@ beforeEach(() => {
   mocks.dms.length = 0
 })
 
-function renderInboxMessages(element: React.ReactElement) {
-  return render(React.createElement(QueryClientProvider, { client: new QueryClient() }, element))
-}
+const renderInboxMessages = (element: React.ReactElement) =>
+  render(React.createElement(QueryClientProvider, { client: new QueryClient() }, element))
 
 type InboxPopoverProps = React.ComponentProps<typeof InboxPopover>
+type InboxView = ReturnType<typeof render>
 
-function popoverProps(overrides: Partial<InboxPopoverProps> = {}): InboxPopoverProps {
-  return {
-    unreads: [],
-    unreadDms: [],
-    mentions: [],
-    marked: [],
-    hasProjectedUnreads: false,
-    hasProjectedMentions: false,
-    ...overrides,
-  }
-}
+const popoverProps = (overrides: Partial<InboxPopoverProps> = {}): InboxPopoverProps => ({
+  unreads: [],
+  unreadDms: [],
+  mentions: [],
+  marked: [],
+  hasProjectedUnreads: false,
+  hasProjectedMentions: false,
+  ...overrides,
+})
 
-function popoverEl(overrides: Partial<InboxPopoverProps> = {}) {
-  return React.createElement(InboxPopover, popoverProps(overrides))
-}
+const popoverEl = (overrides: Partial<InboxPopoverProps> = {}) =>
+  React.createElement(InboxPopover, popoverProps(overrides))
 
-function renderPopover(overrides: Partial<InboxPopoverProps> = {}) {
-  return render(popoverEl(overrides))
-}
+const renderPopover = (overrides: Partial<InboxPopoverProps> = {}) => render(popoverEl(overrides))
+const renderPopoverWithQuery = (overrides: Partial<InboxPopoverProps> = {}) =>
+  renderInboxMessages(popoverEl(overrides))
+const renderUnreads = (overrides: Partial<InboxPopoverProps> = {}) =>
+  renderPopover({ hasProjectedUnreads: true, ...overrides })
+const renderQueryUnreads = (overrides: Partial<InboxPopoverProps> = {}) =>
+  renderPopoverWithQuery({ hasProjectedUnreads: true, ...overrides })
 
-function renderPopoverWithQuery(overrides: Partial<InboxPopoverProps> = {}) {
-  return renderInboxMessages(popoverEl(overrides))
-}
-
-function renderUnreads(overrides: Partial<InboxPopoverProps> = {}) {
-  return renderPopover({ hasProjectedUnreads: true, ...overrides })
-}
-
-function renderQueryUnreads(overrides: Partial<InboxPopoverProps> = {}) {
-  return renderPopoverWithQuery({ hasProjectedUnreads: true, ...overrides })
-}
-
-function withFinePointer<T>(run: () => Promise<T> | T): Promise<T> {
-  return withMatchMedia((query) => query === "(hover: hover) and (pointer: fine)", run)
-}
-
-function withCoarsePointer<T>(run: () => Promise<T> | T): Promise<T> {
-  return withMatchMedia(() => false, run)
-}
+const withFinePointer = <T,>(run: () => Promise<T> | T): Promise<T> =>
+  withMatchMedia((query) => query === "(hover: hover) and (pointer: fine)", run)
+const withCoarsePointer = <T,>(run: () => Promise<T> | T): Promise<T> =>
+  withMatchMedia(() => false, run)
 
 function createQueryTree(baseOverrides: Partial<InboxPopoverProps> = {}) {
   const client = new QueryClient()
-  return function buildQueryTree(overrides: Partial<InboxPopoverProps> = {}) {
-    return React.createElement(
-      QueryClientProvider,
-      { client },
-      popoverEl({ ...baseOverrides, ...overrides }),
-    )
+  return function QueryTree(overrides: Partial<InboxPopoverProps> = {}) {
+    return React.createElement(QueryClientProvider, { client }, popoverEl({ ...baseOverrides, ...overrides }))
   }
 }
 
-function deckSlotOf(el: Element | null) {
-  return el?.closest("[data-deck-slot]")
-}
+const deckSlotOf = (el: Element | null) => el?.closest("[data-deck-slot]")
 
 function setScrollMetrics(el: HTMLElement, scrollHeight = 800, clientHeight = 300) {
   Object.defineProperty(el, "scrollHeight", { configurable: true, value: scrollHeight })
   Object.defineProperty(el, "clientHeight", { configurable: true, value: clientHeight })
 }
 
-function attachTextFile(input: HTMLInputElement, name: string, body = name) {
+const attachTextFile = (input: HTMLInputElement, name: string, body = name) =>
   fireEvent.change(input, { target: { files: [new File([body], name, { type: "text/plain" })] } })
-}
 
 async function withMatchMedia<T>(matcher: (query: string) => boolean, run: () => Promise<T> | T): Promise<T> {
   const originalMatchMedia = window.matchMedia
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-    matches: matcher(query),
-    media: query,
-    onchange: null,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    dispatchEvent: vi.fn(),
+    matches: matcher(query), media: query, onchange: null,
+    addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
   }))
   try {
     return await run()
@@ -149,82 +123,31 @@ async function withMatchMedia<T>(matcher: (query: string) => boolean, run: () =>
   }
 }
 
-function makeUnreadDm(overrides: Partial<UnreadDm> & Pick<UnreadDm, "channelId">): UnreadDm {
-  return {
-    otherUserId: "u_peer",
-    otherUserName: "Peer",
-    otherUserDiscriminator: "0001",
-    otherUserAvatar: "P",
-    otherUserAvatarVersion: 0,
-    lastMessageAt: "2026-11-23T03:00:00.000Z",
-    ...overrides,
-  }
-}
+const makeUnreadDm = (overrides: Partial<UnreadDm> & Pick<UnreadDm, "channelId">): UnreadDm => ({
+  otherUserId: "u_peer",
+  otherUserName: "Peer",
+  otherUserDiscriminator: "0001",
+  otherUserAvatar: "P",
+  otherUserAvatarVersion: 0,
+  lastMessageAt: "2026-11-23T03:00:00.000Z",
+  ...overrides,
+})
 
-type UnreadChannel = UnreadServer["channels"][number]
-
-function makeUnreadChannel(channelId: string, overrides: Partial<UnreadChannel> = {}): UnreadChannel {
-  return {
-    channelId,
-    channelName: "gus-uiux",
-    type: "text",
-    lastMessageAt: "2026-11-23T03:00:00.000Z",
-    lastUnreadSeq: 2,
-    unreadCount: 1,
-    mentionCount: 1,
-    hasDirectUnread: true,
-    children: [],
-    ...overrides,
-  }
-}
-
-function makeTextServer(
-  channel: Partial<UnreadChannel> & { channelId: string },
-  server: { serverId?: string; serverName?: string } = {},
-): UnreadServer {
-  const { channelId, ...rest } = channel
-  return {
-    serverId: server.serverId ?? "s1",
-    serverName: server.serverName ?? "Alook",
-    channels: [makeUnreadChannel(channelId, rest)],
-  }
-}
-
-function makeMsg(id: string, patch: Partial<Mention["m"]> = {}): Mention["m"] {
-  return { id, seq: 1, type: "chat", authorName: "Alice", content: "", ...patch }
-}
-
-function makeMention(
-  id: string,
+const makePeerDm = (
   channelId: string,
-  m: Partial<Mention["m"]>,
-  extra: Partial<Omit<Mention, "m">> = {},
-): Mention {
-  return {
-    id,
-    server: "Alook",
-    serverId: "s1",
-    channel: "gus-uiux",
+  otherUserName: string,
+  overrides: Partial<UnreadDm> = {},
+): UnreadDm =>
+  makeUnreadDm({
     channelId,
-    ...extra,
-    m: makeMsg(m.id ?? `m-${id}`, m),
-  }
-}
+    otherUserId: `u_${otherUserName.toLowerCase()}`,
+    otherUserName,
+    otherUserAvatar: otherUserName[0] ?? "P",
+    ...overrides,
+  })
 
-function makeMarked(
-  id: string,
-  channelId: string,
-  mOrContent: string | Partial<Marked["m"]>,
-  extra: Partial<Omit<Marked, "m">> = {},
-): Marked {
-  const m = typeof mOrContent === "string"
-    ? makeMsg(`m-${id}`, { content: mOrContent })
-    : makeMsg(mOrContent.id ?? `m-${id}`, mOrContent)
-  return { id, server: "Studio", serverId: "s1", channel: "general", channelId, ...extra, m }
-}
-
-function makeMikaDm(overrides: Partial<UnreadDm> = {}): UnreadDm {
-  return makeUnreadDm({
+const makeMikaDm = (overrides: Partial<UnreadDm> = {}): UnreadDm =>
+  makeUnreadDm({
     channelId: "dm1",
     otherUserId: "peer",
     otherUserName: "Mika",
@@ -233,31 +156,69 @@ function makeMikaDm(overrides: Partial<UnreadDm> = {}): UnreadDm {
     lastMessageAt: "2026-10-24T00:00:00Z",
     ...overrides,
   })
+
+const seedMikaProfile = () =>
+  mocks.profiles.set("peer", { id: "peer", name: "Mika", discriminator: "0042", avatar: "M" })
+
+type UnreadChannel = UnreadServer["channels"][number]
+
+const makeUnreadChannel = (channelId: string, overrides: Partial<UnreadChannel> = {}): UnreadChannel => ({
+  channelId,
+  channelName: "gus-uiux",
+  type: "text",
+  lastMessageAt: "2026-11-23T03:00:00.000Z",
+  lastUnreadSeq: 2,
+  unreadCount: 1,
+  mentionCount: 1,
+  hasDirectUnread: true,
+  children: [],
+  ...overrides,
+})
+
+const makeServer = (
+  channels: UnreadChannel[],
+  server: { serverId?: string, serverName?: string } = {},
+): UnreadServer => ({
+  serverId: server.serverId ?? "s1",
+  serverName: server.serverName ?? "Alook",
+  channels,
+})
+
+const makeTextServer = (
+  channel: Partial<UnreadChannel> & { channelId: string },
+  server: { serverId?: string, serverName?: string } = {},
+): UnreadServer => {
+  const { channelId, ...rest } = channel
+  return makeServer([makeUnreadChannel(channelId, rest)], server)
 }
 
-function makeYesNoCard(
-  summary: string,
-  opts: {
-    question?: string
-    id?: string
-    recommendedYes?: boolean
-    assignees?: Array<{ userId: string; handle: string }>
-    strict?: boolean
-  } = {},
-) {
-  return makeDecisionCard(
-    summary,
-    opts.question ?? summary,
-    [
-      { id: "yes", label: "Yes", ...(opts.recommendedYes ? { recommended: true } : {}) },
-      { id: "no", label: "No" },
-    ],
-    opts.assignees,
-    {
-      ...(opts.id ? { id: opts.id } : {}),
-      ...(opts.strict ? { multiSelect: false, allowOther: false } : {}),
-    },
-  )
+const makeMsg = (id: string, patch: Partial<Mention["m"]> = {}): Mention["m"] => ({
+  id, seq: 1, type: "chat", authorName: "Alice", content: "", ...patch,
+})
+
+const makeMention = (
+  id: string,
+  channelId: string,
+  m: Partial<Mention["m"]>,
+  extra: Partial<Omit<Mention, "m">> = {},
+): Mention => ({
+  id, server: "Alook", serverId: "s1", channel: "gus-uiux", channelId, ...extra,
+  m: makeMsg(m.id ?? `m-${id}`, m),
+})
+
+const makeDmMention = (id: string, channelId: string, m: Partial<Mention["m"]>, channel = "Mika"): Mention =>
+  makeMention(id, channelId, m, { server: "", serverId: undefined, channel })
+
+const makeMarked = (
+  id: string,
+  channelId: string,
+  mOrContent: string | Partial<Marked["m"]>,
+  extra: Partial<Omit<Marked, "m">> = {},
+): Marked => {
+  const m = typeof mOrContent === "string"
+    ? makeMsg(`m-${id}`, { content: mOrContent })
+    : makeMsg(mOrContent.id ?? `m-${id}`, mOrContent)
+  return { id, server: "Studio", serverId: "s1", channel: "general", channelId, ...extra, m }
 }
 
 const GROUP_DM_PREVIEWS = [
@@ -266,27 +227,38 @@ const GROUP_DM_PREVIEWS = [
   { id: "u3", name: "Alli", avatar: "A", avatarVersion: 0 },
 ]
 
-function makeDecisionCard(
+const makeDecisionCard = (
   summary: string,
   question: string,
-  options: Array<{ id: string; label: string; recommended?: boolean }>,
-  assignees: Array<{ userId: string; handle: string }> = [{ userId: "u_gus", handle: "gus#1813" }],
-  extra: { id?: string; multiSelect?: boolean; allowOther?: boolean } = {},
-) {
-  return buildDecisionCardEmbed(
+  options: Array<{ id: string, label: string, recommended?: boolean }>,
+  assignees: Array<{ userId: string, handle: string }> = [{ userId: "u_gus", handle: "gus#1813" }],
+  extra: { id?: string, multiSelect?: boolean, allowOther?: boolean } = {},
+) =>
+  buildDecisionCardEmbed(
     DecisionCardInputSchema.parse({
       summary,
-      questions: [{
-        id: extra.id ?? "q1",
-        question,
-        ...(extra.multiSelect !== undefined ? { multiSelect: extra.multiSelect } : {}),
-        ...(extra.allowOther !== undefined ? { allowOther: extra.allowOther } : {}),
-        options,
-      }],
+      questions: [{ ...extra, id: extra.id ?? "q1", question, options }],
     }),
     assignees,
   )
-}
+
+const makeYesNoCard = (
+  summary: string,
+  opts: {
+    question?: string
+    id?: string
+    recommendedYes?: boolean
+    assignees?: Array<{ userId: string, handle: string }>
+    strict?: boolean
+  } = {},
+) =>
+  makeDecisionCard(
+    summary,
+    opts.question ?? summary,
+    [{ id: "yes", label: "Yes", ...(opts.recommendedYes ? { recommended: true } : {}) }, { id: "no", label: "No" }],
+    opts.assignees,
+    { ...(opts.id ? { id: opts.id } : {}), ...(opts.strict ? { multiSelect: false, allowOther: false } : {}) },
+  )
 
 function makeInboxTodo(
   overrides: Partial<Omit<InboxTodo, "m">> & {
@@ -299,25 +271,11 @@ function makeInboxTodo(
   const { messageId, summary, decisionCard, m, ...rest } = overrides
   const createdAt = rest.createdAt ?? "2026-11-23T03:50:00.000Z"
   return {
-    id: `question:${messageId}`,
-    messageId,
-    channelId: `ch_${messageId}`,
-    serverId: "srv_1",
-    server: "Alook",
-    channel: "gus-uiux",
-    parentChannelId: null,
-    createdAt,
-    ...rest,
+    id: `question:${messageId}`, messageId, channelId: `ch_${messageId}`, serverId: "srv_1",
+    server: "Alook", channel: "gus-uiux", parentChannelId: null, createdAt, ...rest,
     m: {
-      id: messageId,
-      type: "question",
-      seq: 20,
-      authorId: "bot_evan",
-      authorName: "Evan You",
-      createdAt,
-      content: summary,
-      decisionCard,
-      ...m,
+      id: messageId, type: "question", seq: 20, authorId: "bot_evan", authorName: "Evan You",
+      createdAt, content: summary, decisionCard, ...m,
     },
   }
 }
@@ -327,22 +285,87 @@ vi.mock("@/components/ui/tabs", () => ({
     mocks.tabs(props)
     return React.createElement("tabs-root", null, children)
   },
-  TabsList: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => React.createElement("tabs-list", props, children),
-  TabsTrigger: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => React.createElement("tabs-trigger", props, children),
-  TabsCount: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => React.createElement("span", props, children),
-  TabsContent: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => React.createElement("tabs-content", props, children),
+  TabsList: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
+    React.createElement("tabs-list", props, children),
+  TabsTrigger: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
+    React.createElement("tabs-trigger", props, children),
+  TabsCount: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
+    React.createElement("span", props, children),
+  TabsContent: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
+    React.createElement("tabs-content", props, children),
 }))
 
+const makeUnreadChannels = (count: number, overrides: Partial<UnreadChannel> = {}): UnreadChannel[] =>
+  Array.from({ length: count }, (_, i) =>
+    makeUnreadChannel(`uch-${i}`, {
+      channelName: `channel-${i}`, lastMessageAt: "2026-10-01T00:00:00.000Z",
+      lastUnreadSeq: 5, unreadCount: 2, mentionCount: 0, ...overrides,
+    }),
+  )
+
+function makeMemoryMessage(
+  id: string,
+  seq: number,
+  opts: { authorName?: string, occurredAt?: string, section?: string, text?: string } = {},
+): Mention["m"] {
+  const occurredAt = opts.occurredAt ?? "2026-12-19T13:20:00.000Z"
+  return {
+    id, seq, type: "chat", authorId: "bot-evan", authorName: opts.authorName ?? "Evan",
+    createdAt: occurredAt, content: "Updated memory",
+    botMemoryUpdate: {
+      kind: "bot_memory_updated", version: 1, botId: "bot-evan", eventId: `ev-${id}`,
+      occurredAt, memoryChanged: true, addedLines: 1, removedLines: 0,
+      sections: [{
+        section: opts.section ?? "Red Lines",
+        changes: [{ op: "added", text: opts.text ?? "- Clamp memory diff entries to 2 lines." }],
+      }],
+    },
+  }
+}
+
+const makeReleaseTimingTodo = (
+  messageId: string,
+  overrides: Partial<Omit<InboxTodo, "m">> & { m?: Partial<InboxTodo["m"]> } = {},
+): InboxTodo =>
+  makeInboxTodo({
+    messageId,
+    summary: "Confirm release timing",
+    decisionCard: makeDecisionCard(
+      "Confirm release timing",
+      "When should we publish?",
+      [{ id: "today", label: "Today", recommended: true }, { id: "next", label: "Next week" }],
+      undefined,
+      { id: "timing" },
+    ),
+    ...overrides,
+  })
+
+const nextDeckCard = (view: InboxView) => fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+const expectDeckLabel = (view: InboxView, label: string) =>
+  expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", label)
+const expectUnreadSlot = (view: InboxView, id: string, slot: string) =>
+  expect(deckSlotOf(view.getByTestId(tid.inboxUnreadCard(id)))).toHaveAttribute("data-deck-slot", slot)
+const expectTodoSlot = (view: InboxView, id: string, slot: string) =>
+  expect(deckSlotOf(view.getByTestId(tid.inboxTodoCard(id)))).toHaveAttribute("data-deck-slot", slot)
+const waitForEditable = (composerWrap: HTMLElement) =>
+  waitFor(() => {
+    const el = composerWrap.querySelector<HTMLElement>('[contenteditable="true"]')
+    expect(el).not.toBeNull()
+    return el!
+  })
+const expectDmBodyWithoutAuthor = (rendered: Element, forbiddenName: RegExp) => {
+  expect(rendered).not.toHaveTextContent(forbiddenName)
+  expect(rendered.querySelector('[data-slot="avatar"]')).toBeNull()
+  expect(rendered.querySelector(".w-8")).toBeNull()
+}
 const textOf = (node: Node): string => node.textContent ?? ""
 
 describe("Inbox channel cards", () => {
   it("keeps two unread children in separate collapsed cards without an unread parent", () => {
-    const unreads = unreadFixture()
-    unreads[0]!.channels[0]!.hasDirectUnread = false
-    const view = renderUnreads({ unreads, onOpenThread: vi.fn() })
+    const view = renderUnreads({ unreads: unreadFixture({ hasDirectUnread: false }), onOpenThread: vi.fn() })
     expect(view.container.querySelectorAll('[data-testid^="community-inbox-unread-card-"]')).toHaveLength(2)
     expect(view.queryByTestId("community-inbox-unread-card-f1")).toBeNull()
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 2")
+    expectDeckLabel(view, "Unread card 1 of 2")
     for (const id of ["p1", "t1"]) {
       const card = view.getByTestId(`community-inbox-unread-card-${id}`)
       expect(card.textContent).toContain("Server")
@@ -362,19 +385,19 @@ describe("Inbox channel cards", () => {
     unreads[0]!.channels[0]!.children[1]!.unreadCount = 2
     const overrides = { unreads, hasProjectedUnreads: true, renderUnreadMessages, onMarkChannelRead, onOpenThread }
     const view = renderPopover(overrides)
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 3")
+    expectDeckLabel(view, "Unread card 1 of 3")
     expect(view.getByText("unread f1")).toBeDefined()
     // Rear slots +1 (p1) and +2 (t1) stay preview-only until promoted to active slot 0
     expect(view.queryByText("unread p1")).toBeNull()
     expect(view.queryByText("unread t1")).toBeNull()
 
-    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 2 of 3")
+    nextDeckCard(view)
+    expectDeckLabel(view, "Unread card 2 of 3")
     expect(view.getByText("unread p1")).toBeDefined()
     expect(view.queryByText("unread t1")).toBeNull()
 
-    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 3 of 3")
+    nextDeckCard(view)
+    expectDeckLabel(view, "Unread card 3 of 3")
     expect(view.getByText("unread t1")).toBeDefined()
     expect(view.getByLabelText("2 unread messages")).toHaveTextContent("2")
 
@@ -393,7 +416,7 @@ describe("Inbox channel cards", () => {
     const onOpenThread = vi.fn()
     const overrides = { unreads, hasProjectedUnreads: true, onMarkChannelRead, onOpenThread }
     const view = renderPopover(overrides)
-    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    nextDeckCard(view)
     fireEvent.click(view.getByRole("button", { name: "Mark Full authoritative opener content read" }))
     expect(onMarkChannelRead).toHaveBeenCalledExactlyOnceWith("p1", 23)
     const pending = structuredClone(unreads)
@@ -415,50 +438,43 @@ describe("Inbox channel cards", () => {
   })
 })
 
-function unreadFixture(): UnreadServer[] {
-  return [{
-    serverId: "s1",
-    serverName: "Server",
-    channels: [{
-      channelId: "f1",
-      channelName: "Forum",
-      type: "forum",
-      lastMessageAt: "2026-08-07T10:00:00.000Z",
-      mentionCount: 0,
-      children: [
-        {
-          channelId: "p1",
-          channelName: "Full authoritative opener content",
-          type: "thread",
-          lastMessageAt: "2026-08-07T10:00:00.000Z",
-          mentionCount: 0,
-          parentChannelId: "f1",
-          openerMessageId: "m1",
-          openerSeq: 7,
-          openerUnread: true,
-        },
-        {
-          channelId: "t1",
-          channelName: "Reply-only thread",
-          type: "thread",
-          lastMessageAt: "2026-08-07T09:00:00.000Z",
-          mentionCount: 0,
-        },
-      ],
-    }],
-  }]
+function unreadFixture(channelPatch: Partial<UnreadChannel> = {}): UnreadServer[] {
+  return [makeServer([{
+    channelId: "f1",
+    channelName: "Forum",
+    type: "forum",
+    lastMessageAt: "2026-08-07T10:00:00.000Z",
+    mentionCount: 0,
+    children: [
+      {
+        channelId: "p1", channelName: "Full authoritative opener content", type: "thread",
+        lastMessageAt: "2026-08-07T10:00:00.000Z", mentionCount: 0,
+        parentChannelId: "f1", openerMessageId: "m1", openerSeq: 7, openerUnread: true,
+      },
+      {
+        channelId: "t1", channelName: "Reply-only thread", type: "thread",
+        lastMessageAt: "2026-08-07T09:00:00.000Z", mentionCount: 0,
+      },
+    ],
+    ...channelPatch,
+  }], { serverName: "Server" })]
 }
 
-function popover(
+const popover = (
   onOpenChannel: InboxPopoverProps["onOpenChannel"],
   onOpenThread: InboxPopoverProps["onOpenThread"],
-) {
-  return popoverEl({ unreads: unreadFixture(), hasProjectedUnreads: true, onOpenChannel, onOpenThread })
+) => popoverEl({ unreads: unreadFixture(), hasProjectedUnreads: true, onOpenChannel, onOpenThread })
+
+const clickThreadRow = (renderer: InboxView, label: string) => {
+  const row = Array.from(renderer.container.querySelectorAll("a, button"))
+    .find((button) => textOf(button).includes(label))
+  expect(row).toBeDefined()
+  fireEvent.click(row!)
 }
 
 describe("InboxPopover thread opener rows", () => {
   it.each([undefined, 0, 3, 123456])("shows a positive DM count pill on the deck card header: %s", (unreadCount) => {
-    mocks.profiles.set("peer", { id: "peer", name: "Mika", discriminator: "0042" })
+    seedMikaProfile()
     const dm = makeMikaDm({ unreadCount })
     const onOpenDm = vi.fn()
     const renderer = renderUnreads({ unreadDms: [dm], onOpenDm })
@@ -505,10 +521,7 @@ describe("InboxPopover thread opener rows", () => {
     const onOpenThread = vi.fn()
     const renderer = render(popover(onOpenChannel, onOpenThread))
 
-    const row = Array.from(renderer.container.querySelectorAll("a, button"))
-      .find((button) => textOf(button).includes("Full authoritative opener content"))
-    expect(row).toBeDefined()
-    fireEvent.click(row!)
+    clickThreadRow(renderer, "Full authoritative opener content")
 
     const [server] = unreadFixture()
     expect(onOpenThread).toHaveBeenCalledWith(server, server!.channels[0], server!.channels[0]!.children[0])
@@ -569,10 +582,7 @@ describe("InboxPopover thread opener rows", () => {
     const onOpenThread = vi.fn()
     const renderer = render(popover(onOpenChannel, onOpenThread))
 
-    const row = Array.from(renderer.container.querySelectorAll("a, button"))
-      .find((button) => textOf(button).includes("Reply-only thread"))
-    expect(row).toBeDefined()
-    fireEvent.click(row!)
+    clickThreadRow(renderer, "Reply-only thread")
 
     const [server] = unreadFixture()
     expect(onOpenThread).toHaveBeenCalledWith(server, server!.channels[0], server!.channels[0]!.children[1])
@@ -580,10 +590,12 @@ describe("InboxPopover thread opener rows", () => {
   })
 
   it("keeps parent context in unread child cards without creating an unread parent", () => {
-    const unreads = unreadFixture()
-    unreads[0]!.channels[0]!.hasDirectUnread = false
     const onOpenChannel = vi.fn()
-    const renderer = renderUnreads({ unreads, onOpenChannel, onOpenThread: vi.fn() })
+    const renderer = renderUnreads({
+      unreads: unreadFixture({ hasDirectUnread: false }),
+      onOpenChannel,
+      onOpenThread: vi.fn(),
+    })
     const parentRows = renderer.queryAllByTestId(tid.inboxUnreadChannel("f1"))
     expect(parentRows).toHaveLength(0)
     expect(renderer.queryAllByTestId(tid.inboxUnreadChild("p1"))).toHaveLength(1)
@@ -593,9 +605,7 @@ describe("InboxPopover thread opener rows", () => {
 
   it("keeps one parent row with its children when both are unread", () => {
     const onOpenChannel = vi.fn()
-    const unreads = unreadFixture()
-    unreads[0]!.channels[0]!.mentionCount = 2
-    unreads[0]!.channels[0]!.unreadCount = 3
+    const unreads = unreadFixture({ mentionCount: 2, unreadCount: 3 })
     const renderer = renderUnreads({ unreads, onOpenChannel, onOpenThread: vi.fn() })
     const parentRows = renderer.queryAllByTestId(tid.inboxUnreadChannel("f1"))
     expect(parentRows).toHaveLength(1)
@@ -607,8 +617,7 @@ describe("InboxPopover thread opener rows", () => {
   })
 
   it("does not let a navigation tombstone hide a new child generation", () => {
-    const unreads = unreadFixture()
-    unreads[0]!.channels[0]!.hasDirectUnread = false
+    const unreads = unreadFixture({ hasDirectUnread: false })
     unreads[0]!.channels[0]!.children = unreads[0]!.channels[0]!.children.slice(0, 1)
     const renderer = renderUnreads({ unreads, onOpenThread: vi.fn() })
     expect(renderer.queryAllByTestId(tid.inboxUnreadChannel("f1"))).toHaveLength(0)
@@ -618,10 +627,8 @@ describe("InboxPopover thread opener rows", () => {
 
   it("renders canonical direct and child truth without tombstone filtering", () => {
     const onOpenChannel = vi.fn()
-    const unreads = unreadFixture()
+    const unreads = unreadFixture({ mentionCount: 2, unreadCount: 3 })
     const parent = unreads[0]!.channels[0]!
-    parent.mentionCount = 2
-    parent.unreadCount = 3
     parent.children[0]!.unreadCount = 5
     parent.children[1]!.unreadCount = 1
     const renderer = renderUnreads({ unreads, onOpenChannel, onOpenThread: vi.fn() })
@@ -647,13 +654,20 @@ describe("InboxPopover channel mentions", () => {
     mocks.profiles.set("author", { id: "author", name: "Alice", discriminator: "0042", avatar: "A" })
     const onOpenChannel = vi.fn()
     const onMarkChannelRead = vi.fn()
-    const mention: Mention = { id: "mention-1", server: "Server", channel: "Forum", channelId: "f1", serverId: "s1", m: { id: "message-1", seq: 7, type: "chat", authorId: "author", content: "Hello there" } }
-    const unreads = unreadFixture()
-    unreads[0]!.channels[0]!.lastUnreadSeq = 7
-    const renderer = renderInboxMessages(React.createElement(InboxPopover, {
-      unreads, unreadDms: [], mentions: [mention], marked: [],
-      hasProjectedUnreads: true, hasProjectedMentions: true, onOpenChannel, onMarkChannelRead,
-    }))
+    const mention = makeMention(
+      "mention-1",
+      "f1",
+      { id: "message-1", seq: 7, authorId: "author", authorName: undefined, content: "Hello there" },
+      { server: "Server", channel: "Forum" },
+    )
+    const unreads = unreadFixture({ lastUnreadSeq: 7 })
+    const renderer = renderQueryUnreads({
+      unreads,
+      mentions: [mention],
+      hasProjectedMentions: true,
+      onOpenChannel,
+      onMarkChannelRead,
+    })
     expect(renderer.getByText("Hello there")).toBeDefined()
     expect(renderer.getByText("Alice")).toBeDefined()
     expect(renderer.getByTestId(tid.inboxUnreadMessages("f1"))).toBeDefined()
@@ -712,21 +726,11 @@ it("uses the same location and renderer for separate saved messages in one chann
 describe("InboxPopover friend requests", () => {
   const friendRequest = {
     row: {
-      id: "fr_1",
-      userId: "u_friend",
-      name: "Ada",
-      avatar: "A",
-      avatarVersion: 1,
-      createdAt: "2026-09-12T01:00:00Z",
+      id: "fr_1", userId: "u_friend", name: "Ada", avatar: "A", avatarVersion: 1, createdAt: "2026-09-12T01:00:00Z",
     },
   }
-  const graceDm = makeUnreadDm({
-    channelId: "dm1",
-    otherUserId: "u2",
-    otherUserName: "Grace",
-    otherUserAvatar: "G",
-    otherUserAvatarVersion: 1,
-    lastMessageAt: "2026-09-12T00:00:00Z",
+  const graceDm = makePeerDm("dm1", "Grace", {
+    otherUserId: "u2", otherUserAvatarVersion: 1, lastMessageAt: "2026-09-12T00:00:00Z",
   })
 
   it.each([
@@ -899,17 +903,16 @@ describe("InboxPopover attention errors", () => {
 
 describe("InboxPopover DM rows", () => {
   it("renders standard Message rows without avatar, gutter, or author name while keeping timestamps in DM previews", () => {
-    mocks.profiles.set("peer", { id: "peer", name: "Mika", discriminator: "0042", avatar: "M" })
+    seedMikaProfile()
     const dm = makeMikaDm({ lastMessageAt: "2026-10-24T00:01:00Z", lastUnreadSeq: 8 })
-    const dmMeta = { server: "", serverId: undefined, channel: "Mika" }
-    const mention = makeMention("mention-dm", dm.channelId, {
+    const mention = makeDmMention("mention-dm", dm.channelId, {
       id: "m7",
       seq: 7,
       authorId: "peer",
       authorName: undefined,
       createdAt: "2026-10-24T00:00:00Z",
       content: "First DM body",
-    }, dmMeta)
+    })
     const next: Mention = {
       ...mention,
       id: "mention-next",
@@ -949,22 +952,17 @@ describe("InboxPopover DM rows", () => {
     ]) {
       const rendered = row.querySelector("[data-message-renderer]")!
       expect(rendered).toHaveTextContent(content)
-      expect(rendered).not.toHaveTextContent(/Mika|Sender/)
-      expect(rendered.querySelector('[data-slot="avatar"]')).toBeNull()
-      expect(rendered.querySelector(".w-8")).toBeNull()
+      expectDmBodyWithoutAuthor(rendered, /Mika|Sender/)
     }
   })
 
   it("shows a new timestamp header on DM messages after a grouping gap while omitting avatar and author name", () => {
-    mocks.profiles.set("peer", { id: "peer", name: "Mika", discriminator: "0042", avatar: "M" })
+    seedMikaProfile()
     const dm = makeMikaDm({ channelId: "dm-bursts", lastMessageAt: "2026-10-24T00:15:00Z", lastUnreadSeq: 4 })
     const mkBurst = (id: string, seq: number, createdAt: string, content: string) =>
-      makeMention(
-        id,
-        dm.channelId,
-        { id: `m${id}`, seq, authorId: "peer", authorName: undefined, createdAt, content },
-        { server: "", serverId: undefined, channel: "Mika" },
-      )
+      makeDmMention(id, dm.channelId, {
+        id: `m${id}`, seq, authorId: "peer", authorName: undefined, createdAt, content,
+      })
     const mentions: Mention[] = [
       mkBurst("b1", 1, "2026-10-24T00:00:00Z", "One"),
       mkBurst("b2", 2, "2026-10-24T00:01:00Z", "Two"),
@@ -976,14 +974,12 @@ describe("InboxPopover DM rows", () => {
     expect(view.getByTestId(tid.inboxMention("b3")).querySelector('[data-message-author-line] time')).not.toBeNull()
     for (const id of ["b1", "b2", "b3"]) {
       const rendered = view.getByTestId(tid.inboxMention(id)).querySelector("[data-message-renderer]")!
-      expect(rendered).not.toHaveTextContent(/Mika/)
-      expect(rendered.querySelector('[data-slot="avatar"]')).toBeNull()
-      expect(rendered.querySelector(".w-8")).toBeNull()
+      expectDmBodyWithoutAuthor(rendered, /Mika/)
     }
   })
 
   it("keeps author attribution when a marked DM message was sent by someone other than the peer", () => {
-    mocks.profiles.set("peer", { id: "peer", name: "Mika", discriminator: "0042", avatar: "M" })
+    seedMikaProfile()
     mocks.profiles.set("viewer", { id: "viewer", name: "Gus", discriminator: "1813", avatar: "G" })
     mocks.dms.push({ id: "dm1", userId: "peer", name: "Mika", discriminator: "0042", avatar: "M" })
     const selfSaved = makeMarked("mark-self-dm", "dm1", {
@@ -1002,13 +998,8 @@ describe("InboxPopover DM rows", () => {
   })
 
   it("opens the same DM from its header and preview text", () => {
-    const dm = makeUnreadDm({
-      channelId: "dm-new",
-      otherUserId: "user-new",
-      otherUserName: "New peer",
-      otherUserDiscriminator: "2222",
-      otherUserAvatar: "N",
-      lastMessageAt: "2026-08-24T00:00:00.000Z",
+    const dm = makePeerDm("dm-new", "New peer", {
+      otherUserId: "user-new", otherUserDiscriminator: "2222", lastMessageAt: "2026-08-24T00:00:00.000Z",
     })
     const onOpenDm = vi.fn()
     const renderer = renderPopover({
@@ -1113,17 +1104,10 @@ describe("InboxPopover responsive continuity", () => {
 
 describe("InboxPopover Questions in unified Unreads stream", () => {
   it("renders pending question cards and submits directly inside Inbox without navigating away", async () => {
-    const card = makeDecisionCard("Confirm release timing", "When should we publish?", [
-      { id: "today", label: "Today", recommended: true },
-      { id: "next", label: "Next week" },
-    ], undefined, { id: "timing" })
-    const todo = makeInboxTodo({
-      messageId: "m_q1",
+    const todo = makeReleaseTimingTodo("m_q1", {
       channelId: "thread_1",
       channel: "gus-issues",
       createdAt: "2026-11-21T07:00:00.000Z",
-      summary: "Confirm release timing",
-      decisionCard: card,
       m: { seq: 12 },
     })
     const onOpenTodo = vi.fn()
@@ -1224,16 +1208,7 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
   })
 
   it("submits free-text Todo reply via persistent inline bar, validates replyToId, and preserves ChannelIcon aspect ratio", async () => {
-    const card = makeDecisionCard("Confirm release timing", "When should we publish?", [
-      { id: "today", label: "Today", recommended: true },
-      { id: "next", label: "Next week" },
-    ], undefined, { id: "timing" })
-    const todo = makeInboxTodo({
-      messageId: "m_q3",
-      channelId: "ch_uiux",
-      summary: "Confirm release timing",
-      decisionCard: card,
-    })
+    const todo = makeReleaseTimingTodo("m_q3", { channelId: "ch_uiux" })
     const onOpenTodo = vi.fn()
     const onReplyTodo = vi.fn()
       .mockResolvedValueOnce({ replyToId: null })
@@ -1302,25 +1277,25 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
 
     // 2 pending questions float ahead of the 3 unread channels/threads in one unified deck
     expect(view.getByTestId(tid.inboxUnreadDeck)).toBeInTheDocument()
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 5")
-    expect(deckSlotOf(view.getByTestId(tid.inboxTodoCard("m_d1")))).toHaveAttribute("data-deck-slot", "0")
-    expect(deckSlotOf(view.getByTestId(tid.inboxTodoCard("m_d2")))).toHaveAttribute("data-deck-slot", "1")
+    expectDeckLabel(view, "Unread card 1 of 5")
+    expectTodoSlot(view, "m_d1", "0")
+    expectTodoSlot(view, "m_d2", "1")
     // Embedded decision cards must not set data-swipe-ignore so horizontal card-deck gestures work
     expect(view.getByTestId(tid.inboxTodoCard("m_d1")).querySelector("[data-swipe-ignore]")).toBeNull()
 
     const firstUnreadId = base.unreads[0]!.channels[0]!.channelId
-    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 2 of 5")
-    expect(deckSlotOf(view.getByTestId(tid.inboxTodoCard("m_d2")))).toHaveAttribute("data-deck-slot", "0")
+    nextDeckCard(view)
+    expectDeckLabel(view, "Unread card 2 of 5")
+    expectTodoSlot(view, "m_d2", "0")
     // Slot +1 is now the first unread channel right after the last question
-    expect(deckSlotOf(view.getByTestId(tid.inboxUnreadCard(firstUnreadId)))).toHaveAttribute("data-deck-slot", "1")
+    expectUnreadSlot(view, firstUnreadId, "1")
 
     fireEvent.click(view.getByTestId(tid.inboxTodoDismiss("m_d2")))
     expect(onDismissTodo).toHaveBeenCalledExactlyOnceWith(todo2)
     view.rerender(popoverEl({ ...base, todos: [todo1] }))
     // Dismissing the second question promotes the first unread channel straight to slot 0
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 2 of 4")
-    expect(deckSlotOf(view.getByTestId(tid.inboxUnreadCard(firstUnreadId)))).toHaveAttribute("data-deck-slot", "0")
+    expectDeckLabel(view, "Unread card 2 of 4")
+    expectUnreadSlot(view, firstUnreadId, "0")
   })
 })
 
@@ -1335,42 +1310,23 @@ describe("InboxPopover inline reply in Unreads", () => {
         .mockResolvedValueOnce({ id: "m_sent", seq: 9 })
 
       const renderer = renderUnreads({
-        unreads: [{
-          serverId: "s1",
-          serverName: "Alook",
-          channels: [
-            makeUnreadChannel("ch_text", {
-              channelName: "general",
-              lastUnreadSeq: 8,
-              mentionCount: 0,
-              children: [{
-                channelId: "ch_thread",
-                channelName: "release-notes",
-                type: "thread",
-                lastMessageAt: "2026-11-23T03:01:00.000Z",
-                lastUnreadSeq: 3,
-                unreadCount: 1,
-                mentionCount: 0,
-              }],
-            }),
-            makeUnreadChannel("ch_forum", {
-              channelName: "gus-issues",
-              type: "forum",
-              lastMessageAt: "2026-11-23T03:02:00.000Z",
-              lastUnreadSeq: 5,
-              mentionCount: 0,
-            }),
-          ],
-        }],
-        unreadDms: [makeUnreadDm({
-          channelId: "dm_1",
-          otherUserId: "u_alli",
-          otherUserName: "Alli",
-          otherUserDiscriminator: "6011",
-          otherUserAvatar: "A",
-          lastMessageAt: "2026-11-23T03:03:00.000Z",
-          lastUnreadSeq: 4,
-          unreadCount: 1,
+        unreads: [makeServer([
+          makeUnreadChannel("ch_text", {
+            channelName: "general",
+            lastUnreadSeq: 8,
+            mentionCount: 0,
+            children: [{
+              channelId: "ch_thread", channelName: "release-notes", type: "thread",
+              lastMessageAt: "2026-11-23T03:01:00.000Z", lastUnreadSeq: 3, unreadCount: 1, mentionCount: 0,
+            }],
+          }),
+          makeUnreadChannel("ch_forum", {
+            channelName: "gus-issues", type: "forum",
+            lastMessageAt: "2026-11-23T03:02:00.000Z", lastUnreadSeq: 5, mentionCount: 0,
+          }),
+        ])],
+        unreadDms: [makePeerDm("dm_1", "Alli", {
+          otherUserDiscriminator: "6011", lastMessageAt: "2026-11-23T03:03:00.000Z", lastUnreadSeq: 4, unreadCount: 1,
         })],
         onOpenChannel,
         onOpenDm,
@@ -1397,18 +1353,18 @@ describe("InboxPopover inline reply in Unreads", () => {
       expect(rearShell.querySelector("svg.lucide-circle-plus, svg.lucide-plus-circle")).not.toBeNull()
       expect(rearShell.querySelector(".community-composer-send-glyph")).not.toBeNull()
 
-      fireEvent.click(renderer.getByTestId(tid.inboxDeckNext))
+      nextDeckCard(renderer)
       // Previous active DM card now renders the inert static shell with its DM placeholder
-      const previousDmFooter = renderer.getByTestId(tid.inboxUnreadCard("dm_1")).querySelector<HTMLElement>('[data-slot="inbox-card-footer"]')!
+      const previousDmFooter = renderer
+        .getByTestId(tid.inboxUnreadCard("dm_1"))
+        .querySelector<HTMLElement>('[data-slot="inbox-card-footer"]')!
       expect(previousDmFooter.querySelector('[data-slot="inbox-reply-composer"]')).toBeNull()
       expect(previousDmFooter.querySelectorAll("button")).toHaveLength(0)
-      expect(previousDmFooter.querySelector('[data-slot="composer-placeholder"]')).toHaveAttribute("data-placeholder", "Reply to Deleted user…")
-      const composerWrap = renderer.getByTestId(tid.inboxReplyInput("ch_text"))
-      const editable = await waitFor(() => {
-        const el = composerWrap.querySelector<HTMLElement>('[contenteditable="true"]')
-        expect(el).not.toBeNull()
-        return el!
-      })
+      expect(previousDmFooter.querySelector('[data-slot="composer-placeholder"]')).toHaveAttribute(
+        "data-placeholder",
+        "Reply to Deleted user…",
+      )
+      const editable = await waitForEditable(renderer.getByTestId(tid.inboxReplyInput("ch_text")))
       expect(editable.getAttribute("enterkeyhint")).toBe("send")
       expect(renderer.getByTestId(tid.inboxReplyAttach("ch_text"))).toBeInTheDocument()
       expect(renderer.getByTestId(tid.inboxReplySend("ch_text"))).toBeDisabled()
@@ -1456,10 +1412,10 @@ describe("InboxPopover inline reply in Unreads", () => {
       expect(onReplyChannel.mock.calls[1]?.[2]).toEqual(expect.any(String))
       expect(onReplyChannel.mock.calls[1]?.[2]).not.toBe(firstNonce)
 
-      fireEvent.click(renderer.getByTestId(tid.inboxDeckNext))
+      nextDeckCard(renderer)
       expect(renderer.getByTestId(tid.inboxReplyInput("ch_thread"))).toBeInTheDocument()
 
-      fireEvent.click(renderer.getByTestId(tid.inboxDeckNext))
+      nextDeckCard(renderer)
       expect(renderer.queryByTestId(tid.inboxReplyInput("ch_forum"))).toBeNull()
     })
   })
@@ -1529,25 +1485,15 @@ describe("InboxPopover inline reply in Unreads", () => {
         await waitFor(() => expect(renderer.queryByText(name)).toBeNull())
       }
 
-      await submitFile("first.txt")
-      await waitFor(() =>
-        expect(renderer.getByRole("alert")).toHaveTextContent(
-          "You're sending messages too quickly — wait a moment and try again.",
-        ),
-      )
-
-      await submitFile("second.txt")
-      await waitFor(() =>
-        expect(renderer.getByRole("alert")).toHaveTextContent("You cannot send messages to this user"),
-      )
-
-      await submitFile("third.txt")
-      await waitFor(() =>
-        expect(renderer.getByRole("alert")).toHaveTextContent("Something went wrong."),
-      )
-
-      await submitFile("fourth.txt")
-      await waitFor(() => expect(renderer.getByRole("alert")).toHaveTextContent("Could not send reply — try again."))
+      for (const [file, alertText] of [
+        ["first.txt", "You're sending messages too quickly — wait a moment and try again."],
+        ["second.txt", "You cannot send messages to this user"],
+        ["third.txt", "Something went wrong."],
+        ["fourth.txt", "Could not send reply — try again."],
+      ] as const) {
+        await submitFile(file)
+        await waitFor(() => expect(renderer.getByRole("alert")).toHaveTextContent(alertText))
+      }
 
       await submitFile("fifth.txt")
       await waitFor(() => expect(onReplyChannel).toHaveBeenCalledTimes(5))
@@ -1563,11 +1509,7 @@ describe("InboxPopover inline reply in Unreads", () => {
       })
 
       const composerInput = renderer.getByTestId(tid.inboxReplyInput("dm_kb"))
-      const editable = await waitFor(() => {
-        const el = composerInput.querySelector<HTMLElement>('[contenteditable="true"]')
-        expect(el).not.toBeNull()
-        return el!
-      })
+      const editable = await waitForEditable(composerInput)
       const footer = composerInput.closest<HTMLElement>('[data-slot="inbox-card-footer"]')!
       const card = composerInput.closest<HTMLElement>('[data-slot="inbox-deck-card"]')!
       const preview = card.querySelector<HTMLElement>('[data-slot="inbox-card-preview"]')!
@@ -1748,13 +1690,7 @@ describe("InboxPopover inline reply in Unreads", () => {
       const manyUnreads: UnreadServer[] = [{
         serverId: "s1",
         serverName: "Server",
-        channels: Array.from({ length: 300 }, (_, i) => makeUnreadChannel(`uch-${i}`, {
-          channelName: `channel-${i}`,
-          lastMessageAt: "2026-10-01T00:00:00.000Z",
-          lastUnreadSeq: 5,
-          unreadCount: 2,
-          mentionCount: 0,
-        })),
+        channels: makeUnreadChannels(300),
       }]
       const view = renderQueryUnreads({ unreads: manyUnreads, todos: [], marked: manyMarked, activeTab: "marked" })
       const renderedMarkedCards = view.container.querySelectorAll('[data-testid^="community-inbox-marked-card-"]')
@@ -1771,13 +1707,7 @@ describe("InboxPopover inline reply in Unreads", () => {
   })
 
   it("re-measures a virtualized unread card on rollback Retry growth and repositions sibling cards without overlap or transform", async () => {
-    const allChannels = Array.from({ length: 30 }, (_, i) => makeUnreadChannel(`uch-${i}`, {
-      channelName: `channel-${i}`,
-      lastMessageAt: "2026-10-01T00:00:00.000Z",
-      lastUnreadSeq: 5,
-      unreadCount: 2,
-      mentionCount: 0,
-    }))
+    const allChannels = makeUnreadChannels(30)
     const onMarkChannelRead = vi.fn(async () => {})
     const tree = createQueryTree({ todos: [], hasProjectedUnreads: true, activeTab: "unreads", onMarkChannelRead })
     const withChannels = (
@@ -1788,11 +1718,11 @@ describe("InboxPopover inline reply in Unreads", () => {
     const view = render(withChannels(allChannels))
     const initialCards = view.container.querySelectorAll('[data-testid^="community-inbox-unread-card-"]')
     expect(initialCards.length).toBe(3)
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 30")
+    expectDeckLabel(view, "Unread card 1 of 30")
 
     // Optimistically remove uch-0, letting uch-1 promote to slot 0.
     view.rerender(withChannels(allChannels.slice(1)))
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 29")
+    expectDeckLabel(view, "Unread card 1 of 29")
     expect(
       view.container.querySelector('[data-deck-slot="0"] [data-testid="community-inbox-unread-card-uch-1"]'),
     ).not.toBeNull()
@@ -1818,17 +1748,9 @@ describe("InboxPopover inline reply in Unreads", () => {
     )
     const onOpenDm = vi.fn()
     const groupDm = makeUnreadDm({
-      channelId: "grp12345",
-      kind: "group_dm",
-      otherUserId: "",
-      otherUserName: "Launch Crew",
-      otherUserDiscriminator: "",
-      otherUserAvatar: "L",
-      memberCount: 3,
-      memberPreviews: GROUP_DM_PREVIEWS,
-      lastMessageAt: "2026-10-24T00:00:00Z",
-      lastUnreadSeq: 5,
-      unreadCount: 2,
+      channelId: "grp12345", kind: "group_dm", otherUserId: "", otherUserName: "Launch Crew",
+      otherUserDiscriminator: "", otherUserAvatar: "L", memberCount: 3, memberPreviews: GROUP_DM_PREVIEWS,
+      lastMessageAt: "2026-10-24T00:00:00Z", lastUnreadSeq: 5, unreadCount: 2,
     })
     const view = renderUnreads({ unreadDms: [groupDm], onOpenDm, renderUnreadMessages })
     const row = view.getByTestId(tid.inboxUnreadDm("grp12345"))
@@ -1846,26 +1768,13 @@ describe("InboxPopover inline reply in Unreads", () => {
     mocks.profiles.set("u2", { id: "u2", name: "Alice", discriminator: "0002" })
     mocks.channels.set("grp12345", { id: "grp12345", name: "Launch Crew", type: "group_dm" })
     mocks.dms.push({
-      id: "grp12345",
-      userId: "",
-      kind: "group_dm",
-      name: "Launch Crew",
-      discriminator: "",
-      avatar: "L",
-      avatarVersion: 0,
-      memberCount: 3,
-      memberPreviews: GROUP_DM_PREVIEWS.slice(0, 2),
-      status: "offline",
-      preview: "",
-      unread: false,
+      id: "grp12345", userId: "", kind: "group_dm", name: "Launch Crew", discriminator: "",
+      avatar: "L", avatarVersion: 0, memberCount: 3, memberPreviews: GROUP_DM_PREVIEWS.slice(0, 2),
+      status: "offline", preview: "", unread: false,
     })
     const view = renderPopover({
       marked: [makeMarked("mk1", "grp12345", {
-        id: "m1",
-        seq: 2,
-        authorId: "u2",
-        content: "Ship it",
-        createdAt: "2026-10-24T00:00:00Z",
+        id: "m1", seq: 2, authorId: "u2", content: "Ship it", createdAt: "2026-10-24T00:00:00Z",
       }, { server: "Server unavailable", serverId: null, channel: "Launch Crew" })],
       activeTab: "marked",
     })
@@ -1941,28 +1850,17 @@ describe("InboxPopover inline reply in Unreads", () => {
     const todoOnly = mkAlliTodo("m_only", "ch_only", "only-question", t0, 5)
     const todoMixed = mkAlliTodo("m_mixed_q", "ch_mixed", "mixed-channel", t1, 11)
     const view = renderQueryUnreads({
-      unreads: [{
-        serverId: "s1",
-        serverName: "Alook",
-        channels: [
-          makeUnreadChannel("ch_only", { channelName: "only-question", lastMessageAt: t0, lastUnreadSeq: 5 }),
-          makeUnreadChannel("ch_mixed", {
-            channelName: "mixed-channel",
-            lastMessageAt: t2,
-            lastUnreadSeq: 12,
-            unreadCount: 2,
-          }),
-        ],
-      }],
+      unreads: [makeServer([
+        makeUnreadChannel("ch_only", { channelName: "only-question", lastMessageAt: t0, lastUnreadSeq: 5 }),
+        makeUnreadChannel("ch_mixed", {
+          channelName: "mixed-channel", lastMessageAt: t2, lastUnreadSeq: 12, unreadCount: 2,
+        }),
+      ])],
       mentions: [
         makeMention("men_q", "ch_mixed", todoMixed.m, { channel: "mixed-channel" }),
         makeMention("men_chat", "ch_mixed", {
-          id: "m_mixed_chat",
-          seq: 12,
-          authorId: "bot_alli",
-          authorName: "Alli",
-          createdAt: t2,
-          content: "Also attached a follow-up note.",
+          id: "m_mixed_chat", seq: 12, authorId: "bot_alli", authorName: "Alli",
+          createdAt: t2, content: "Also attached a follow-up note.",
         }, { channel: "mixed-channel" }),
       ],
       todos: [todoOnly, todoMixed],
@@ -1971,12 +1869,12 @@ describe("InboxPopover inline reply in Unreads", () => {
     })
 
     // ch_only has unreadCount === 1 covered strictly by todoOnly, so only 3 cards exist: todoOnly, todoMixed, ch_mixed
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 3")
+    expectDeckLabel(view, "Unread card 1 of 3")
     expect(view.queryByTestId(tid.inboxUnreadCard("ch_only"))).toBeNull()
 
     // Navigate to ch_mixed (index 2)
-    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
-    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    nextDeckCard(view)
+    nextDeckCard(view)
     const mixedCard = view.getByTestId(tid.inboxUnreadCard("ch_mixed"))
     expect(deckSlotOf(mixedCard)).toHaveAttribute("data-deck-slot", "0")
     // Inside ch_mixed, m_mixed_q renders as a compact clickable Todo reference row, not a duplicate full DecisionCard
@@ -1987,68 +1885,50 @@ describe("InboxPopover inline reply in Unreads", () => {
 
     // Clicking the reference row jumps the deck straight back to todoMixed (index 1)
     fireEvent.click(todoRef)
-    expect(deckSlotOf(view.getByTestId(tid.inboxTodoCard("m_mixed_q")))).toHaveAttribute("data-deck-slot", "0")
+    expectTodoSlot(view, "m_mixed_q", "0")
   })
 
   it("keeps the active unread card selected when a new unread prepends on initial open and right after promotion", () => {
     const channelA = makeUnreadChannel("ch_a", {
-      channelName: "alpha",
-      lastMessageAt: "2026-11-24T05:00:00.000Z",
-      lastUnreadSeq: 5,
-      mentionCount: 0,
+      channelName: "alpha", lastMessageAt: "2026-11-24T05:00:00.000Z", lastUnreadSeq: 5, mentionCount: 0,
     })
     const channelB = makeUnreadChannel("ch_b", {
-      channelName: "beta",
-      lastMessageAt: "2026-11-24T04:59:00.000Z",
-      lastUnreadSeq: 3,
-      mentionCount: 0,
+      channelName: "beta", lastMessageAt: "2026-11-24T04:59:00.000Z", lastUnreadSeq: 3, mentionCount: 0,
     })
-    const dmNew = makeUnreadDm({
-      channelId: "dm_new",
-      otherUserId: "u_new",
-      otherUserName: "Zed",
-      otherUserDiscriminator: "0009",
-      otherUserAvatar: "Z",
-      lastMessageAt: "2026-11-24T05:05:00.000Z",
-      unreadCount: 1,
+    const dmNew = makePeerDm("dm_new", "Zed", {
+      otherUserId: "u_new", otherUserDiscriminator: "0009", lastMessageAt: "2026-11-24T05:05:00.000Z", unreadCount: 1,
     })
-    const dmNewer = makeUnreadDm({
-      channelId: "dm_newer",
-      otherUserId: "u_newer",
-      otherUserName: "Yuki",
-      otherUserDiscriminator: "0010",
-      otherUserAvatar: "Y",
-      lastMessageAt: "2026-11-24T05:06:00.000Z",
-      unreadCount: 1,
+    const dmNewer = makePeerDm("dm_newer", "Yuki", {
+      otherUserId: "u_newer", otherUserDiscriminator: "0010", lastMessageAt: "2026-11-24T05:06:00.000Z", unreadCount: 1,
     })
     const queryTree = createQueryTree({ todos: [], hasProjectedUnreads: true, activeTab: "unreads" })
     const tree = (channels: UnreadChannel[], unreadDms: UnreadDm[]) => queryTree({
-      unreads: channels.length > 0 ? [{ serverId: "s1", serverName: "Alook", channels }] : [],
+      unreads: channels.length > 0 ? [makeServer(channels)] : [],
       unreadDms,
     })
 
     // Initial open displays ch_a in slot 0 without any arrow interaction.
     const view = render(tree([channelA, channelB], []))
-    expect(deckSlotOf(view.getByTestId(tid.inboxUnreadCard("ch_a")))).toHaveAttribute("data-deck-slot", "0")
+    expectUnreadSlot(view, "ch_a", "0")
 
     // A new DM prepends ahead of ch_a -> ch_a must stay active in slot 0.
     view.rerender(tree([channelA, channelB], [dmNew]))
-    expect(deckSlotOf(view.getByTestId(tid.inboxUnreadCard("ch_a")))).toHaveAttribute("data-deck-slot", "0")
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 2 of 3")
+    expectUnreadSlot(view, "ch_a", "0")
+    expectDeckLabel(view, "Unread card 2 of 3")
 
     // Dismissing ch_a promotes ch_b to slot 0.
     view.rerender(tree([channelB], [dmNew]))
-    expect(deckSlotOf(view.getByTestId(tid.inboxUnreadCard("ch_b")))).toHaveAttribute("data-deck-slot", "0")
+    expectUnreadSlot(view, "ch_b", "0")
 
     // Another new unread prepends right after promotion -> ch_b must remain latched in slot 0.
     view.rerender(tree([channelB], [dmNewer, dmNew]))
-    expect(deckSlotOf(view.getByTestId(tid.inboxUnreadCard("ch_b")))).toHaveAttribute("data-deck-slot", "0")
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 3 of 3")
+    expectUnreadSlot(view, "ch_b", "0")
+    expectDeckLabel(view, "Unread card 3 of 3")
 
     // Even if previously dismissed ch_a gets a normal new unread (no rollback error), ch_b stays active.
     view.rerender(tree([channelA, channelB], [dmNewer, dmNew]))
-    expect(deckSlotOf(view.getByTestId(tid.inboxUnreadCard("ch_b")))).toHaveAttribute("data-deck-slot", "0")
-    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 4 of 4")
+    expectUnreadSlot(view, "ch_b", "0")
+    expectDeckLabel(view, "Unread card 4 of 4")
   })
 
   it("renders the top header above the localized backdrop halo and full-stage archival empty and error cards", () => {
@@ -2179,16 +2059,9 @@ describe("InboxPopover inline reply in Unreads", () => {
   it("renders the Pinned tab trigger without a count badge even when pinned chats exist", () => {
     const view = renderPopoverWithQuery({
       pinnedDms: [{
-        channelId: "dm-pin-1",
-        kind: "dm",
-        name: "Harriett",
-        userId: "u-harriett",
-        discriminator: "9391",
-        avatar: "H",
-        preview: "Ready to review",
-        activityAt: "2026-12-14T08:00:00.000Z",
-        pinnedAt: "2026-12-14T07:00:00.000Z",
-        unread: false,
+        channelId: "dm-pin-1", kind: "dm", name: "Harriett", userId: "u-harriett",
+        discriminator: "9391", avatar: "H", preview: "Ready to review",
+        activityAt: "2026-12-14T08:00:00.000Z", pinnedAt: "2026-12-14T07:00:00.000Z", unread: false,
       }],
       activeTab: "pinned",
     })
@@ -2228,63 +2101,26 @@ describe("InboxPopover inline reply in Unreads", () => {
 
   it("auto-expands memory-only Bot DM cards and keeps mixed Bot DM cards collapsed in the static InboxPopover preview renderer", () => {
     mocks.profiles.set("bot-evan", { id: "bot-evan", name: "Evan", avatar: "avatar:beam:Evan", presence: "online" })
-    const makeMemoryMsg = (id: string, seq: number) => ({
-      id,
-      seq,
-      type: "chat" as const,
-      authorId: "bot-evan",
-      authorName: "Evan",
-      createdAt: "2026-12-19T13:20:00.000Z",
-      content: "Updated memory",
-      botMemoryUpdate: {
-        kind: "bot_memory_updated" as const,
-        version: 1 as const,
-        botId: "bot-evan",
-        eventId: `ev-${id}`,
-        occurredAt: "2026-12-19T13:20:00.000Z",
-        memoryChanged: true,
-        addedLines: 1,
-        removedLines: 0,
-        sections: [{
-          section: "Red Lines",
-          changes: [{ op: "added" as const, text: "- Clamp memory diff entries to 2 lines." }],
-        }],
-      },
-    })
 
-    const memoryOnlyDm = makeUnreadDm({
-      channelId: "dm-mem-only",
-      kind: "dm",
-      otherUserId: "bot-evan",
-      otherUserName: "Evan",
-      otherUserDiscriminator: "6524",
-      otherUserAvatar: "E",
-      lastMessageAt: "2026-12-19T13:20:00.000Z",
-      lastUnreadSeq: 10,
-      unreadCount: 1,
+    const memoryOnlyDm = makePeerDm("dm-mem-only", "Evan", {
+      kind: "dm", otherUserId: "bot-evan", otherUserDiscriminator: "6524",
+      lastMessageAt: "2026-12-19T13:20:00.000Z", lastUnreadSeq: 10, unreadCount: 1,
     })
-    const mixedDm = makeUnreadDm({
-      channelId: "dm-mem-mixed",
-      kind: "dm",
-      otherUserId: "bot-alli",
-      otherUserName: "Alli",
-      otherUserDiscriminator: "6011",
-      otherUserAvatar: "A",
-      lastMessageAt: "2026-12-19T13:22:00.000Z",
-      lastUnreadSeq: 21,
-      unreadCount: 2,
+    const mixedDm = makePeerDm("dm-mem-mixed", "Alli", {
+      kind: "dm", otherUserId: "bot-alli", otherUserDiscriminator: "6011",
+      lastMessageAt: "2026-12-19T13:22:00.000Z", lastUnreadSeq: 21, unreadCount: 2,
     })
     const mentions: Mention[] = [
-      { id: "m-only-1", server: "", channel: "Evan", channelId: "dm-mem-only", m: makeMemoryMsg("msg-only-1", 10) },
-      { id: "m-mix-1", server: "", channel: "Alli", channelId: "dm-mem-mixed", m: makeMemoryMsg("msg-mix-1", 20) },
-      makeMention("m-mix-2", "dm-mem-mixed", {
+      { id: "m-only-1", server: "", channel: "Evan", channelId: "dm-mem-only", m: makeMemoryMessage("msg-only-1", 10) },
+      { id: "m-mix-1", server: "", channel: "Alli", channelId: "dm-mem-mixed", m: makeMemoryMessage("msg-mix-1", 20) },
+      makeDmMention("m-mix-2", "dm-mem-mixed", {
         id: "msg-mix-2",
         seq: 21,
         authorId: "bot-alli",
         authorName: "Alli",
         createdAt: "2026-12-19T13:22:00.000Z",
         content: "Ready for your review.",
-      }, { server: "", serverId: undefined, channel: "Alli" }),
+      }, "Alli"),
     ]
 
     const view = renderQueryUnreads({ unreadDms: [memoryOnlyDm, mixedDm], mentions })
@@ -2304,7 +2140,7 @@ describe("InboxPopover inline reply in Unreads", () => {
     // Rear mixed card stays preview-only until promoted to active slot 0
     const rearMixedCard = view.getByTestId(tid.inboxUnreadCard("dm-mem-mixed"))
     expect(rearMixedCard.querySelector('[data-private-system-event="memory"]')).toBeNull()
-    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    nextDeckCard(view)
 
     const mixedCard = view.getByTestId(tid.inboxUnreadCard("dm-mem-mixed"))
     const mixedRow = mixedCard.querySelector('[data-private-system-event="memory"]')
@@ -2331,25 +2167,12 @@ describe("InboxPopover inline reply in Unreads", () => {
       unreadCount: 1,
     })
     const mentions: Mention[] = [
-      makeMention("m-mem-mute-1", "dm-mem-mute", {
-        id: "msg-mem-mute-1",
-        seq: 12,
-        authorId: "bot-evan",
+      makeDmMention("m-mem-mute-1", "dm-mem-mute", makeMemoryMessage("msg-mem-mute-1", 12, {
         authorName: "Evan You",
-        createdAt: "2026-12-29T13:20:00.000Z",
-        content: "Updated memory",
-        botMemoryUpdate: {
-          kind: "bot_memory_updated",
-          version: 1,
-          botId: "bot-evan",
-          eventId: "ev-mem-mute-1",
-          occurredAt: "2026-12-29T13:20:00.000Z",
-          memoryChanged: true,
-          addedLines: 1,
-          removedLines: 0,
-          sections: [{ section: "Rules", changes: [{ op: "added", text: "- Keep mute jump in Inbox." }] }],
-        },
-      }, { server: "", serverId: undefined, channel: "Evan You" }),
+        occurredAt: "2026-12-29T13:20:00.000Z",
+        section: "Rules",
+        text: "- Keep mute jump in Inbox.",
+      }), "Evan You"),
     ]
 
     const view = render(
@@ -2393,21 +2216,12 @@ describe("InboxPopover inline reply in Unreads", () => {
       decisionCard: makeYesNoCard("Ship?", { id: "ship" }),
     })
     const t0 = "2026-12-25T02:00:00.000Z"
-    const markedItem = makeMarked("mk-dm-1", "th-dm-1", {
-      id: "m-mk-1",
-      seq: 2,
-      authorId: "bot-alli",
-      authorName: "Alli",
-      content: "Saved",
-      createdAt: t0,
-    }, {
-      parentChannelId: "dm-bot-1",
-      serverId: null,
-      channel: "OAuth fix",
-      server: "Alli",
-      note: "Keep",
-      markedAt: t0,
-    })
+    const markedItem = makeMarked(
+      "mk-dm-1",
+      "th-dm-1",
+      { id: "m-mk-1", seq: 2, authorId: "bot-alli", authorName: "Alli", content: "Saved", createdAt: t0 },
+      { parentChannelId: "dm-bot-1", serverId: null, channel: "OAuth fix", server: "Alli", note: "Keep", markedAt: t0 },
+    )
     const dmView = renderQueryUnreads({
       unreadDms: [mkUnread("th-dm-1", "OAuth fix"), mkUnread("th-dm-2", "Sidechat")],
     })

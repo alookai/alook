@@ -63,6 +63,14 @@ const mocks = vi.hoisted(() => ({
   pairSheetProps: null as Record<string, unknown> | null,
 }))
 
+vi.mock("./shell-overlays-bundle", async () => {
+  const mod = await import("./web-desktop-download-dialog")
+  return {
+    WebDesktopDownloadDialog: mod.WebDesktopDownloadDialog,
+    WebMobileWelcomeDialog: mod.WebMobileWelcomeDialog,
+  }
+})
+
 vi.mock("../machines/pair-machine-sheet", () => ({
   PairMachineSheet: function MockPairMachineSheet(props: Record<string, unknown>) {
     mocks.pairSheetProps = props
@@ -122,15 +130,23 @@ vi.mock("@/hooks/community/use-dms", () => ({
 import { WEB_DESKTOP_PROMPT_DWELL_MS } from "@/hooks/community/use-web-desktop-download-prompt"
 import {
   WebDesktopDownloadDialog,
-  WebDesktopDownloadPrompt,
   WebMobileWelcomeDialog,
 } from "./web-desktop-download-dialog"
+import { WebDesktopDownloadPrompt } from "./web-desktop-download-prompt-gate"
 
 function resetActivityMocks() {
   mocks.machines = { machines: [], isPending: false, isError: false, isFetching: false, data: { complete: true, source: "network" } }
   mocks.bots = { bots: [], isPending: false, isError: false, isFetching: false, data: { complete: true, source: "network" } }
   mocks.servers = { servers: [], isPending: false, isError: false, data: [] }
   mocks.dms = { dms: [], isPending: false, isError: false, data: { ids: [] } }
+}
+
+async function flushDwell(ms = WEB_DESKTOP_PROMPT_DWELL_MS) {
+  await act(async () => {
+    vi.advanceTimersByTime(ms)
+    await Promise.resolve()
+    await Promise.resolve()
+  })
 }
 
 function renderPrompt(props?: Partial<React.ComponentProps<typeof WebDesktopDownloadPrompt>>) {
@@ -269,7 +285,7 @@ describe("WebDesktopDownloadPrompt", () => {
     act(() => { document.dispatchEvent(new Event("visibilitychange")) })
     act(() => { vi.advanceTimersByTime(3_999) })
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
-    act(() => { vi.advanceTimersByTime(1) })
+    await flushDwell(1)
 
     const dialog = screen.getByTestId(tid.webDesktopDownloadDialog)
     expect(dialog).toBeVisible()
@@ -296,7 +312,7 @@ describe("WebDesktopDownloadPrompt", () => {
 
     // Different account on same browser sees the modal after 10s and can switch to terminal pairing
     renderPrompt({ accountId: "acct-2", breakpoint: "desktop" })
-    act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
+    await flushDwell()
     expect(screen.getByTestId(tid.webDesktopDownloadDialog)).toBeVisible()
     fireEvent.click(screen.getByTestId(tid.webDesktopDownloadUseTerminal))
     expect(isWebDesktopDownloadPromptDismissed("acct-2")).toBe(true)
@@ -311,7 +327,7 @@ describe("WebDesktopDownloadPrompt", () => {
     renderPrompt({ accountId: "acct-mobile-1", breakpoint: "mobile" })
 
     expect(screen.queryByTestId(tid.webMobileWelcomeDialog)).toBeNull()
-    act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
+    await flushDwell()
 
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
     expect(screen.getByTestId(tid.webMobileWelcomeDialog)).toBeVisible()
@@ -337,9 +353,9 @@ describe("WebDesktopDownloadPrompt", () => {
     expect(mocks.pairSheetProps).toMatchObject({ open: true, mode: { kind: "pair" } })
   })
 
-  it("dismisses Web Mobile welcome cleanly without mounting PairMachineSheet when choosing chat", () => {
+  it("dismisses Web Mobile welcome cleanly without mounting PairMachineSheet when choosing chat", async () => {
     renderPrompt({ accountId: "acct-mobile-2", breakpoint: "mobile" })
-    act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
+    await flushDwell()
 
     expect(screen.getByTestId(tid.webMobileWelcomeDialog)).toBeVisible()
     fireEvent.click(screen.getByTestId(tid.webMobileWelcomeChat))
@@ -407,12 +423,12 @@ describe("WebDesktopDownloadPrompt", () => {
     expect(mocks.lastCatalogEnabled).toBe(true)
   })
 
-  it("tracks web prompt shown once, primary download without dismiss double-count, switched_to_pair, and dismissed", () => {
+  it("tracks web prompt shown once, primary download without dismiss double-count, switched_to_pair, and dismissed", async () => {
     const downloadSpy = vi.spyOn(analytics, "trackDesktopDownloadClicked").mockImplementation(() => {})
     const promptSpy = vi.spyOn(analytics, "trackWebDesktopPromptAction").mockImplementation(() => {})
     try {
       const desktopRun = renderPrompt({ accountId: "acct-analytics-1", breakpoint: "desktop" })
-      act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
+      await flushDwell()
       desktopRun.rerender()
       expect(promptSpy).toHaveBeenCalledTimes(1)
       expect(promptSpy).toHaveBeenCalledWith(
@@ -435,7 +451,7 @@ describe("WebDesktopDownloadPrompt", () => {
       downloadSpy.mockClear()
       promptSpy.mockClear()
       const dismissRun = renderPrompt({ accountId: "acct-analytics-2", breakpoint: "desktop" })
-      act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
+      await flushDwell()
       fireEvent.click(screen.getByTestId(tid.webDesktopDownloadContinue))
       expect(downloadSpy).not.toHaveBeenCalled()
       expect(promptSpy.mock.calls.map(([arg]) => arg.action)).toEqual(["shown", "dismissed"])
@@ -443,7 +459,7 @@ describe("WebDesktopDownloadPrompt", () => {
 
       promptSpy.mockClear()
       const mobileRun = renderPrompt({ accountId: "acct-analytics-3", breakpoint: "mobile" })
-      act(() => { vi.advanceTimersByTime(WEB_DESKTOP_PROMPT_DWELL_MS) })
+      await flushDwell()
       fireEvent.click(screen.getByTestId(tid.webMobileWelcomeBots))
       fireEvent.click(screen.getByTestId(tid.webDesktopDownloadUseTerminal))
       expect(promptSpy.mock.calls.map(([arg]) => [arg.action, arg.variant])).toEqual([

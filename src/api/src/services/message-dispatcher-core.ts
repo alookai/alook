@@ -223,18 +223,31 @@ export async function loadCommittedMessageCore(
     }).then((parent) => parent?.type ?? null)
   }
 
-  if (knownMessage && knownChannel) {
-    message = knownMessage
-    channel = knownChannel
-    replyTargetPromise = message.replyToId
+  const loadReplyTarget = (msg: ApiCommittedMessageCore["message"]) =>
+    msg.replyToId
       ? withD1Retry(
           () =>
             queries.communityMessage
-              .getMessagesByIdsInScope(db, [message.replyToId!], { channelId: message.channelId })
+              .getMessagesByIdsInScope(db, [msg.replyToId!], { channelId: msg.channelId })
               .then((rows) => rows[0] ?? null),
           { route: "message-dispatcher:reply" },
         )
       : Promise.resolve(null)
+
+  const loadParticipantCandidates = (ch: ApiCommittedMessageCore["channel"]) =>
+    reachIsParticipantSet(ch.type)
+      ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
+          db,
+          ch.id,
+          (phase, query) => withD1Retry(query, { route: RECIPIENT_RETRY_ROUTE[phase] }),
+          ch,
+        )
+      : Promise.resolve(null)
+
+  if (knownMessage && knownChannel) {
+    message = knownMessage
+    channel = knownChannel
+    replyTargetPromise = loadReplyTarget(message)
     let resolvedRecipients: { userIds: string[]; largePublicOnlineUserIds?: ReadonlySet<string> | null }
     ;[
       attentionTargets,
@@ -248,14 +261,7 @@ export async function loadCommittedMessageCore(
       attachmentsPromise,
       clientNoncePromise,
       resolveRecipients(db, channel, committed, env),
-      reachIsParticipantSet(channel.type)
-        ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
-            db,
-            channel.id,
-            (phase, query) => withD1Retry(query, { route: RECIPIENT_RETRY_ROUTE[phase] }),
-            channel,
-          )
-        : Promise.resolve(null),
+      loadParticipantCandidates(channel),
       loadParentChannelTypeIfNeeded(channel),
     ])
     contentCandidates = resolvedRecipients.userIds
@@ -280,15 +286,7 @@ export async function loadCommittedMessageCore(
     attachments = loadedAttachments
     clientNonce = loadedClientNonce
 
-    replyTargetPromise = message.replyToId
-      ? withD1Retry(
-          () =>
-            queries.communityMessage
-              .getMessagesByIdsInScope(db, [message.replyToId!], { channelId: message.channelId })
-              .then((rows) => rows[0] ?? null),
-          { route: "message-dispatcher:reply" },
-        )
-      : Promise.resolve(null)
+    replyTargetPromise = loadReplyTarget(message)
 
     const loadedChannel =
       committed?.channel && committed.channel.id === message.channelId
@@ -304,14 +302,7 @@ export async function loadCommittedMessageCore(
     let resolvedRecipients: { userIds: string[]; largePublicOnlineUserIds?: ReadonlySet<string> | null }
     ;[resolvedRecipients, participantCandidates, parentChannelType] = await Promise.all([
       resolveRecipients(db, channel, committed, env),
-      reachIsParticipantSet(channel.type)
-        ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
-            db,
-            channel.id,
-            (phase, query) => withD1Retry(query, { route: RECIPIENT_RETRY_ROUTE[phase] }),
-            channel,
-          )
-        : Promise.resolve(null),
+      loadParticipantCandidates(channel),
       loadParentChannelTypeIfNeeded(channel),
     ])
     contentCandidates = resolvedRecipients.userIds
