@@ -171,12 +171,7 @@ vi.mock("@/components/avatar", () => ({
 
 vi.mock("@/components/ui/confirm-dialog", () => ({
   ConfirmDialog: ({
-    open,
-    title,
-    description,
-    confirmLabel,
-    onConfirm,
-    onOpenChange,
+    open, title, description, confirmLabel, onConfirm, onOpenChange,
   }: {
     open: boolean
     title: string
@@ -189,32 +184,18 @@ vi.mock("@/components/ui/confirm-dialog", () => ({
       <div role="dialog" aria-label={title}>
         <p>{title}</p>
         <p>{description}</p>
-        <button type="button" onClick={() => onOpenChange(false)}>
-          Cancel
-        </button>
-        <button type="button" data-confirm-action="true" onClick={onConfirm}>
-          {confirmLabel ?? "Confirm"}
-        </button>
+        <button type="button" onClick={() => onOpenChange(false)}>Cancel</button>
+        <button type="button" data-confirm-action="true" onClick={onConfirm}>{confirmLabel ?? "Confirm"}</button>
       </div>
     ) : null,
   UnsavedChangesDialog: ({
-    open,
-    onKeepEditing,
-    onDiscard,
-  }: {
-    open: boolean
-    onKeepEditing: () => void
-    onDiscard: () => void
-  }) =>
+    open, onKeepEditing, onDiscard,
+  }: { open: boolean, onKeepEditing: () => void, onDiscard: () => void }) =>
     open ? (
       <div role="dialog" aria-label="Discard unsaved changes?">
         <p>Discard unsaved changes?</p>
-        <button type="button" onClick={onKeepEditing}>
-          Keep editing
-        </button>
-        <button type="button" onClick={onDiscard}>
-          Discard
-        </button>
+        <button type="button" onClick={onKeepEditing}>Keep editing</button>
+        <button type="button" onClick={onDiscard}>Discard</button>
       </div>
     ) : null,
 }))
@@ -283,6 +264,34 @@ const imItem = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSummary =
     ...overrides,
   })
 
+const gmailItem = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSummary =>
+  webhookItem({
+    id: "em_1",
+    name: "Gmail",
+    provider: "gmail",
+    category: "email",
+    transport: "daemon_poll",
+    connectionStatus: "connected",
+    accountEmail: "owner@gmail.com",
+    ...overrides,
+  })
+
+const wechatItem = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSummary =>
+  imItem({
+    id: "im_wx_1",
+    name: "WeChat",
+    provider: "wechat",
+    transport: "daemon_poll",
+    connectionStatus: "scan_required",
+    hasSigningSecret: false,
+    hasOutboundCredentials: false,
+    requireMentionInGroups: false,
+    botUsername: null,
+    machineName: "Gus's MacBook",
+    machineOnline: true,
+    ...overrides,
+  })
+
 const deliveryItem = (
   overrides: Partial<BotWebhookDelivery> & { id: string; webhookId: string; eventType: string; summary: string },
 ): BotWebhookDelivery => ({
@@ -298,36 +307,126 @@ const deliveryItem = (
   ...overrides,
 })
 
+type SheetProps = React.ComponentProps<typeof BotWebhooksSheet>
+type RenderedView = ReturnType<typeof render>
+
 const EVAN_BOT = { id: "bot_1", name: "Evan", image: null }
-const renderSheet = (
-  bot: { id: string; name: string; image: string | null } = EVAN_BOT,
-  onOpenChange: (open: boolean) => void = () => {},
-) => {
-  const view = render(<BotWebhooksSheet bot={bot} open onOpenChange={onOpenChange} />)
+const maiaBot = (id: string) => ({ id, name: "Maia", image: null })
+
+const renderSheet = (overrides: Partial<SheetProps> = {}) => {
+  const base: SheetProps = { bot: EVAN_BOT, open: true, onOpenChange: () => {}, ...overrides }
+  const view = render(<BotWebhooksSheet {...base} />)
   return {
     ...view,
-    rerenderSheet: (nextBot = bot, nextOnOpenChange = onOpenChange) =>
-      view.rerender(<BotWebhooksSheet bot={nextBot} open onOpenChange={nextOnOpenChange} />),
+    rerenderSheet: (next: Partial<SheetProps> = {}) =>
+      view.rerender(<BotWebhooksSheet {...base} {...next} />),
   }
 }
+
+const renderEditSheet = (webhook: BotWebhookSummary, overrides: Partial<SheetProps> = {}) =>
+  renderSheet({ initialView: { kind: "edit", webhook }, ...overrides })
+
+const renderCreateGmail = (overrides: Partial<SheetProps> = {}) =>
+  renderSheet({ initialView: { kind: "create", provider: "gmail" }, ...overrides })
+
+const clickId = (view: RenderedView, id: string) => fireEvent.click(view.getByTestId(id))
+const fillId = (view: RenderedView, id: string, value: string) =>
+  fireEvent.change(view.getByTestId(id), { target: { value } })
+const clickBtn = (view: RenderedView, name: string | RegExp) =>
+  fireEvent.click(view.getByRole("button", { name }))
+const submitForm = (view: RenderedView) =>
+  fireEvent.submit(view.getByTestId(tid.botWebhookSubmit).closest("form")!)
+
+const openProvider = (
+  view: RenderedView,
+  provider: Parameters<typeof tid.botWebhookProviderSelect>[0],
+  tab?: Parameters<typeof tid.botTriggersTab>[0],
+) => {
+  if (tab) clickId(view, tid.botTriggersTab(tab))
+  clickId(view, tid.botWebhookProviderSelect(provider))
+}
+
+const openGmailAppPassword = (view: RenderedView) => {
+  openProvider(view, "gmail", "email")
+  clickBtn(view, m.community_bots_email_use_app_password())
+}
+
+const dismissCredentialsReveal = (view: RenderedView) => {
+  clickBtn(view, "Done")
+  clickBtn(view, "Cancel")
+  expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument()
+  clickBtn(view, "Done")
+  clickBtn(view, "I've saved them")
+}
+
+const setGmailOAuthHash = (payload: {
+  handoffToken: string
+  webhookId: string
+  accountEmail: string
+  botId?: string
+}) => {
+  const encoded = encodeURIComponent(JSON.stringify({ botId: "bot_1", ...payload }))
+  window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${encoded}`)
+}
+
+const fillGmailCreds = (view: RenderedView, email: string, password: string) => {
+  fillId(view, tid.botEmailAddressInput, email)
+  fillId(view, tid.botEmailAppPasswordInput, password)
+}
+
+const expectToastSuccess = (msg: string) =>
+  waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(msg))
+
+const expectToastError = (msg: string) =>
+  waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(msg))
+
+const expectAlertText = (view: RenderedView, text: string | RegExp) =>
+  waitFor(() => expect(view.getByRole("alert")).toHaveTextContent(text))
+
+const expectUpdateWith = (id: string, patch: Record<string, unknown>) =>
+  waitFor(() => expect(mocks.updateWebhook).toHaveBeenCalledWith(id, expect.objectContaining(patch)))
+
+const fillTriggerLimit = (
+  category: BotWebhookSummary["category"],
+  provider: BotWebhookSummary["provider"],
+  idPrefix: string,
+  namePrefix: string,
+) => {
+  mocks.webhooks = Array.from({ length: BOT_WEBHOOK_MAX_PER_BOT }, (_, i) =>
+    webhookItem({ id: `${idPrefix}_${i}`, name: `${namePrefix} ${i}`, category, provider }),
+  )
+}
+
+const expectTriggerEvent = (name: string, target: string) =>
+  expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+    kind: "interaction", name, surface: "bot_triggers_sheet", target,
+  })
+
+const expectOAuthComplete = (outcome: "ok" | "error") =>
+  expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "bot_triggers.gmail_oauth_complete", outcome }),
+  )
 
 describe("BotWebhooksSheet", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.webhooks = []
-    mocks.isPending = false
-    mocks.isError = false
-    mocks.isFetching = false
-    mocks.startingQrTriggerId = null
-    mocks.updating = false
-    mocks.qrState = null
-    mocks.imQrStatusCalls = []
-    mocks.deliveries = []
-    mocks.deliveriesPending = false
-    mocks.deliveriesError = false
-    mocks.startBotChatPending = false
-    mocks.isTauri = false
-    mocks.gmailOAuthEnabled = true
+    Object.assign(mocks, {
+      webhooks: [],
+      isPending: false,
+      isError: false,
+      isFetching: false,
+      startingQrTriggerId: null,
+      updating: false,
+      connectingEmail: false,
+      qrState: null,
+      imQrStatusCalls: [],
+      deliveries: [],
+      deliveriesPending: false,
+      deliveriesError: false,
+      startBotChatPending: false,
+      isTauri: false,
+      gmailOAuthEnabled: true,
+    })
   })
 
   it("renders Triggers dual tabs (IM | Webhooks), separates Slack into IM, and supports GitHub webhook creation", async () => {
@@ -376,8 +475,8 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
     expect(view.getByTestId(tid.botWebhookNameInput)).toHaveValue("GitHub")
 
-    fireEvent.change(view.getByTestId(tid.botWebhookNameInput), { target: { value: "Repo CI" } })
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    fillId(view, tid.botWebhookNameInput, "Repo CI")
+    clickId(view, tid.botWebhookSubmit)
 
     await waitFor(() => expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument())
     expect(mocks.createWebhook).toHaveBeenCalledWith({
@@ -390,14 +489,10 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByTestId(tid.botWebhookSecretValue)).toHaveValue("whsec_abc123")
     expect(view.getByText("Connect in GitHub")).toBeInTheDocument()
 
-    fireEvent.click(view.getByRole("button", { name: "Copy Trigger link" }))
+    clickBtn(view, "Copy Trigger link")
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://alook.ai/api/webhooks/bot/tok_secret_123"))
 
-    fireEvent.click(view.getByRole("button", { name: "Done" }))
-    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
-    expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument()
-    fireEvent.click(view.getByRole("button", { name: "Done" }))
-    fireEvent.click(view.getByRole("button", { name: "I've saved them" }))
+    dismissCredentialsReveal(view)
     expect(view.queryByTestId(tid.botWebhookCredentialsPanel)).not.toBeInTheDocument()
   })
 
@@ -421,23 +516,18 @@ describe("BotWebhooksSheet", () => {
 
     const view = renderSheet()
 
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("stripe")))
+    openProvider(view, "stripe", "webhook")
     expect(view.getByText("New Stripe trigger")).toBeInTheDocument()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    clickId(view, tid.botWebhookSubmit)
     await waitFor(() => expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument())
     expect(view.getByTestId(tid.botWebhookUrlValue)).toHaveValue("https://alook.ai/api/webhooks/bot/tok_stripe_1")
 
-    fireEvent.change(view.getByTestId(tid.botWebhookExternalSecretInput), {
-      target: { value: "whsec_live_12345678" },
-    })
-    fireEvent.click(view.getByTestId(tid.botWebhookExternalSecretSave))
+    fillId(view, tid.botWebhookExternalSecretInput, "whsec_live_12345678")
+    clickId(view, tid.botWebhookExternalSecretSave)
 
     await waitFor(() =>
-      expect(mocks.updateWebhook).toHaveBeenCalledWith("wh_stripe", {
-        signingSecret: "whsec_live_12345678",
-      }),
+      expect(mocks.updateWebhook).toHaveBeenCalledWith("wh_stripe", { signingSecret: "whsec_live_12345678" }),
     )
     expect(view.getByText("Security key saved — Stripe triggers are active.")).toBeInTheDocument()
   })
@@ -471,12 +561,10 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByTestId(tid.botWebhookProviderSelect("slack"))).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("wechat"))).toBeInTheDocument()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("telegram")))
+    clickId(view, tid.botWebhookProviderSelect("telegram"))
     expect(view.getByRole("heading", { name: "Connect Telegram" })).toBeInTheDocument()
-    fireEvent.change(view.getByTestId(tid.botImBotTokenInput), {
-      target: { value: "123456:AA_test_token" },
-    })
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    fillId(view, tid.botImBotTokenInput, "123456:AA_test_token")
+    clickId(view, tid.botWebhookSubmit)
 
     await waitFor(() =>
       expect(mocks.createWebhook).toHaveBeenCalledWith(
@@ -498,20 +586,14 @@ describe("BotWebhooksSheet", () => {
       "https://t.me/my_alook_bot?start=482913",
     )
 
-    fireEvent.click(view.getByTestId(tid.botImPairingRefresh))
+    clickId(view, tid.botImPairingRefresh)
     await waitFor(() =>
       expect(mocks.updateWebhook).toHaveBeenCalledWith("im_tg_new", { regeneratePairingCode: true }),
     )
 
     // Once backend pairs the sender, polling flips the panel to Account verified.
     mocks.webhooks = [
-      {
-        ...created,
-        connectionStatus: "connected",
-        allowedSenders: ["555"],
-        pairingCode: null,
-        pairingExpiresAt: null,
-      },
+      { ...created, connectionStatus: "connected", allowedSenders: ["555"], pairingCode: null, pairingExpiresAt: null },
     ]
     view.rerenderSheet()
     expect(view.getByText("Account verified")).toBeInTheDocument()
@@ -534,10 +616,10 @@ describe("BotWebhooksSheet", () => {
 
     const view = renderSheet()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("lark")))
-    fireEvent.change(view.getByTestId(tid.botImFeishuAppIdInput), { target: { value: "cli_12345" } })
-    fireEvent.change(view.getByTestId(tid.botImFeishuAppSecretInput), { target: { value: "fs_secret_1234" } })
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    clickId(view, tid.botWebhookProviderSelect("lark"))
+    fillId(view, tid.botImFeishuAppIdInput, "cli_12345")
+    fillId(view, tid.botImFeishuAppSecretInput, "fs_secret_1234")
+    clickId(view, tid.botWebhookSubmit)
 
     await waitFor(() => expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument())
     expect(mocks.createWebhook).toHaveBeenCalledWith(
@@ -569,14 +651,10 @@ describe("BotWebhooksSheet", () => {
 
     const view = renderSheet()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("slack")))
-    fireEvent.change(view.getByTestId(tid.botWebhookExternalSecretInput), {
-      target: { value: "slack_signing_secret_123" },
-    })
-    fireEvent.change(view.getByTestId(tid.botImBotTokenInput), {
-      target: { value: "xoxb-test-token-123" },
-    })
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    clickId(view, tid.botWebhookProviderSelect("slack"))
+    fillId(view, tid.botWebhookExternalSecretInput, "slack_signing_secret_123")
+    fillId(view, tid.botImBotTokenInput, "xoxb-test-token-123")
+    clickId(view, tid.botWebhookSubmit)
 
     await waitFor(() => expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument())
     expect(mocks.createWebhook).toHaveBeenCalledWith(
@@ -664,21 +742,7 @@ describe("BotWebhooksSheet", () => {
   })
 
   it("renders WeChat QR login panel states including SVG QR, scanned overlay, confirmed, and offline guard", async () => {
-    const wechat = imItem({
-      id: "im_wx_1",
-      name: "WeChat",
-      provider: "wechat",
-      transport: "daemon_poll",
-      connectionStatus: "session_expired",
-      hasSigningSecret: false,
-      hasOutboundCredentials: false,
-      requireMentionInGroups: false,
-      botUsername: null,
-      botAccountLabel: "a5ac…@im.bot",
-      machineName: "Gus's MacBook",
-      machineOnline: true,
-    })
-    mocks.webhooks = [wechat]
+    mocks.webhooks = [wechatItem({ connectionStatus: "session_expired", botAccountLabel: "a5ac…@im.bot" })]
     mocks.qrState = {
       triggerId: "im_wx_1",
       connectionStatus: "scan_required",
@@ -694,7 +758,7 @@ describe("BotWebhooksSheet", () => {
 
     expect(view.getByText("Sign-in expired")).toBeInTheDocument()
     mocks.startingQrTriggerId = "im_wx_1"
-    fireEvent.click(view.getByTestId(tid.botImRescan("im_wx_1")))
+    clickId(view, tid.botImRescan("im_wx_1"))
 
     expect(view.getByTestId(tid.botImQrPanel)).toBeInTheDocument()
     expect(mocks.imQrStatusCalls.at(-1)).toEqual(["bot_1", "im_wx_1", false])
@@ -721,29 +785,15 @@ describe("BotWebhooksSheet", () => {
   })
 
   it("defaults WeChat creation to Anyone with calm QR helper copy instead of the public-bot warning", async () => {
-    const wxCreated = imItem({
-      id: "im_wx_new",
-      name: "WeChat",
-      provider: "wechat",
-      transport: "daemon_poll",
-      accessPolicy: "anyone",
-      connectionStatus: "scan_required",
-      hasSigningSecret: false,
-      hasOutboundCredentials: false,
-      requireMentionInGroups: false,
-      botUsername: null,
-      machineName: "Gus's MacBook",
-      machineOnline: true,
-    })
     mocks.createWebhook.mockResolvedValue({
-      webhook: wxCreated,
+      webhook: wechatItem({ id: "im_wx_new", accessPolicy: "anyone" }),
       signingSecret: null,
     })
 
     const view = renderSheet()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("wechat")))
-    fireEvent.click(view.getByRole("button", { name: /Access & name/i }))
+    clickId(view, tid.botWebhookProviderSelect("wechat"))
+    clickBtn(view, /Access & name/i)
     expect(
       view.getByText("Messages from the WeChat account that scans this QR code are accepted automatically."),
     ).toBeInTheDocument()
@@ -751,15 +801,10 @@ describe("BotWebhooksSheet", () => {
       view.queryByText("Anyone who finds this bot can wake it and run tasks on your machine."),
     ).not.toBeInTheDocument()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    clickId(view, tid.botWebhookSubmit)
     await waitFor(() =>
       expect(mocks.createWebhook).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: "WeChat",
-          provider: "wechat",
-          accessPolicy: "anyone",
-          allowedSenders: [],
-        }),
+        expect.objectContaining({ name: "WeChat", provider: "wechat", accessPolicy: "anyone", allowedSenders: [] }),
       ),
     )
   })
@@ -809,19 +854,15 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(view.getByTestId(tid.botWebhookToggle("wh_1")))
     await waitFor(() => expect(mocks.updateWebhook).toHaveBeenCalledWith("wh_1", { enabled: false }))
 
-    fireEvent.click(view.getByTestId(tid.botWebhookRotate("wh_1")))
-    fireEvent.click(view.getByRole("button", { name: "Reset link" }))
+    clickId(view, tid.botWebhookRotate("wh_1"))
+    clickBtn(view, "Reset link")
     await waitFor(() => expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument())
     expect(view.getByTestId(tid.botWebhookUrlValue)).toHaveValue("https://alook.ai/api/webhooks/bot/tok_rotated_456")
 
-    fireEvent.click(view.getByRole("button", { name: "Done" }))
-    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
-    expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument()
-    fireEvent.click(view.getByRole("button", { name: "Done" }))
-    fireEvent.click(view.getByRole("button", { name: "I've saved them" }))
+    dismissCredentialsReveal(view)
 
-    fireEvent.click(view.getByTestId(tid.botWebhookDelete("wh_1")))
-    fireEvent.click(view.getByRole("button", { name: "Delete trigger" }))
+    clickId(view, tid.botWebhookDelete("wh_1"))
+    clickBtn(view, "Delete trigger")
     await waitFor(() => expect(mocks.deleteWebhook).toHaveBeenCalledWith("wh_1"))
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Deleted alook CI")
   })
@@ -837,36 +878,30 @@ describe("BotWebhooksSheet", () => {
     mocks.webhooks = []
     const view = renderSheet()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("feishu")))
+    for (const [index, [provider, heading]] of (
+      [
+        ["feishu", "Connect in Feishu"],
+        ["lark", "Connect in Lark"],
+        ["slack", "Connect in Slack"],
+      ] as const
+    ).entries()) {
+      if (index > 0) clickBtn(view, "Choose another source")
+      clickId(view, tid.botWebhookProviderSelect(provider))
+      const stepsBtn = view.getByRole("button", { name: m.community_bots_trigger_where_to_find() })
+      expect(stepsBtn).toHaveAttribute("aria-expanded", "false")
+      fireEvent.click(stepsBtn)
+      expect(stepsBtn).toHaveAttribute("aria-expanded", "true")
+      expect(view.getByText(heading)).toBeInTheDocument()
 
-    const feishuSteps = view.getByRole("button", { name: m.community_bots_trigger_where_to_find() })
-    expect(feishuSteps).toHaveAttribute("aria-expanded", "false")
-    fireEvent.click(feishuSteps)
-    expect(feishuSteps).toHaveAttribute("aria-expanded", "true")
-    expect(view.getByText("Connect in Feishu")).toBeInTheDocument()
-
-    const accessToggle = view.getByRole("button", { name: /Access & name/i })
-    expect(accessToggle).toHaveAttribute("aria-expanded", "false")
-    expect(view.queryByLabelText("Allowed sender IDs")).not.toBeInTheDocument()
-    fireEvent.click(accessToggle)
-    expect(accessToggle).toHaveAttribute("aria-expanded", "true")
-    expect(view.getByLabelText("Allowed sender IDs")).toBeInTheDocument()
-
-    fireEvent.click(view.getByRole("button", { name: "Choose another source" }))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("lark")))
-    const larkSteps = view.getByRole("button", { name: m.community_bots_trigger_where_to_find() })
-    expect(larkSteps).toHaveAttribute("aria-expanded", "false")
-    fireEvent.click(larkSteps)
-    expect(larkSteps).toHaveAttribute("aria-expanded", "true")
-    expect(view.getByText("Connect in Lark")).toBeInTheDocument()
-
-    fireEvent.click(view.getByRole("button", { name: "Choose another source" }))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("slack")))
-    const slackSteps = view.getByRole("button", { name: m.community_bots_trigger_where_to_find() })
-    expect(slackSteps).toHaveAttribute("aria-expanded", "false")
-    fireEvent.click(slackSteps)
-    expect(slackSteps).toHaveAttribute("aria-expanded", "true")
-    expect(view.getByText("Connect in Slack")).toBeInTheDocument()
+      if (provider === "feishu") {
+        const accessToggle = view.getByRole("button", { name: /Access & name/i })
+        expect(accessToggle).toHaveAttribute("aria-expanded", "false")
+        expect(view.queryByLabelText("Allowed sender IDs")).not.toBeInTheDocument()
+        fireEvent.click(accessToggle)
+        expect(accessToggle).toHaveAttribute("aria-expanded", "true")
+        expect(view.getByLabelText("Allowed sender IDs")).toBeInTheDocument()
+      }
+    }
   })
 
   it("supports creating, validating, displaying, editing, and clearing dotted eventFilter on app webhooks only", async () => {
@@ -881,20 +916,17 @@ describe("BotWebhooksSheet", () => {
       webhookUrl: "https://alook.ai/api/webhooks/bot/tok_filtered_1",
       signingSecret: "whsec_filtered_123",
     })
-    mocks.updateWebhook.mockResolvedValue({
-      webhook: { ...created, eventFilter: null },
-    })
+    mocks.updateWebhook.mockResolvedValue({ webhook: { ...created, eventFilter: null } })
 
     const view = renderSheet()
 
     // IM forms must not expose webhook eventFilter controls
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("telegram")))
+    clickId(view, tid.botWebhookProviderSelect("telegram"))
     expect(view.queryByTestId(tid.botWebhookEventFilterToggle)).not.toBeInTheDocument()
-    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+    clickBtn(view, "Cancel")
 
     // Switch to Apps -> New GitHub trigger: event filter starts folded on create
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("github")))
+    openProvider(view, "github", "webhook")
 
     const filterToggle = view.getByTestId(tid.botWebhookEventFilterToggle)
     expect(filterToggle).toHaveAttribute("aria-expanded", "false")
@@ -907,17 +939,15 @@ describe("BotWebhooksSheet", () => {
 
     // Invalid dotted segment is rejected client-side via shared schema
     fireEvent.change(filterInput, { target: { value: "workflow_run." } })
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
-    expect(
-      view.getByRole("alert"),
-    ).toHaveTextContent("Event name must be dot-separated segments of letters, digits, _, and -")
+    clickId(view, tid.botWebhookSubmit)
+    expect(view.getByRole("alert")).toHaveTextContent(
+      "Event name must be dot-separated segments of letters, digits, _, and -",
+    )
     expect(mocks.createWebhook).not.toHaveBeenCalled()
 
     // Valid mixed-case comma/newline entries normalize & submit
-    fireEvent.change(filterInput, {
-      target: { value: "Workflow_Run.Completed,\npull_request.opened" },
-    })
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    fireEvent.change(filterInput, { target: { value: "Workflow_Run.Completed,\npull_request.opened" } })
+    clickId(view, tid.botWebhookSubmit)
     await waitFor(() => expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument())
     expect(mocks.createWebhook).toHaveBeenCalledWith({
       name: "GitHub",
@@ -927,20 +957,11 @@ describe("BotWebhooksSheet", () => {
     })
 
     // Dismiss reveal and verify card displays configured filter badges (with +N overflow)
-    fireEvent.click(view.getByRole("button", { name: "Done" }))
-    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
-    expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument()
-    fireEvent.click(view.getByRole("button", { name: "Done" }))
-    fireEvent.click(view.getByRole("button", { name: "I've saved them" }))
+    dismissCredentialsReveal(view)
     mocks.webhooks = [
       {
         ...created,
-        eventFilter: [
-          "workflow_run.completed",
-          "pull_request.opened",
-          "issues.opened",
-          "release.published",
-        ],
+        eventFilter: ["workflow_run.completed", "pull_request.opened", "issues.opened", "release.published"],
       },
     ]
     view.rerenderSheet()
@@ -952,31 +973,26 @@ describe("BotWebhooksSheet", () => {
     expect(filterBadges).toHaveTextContent("+1 more")
 
     // Edit folds Filters & name behind disclosure with live summary; expanding reveals current values
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_filtered")))
-    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
+    clickId(view, tid.botWebhookEdit("wh_filtered"))
+    clickId(view, tid.botWebhookEventFilterToggle)
     const editInput = view.getByTestId(tid.botWebhookEventFilterInput)
     expect(editInput).toHaveValue("workflow_run.completed, pull_request.opened, issues.opened, release.published")
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
 
     fireEvent.change(editInput, { target: { value: "" } })
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeEnabled()
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    clickId(view, tid.botWebhookSubmit)
 
     await waitFor(() =>
-      expect(mocks.updateWebhook).toHaveBeenCalledWith("wh_filtered", {
-        name: "GitHub CI",
-        eventFilter: null,
-      }),
+      expect(mocks.updateWebhook).toHaveBeenCalledWith("wh_filtered", { name: "GitHub CI", eventFilter: null }),
     )
   })
 
   it("disables inline provider buttons when the bot has reached the trigger limit on the other tab", () => {
-    mocks.webhooks = Array.from({ length: 20 }, (_, i) =>
-      imItem({ id: `im_lim_${i}`, name: `Telegram ${i}` }),
-    )
+    fillTriggerLimit("im", "telegram", "im_lim", "Telegram")
     const view = renderSheet()
 
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
+    clickId(view, tid.botTriggersTab("webhook"))
     expect(view.getByText("Connect an app")).toBeInTheDocument()
     expect(view.getByText(/Maximum of .* triggers per bot reached\./)).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("github"))).toBeDisabled()
@@ -1028,22 +1044,15 @@ describe("BotWebhooksSheet", () => {
 
     const view = renderSheet()
 
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("github")))
-    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
+    openProvider(view, "github", "webhook")
+    clickId(view, tid.botWebhookEventFilterToggle)
 
-    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterAdd))
-    fireEvent.change(view.getByTestId(tid.botWebhookPayloadFilterPath(0)), {
-      target: { value: "workflow_run.name" },
-    })
-    fireEvent.change(view.getByTestId(tid.botWebhookPayloadFilterValue(0)), {
-      target: { value: "CI" },
-    })
-    fireEvent.change(view.getByTestId(tid.botWebhookCoalesceWindow), { target: { value: "60" } })
-    fireEvent.change(view.getByTestId(tid.botWebhookCoalesceKeyPath), {
-      target: { value: "workflow_run.name" },
-    })
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    clickId(view, tid.botWebhookPayloadFilterAdd)
+    fillId(view, tid.botWebhookPayloadFilterPath(0), "workflow_run.name")
+    fillId(view, tid.botWebhookPayloadFilterValue(0), "CI")
+    fillId(view, tid.botWebhookCoalesceWindow, "60")
+    fillId(view, tid.botWebhookCoalesceKeyPath, "workflow_run.name")
+    clickId(view, tid.botWebhookSubmit)
 
     await waitFor(() => expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument())
     expect(mocks.createWebhook).toHaveBeenCalledWith({
@@ -1051,18 +1060,11 @@ describe("BotWebhooksSheet", () => {
       provider: "github",
       instruction: "",
       eventFilter: null,
-      payloadFilter: {
-        match: "all",
-        rules: [{ path: "workflow_run.name", op: "eq", value: "CI" }],
-      },
+      payloadFilter: { match: "all", rules: [{ path: "workflow_run.name", op: "eq", value: "CI" }] },
       coalesce: { windowSec: 60, keyPath: "workflow_run.name" },
     })
 
-    fireEvent.click(view.getByRole("button", { name: "Done" }))
-    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
-    expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument()
-    fireEvent.click(view.getByRole("button", { name: "Done" }))
-    fireEvent.click(view.getByRole("button", { name: "I've saved them" }))
+    dismissCredentialsReveal(view)
 
     mocks.webhooks = [created]
     view.rerenderSheet()
@@ -1071,7 +1073,7 @@ describe("BotWebhooksSheet", () => {
     expect(badges).toHaveTextContent("2 match rules")
     expect(badges).toHaveTextContent("60s cooldown")
 
-    fireEvent.click(view.getByTestId(tid.botWebhookDeliveriesToggle("wh_pf_1")))
+    clickId(view, tid.botWebhookDeliveriesToggle("wh_pf_1"))
     const pfRow = view.getByTestId(tid.botWebhookDeliveryRow("del_pf"))
     expect(pfRow).toHaveTextContent("Skipped · didn't match filter")
     expect(pfRow).not.toHaveTextContent("payload_filtered")
@@ -1080,19 +1082,19 @@ describe("BotWebhooksSheet", () => {
     expect(coalRow).not.toHaveTextContent("coalesced")
 
     // Edit folds Filters & name behind disclosure; expanding reveals payloadFilter/coalesce
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_pf_1")))
-    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
+    clickId(view, tid.botWebhookEdit("wh_pf_1"))
+    clickId(view, tid.botWebhookEventFilterToggle)
     expect(view.getByTestId(tid.botWebhookPayloadFilterPath(0))).toHaveValue("workflow_run.name")
     expect(view.getByTestId(tid.botWebhookCoalesceWindow)).toHaveValue(60)
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
 
     // Clearing all rules + cooldown marks dirty and submits explicit nulls
-    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterRemove(1)))
-    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterRemove(0)))
-    fireEvent.change(view.getByTestId(tid.botWebhookCoalesceWindow), { target: { value: "" } })
-    fireEvent.change(view.getByTestId(tid.botWebhookCoalesceKeyPath), { target: { value: "" } })
+    clickId(view, tid.botWebhookPayloadFilterRemove(1))
+    clickId(view, tid.botWebhookPayloadFilterRemove(0))
+    fillId(view, tid.botWebhookCoalesceWindow, "")
+    fillId(view, tid.botWebhookCoalesceKeyPath, "")
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeEnabled()
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    clickId(view, tid.botWebhookSubmit)
 
     await waitFor(() =>
       expect(mocks.updateWebhook).toHaveBeenCalledWith("wh_pf_1", {
@@ -1107,16 +1109,16 @@ describe("BotWebhooksSheet", () => {
     mocks.webhooks = [webhookItem({ id: "wh_empty", name: "Plain Hook", provider: "github" })]
     const view = renderSheet()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_empty")))
+    clickId(view, tid.botWebhookEdit("wh_empty"))
     expect(view.getByTestId(tid.botWebhookEventFilterToggle)).toHaveAttribute("aria-expanded", "false")
     expect(view.queryByTestId(tid.botWebhookPayloadFilterAdd)).toBeNull()
 
     // Adding a rule, toggling match to Any, and deleting back to 0 rules must not stay dirty
-    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
-    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterAdd))
-    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterMatch("any")))
+    clickId(view, tid.botWebhookEventFilterToggle)
+    clickId(view, tid.botWebhookPayloadFilterAdd)
+    clickId(view, tid.botWebhookPayloadFilterMatch("any"))
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeEnabled()
-    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterRemove(0)))
+    clickId(view, tid.botWebhookPayloadFilterRemove(0))
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
   })
 
@@ -1125,50 +1127,37 @@ describe("BotWebhooksSheet", () => {
       id: "wh_cli_empty_val",
       name: "Release Watch",
       provider: "github",
-      payloadFilter: {
-        match: "all",
-        rules: [{ path: "release.body", op: "neq", value: "" }],
-      },
+      payloadFilter: { match: "all", rules: [{ path: "release.body", op: "neq", value: "" }] },
       coalesce: { windowSec: 60, keyPath: "release.id" },
     })
     mocks.webhooks = [cliWebhook]
-    mocks.updateWebhook.mockResolvedValue({
-      webhook: { ...cliWebhook, name: "Release Watch Renamed" },
-    })
+    mocks.updateWebhook.mockResolvedValue({ webhook: { ...cliWebhook, name: "Release Watch Renamed" } })
 
     const view = renderSheet()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_cli_empty_val")))
-    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
-    fireEvent.change(view.getByTestId(tid.botWebhookNameInput), {
-      target: { value: "Release Watch Renamed" },
-    })
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    clickId(view, tid.botWebhookEdit("wh_cli_empty_val"))
+    clickId(view, tid.botWebhookEventFilterToggle)
+    fillId(view, tid.botWebhookNameInput, "Release Watch Renamed")
+    clickId(view, tid.botWebhookSubmit)
 
     await waitFor(() =>
-      expect(mocks.updateWebhook).toHaveBeenCalledWith("wh_cli_empty_val", {
-        name: "Release Watch Renamed",
-      }),
+      expect(mocks.updateWebhook).toHaveBeenCalledWith("wh_cli_empty_val", { name: "Release Watch Renamed" }),
     )
     expect(view.queryByRole("alert")).toBeNull()
   })
 
   it("shows Reconnect primary action when a Gmail trigger is in error connectionStatus (P1-6)", () => {
     mocks.webhooks = [
-      webhookItem({
+      gmailItem({
         id: "em_err_1",
         name: "Work Gmail",
-        provider: "gmail",
-        category: "email",
-        transport: "daemon_poll",
         connectionStatus: "error",
-        accountEmail: "owner@gmail.com",
         daemonLastError: "Gmail rejected the App Password.",
       }),
     ]
     const view = renderSheet()
 
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
+    clickId(view, tid.botTriggersTab("email"))
     const reconnectBtn = view.getByRole("button", { name: "Reconnect" })
     expect(reconnectBtn).toBeInTheDocument()
     fireEvent.click(reconnectBtn)
@@ -1178,42 +1167,27 @@ describe("BotWebhooksSheet", () => {
   it("walks through Gmail create, validation, connect failure -> edit retry, and connected edit flows (P1-7)", async () => {
     mocks.webhooks = []
     mocks.connectEmail.mockReset()
-    const createdGmail = webhookItem({
+    const createdGmail = gmailItem({
       id: "em_new_1",
-      name: "Gmail",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
       connectionStatus: "setup_required",
-      accountEmail: "owner@gmail.com",
       folderOrLabel: "Work",
       outboundPolicy: "auto_send",
       readScope: "folder",
       allowedSenders: ["owner@gmail.com", "boss@example.com"],
     })
     mocks.createWebhook.mockResolvedValueOnce({ webhook: createdGmail })
-    mocks.connectEmail.mockResolvedValueOnce({
-      ok: false,
-      code: "invalid_credentials",
-      error: "Gmail rejected the App Password.",
-    })
-    mocks.updateWebhook.mockResolvedValueOnce({ webhook: createdGmail })
-    mocks.connectEmail.mockResolvedValueOnce({
-      ok: false,
-      code: "invalid_credentials",
-      error: "App Password revoked in Google.",
-    })
-    mocks.updateWebhook.mockResolvedValueOnce({
-      webhook: { ...createdGmail, connectionStatus: "connected", folderOrLabel: "INBOX" },
-    })
-    mocks.connectEmail.mockResolvedValueOnce({ ok: true, accountEmail: "owner@gmail.com", status: "connected" })
+    mocks.connectEmail
+      .mockResolvedValueOnce({ ok: false, code: "invalid_credentials", error: "Gmail rejected the App Password." })
+      .mockResolvedValueOnce({ ok: false, code: "invalid_credentials", error: "App Password revoked in Google." })
+      .mockResolvedValueOnce({ ok: true, accountEmail: "owner@gmail.com", status: "connected" })
+    mocks.updateWebhook
+      .mockResolvedValueOnce({ webhook: createdGmail })
+      .mockResolvedValueOnce({ webhook: { ...createdGmail, connectionStatus: "connected", folderOrLabel: "INBOX" } })
 
     const view = renderSheet()
 
     // Switch to empty Email tab -> shows Email provider chooser -> click Gmail -> switch to App Password
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("gmail")))
-    fireEvent.click(view.getByRole("button", { name: m.community_bots_email_use_app_password() }))
+    openGmailAppPassword(view)
 
     // Setup instructions are collapsed by default on new Gmail setup and expand/collapse via DisclosureToggle
     const guideToggle = view.getByRole("button", { name: /How to get a 16-letter Google App Password/ })
@@ -1231,32 +1205,31 @@ describe("BotWebhooksSheet", () => {
     // Password eye toggle + policy radio toggles + validation error branches
     const pwdInput = view.getByTestId(tid.botEmailAppPasswordInput)
     expect(pwdInput).toHaveAttribute("type", "password")
-    fireEvent.click(view.getByRole("button", { name: "Show password" }))
+    clickBtn(view, "Show password")
     expect(pwdInput).toHaveAttribute("type", "text")
-    fireEvent.click(view.getByRole("button", { name: "Hide password" }))
+    clickBtn(view, "Hide password")
     expect(pwdInput).toHaveAttribute("type", "password")
 
     // Invalid Gmail address -> inline error (submit form directly so custom validator runs)
-    const submitForm = () => fireEvent.submit(view.getByTestId(tid.botWebhookSubmit).closest("form")!)
-    fireEvent.change(view.getByTestId(tid.botEmailAddressInput), { target: { value: "not-an-email" } })
+    fillId(view, tid.botEmailAddressInput, "not-an-email")
     fireEvent.change(pwdInput, { target: { value: "abcd efgh ijkl mnop" } })
-    submitForm()
+    submitForm(view)
     expect(view.getByText(/Enter a valid Gmail address/)).toBeInTheDocument()
 
     // Empty password on create -> inline error; overlong folder -> inline error
-    fireEvent.change(view.getByTestId(tid.botEmailAddressInput), { target: { value: "owner@gmail.com" } })
+    fillId(view, tid.botEmailAddressInput, "owner@gmail.com")
     fireEvent.change(pwdInput, { target: { value: "" } })
-    submitForm()
+    submitForm(view)
     expect(view.getByText(/Paste your 16-letter Google App Password/)).toBeInTheDocument()
 
     // Invalid App Password -> inline error
     fireEvent.change(pwdInput, { target: { value: "short" } })
-    submitForm()
+    submitForm(view)
     expect(view.getByText(/Google App Password must be 16 letters/)).toBeInTheDocument()
 
     // Valid App Password create -> connect fails -> transitions to edit mode with initialError (no duplicate trigger!)
     fireEvent.change(pwdInput, { target: { value: "abcd efgh ijkl mnop" } })
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    clickId(view, tid.botWebhookSubmit)
 
     await waitFor(() => expect(mocks.createWebhook).toHaveBeenCalledWith(expect.objectContaining({
       provider: "gmail",
@@ -1269,33 +1242,38 @@ describe("BotWebhooksSheet", () => {
     await waitFor(() => expect(view.getByText("Gmail rejected the App Password.")).toBeInTheDocument())
 
     // Overlong folder & invalid sender validation in edit mode (with valid password so folder/sender rules run)
-    fireEvent.change(view.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "aaaa bbbb cccc dddd" } })
-    fireEvent.click(view.getByRole("button", { name: /Mail filters & name/i }))
-    fireEvent.change(view.getByTestId(tid.botEmailFolderInput), { target: { value: "a".repeat(200) } })
-    submitForm()
+    fillId(view, tid.botEmailAppPasswordInput, "aaaa bbbb cccc dddd")
+    clickBtn(view, /Mail filters & name/i)
+    fillId(view, tid.botEmailFolderInput, "a".repeat(200))
+    submitForm(view)
     expect(view.getByText(/Mailbox folder or label must be/)).toBeInTheDocument()
-    fireEvent.change(view.getByTestId(tid.botEmailFolderInput), { target: { value: "" } })
-    fireEvent.change(view.getByTestId(tid.botEmailAllowedSendersInput), { target: { value: "bad-sender" } })
-    submitForm()
+    fillId(view, tid.botEmailFolderInput, "")
+    fillId(view, tid.botEmailAllowedSendersInput, "bad-sender")
+    submitForm(view)
     expect(view.getByText(/is not a valid email address/)).toBeInTheDocument()
-    fireEvent.change(view.getByTestId(tid.botEmailAllowedSendersInput), {
-      target: { value: "owner@gmail.com\nboss@example.com" },
-    })
+    fillId(view, tid.botEmailAllowedSendersInput, "owner@gmail.com\nboss@example.com")
 
     // Failed retry from edit mode surfaces localized verification error rather than leaking raw server English
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    clickId(view, tid.botWebhookSubmit)
     await waitFor(() =>
       expect(view.getByText(m.community_bots_email_trigger_err_verify_password())).toBeInTheDocument(),
     )
 
     // Retry from edit mode with fixed password -> calls updateWebhook + connectEmail -> returns to list with toast
-    fireEvent.change(view.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "wxyz wxyz wxyz wxyz" } })
-    fireEvent.change(view.getByTestId(tid.botEmailFolderInput), { target: { value: "Inbox" } })
-    fireEvent.click(view.getByTestId(tid.botEmailReadScope("folder")))
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    fillId(view, tid.botEmailAppPasswordInput, "wxyz wxyz wxyz wxyz")
+    fillId(view, tid.botEmailFolderInput, "Inbox")
+    clickId(view, tid.botEmailReadScope("folder"))
+    clickId(view, tid.botWebhookSubmit)
 
-    await waitFor(() => expect(mocks.updateWebhook).toHaveBeenCalledWith("em_new_1", expect.objectContaining({ folderOrLabel: "INBOX" })))
-    await waitFor(() => expect(mocks.connectEmail).toHaveBeenLastCalledWith("em_new_1", { accountEmail: "owner@gmail.com", appPassword: "wxyzwxyzwxyzwxyz" }))
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenCalledWith("em_new_1", expect.objectContaining({ folderOrLabel: "INBOX" })),
+    )
+    await waitFor(() =>
+      expect(mocks.connectEmail).toHaveBeenLastCalledWith("em_new_1", {
+        accountEmail: "owner@gmail.com",
+        appPassword: "wxyzwxyzwxyzwxyz",
+      }),
+    )
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Trigger updated")
 
     // Edit connected Gmail: Update App Password + guide work and save replyMode without password
@@ -1304,11 +1282,11 @@ describe("BotWebhooksSheet", () => {
       webhook: { ...createdGmail, connectionStatus: "connected", replyMode: "draft_only" },
     })
     view.rerenderSheet()
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_new_1")))
-    fireEvent.click(view.getByRole("button", { name: m.community_bots_email_update_app_password() }))
-    fireEvent.click(view.getByRole("button", { name: /How to get a 16-letter Google App Password/ }))
-    fireEvent.click(view.getByTestId(tid.botEmailReplyMode("draft_only")))
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    clickId(view, tid.botWebhookEdit("em_new_1"))
+    clickBtn(view, m.community_bots_email_update_app_password())
+    clickBtn(view, /How to get a 16-letter Google App Password/)
+    clickId(view, tid.botEmailReplyMode("draft_only"))
+    clickId(view, tid.botWebhookSubmit)
     await waitFor(() =>
       expect(mocks.updateWebhook).toHaveBeenLastCalledWith(
         "em_new_1",
@@ -1321,16 +1299,11 @@ describe("BotWebhooksSheet", () => {
     mocks.webhooks = []
     mocks.createWebhook.mockResolvedValueOnce({ webhook: createdGmail })
     mocks.connectEmail.mockResolvedValueOnce({ ok: true, accountEmail: "owner@gmail.com", status: "connected" })
-    const view2 = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
-    fireEvent.click(view2.getByTestId(tid.botTriggersTab("email")))
-    fireEvent.click(view2.getByTestId(tid.botWebhookProviderSelect("gmail")))
-    fireEvent.click(view2.getByRole("button", { name: m.community_bots_email_use_app_password() }))
-    fireEvent.change(view2.getByTestId(tid.botEmailAddressInput), { target: { value: "owner@gmail.com" } })
-    fireEvent.change(view2.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "abcd efgh ijkl mnop" } })
-    fireEvent.click(view2.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Gmail connected"))
+    const view2 = renderSheet()
+    openGmailAppPassword(view2)
+    fillGmailCreds(view2, "owner@gmail.com", "abcd efgh ijkl mnop")
+    clickId(view2, tid.botWebhookSubmit)
+    await expectToastSuccess("Gmail connected")
   })
 
   it("shows provider-specific rotate confirmation descriptions for external-secret and secretless webhooks", () => {
@@ -1423,20 +1396,16 @@ describe("BotWebhooksSheet", () => {
   })
 
   it("shows Local trigger in Apps chooser even at cloud limit and starts bot chat or opens Privacy", async () => {
-    mocks.webhooks = Array.from({ length: BOT_WEBHOOK_MAX_PER_BOT }, (_, index) =>
-      webhookItem({ id: `wh_cap_${index}`, name: `Hook ${index}`, category: "im", provider: "telegram" }),
-    )
+    fillTriggerLimit("im", "telegram", "wh_cap", "Hook")
     mocks.startBotChat.mockImplementationOnce(({ onAccepted }: { onAccepted?: () => void }) => {
       onAccepted?.()
       return Promise.resolve()
     })
     const onOpenChange = vi.fn()
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Maia", image: null }} open onOpenChange={onOpenChange} />,
-    )
+    const view = renderSheet({ bot: maiaBot("bot_1"), onOpenChange })
 
     expect(view.queryByTestId(tid.botWebhookProviderSelect("local"))).not.toBeInTheDocument()
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
+    clickId(view, tid.botTriggersTab("webhook"))
 
     expect(view.getByTestId(tid.botWebhookProviderSelect("github"))).toBeDisabled()
     const localOption = view.getByTestId(tid.botWebhookProviderSelect("local"))
@@ -1445,30 +1414,18 @@ describe("BotWebhooksSheet", () => {
     expect(localOption).toHaveTextContent("Local only")
 
     fireEvent.click(localOption)
-    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
-      kind: "interaction",
-      name: "bot_triggers.local_option_open",
-      surface: "bot_triggers_sheet",
-      target: "local_trigger",
-    })
+    expectTriggerEvent("bot_triggers.local_option_open", "local_trigger")
     expect(await view.findByTestId(tid.botLocalTriggerPanel)).toBeInTheDocument()
     expect(
-      view.getByText(
-        "Watch local files, logs, or tools on your machine and wake Maia on matches.",
-      ),
+      view.getByText("Watch local files, logs, or tools on your machine and wake Maia on matches."),
     ).toBeInTheDocument()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
+    clickId(view, tid.botWebhookChangeProvider)
     expect(view.getByTestId(tid.botWebhookProviderSelect("local"))).toBeInTheDocument()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("local")))
+    clickId(view, tid.botWebhookProviderSelect("local"))
     fireEvent.click(await view.findByTestId(tid.botLocalTriggerAskBot))
-    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
-      kind: "interaction",
-      name: "bot_triggers.local_ask_bot",
-      surface: "bot_triggers_sheet",
-      target: "ask_bot",
-    })
+    expectTriggerEvent("bot_triggers.local_ask_bot", "ask_bot")
     expect(mocks.startBotChat).toHaveBeenCalledWith(
       expect.objectContaining({
         botId: "bot_1",
@@ -1479,13 +1436,8 @@ describe("BotWebhooksSheet", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
 
     onOpenChange.mockClear()
-    fireEvent.click(view.getByTestId(tid.botLocalTriggerOpenPrivacy))
-    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
-      kind: "interaction",
-      name: "bot_triggers.local_view_privacy",
-      surface: "bot_triggers_sheet",
-      target: "privacy_local_triggers",
-    })
+    clickId(view, tid.botLocalTriggerOpenPrivacy)
+    expectTriggerEvent("bot_triggers.local_view_privacy", "privacy_local_triggers")
     expect(mocks.cancelPendingNavigation).toHaveBeenCalledTimes(1)
     expect(onOpenChange).toHaveBeenCalledWith(false)
     expect(mocks.routerPush).toHaveBeenCalledWith(privacyHref("bot_1", undefined, { tab: "triggers" }))
@@ -1495,16 +1447,14 @@ describe("BotWebhooksSheet", () => {
   it("opens Local trigger from Connect an app chooser, returns to chooser on Back, and reflects pending state", async () => {
     mocks.webhooks = [webhookItem({ id: "wh_existing", name: "GitHub CI", provider: "github" })]
     mocks.startBotChatPending = true
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_2", name: "Maia", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet({ bot: maiaBot("bot_2") })
 
-    fireEvent.click(view.getByTestId(tid.botWebhookDeliveriesToggle("wh_existing")))
-    fireEvent.click(view.getByRole("button", { name: "Refresh history" }))
+    clickId(view, tid.botWebhookDeliveriesToggle("wh_existing"))
+    clickBtn(view, "Refresh history")
     expect(mocks.deliveriesRefetch).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("local")))
+    clickId(view, tid.botWebhooksCreateOpen)
+    clickId(view, tid.botWebhookProviderSelect("local"))
 
     const askBtn = await view.findByTestId(tid.botLocalTriggerAskBot)
     expect(askBtn).toBeDisabled()
@@ -1512,10 +1462,8 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByTestId(tid.botLocalTriggerOpenPrivacy)).toBeDisabled()
 
     mocks.startBotChatPending = false
-    view.rerender(
-      <BotWebhooksSheet bot={{ id: "bot_2", name: "Maia", image: null }} open onOpenChange={() => {}} />,
-    )
-    fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
+    view.rerenderSheet()
+    clickId(view, tid.botWebhookChangeProvider)
     const backToTriggers = view.getByRole("button", { name: "Triggers" })
     expect(backToTriggers).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("local"))).toBeInTheDocument()
@@ -1526,24 +1474,15 @@ describe("BotWebhooksSheet", () => {
 
   it("omits Local trigger row when chooser does not wire onSelectLocalTrigger", () => {
     const view = render(
-      <BotTriggerProviderChooser
-        category="webhook"
-        canGoBack={false}
-        onSelect={() => {}}
-        onCancel={() => {}}
-      />,
+      <BotTriggerProviderChooser category="webhook" canGoBack={false} onSelect={() => {}} onCancel={() => {}} />,
     )
     expect(view.getByTestId(tid.botWebhookProviderSelect("generic"))).toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhookProviderSelect("local"))).not.toBeInTheDocument()
   })
 
   it("keeps Connect an app and Local trigger reachable at cloud limit when app triggers exist", async () => {
-    mocks.webhooks = Array.from({ length: BOT_WEBHOOK_MAX_PER_BOT }, (_, index) =>
-      webhookItem({ id: `wh_app_${index}`, name: `App ${index}`, category: "webhook", provider: "github" }),
-    )
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_3", name: "Maia", image: null }} open onOpenChange={() => {}} />,
-    )
+    fillTriggerLimit("webhook", "github", "wh_app", "App")
+    const view = renderSheet({ bot: maiaBot("bot_3") })
 
     const connectAppBtn = view.getByTestId(tid.botWebhooksCreateOpen)
     expect(connectAppBtn).toBeEnabled()
@@ -1559,12 +1498,8 @@ describe("BotWebhooksSheet", () => {
   })
 
   it("disables Connect messaging at cloud limit when messaging triggers exist", () => {
-    mocks.webhooks = Array.from({ length: BOT_WEBHOOK_MAX_PER_BOT }, (_, index) =>
-      webhookItem({ id: `wh_im_${index}`, name: `IM ${index}`, category: "im", provider: "telegram" }),
-    )
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_4", name: "Maia", image: null }} open onOpenChange={() => {}} />,
-    )
+    fillTriggerLimit("im", "telegram", "wh_im", "IM")
+    const view = renderSheet({ bot: maiaBot("bot_4") })
 
     expect(view.getByTestId(tid.botWebhooksCreateOpen)).toBeDisabled()
   })
@@ -1574,12 +1509,9 @@ describe("BotWebhooksSheet", () => {
     mocks.startBotChat.mockImplementationOnce(
       () => new Promise<void>((resolve) => { resolveStart = resolve }),
     )
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_5", name: "Maia", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet({ bot: maiaBot("bot_5") })
 
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("local")))
+    openProvider(view, "local", "webhook")
 
     const askBtn = await view.findByTestId(tid.botLocalTriggerAskBot)
     fireEvent.click(askBtn)
@@ -1602,29 +1534,14 @@ describe("BotWebhooksSheet", () => {
     mocks.webhooks = []
     mocks.isPending = true
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_6", name: "Maia", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet({ bot: maiaBot("bot_6") })
 
     expect(view.getByRole("status", { name: "Loading triggers" })).toBeInTheDocument()
   })
 
   it("surfaces QR generation failure and expired QR state in WeChatQrPanel", async () => {
     mocks.webhooks = [
-      imItem({
-        id: "wh_wc_err",
-        name: "WeChat Ops",
-        provider: "wechat",
-        transport: "daemon_poll",
-        connectionStatus: "scan_required",
-        hasSigningSecret: false,
-        hasOutboundCredentials: false,
-        requireMentionInGroups: false,
-        botUsername: null,
-        botAccountLabel: null,
-        machineName: "Studio Mac",
-        machineOnline: true,
-      }),
+      wechatItem({ id: "wh_wc_err", name: "WeChat Ops", botAccountLabel: null, machineName: "Studio Mac" }),
     ]
     mocks.qrState = {
       triggerId: "wh_wc_err",
@@ -1638,15 +1555,11 @@ describe("BotWebhooksSheet", () => {
     }
     mocks.startImQr.mockRejectedValueOnce(new Error("QR service busy"))
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_7", name: "Maia", image: null }} open onOpenChange={() => {}} />,
-    )
-    fireEvent.click(view.getByTestId(tid.botImRescan("wh_wc_err")))
+    const view = renderSheet({ bot: maiaBot("bot_7") })
+    clickId(view, tid.botImRescan("wh_wc_err"))
     expect(await view.findByTestId(tid.botImQrPanel)).toBeInTheDocument()
-    expect(
-      view.getByText("QR code expired. Generate a new code to link WeChat."),
-    ).toBeInTheDocument()
-    fireEvent.click(view.getByTestId(tid.botImQrGenerate))
+    expect(view.getByText("QR code expired. Generate a new code to link WeChat.")).toBeInTheDocument()
+    clickId(view, tid.botImQrGenerate)
     await waitFor(() => {
       expect(view.getByTestId(tid.botImQrStatus)).toHaveTextContent(
         "Could not generate a WeChat QR code. Try again.",
@@ -1664,40 +1577,21 @@ describe("BotWebhooksSheet", () => {
     // 1. Feishu missing App ID & Secret validation + Telegram connect without pairing code
     mocks.webhooks = []
     mocks.createWebhook.mockResolvedValueOnce({
-      webhook: imItem({
-        id: "im_tg_direct",
-        name: "Telegram Direct",
-        provider: "telegram",
-        botUsername: "maia_direct",
-        pairingCode: null,
-      }),
+      webhook: imItem({ id: "im_tg_direct", name: "Telegram Direct", botUsername: "maia_direct", pairingCode: null }),
     })
     const view = renderSheet()
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("feishu")))
-    fireEvent.submit(view.getByTestId(tid.botWebhookSubmit).closest("form")!)
-    expect(view.getByRole("alert")).toHaveTextContent(
-      m.community_bots_webhook_err_feishu_creds_req(),
-    )
+    clickId(view, tid.botWebhookProviderSelect("feishu"))
+    submitForm(view)
+    expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_feishu_creds_req())
 
-    fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("telegram")))
-    fireEvent.change(view.getByTestId(tid.botImBotTokenInput), {
-      target: { value: "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11" },
-    })
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        m.community_bots_webhook_toast_connected_as({ handle: "@maia_direct" }),
-      ),
-    )
+    clickId(view, tid.botWebhookChangeProvider)
+    clickId(view, tid.botWebhookProviderSelect("telegram"))
+    fillId(view, tid.botImBotTokenInput, "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11")
+    clickId(view, tid.botWebhookSubmit)
+    await expectToastSuccess(m.community_bots_webhook_toast_connected_as({ handle: "@maia_direct" }))
 
     // 2. Telegram rotate confirm description + toast; toggle enable toast; test dispatched & failed toasts
-    const tgItem = imItem({
-      id: "im_tg_rot",
-      name: "Telegram Ops",
-      provider: "telegram",
-      enabled: false,
-    })
+    const tgItem = imItem({ id: "im_tg_rot", name: "Telegram Ops", enabled: false })
     const sentryNoKey = webhookItem({
       id: "wh_sentry_nokey",
       name: "Sentry Prod",
@@ -1708,53 +1602,26 @@ describe("BotWebhooksSheet", () => {
     mocks.updateWebhook
       .mockResolvedValueOnce({ webhook: { ...tgItem, enabled: true } })
       .mockResolvedValueOnce({ webhook: tgItem })
+    const mkTestDel = (id: string, status: "dispatched" | "failed") => ({
+      delivery: deliveryItem({ id, webhookId: "wh_sentry_nokey", eventType: "test", summary: "Test event", status }),
+    })
     mocks.testWebhook
-      .mockResolvedValueOnce({
-        delivery: deliveryItem({
-          id: "d-ok",
-          webhookId: "wh_sentry_nokey",
-          eventType: "test",
-          summary: "Test event",
-          status: "dispatched",
-          lastError: null,
-        }),
-      })
-      .mockResolvedValueOnce({
-        delivery: deliveryItem({
-          id: "d-fail",
-          webhookId: "wh_sentry_nokey",
-          eventType: "test",
-          summary: "Test event",
-          status: "failed",
-          lastError: null,
-        }),
-      })
+      .mockResolvedValueOnce(mkTestDel("d-ok", "dispatched"))
+      .mockResolvedValueOnce(mkTestDel("d-fail", "failed"))
     view.rerenderSheet()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookToggle("im_tg_rot")))
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        m.community_bots_webhook_toast_enabled({ name: "Telegram Ops" }),
-      ),
-    )
+    clickId(view, tid.botWebhookToggle("im_tg_rot"))
+    await expectToastSuccess(m.community_bots_webhook_toast_enabled({ name: "Telegram Ops" }))
 
     // Switch to Apps tab: test dispatched + test failed without lastError + edit external secret without existing secret
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    fireEvent.click(view.getByTestId(tid.botWebhookTest("wh_sentry_nokey")))
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        m.community_bots_webhook_toast_test_sent({ name: "Evan" }),
-      ),
-    )
-    fireEvent.click(view.getByTestId(tid.botWebhookTest("wh_sentry_nokey")))
-    await waitFor(() =>
-      expect(mocks.toastError).toHaveBeenCalledWith(
-        m.community_bots_webhook_toast_wake_failed(),
-      ),
-    )
+    clickId(view, tid.botTriggersTab("webhook"))
+    clickId(view, tid.botWebhookTest("wh_sentry_nokey"))
+    await expectToastSuccess(m.community_bots_webhook_toast_test_sent({ name: "Evan" }))
+    clickId(view, tid.botWebhookTest("wh_sentry_nokey"))
+    await expectToastError(m.community_bots_webhook_toast_wake_failed())
 
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_sentry_nokey")))
-    fireEvent.click(view.getByRole("button", { name: m.community_bots_trigger_connection_security() }))
+    clickId(view, tid.botWebhookEdit("wh_sentry_nokey"))
+    clickBtn(view, m.community_bots_trigger_connection_security())
     expect(
       view.getByPlaceholderText(m.community_bots_webhook_provider_ph_paste_sentry_secret()),
     ).toBeInTheDocument()
@@ -1762,12 +1629,9 @@ describe("BotWebhooksSheet", () => {
   })
 
   it("edits paused/offline/expired App Password Gmail triggers and guards unsaved changes on cancel/back", async () => {
-    const pausedGmail = webhookItem({
+    const pausedGmail = gmailItem({
       id: "em_paused",
       name: "Paused Gmail",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
       connectionStatus: "paused",
       enabled: false,
       accountEmail: "paused@gmail.com",
@@ -1776,24 +1640,24 @@ describe("BotWebhooksSheet", () => {
       readScope: "allowed_senders",
       allowedSenders: ["paused@gmail.com"],
     })
-    const offlineGmail = webhookItem({
+    const offlineGmail = {
       ...pausedGmail,
       id: "em_offline",
       name: "Offline Gmail",
-      connectionStatus: "machine_offline",
+      connectionStatus: "machine_offline" as const,
       enabled: true,
       accountEmail: "offline@gmail.com",
       allowedSenders: ["offline@gmail.com"],
-    })
-    const expiredGmail = webhookItem({
+    }
+    const expiredGmail = {
       ...pausedGmail,
       id: "em_expired",
       name: "Expired Gmail",
-      connectionStatus: "session_expired",
+      connectionStatus: "session_expired" as const,
       enabled: true,
       accountEmail: "expired@gmail.com",
       allowedSenders: ["expired@gmail.com"],
-    })
+    }
     const tgConnected = imItem({
       id: "im_tg_edit",
       name: "Telegram Ops",
@@ -1809,59 +1673,49 @@ describe("BotWebhooksSheet", () => {
     const view = renderSheet()
 
     // Telegram edit status card shows @username, Update connection disclosure, and Access & name summary
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("im_tg_edit")))
+    clickId(view, tid.botWebhookEdit("im_tg_edit"))
     expect(view.getByText("@ops_bot")).toBeInTheDocument()
-    fireEvent.click(view.getByRole("button", { name: m.community_bots_trigger_update_credentials() }))
+    clickBtn(view, m.community_bots_trigger_update_credentials())
     expect(view.getByTestId(tid.botImBotTokenInput)).toBeInTheDocument()
     // Dirty guard: edit token -> Cancel -> Keep editing -> Cancel -> Discard
-    fireEvent.change(view.getByTestId(tid.botImBotTokenInput), { target: { value: "999:tok" } })
-    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+    fillId(view, tid.botImBotTokenInput, "999:tok")
+    clickBtn(view, "Cancel")
     expect(view.getByText("Discard unsaved changes?")).toBeInTheDocument()
-    fireEvent.click(view.getByRole("button", { name: "Keep editing" }))
+    clickBtn(view, "Keep editing")
     expect(view.queryByText("Discard unsaved changes?")).toBeNull()
-    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
-    fireEvent.click(view.getByRole("button", { name: "Discard" }))
+    clickBtn(view, "Cancel")
+    clickBtn(view, "Discard")
     expect(view.queryByTestId(tid.botImBotTokenInput)).toBeNull()
 
     // Switch to Email tab: paused and machine_offline triggers save settings without re-entering App Password
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_paused")))
+    clickId(view, tid.botTriggersTab("email"))
+    clickId(view, tid.botWebhookEdit("em_paused"))
     expect(view.getByText("paused@gmail.com")).toBeInTheDocument()
-    fireEvent.click(view.getByTestId(tid.botEmailReplyMode("draft_only")))
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() =>
-      expect(mocks.updateWebhook).toHaveBeenCalledWith(
-        "em_paused",
-        expect.objectContaining({ replyMode: "draft_only" }),
-      ),
-    )
+    clickId(view, tid.botEmailReplyMode("draft_only"))
+    clickId(view, tid.botWebhookSubmit)
+    await expectUpdateWith("em_paused", { replyMode: "draft_only" })
     expect(mocks.connectEmail).not.toHaveBeenCalled()
 
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_offline")))
-    fireEvent.click(view.getByTestId(tid.botEmailReplyMode("read_only")))
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() =>
-      expect(mocks.updateWebhook).toHaveBeenCalledWith(
-        "em_offline",
-        expect.objectContaining({ replyMode: "read_only" }),
-      ),
-    )
+    clickId(view, tid.botWebhookEdit("em_offline"))
+    clickId(view, tid.botEmailReplyMode("read_only"))
+    clickId(view, tid.botWebhookSubmit)
+    await expectUpdateWith("em_offline", { replyMode: "read_only" })
     expect(mocks.connectEmail).not.toHaveBeenCalled()
 
     // session_expired auto-expands App Password inputs with Sign-in expired status badge
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_expired")))
+    clickId(view, tid.botWebhookEdit("em_expired"))
     expect(view.getByText(m.community_bots_email_signin_expired())).toBeInTheDocument()
     expect(view.getByTestId(tid.botEmailAppPasswordInput)).toBeInTheDocument()
-    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+    clickBtn(view, "Cancel")
 
     // Dirty change-provider guard on create view
-    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("gmail")))
-    fireEvent.click(view.getByRole("button", { name: m.community_bots_email_use_app_password() }))
-    fireEvent.change(view.getByTestId(tid.botEmailAddressInput), { target: { value: "draft@gmail.com" } })
-    fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
+    clickId(view, tid.botWebhooksCreateOpen)
+    clickId(view, tid.botWebhookProviderSelect("gmail"))
+    clickBtn(view, m.community_bots_email_use_app_password())
+    fillId(view, tid.botEmailAddressInput, "draft@gmail.com")
+    clickId(view, tid.botWebhookChangeProvider)
     expect(view.getByText("Discard unsaved changes?")).toBeInTheDocument()
-    fireEvent.click(view.getByRole("button", { name: "Discard" }))
+    clickBtn(view, "Discard")
     expect(view.getByTestId(tid.botWebhookProviderSelect("gmail"))).toBeInTheDocument()
   })
 
@@ -1869,7 +1723,7 @@ describe("BotWebhooksSheet", () => {
     // 1. Load error Retry button calls refetch
     mocks.isError = true
     const errView = renderSheet()
-    fireEvent.click(errView.getByRole("button", { name: "Retry" }))
+    clickBtn(errView, "Retry")
     expect(mocks.refetch).toHaveBeenCalledTimes(1)
     errView.unmount()
 
@@ -1877,27 +1731,26 @@ describe("BotWebhooksSheet", () => {
     mocks.isError = false
     mocks.webhooks = []
     const view = renderSheet()
-    const submitActiveForm = () => fireEvent.submit(view.getByTestId(tid.botWebhookSubmit).closest("form")!)
 
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("telegram")))
-    submitActiveForm()
+    clickId(view, tid.botWebhookProviderSelect("telegram"))
+    submitForm(view)
     expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_bot_token_req())
 
-    fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("slack")))
-    submitActiveForm()
+    clickId(view, tid.botWebhookChangeProvider)
+    clickId(view, tid.botWebhookProviderSelect("slack"))
+    submitForm(view)
     expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_slack_secret_req())
-    fireEvent.change(view.getByTestId(tid.botWebhookExternalSecretInput), { target: { value: "sec_12345" } })
-    submitActiveForm()
+    fillId(view, tid.botWebhookExternalSecretInput, "sec_12345")
+    submitForm(view)
     expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_slack_token_req())
 
     // Expand Access & name: edit allowedSenders, toggle requireMentionInGroups, switch accessPolicy to anyone
-    fireEvent.click(view.getByRole("button", { name: /Access & name/i }))
-    fireEvent.change(view.getByTestId(tid.botImAllowedSendersInput), { target: { value: "U_1\nU_2" } })
-    fireEvent.click(view.getByTestId(tid.botImRequireMention))
-    fireEvent.click(view.getByTestId(tid.botImAccessPolicy("anyone")))
-    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
-    fireEvent.click(view.getByRole("button", { name: "Discard" }))
+    clickBtn(view, /Access & name/i)
+    fillId(view, tid.botImAllowedSendersInput, "U_1\nU_2")
+    clickId(view, tid.botImRequireMention)
+    clickId(view, tid.botImAccessPolicy("anyone"))
+    clickBtn(view, "Cancel")
+    clickBtn(view, "Discard")
 
     // 3. Invalid payload filter triggers serializedFilters error; create without reveal secrets shows toast
     mocks.createWebhook.mockResolvedValueOnce({
@@ -1905,87 +1758,61 @@ describe("BotWebhooksSheet", () => {
       webhookUrl: undefined,
       signingSecret: null,
     })
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("github")))
-    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
-    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterAdd))
-    fireEvent.change(view.getByTestId(tid.botWebhookPayloadFilterPath(0)), { target: { value: "bad path!!" } })
-    submitActiveForm()
+    openProvider(view, "github", "webhook")
+    clickId(view, tid.botWebhookEventFilterToggle)
+    clickId(view, tid.botWebhookPayloadFilterAdd)
+    fillId(view, tid.botWebhookPayloadFilterPath(0), "bad path!!")
+    submitForm(view)
     expect(view.getAllByRole("alert").length).toBeGreaterThanOrEqual(2)
-    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterRemove(0)))
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        m.community_bots_webhook_toast_connected_name({ name: "GitHub" }),
-      ),
-    )
+    clickId(view, tid.botWebhookPayloadFilterRemove(0))
+    clickId(view, tid.botWebhookSubmit)
+    await expectToastSuccess(m.community_bots_webhook_toast_connected_name({ name: "GitHub" }))
 
     // 4. Telegram rotate, Stripe signingSecret edit + untouched submit no-op, action error, missing pairingCode refresh
     const tgRot = imItem({
       id: "im_tg_rot2",
       name: "TG Rot",
-      provider: "telegram",
       connectionStatus: "pairing_required",
       pairingCode: null,
     })
-    const tgConnected = imItem({ id: "im_tg_rot3", name: "TG Connected", provider: "telegram" })
+    const tgConnected = imItem({ id: "im_tg_rot3", name: "TG Connected" })
     const stripeEdit = webhookItem({ id: "wh_st_edit", name: "Stripe", provider: "stripe", hasSigningSecret: true })
-    const gmailEdit = webhookItem({
-      id: "em_ed_1",
-      name: "Gmail",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
-      connectionStatus: "connected",
-      accountEmail: "old@gmail.com",
-    })
+    const gmailEdit = gmailItem({ id: "em_ed_1", accountEmail: "old@gmail.com" })
     mocks.webhooks = [tgRot, tgConnected, stripeEdit, gmailEdit]
     mocks.updateWebhook.mockResolvedValue({ webhook: tgConnected })
     mocks.testWebhook.mockRejectedValueOnce(new Error("Daemon unreachable"))
     view.rerenderSheet()
 
     // Open pair when pairingCode is null -> triggers regeneratePairingCode
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("im")))
-    fireEvent.click(view.getByTestId(tid.botImPairOpen("im_tg_rot2")))
+    clickId(view, tid.botTriggersTab("im"))
+    clickId(view, tid.botImPairOpen("im_tg_rot2"))
     await waitFor(() =>
       expect(mocks.updateWebhook).toHaveBeenCalledWith("im_tg_rot2", { regeneratePairingCode: true }),
     )
-    fireEvent.click(view.getByRole("button", { name: "Skip for now" }))
+    clickBtn(view, "Skip for now")
 
     // Edit Stripe: untouched form submit is a no-op; updating signingSecret calls updateWebhook
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    fireEvent.click(view.getByTestId(tid.botWebhookTest("wh_st_edit")))
-    await waitFor(() =>
-      expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_send_test()),
-    )
+    clickId(view, tid.botTriggersTab("webhook"))
+    clickId(view, tid.botWebhookTest("wh_st_edit"))
+    await expectAlertText(view, m.community_bots_webhook_err_send_test())
 
     mocks.updateWebhook.mockClear()
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_st_edit")))
-    submitActiveForm()
+    clickId(view, tid.botWebhookEdit("wh_st_edit"))
+    submitForm(view)
     expect(mocks.updateWebhook).not.toHaveBeenCalled()
-    fireEvent.click(view.getByRole("button", { name: m.community_bots_trigger_connection_security() }))
-    fireEvent.change(view.getByTestId(tid.botWebhookExternalSecretInput), {
-      target: { value: "whsec_new_secret_123456" },
-    })
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() =>
-      expect(mocks.updateWebhook).toHaveBeenCalledWith(
-        "wh_st_edit",
-        expect.objectContaining({ signingSecret: "whsec_new_secret_123456" }),
-      ),
-    )
+    clickBtn(view, m.community_bots_trigger_connection_security())
+    fillId(view, tid.botWebhookExternalSecretInput, "whsec_new_secret_123456")
+    clickId(view, tid.botWebhookSubmit)
+    await expectUpdateWith("wh_st_edit", { signingSecret: "whsec_new_secret_123456" })
 
     // Edit Gmail address inside ConnectedAppPasswordCard + connectEmail throwing error
     mocks.connectEmail.mockRejectedValueOnce(new Error("Network timeout"))
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_ed_1")))
-    fireEvent.click(view.getByRole("button", { name: m.community_bots_email_update_app_password() }))
-    fireEvent.change(view.getByTestId(tid.botEmailAddressInput), { target: { value: "new@gmail.com" } })
-    fireEvent.change(view.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "abcd efgh ijkl mnop" } })
-    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() =>
-      expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_email_trigger_err_verify_password()),
-    )
+    clickId(view, tid.botTriggersTab("email"))
+    clickId(view, tid.botWebhookEdit("em_ed_1"))
+    clickBtn(view, m.community_bots_email_update_app_password())
+    fillGmailCreds(view, "new@gmail.com", "abcd efgh ijkl mnop")
+    clickId(view, tid.botWebhookSubmit)
+    await expectAlertText(view, m.community_bots_email_trigger_err_verify_password())
   })
 
   it("R2 P1-1/P1-2/P1-3/P1-5/P1-6/P2-2: i18n keys, scope summary, status tones, Lark edit, live snapshot", () => {
@@ -2028,102 +1855,79 @@ describe("BotWebhooksSheet", () => {
     setLocale("en", { reload: false })
 
     // 2. P1-2: empty-allowlist Gmail edit never says "All senders" when readScope is allowed_senders
-    const emptyAllowlistGmail = webhookItem({
+    const emptyAllowlistGmail = gmailItem({
       id: "em_empty_allow",
-      name: "Gmail",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
-      connectionStatus: "connected",
       accountEmail: "empty@gmail.com",
       allowedSenders: [],
       readScope: "allowed_senders",
     })
     mocks.webhooks = [emptyAllowlistGmail]
-    const scopeView = render(
-      <BotWebhooksSheet
-        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: emptyAllowlistGmail }}
-      />,
-    )
+    const scopeView = renderEditSheet(emptyAllowlistGmail)
     const createFiltersBtn = scopeView.getByRole("button", { name: /Mail filters & name/i })
     expect(createFiltersBtn).toHaveTextContent(m.community_bots_trigger_allowed_senders_only())
     expect(createFiltersBtn).not.toHaveTextContent(m.community_bots_email_summary_all_senders())
     fireEvent.click(createFiltersBtn)
-    fireEvent.click(scopeView.getByTestId(tid.botEmailReadScope("folder")))
+    clickId(scopeView, tid.botEmailReadScope("folder"))
     expect(createFiltersBtn).toHaveTextContent(m.community_bots_email_summary_all_senders())
     scopeView.unmount()
 
     // 3. P1-3: canonical status tones & auto-expanded creds across Webhook/IM/Gmail
-    const cases: Array<{
-      item: BotWebhookSummary
-      expectedLabel: string
-      expectedTone: "muted" | "warning" | "destructive"
-      autoExpandsCreds?: boolean
-    }> = [
-      {
-        item: webhookItem({ id: "wh_p", name: "Paused Hook", connectionStatus: "paused", enabled: false }),
-        expectedLabel: m.community_bots_local_triggers_status_paused(),
-        expectedTone: "muted",
-      },
-      {
-        item: webhookItem({ id: "wh_off", name: "Offline Hook", connectionStatus: "machine_offline" }),
-        expectedLabel: m.community_bots_trigger_status_offline(),
-        expectedTone: "warning",
-      },
-      {
-        item: webhookItem({
+    const cases: Array<[BotWebhookSummary, string, "muted" | "warning" | "destructive", boolean?]> = [
+      [
+        webhookItem({ id: "wh_p", name: "Paused Hook", connectionStatus: "paused", enabled: false }),
+        m.community_bots_local_triggers_status_paused(),
+        "muted",
+      ],
+      [
+        webhookItem({ id: "wh_off", name: "Offline Hook", connectionStatus: "machine_offline" }),
+        m.community_bots_trigger_status_offline(),
+        "warning",
+      ],
+      [
+        webhookItem({
           id: "wh_sr", name: "Stripe Setup", provider: "stripe",
           hasSigningSecret: false, connectionStatus: "setup_required",
         }),
-        expectedLabel: m.community_bots_trigger_status_finish_setup(),
-        expectedTone: "warning",
-        autoExpandsCreds: true,
-      },
-      {
-        item: webhookItem({
+        m.community_bots_trigger_status_finish_setup(),
+        "warning",
+        true,
+      ],
+      [
+        webhookItem({
           id: "wh_er", name: "Stripe Error", provider: "stripe",
           hasSigningSecret: true, connectionStatus: "error",
         }),
-        expectedLabel: m.tools_audit_error(),
-        expectedTone: "destructive",
-        autoExpandsCreds: true,
-      },
-      {
-        item: webhookItem({
-          id: "em_p", name: "Gmail Paused", provider: "gmail", category: "email",
-          transport: "daemon_poll", connectionStatus: "paused", enabled: false, accountEmail: "p@gmail.com",
+        m.tools_audit_error(),
+        "destructive",
+        true,
+      ],
+      [
+        gmailItem({
+          id: "em_p", name: "Gmail Paused", connectionStatus: "paused", enabled: false, accountEmail: "p@gmail.com",
         }),
-        expectedLabel: m.community_bots_local_triggers_status_paused(),
-        expectedTone: "muted",
-      },
-      {
-        item: webhookItem({
-          id: "em_off", name: "Gmail Offline", provider: "gmail", category: "email",
-          transport: "daemon_poll", connectionStatus: "machine_offline", accountEmail: "o@gmail.com",
+        m.community_bots_local_triggers_status_paused(),
+        "muted",
+      ],
+      [
+        gmailItem({
+          id: "em_off", name: "Gmail Offline", connectionStatus: "machine_offline", accountEmail: "o@gmail.com",
         }),
-        expectedLabel: m.community_bots_trigger_status_offline(),
-        expectedTone: "warning",
-      },
-      {
-        item: webhookItem({
-          id: "em_er", name: "Gmail Error", provider: "gmail", category: "email",
-          transport: "daemon_poll", connectionStatus: "error", accountEmail: "e@gmail.com",
-        }),
-        expectedLabel: m.tools_audit_error(),
-        expectedTone: "destructive",
-      },
+        m.community_bots_trigger_status_offline(),
+        "warning",
+      ],
+      [
+        gmailItem({ id: "em_er", name: "Gmail Error", connectionStatus: "error", accountEmail: "e@gmail.com" }),
+        m.tools_audit_error(),
+        "destructive",
+      ],
     ]
-    for (const entry of cases) {
-      mocks.webhooks = [entry.item]
-      const v = render(
-        <BotWebhooksSheet
-          bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: entry.item }}
-        />,
-      )
-      const toneEl = v.container.querySelector(`[data-status-tone="${entry.expectedTone}"]`)
+    for (const [item, expectedLabel, expectedTone, autoExpandsCreds] of cases) {
+      mocks.webhooks = [item]
+      const v = renderEditSheet(item)
+      const toneEl = v.container.querySelector(`[data-status-tone="${expectedTone}"]`)
       expect(toneEl).not.toBeNull()
-      expect(toneEl).toHaveTextContent(entry.expectedLabel)
-      if (entry.autoExpandsCreds) {
+      expect(toneEl).toHaveTextContent(expectedLabel)
+      if (autoExpandsCreds) {
         expect(v.getByTestId(tid.botWebhookExternalSecretInput)).toBeInTheDocument()
       }
       v.unmount()
@@ -2138,13 +1942,9 @@ describe("BotWebhooksSheet", () => {
       feishuAppId: "cli_lark_99",
     })
     mocks.webhooks = [larkTrigger]
-    const larkView = render(
-      <BotWebhooksSheet
-        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: larkTrigger }}
-      />,
-    )
+    const larkView = renderEditSheet(larkTrigger)
     expect(larkView.getByRole("heading", { name: "Edit Lark" })).toBeInTheDocument()
-    fireEvent.click(larkView.getByRole("button", { name: m.community_bots_trigger_update_credentials() }))
+    clickBtn(larkView, m.community_bots_trigger_update_credentials())
     expect(larkView.getByPlaceholderText("Paste Lark App Secret")).toBeInTheDocument()
     expect(larkView.queryByPlaceholderText("Paste Feishu App Secret")).toBeNull()
     larkView.unmount()
@@ -2154,7 +1954,7 @@ describe("BotWebhooksSheet", () => {
     const liveInitial = webhookItem({ id: "wh_live", name: "Live CI", connectionStatus: "connected" })
     mocks.webhooks = [liveInitial]
     const liveView = renderSheet()
-    fireEvent.click(liveView.getByTestId(tid.botWebhookEdit("wh_live")))
+    clickId(liveView, tid.botWebhookEdit("wh_live"))
     expect(liveView.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
     expect(liveView.container.querySelector('[data-status-tone="online"]')).not.toBeNull()
 
@@ -2175,7 +1975,7 @@ describe("BotWebhooksSheet", () => {
     mocks.updating = false
     liveView.rerenderSheet()
 
-    fireEvent.click(liveView.getByRole("button", { name: "Cancel" }))
+    clickBtn(liveView, "Cancel")
     expect(liveView.queryByText("Discard unsaved changes?")).toBeNull()
     expect(liveView.queryByTestId(tid.botWebhookSubmit)).toBeNull()
     liveView.unmount()
@@ -2186,34 +1986,18 @@ describe("BotWebhooksSheet", () => {
     mocks.createWebhook.mockRejectedValueOnce(new Error("Trigger creation rate limited"))
     const view = renderSheet()
 
-    fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("gmail")))
-    fireEvent.click(view.getByRole("button", { name: /Continue with Google/i }))
+    openProvider(view, "gmail", "email")
+    clickBtn(view, /Continue with Google/i)
 
     await waitFor(() =>
       expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_create_trigger()),
     )
 
-    const placeholder = webhookItem({
-      id: "em_placeholder_1",
-      name: "Gmail",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
-      connectionStatus: "setup_required",
-      accountEmail: null,
-    })
+    const placeholder = gmailItem({ id: "em_placeholder_1", connectionStatus: "setup_required", accountEmail: null })
     mocks.webhooks = [placeholder]
     view.unmount()
     mocks.createWebhook.mockClear()
-    const editView = render(
-      <BotWebhooksSheet
-        bot={{ id: "bot_1", name: "Evan", image: null }}
-        open
-        onOpenChange={() => {}}
-        initialView={{ kind: "edit", webhook: placeholder }}
-      />,
-    )
+    const editView = renderEditSheet(placeholder)
     const continueBtn = editView.getByRole("button", { name: /Continue with Google/i })
     expect(continueBtn).toBeInTheDocument()
     expect(editView.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
@@ -2227,12 +2011,8 @@ describe("BotWebhooksSheet", () => {
   })
 
   it("keeps placeholder App Password form mounted while typing and shows replyMode", async () => {
-    const placeholder = webhookItem({
+    const placeholder = gmailItem({
       id: "em_ph_ap",
-      name: "Gmail",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
       connectionStatus: "setup_required",
       authType: null,
       accountEmail: null,
@@ -2242,15 +2022,8 @@ describe("BotWebhooksSheet", () => {
     mocks.connectEmail.mockResolvedValueOnce({
       ok: true, accountEmail: "owner@gmail.com", status: "connected", authType: "app_password",
     })
-    const phView = render(
-      <BotWebhooksSheet
-        bot={EVAN_BOT}
-        open
-        onOpenChange={() => {}}
-        initialView={{ kind: "edit", webhook: placeholder }}
-      />,
-    )
-    fireEvent.click(phView.getByRole("button", { name: /Use an App Password instead/i }))
+    const phView = renderEditSheet(placeholder)
+    clickBtn(phView, /Use an App Password instead/i)
     const emailInput = phView.getByTestId(tid.botEmailAddressInput)
     fireEvent.change(emailInput, { target: { value: "o" } })
     expect(phView.getByTestId(tid.botEmailAddressInput)).toHaveValue("o")
@@ -2258,12 +2031,12 @@ describe("BotWebhooksSheet", () => {
     expect(phView.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
 
     fireEvent.change(emailInput, { target: { value: "owner@gmail.com" } })
-    fireEvent.submit(phView.getByTestId(tid.botWebhookSubmit).closest("form")!)
+    submitForm(phView)
     expect(phView.getByRole("alert")).toHaveTextContent(m.community_bots_email_trigger_err_password_required())
     expect(mocks.updateWebhook).not.toHaveBeenCalled()
 
-    fireEvent.change(phView.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "abcd efgh ijkl mnop" } })
-    fireEvent.click(phView.getByTestId(tid.botWebhookSubmit))
+    fillId(phView, tid.botEmailAppPasswordInput, "abcd efgh ijkl mnop")
+    clickId(phView, tid.botWebhookSubmit)
     await waitFor(() =>
       expect(mocks.connectEmail).toHaveBeenCalledWith("em_ph_ap", {
         accountEmail: "owner@gmail.com",
@@ -2274,16 +2047,7 @@ describe("BotWebhooksSheet", () => {
 
     mocks.webhooks = []
     mocks.createWebhook.mockResolvedValueOnce({
-      webhook: webhookItem({
-        id: "em_fail_ap",
-        name: "Gmail",
-        provider: "gmail",
-        category: "email",
-        transport: "daemon_poll",
-        connectionStatus: "setup_required",
-        authType: null,
-        accountEmail: "owner@gmail.com",
-      }),
+      webhook: gmailItem({ id: "em_fail_ap", connectionStatus: "setup_required", authType: null }),
     })
     mocks.connectEmail.mockResolvedValueOnce({
       ok: false,
@@ -2291,42 +2055,28 @@ describe("BotWebhooksSheet", () => {
       error: "Gmail rejected the email address or App Password.",
     })
     const createView = renderSheet()
-    fireEvent.click(createView.getByTestId(tid.botTriggersTab("email")))
-    fireEvent.click(createView.getByTestId(tid.botWebhookProviderSelect("gmail")))
-    fireEvent.click(createView.getByRole("button", { name: /Use an App Password instead/i }))
-    fireEvent.change(createView.getByTestId(tid.botEmailAddressInput), { target: { value: "owner@gmail.com" } })
-    fireEvent.change(createView.getByTestId(tid.botEmailAppPasswordInput), {
-      target: { value: "abcd efgh ijkl mnop" },
-    })
-    fireEvent.click(createView.getByTestId(tid.botWebhookSubmit))
+    openGmailAppPassword(createView)
+    fillGmailCreds(createView, "owner@gmail.com", "abcd efgh ijkl mnop")
+    clickId(createView, tid.botWebhookSubmit)
 
-    await waitFor(() =>
-      expect(createView.getByRole("alert")).toHaveTextContent("Gmail rejected the email address or App Password."),
-    )
+    await expectAlertText(createView, "Gmail rejected the email address or App Password.")
     expect(createView.getByTestId(tid.botEmailAddressInput)).toHaveValue("owner@gmail.com")
     expect(createView.getByTestId(tid.botEmailAppPasswordInput)).toBeInTheDocument()
     expect(createView.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
     createView.unmount()
 
-    const errAppPassword = webhookItem({
+    const errAppPassword = gmailItem({
       id: "em_err_ap",
       name: "Legacy Gmail",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
       connectionStatus: "error",
       authType: "app_password",
       accountEmail: "legacy@gmail.com",
       outboundPolicy: "approval_required",
       replyMode: "draft_only",
     })
-    const readOnlyEmail = webhookItem({
+    const readOnlyEmail = gmailItem({
       id: "em_ro_1",
       name: "Read-only Gmail",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
-      connectionStatus: "connected",
       authType: "oauth",
       accountEmail: "ro@gmail.com",
       outboundPolicy: "approval_required",
@@ -2341,7 +2091,7 @@ describe("BotWebhooksSheet", () => {
       m.community_bots_email_reply_readonly_label(),
     )
 
-    fireEvent.click(listView.getByTestId(tid.botWebhookEdit("em_err_ap")))
+    clickId(listView, tid.botWebhookEdit("em_err_ap"))
     expect(listView.getByRole("button", { name: /Update App Password/i })).toBeInTheDocument()
     expect(listView.getByTestId(tid.botEmailAppPasswordInput)).toBeInTheDocument()
     expect(listView.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
@@ -2350,25 +2100,15 @@ describe("BotWebhooksSheet", () => {
 
   it("handles legacy authType:null, Tauri handoff, paused App Password edits, and live OAuth status", async () => {
     for (const status of ["connected", "error"] as const) {
-      const legacyNull = webhookItem({
+      const legacyNull = gmailItem({
         id: `em_legacy_${status}`,
         name: "Legacy Gmail",
-        provider: "gmail",
-        category: "email",
-        transport: "daemon_poll",
         connectionStatus: status,
         authType: null,
         accountEmail: "legacy@gmail.com",
       })
       mocks.webhooks = [legacyNull]
-      const v = render(
-        <BotWebhooksSheet
-          bot={EVAN_BOT}
-          open
-          onOpenChange={() => {}}
-          initialView={{ kind: "edit", webhook: legacyNull }}
-        />,
-      )
+      const v = renderEditSheet(legacyNull)
       expect(v.getByRole("button", { name: /Switch to Google sign-in/i })).toBeInTheDocument()
       expect(v.getByRole("button", { name: /Update App Password/i })).toBeInTheDocument()
       expect(v.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
@@ -2376,36 +2116,19 @@ describe("BotWebhooksSheet", () => {
     }
 
     for (const status of ["paused", "machine_offline"] as const) {
-      const hook = webhookItem({
+      const hook = gmailItem({
         id: `em_${status}`,
-        name: "Gmail",
-        provider: "gmail",
-        category: "email",
-        transport: "daemon_poll",
         connectionStatus: status,
         authType: "app_password",
-        accountEmail: "owner@gmail.com",
         replyMode: "ask_first",
         enabled: status !== "paused",
       })
       mocks.webhooks = [hook]
       mocks.updateWebhook.mockResolvedValueOnce({ webhook: { ...hook, replyMode: "draft_only" } })
-      const v = render(
-        <BotWebhooksSheet
-          bot={EVAN_BOT}
-          open
-          onOpenChange={() => {}}
-          initialView={{ kind: "edit", webhook: hook }}
-        />,
-      )
-      fireEvent.click(v.getByTestId(tid.botEmailReplyMode("draft_only")))
-      fireEvent.click(v.getByTestId(tid.botWebhookSubmit))
-      await waitFor(() =>
-        expect(mocks.updateWebhook).toHaveBeenCalledWith(
-          `em_${status}`,
-          expect.objectContaining({ replyMode: "draft_only" }),
-        ),
-      )
+      const v = renderEditSheet(hook)
+      clickId(v, tid.botEmailReplyMode("draft_only"))
+      clickId(v, tid.botWebhookSubmit)
+      await expectUpdateWith(`em_${status}`, { replyMode: "draft_only" })
       expect(v.queryByRole("alert")).toBeNull()
       v.unmount()
     }
@@ -2415,9 +2138,8 @@ describe("BotWebhooksSheet", () => {
     mocks.createWebhook.mockClear()
     mocks.openExternalLink.mockClear()
     const tauriView = renderSheet()
-    fireEvent.click(tauriView.getByTestId(tid.botTriggersTab("email")))
-    fireEvent.click(tauriView.getByTestId(tid.botWebhookProviderSelect("gmail")))
-    fireEvent.click(tauriView.getByRole("button", { name: /Continue with Google/i }))
+    openProvider(tauriView, "gmail", "email")
+    clickBtn(tauriView, /Continue with Google/i)
     expect(mocks.createWebhook).not.toHaveBeenCalled()
     expect(mocks.openExternalLink).toHaveBeenCalledWith(`${window.location.origin}/c/me/bots`)
     expect(tauriView.getByRole("status")).toHaveTextContent(m.community_bots_email_tauri_browser_notice())
@@ -2431,44 +2153,25 @@ describe("BotWebhooksSheet", () => {
       () => new Promise<{ webhook: BotWebhookSummary }>((r) => { resolveCreate = r }),
     )
     const dtView = renderSheet()
-    fireEvent.click(dtView.getByTestId(tid.botTriggersTab("email")))
-    fireEvent.click(dtView.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    openProvider(dtView, "gmail", "email")
     const googleBtn = dtView.getByRole("button", { name: /Continue with Google/i })
     fireEvent.click(googleBtn)
     fireEvent.click(googleBtn)
     expect(mocks.createWebhook).toHaveBeenCalledTimes(1)
-    resolveCreate({ webhook: webhookItem({ id: "em_dt_1", provider: "gmail", category: "email" }) })
+    resolveCreate({ webhook: gmailItem({ id: "em_dt_1" }) })
     dtView.unmount()
 
-    const liveOAuth = webhookItem({
+    const liveOAuth = gmailItem({
       id: "em_live_1",
       name: "OAuth Gmail",
-      provider: "gmail",
-      category: "email",
-      transport: "daemon_poll",
-      connectionStatus: "connected",
       authType: "oauth",
       accountEmail: "live@gmail.com",
     })
     mocks.webhooks = [liveOAuth]
-    const liveView = render(
-      <BotWebhooksSheet
-        bot={EVAN_BOT}
-        open
-        onOpenChange={() => {}}
-        initialView={{ kind: "edit", webhook: liveOAuth }}
-      />,
-    )
+    const liveView = renderEditSheet(liveOAuth)
     expect(liveView.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
     mocks.webhooks = [{ ...liveOAuth, connectionStatus: "session_expired" }]
-    liveView.rerender(
-      <BotWebhooksSheet
-        bot={EVAN_BOT}
-        open
-        onOpenChange={() => {}}
-        initialView={{ kind: "edit", webhook: liveOAuth }}
-      />,
-    )
+    liveView.rerenderSheet()
     const reconnectBtn = liveView.getByRole("button", { name: /Reconnect with Google/i })
     expect(reconnectBtn).toBeInTheDocument()
     mocks.trackAnalyticsEvent.mockClear()
@@ -2491,22 +2194,24 @@ describe("BotWebhooksSheet", () => {
   it("omits default ask_first replyMode, reuses bfcache placeholders, and guards paused Gmail OAuth", async () => {
     mocks.webhooks = []
     mocks.createWebhook.mockReset()
-    const createdPlaceholder = webhookItem({
-      id: "em_oa_ph", name: "Gmail", provider: "gmail", category: "email",
-      connectionStatus: "setup_required", enabled: true, accountEmail: null, instruction: "",
+    const createdPlaceholder = gmailItem({
+      id: "em_oa_ph",
+      connectionStatus: "setup_required",
+      enabled: true,
+      accountEmail: null,
+      instruction: "",
     })
     mocks.createWebhook.mockImplementation(async () => {
       mocks.webhooks = [createdPlaceholder]
       return { webhook: createdPlaceholder }
     })
     const createOAuthView = renderSheet()
-    fireEvent.click(createOAuthView.getByTestId(tid.botTriggersTab("email")))
-    fireEvent.click(createOAuthView.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    openProvider(createOAuthView, "gmail", "email")
     const googleStartBtn = createOAuthView.getByRole("button", { name: /Continue with Google/i })
     fireEvent.click(googleStartBtn)
     await waitFor(() => expect(mocks.createWebhook).toHaveBeenCalledTimes(1))
     expect("replyMode" in (mocks.createWebhook.mock.calls[0]?.[0] as Record<string, unknown>)).toBe(false)
-    createOAuthView.rerender(<BotWebhooksSheet bot={EVAN_BOT} open onOpenChange={() => {}} />)
+    createOAuthView.rerenderSheet()
 
     window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }))
     await waitFor(() => expect(googleStartBtn).toBeEnabled())
@@ -2518,58 +2223,41 @@ describe("BotWebhooksSheet", () => {
     await waitFor(() => expect(googleStartBtn).toBeEnabled())
     mocks.updateWebhook.mockReset()
     mocks.updateWebhook.mockResolvedValueOnce({
-      webhook: webhookItem({
-        id: "em_oa_ph", name: "Gmail", provider: "gmail", category: "email",
-        connectionStatus: "setup_required", accountEmail: "bf@gmail.com",
-      }),
+      webhook: gmailItem({ id: "em_oa_ph", connectionStatus: "setup_required", accountEmail: "bf@gmail.com" }),
     })
-    mocks.connectEmail.mockResolvedValueOnce({
-      ok: true, accountEmail: "bf@gmail.com", status: "connected",
-    })
-    fireEvent.click(createOAuthView.getByRole("button", { name: /Use an App Password instead/i }))
-    fireEvent.change(createOAuthView.getByTestId(tid.botEmailAddressInput), { target: { value: "bf@gmail.com" } })
-    fireEvent.change(createOAuthView.getByTestId(tid.botEmailAppPasswordInput), {
-      target: { value: "abcd efgh ijkl mnop" },
-    })
-    fireEvent.click(createOAuthView.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() =>
-      expect(mocks.updateWebhook).toHaveBeenCalledWith(
-        "em_oa_ph",
-        expect.objectContaining({ accountEmail: "bf@gmail.com" }),
-      ),
-    )
+    mocks.connectEmail.mockResolvedValueOnce({ ok: true, accountEmail: "bf@gmail.com", status: "connected" })
+    clickBtn(createOAuthView, /Use an App Password instead/i)
+    fillGmailCreds(createOAuthView, "bf@gmail.com", "abcd efgh ijkl mnop")
+    clickId(createOAuthView, tid.botWebhookSubmit)
+    await expectUpdateWith("em_oa_ph", { accountEmail: "bf@gmail.com" })
     expect(mocks.createWebhook).toHaveBeenCalledTimes(1)
     createOAuthView.unmount()
 
-    const phBackHook = webhookItem({
-      id: "em_ph_back", name: "Gmail", provider: "gmail", category: "email",
-      transport: "daemon_poll", connectionStatus: "setup_required", authType: null, accountEmail: null,
+    const phBackHook = gmailItem({
+      id: "em_ph_back",
+      connectionStatus: "setup_required",
+      authType: null,
+      accountEmail: null,
     })
     mocks.webhooks = [phBackHook]
-    const phBackView = render(
-      <BotWebhooksSheet
-        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: phBackHook }}
-      />,
-    )
-    fireEvent.click(phBackView.getByRole("button", { name: m.common_action_back() }))
+    const phBackView = renderEditSheet(phBackHook)
+    clickBtn(phBackView, m.common_action_back())
     expect(phBackView.getByTestId(tid.botWebhookCard("em_ph_back"))).toBeInTheDocument()
     phBackView.unmount()
 
-    const askHook = webhookItem({
-      id: "em_ask_edit", name: "Gmail", provider: "gmail", category: "email", transport: "daemon_poll",
-      connectionStatus: "connected", authType: "oauth", accountEmail: "a@gmail.com", replyMode: "ask_first",
+    const askHook = gmailItem({
+      id: "em_ask_edit",
+      authType: "oauth",
+      accountEmail: "a@gmail.com",
+      replyMode: "ask_first",
     })
     mocks.webhooks = [askHook]
     mocks.updateWebhook.mockReset()
     mocks.updateWebhook.mockResolvedValueOnce({ webhook: { ...askHook, folderOrLabel: "Work" } })
-    const askView = render(
-      <BotWebhooksSheet
-        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: askHook }}
-      />,
-    )
-    fireEvent.click(askView.getByRole("button", { name: /Mail filters & name/i }))
-    fireEvent.change(askView.getByTestId(tid.botEmailFolderInput), { target: { value: "Work" } })
-    fireEvent.click(askView.getByTestId(tid.botWebhookSubmit))
+    const askView = renderEditSheet(askHook)
+    clickBtn(askView, /Mail filters & name/i)
+    fillId(askView, tid.botEmailFolderInput, "Work")
+    clickId(askView, tid.botWebhookSubmit)
     await waitFor(() => expect(mocks.updateWebhook).toHaveBeenCalledTimes(1))
     expect("replyMode" in (mocks.updateWebhook.mock.calls[0]?.[1] as Record<string, unknown>)).toBe(false)
     askView.unmount()
@@ -2578,48 +2266,38 @@ describe("BotWebhooksSheet", () => {
     mocks.webhooks = [draftHook]
     mocks.updateWebhook.mockReset()
     mocks.updateWebhook.mockResolvedValueOnce({ webhook: { ...draftHook, replyMode: "ask_first" } })
-    const draftView = render(
-      <BotWebhooksSheet
-        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: draftHook }}
-      />,
-    )
-    fireEvent.click(draftView.getByTestId(tid.botEmailReplyMode("ask_first")))
-    fireEvent.click(draftView.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() =>
-      expect(mocks.updateWebhook).toHaveBeenCalledWith(
-        "em_draft_edit",
-        expect.objectContaining({ replyMode: "ask_first" }),
-      ),
-    )
+    const draftView = renderEditSheet(draftHook)
+    clickId(draftView, tid.botEmailReplyMode("ask_first"))
+    clickId(draftView, tid.botWebhookSubmit)
+    await expectUpdateWith("em_draft_edit", { replyMode: "ask_first" })
     draftView.unmount()
 
-    const pausedHook = webhookItem({
-      id: "em_paused_oa", name: "Paused Gmail", provider: "gmail", category: "email", transport: "daemon_poll",
-      connectionStatus: "paused", enabled: false, authType: "app_password", accountEmail: "p@gmail.com",
+    const pausedHook = gmailItem({
+      id: "em_paused_oa",
+      name: "Paused Gmail",
+      connectionStatus: "paused",
+      enabled: false,
+      authType: "app_password",
+      accountEmail: "p@gmail.com",
     })
     mocks.webhooks = [pausedHook]
     mocks.createWebhook.mockClear()
-    const pausedView = render(
-      <BotWebhooksSheet
-        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: pausedHook }}
-      />,
-    )
-    fireEvent.click(pausedView.getByRole("button", { name: /Switch to Google sign-in/i }))
+    const pausedView = renderEditSheet(pausedHook)
+    clickBtn(pausedView, /Switch to Google sign-in/i)
     expect(pausedView.getByRole("alert")).toHaveTextContent(m.community_bots_email_enable_before_connect())
     expect(mocks.createWebhook).not.toHaveBeenCalled()
     pausedView.unmount()
 
     for (const status of ["paused", "machine_offline"] as const) {
-      const ph = webhookItem({
-        id: `em_ph_${status}`, name: "Gmail", provider: "gmail", category: "email", transport: "daemon_poll",
-        connectionStatus: status, enabled: status !== "paused", authType: null, accountEmail: null,
+      const ph = gmailItem({
+        id: `em_ph_${status}`,
+        connectionStatus: status,
+        enabled: status !== "paused",
+        authType: null,
+        accountEmail: null,
       })
       mocks.webhooks = [ph]
-      const v = render(
-        <BotWebhooksSheet
-          bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: ph }}
-        />,
-      )
+      const v = renderEditSheet(ph)
       expect(v.getByRole("button", { name: /Continue with Google/i })).toBeInTheDocument()
       expect(v.queryByText(m.community_bots_trigger_connected())).toBeNull()
       v.unmount()
@@ -2630,18 +2308,16 @@ describe("BotWebhooksSheet", () => {
     mocks.gmailOAuthEnabled = false
     mocks.webhooks = []
     mocks.createWebhook.mockResolvedValueOnce({
-      webhook: webhookItem({
-        id: "em_ap_only", name: "Gmail", provider: "gmail", category: "email", transport: "daemon_poll",
-        connectionStatus: "setup_required", authType: "app_password", accountEmail: "ap@gmail.com",
+      webhook: gmailItem({
+        id: "em_ap_only",
+        connectionStatus: "setup_required",
+        authType: "app_password",
+        accountEmail: "ap@gmail.com",
       }),
     })
     mocks.connectEmail.mockResolvedValueOnce({ ok: true, accountEmail: "ap@gmail.com", status: "connected" })
 
-    const createView = render(
-      <BotWebhooksSheet
-        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "create", provider: "gmail" }}
-      />,
-    )
+    const createView = renderCreateGmail()
     expect(createView.queryByRole("button", { name: /Continue with Google/i })).toBeNull()
     expect(createView.queryByRole("button", { name: /Use Google sign-in instead/i })).toBeNull()
     expect(createView.queryByTestId(tid.botEmailReplyMode("draft_only"))).toBeNull()
@@ -2652,32 +2328,27 @@ describe("BotWebhooksSheet", () => {
     expect(createView.getByTestId(tid.botEmailAppPasswordInput)).toBeInTheDocument()
     expect(createView.getByTestId(tid.botWebhookSubmit)).toBeInTheDocument()
 
-    fireEvent.change(createView.getByTestId(tid.botEmailAddressInput), { target: { value: "ap@gmail.com" } })
-    fireEvent.change(createView.getByTestId(tid.botEmailAppPasswordInput), {
-      target: { value: "abcd efgh ijkl mnop" },
-    })
-    fireEvent.click(createView.getByTestId(tid.botEmailOutboundPolicy("auto_send")))
-    fireEvent.click(createView.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() => expect(mocks.createWebhook).toHaveBeenCalledWith(
-      expect.objectContaining({ outboundPolicy: "auto_send" }),
-    ))
+    fillGmailCreds(createView, "ap@gmail.com", "abcd efgh ijkl mnop")
+    clickId(createView, tid.botEmailOutboundPolicy("auto_send"))
+    clickId(createView, tid.botWebhookSubmit)
+    await waitFor(() =>
+      expect(mocks.createWebhook).toHaveBeenCalledWith(expect.objectContaining({ outboundPolicy: "auto_send" })),
+    )
     expect("replyMode" in (mocks.createWebhook.mock.calls.at(-1)?.[0] as Record<string, unknown>)).toBe(false)
     await waitFor(() => expect(mocks.connectEmail).toHaveBeenCalledWith("em_ap_only", {
       accountEmail: "ap@gmail.com", appPassword: "abcdefghijklmnop",
     }))
     createView.unmount()
 
-    const legacyHook = webhookItem({
-      id: "em_ap_legacy", name: "Legacy Gmail", provider: "gmail", category: "email", transport: "daemon_poll",
-      connectionStatus: "connected", authType: null, accountEmail: "legacy@gmail.com",
+    const legacyHook = gmailItem({
+      id: "em_ap_legacy",
+      name: "Legacy Gmail",
+      authType: null,
+      accountEmail: "legacy@gmail.com",
       outboundPolicy: "approval_required",
     })
     mocks.webhooks = [legacyHook]
-    const editView = render(
-      <BotWebhooksSheet
-        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: legacyHook }}
-      />,
-    )
+    const editView = renderEditSheet(legacyHook)
     expect(editView.queryByRole("button", { name: /Switch to Google sign-in/i })).toBeNull()
     expect(editView.queryByTestId(tid.botEmailReplyMode("draft_only"))).toBeNull()
     expect(editView.getByTestId(tid.botEmailOutboundPolicy("approval_required"))).toBeInTheDocument()
@@ -2688,20 +2359,12 @@ describe("BotWebhooksSheet", () => {
 
   it("handles OAuth hash handoff success, connecting indicator, error rejection, and bad hashes", async () => {
     mocks.gmailOAuthEnabled = true
-    mocks.webhooks = [
-      webhookItem({
-        id: "em_ho_1", name: "Gmail", provider: "gmail", category: "email",
-        transport: "daemon_poll", connectionStatus: "setup_required", accountEmail: null,
-      }),
-    ]
+    mocks.webhooks = [gmailItem({ id: "em_ho_1", connectionStatus: "setup_required", accountEmail: null })]
     mocks.connectingEmail = true
     mocks.connectEmail.mockResolvedValueOnce({
       ok: true, accountEmail: "handoff@gmail.com", status: "connected", authType: "oauth",
     })
-    const payload = encodeURIComponent(JSON.stringify({
-      handoffToken: "tok_ok_1", botId: "bot_1", webhookId: "em_ho_1", accountEmail: "handoff@gmail.com",
-    }))
-    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${payload}`)
+    setGmailOAuthHash({ handoffToken: "tok_ok_1", webhookId: "em_ho_1", accountEmail: "handoff@gmail.com" })
     mocks.trackAnalyticsEvent.mockClear()
     const okView = renderSheet()
     expect(okView.getByRole("status")).toHaveTextContent(m.community_machines_state_connecting())
@@ -2710,40 +2373,25 @@ describe("BotWebhooksSheet", () => {
         authType: "oauth", accountEmail: "handoff@gmail.com", handoffToken: "tok_ok_1",
       }),
     )
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        m.community_bots_webhook_toast_connected_name({ name: "handoff@gmail.com" }),
-      ),
-    )
-    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
-      name: "bot_triggers.gmail_oauth_complete", outcome: "ok",
-    }))
+    await expectToastSuccess(m.community_bots_webhook_toast_connected_name({ name: "handoff@gmail.com" }))
+    expectOAuthComplete("ok")
     okView.unmount()
     mocks.connectingEmail = false
 
     // Rejected connectEmail promise surfaces fallback error alert + error analytics
     mocks.connectEmail.mockRejectedValueOnce(new Error("Daemon unreachable"))
     mocks.trackAnalyticsEvent.mockClear()
-    const errPayload = encodeURIComponent(JSON.stringify({
-      handoffToken: "tok_err_2", botId: "bot_1", webhookId: "em_ho_1", accountEmail: "handoff@gmail.com",
-    }))
-    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${errPayload}`)
+    setGmailOAuthHash({ handoffToken: "tok_err_2", webhookId: "em_ho_1", accountEmail: "handoff@gmail.com" })
     const rejView = renderSheet()
-    await waitFor(() =>
-      expect(rejView.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_saved_verify_gmail()),
-    )
-    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
-      name: "bot_triggers.gmail_oauth_complete", outcome: "error",
-    }))
+    await expectAlertText(rejView, m.community_bots_webhook_err_saved_verify_gmail())
+    expectOAuthComplete("error")
     rejView.unmount()
 
     // Malformed URI in #gmail_oauth_error and invalid JSON in #gmail_oauth fall back cleanly
     for (const badHash of ["#gmail_oauth_error=%E0%A4%A", "#gmail_oauth=not-json"]) {
       window.history.replaceState(null, "", `/c/me/bots${badHash}`)
       const badView = renderSheet()
-      await waitFor(() =>
-        expect(badView.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_saved_verify_gmail()),
-      )
+      await expectAlertText(badView, m.community_bots_webhook_err_saved_verify_gmail())
       badView.unmount()
     }
   })
@@ -2762,12 +2410,8 @@ describe("BotWebhooksSheet", () => {
         configurable: true,
         value: { ...origLocation, ...fakeOrigin, pathname: "/c/me/bots", search: "", hash: "" },
       })
-      const v = render(
-        <BotWebhooksSheet
-          bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "create", provider: "gmail" }}
-        />,
-      )
-      fireEvent.click(v.getByRole("button", { name: /Continue with Google/i }))
+      const v = renderCreateGmail()
+      clickBtn(v, /Continue with Google/i)
       expect(mocks.openExternalLink).toHaveBeenCalledWith("https://alook.ai/c/me/bots")
       v.unmount()
     }
@@ -2776,75 +2420,58 @@ describe("BotWebhooksSheet", () => {
 
     // P1-3: legacy outboundPolicy="auto_send" selects "Send automatically" (never "Ask me first")
     // and switching to "Ask me first" explicitly saves outboundPolicy="approval_required"
-    const autoSendHook = webhookItem({
-      id: "em_legacy_auto", name: "Auto Gmail", provider: "gmail", category: "email",
-      transport: "daemon_poll", connectionStatus: "connected", authType: "app_password",
-      accountEmail: "auto@gmail.com", outboundPolicy: "auto_send", replyMode: "ask_first",
+    const autoSendHook = gmailItem({
+      id: "em_legacy_auto",
+      name: "Auto Gmail",
+      authType: "app_password",
+      accountEmail: "auto@gmail.com",
+      outboundPolicy: "auto_send",
+      replyMode: "ask_first",
     })
     mocks.webhooks = [autoSendHook]
     mocks.updateWebhook.mockResolvedValueOnce({
       webhook: { ...autoSendHook, outboundPolicy: "approval_required", replyMode: "ask_first" },
     })
-    const autoView = render(
-      <BotWebhooksSheet
-        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: autoSendHook }}
-      />,
-    )
+    const autoView = renderEditSheet(autoSendHook)
     expect(autoView.getByTestId(tid.botEmailOutboundPolicy("auto_send"))).toHaveAttribute("data-selected", "true")
     expect(autoView.getByTestId(tid.botEmailReplyMode("ask_first"))).not.toHaveAttribute("data-selected")
-    fireEvent.click(autoView.getByTestId(tid.botEmailReplyMode("ask_first")))
-    fireEvent.click(autoView.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() =>
-      expect(mocks.updateWebhook).toHaveBeenCalledWith(
-        "em_legacy_auto",
-        expect.objectContaining({ outboundPolicy: "approval_required" }),
-      ),
-    )
+    clickId(autoView, tid.botEmailReplyMode("ask_first"))
+    clickId(autoView, tid.botWebhookSubmit)
+    await expectUpdateWith("em_legacy_auto", { outboundPolicy: "approval_required" })
     autoView.unmount()
 
     // P2-2: creating Gmail via Google OAuth reuses an existing default unconnected placeholder
-    const existingPlaceholder = webhookItem({
-      id: "em_orphan_reuse", name: "Gmail", provider: "gmail", category: "email",
-      transport: "daemon_poll", connectionStatus: "setup_required", enabled: true, accountEmail: null, instruction: "",
+    const existingPlaceholder = gmailItem({
+      id: "em_orphan_reuse",
+      connectionStatus: "setup_required",
+      enabled: true,
+      accountEmail: null,
+      instruction: "",
     })
     mocks.webhooks = [existingPlaceholder]
     mocks.createWebhook.mockClear()
-    const reuseView = render(
-      <BotWebhooksSheet
-        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "create", provider: "gmail" }}
-      />,
-    )
-    fireEvent.click(reuseView.getByRole("button", { name: /Continue with Google/i }))
+    const reuseView = renderCreateGmail()
+    clickBtn(reuseView, /Continue with Google/i)
     expect(mocks.createWebhook).not.toHaveBeenCalled()
     reuseView.unmount()
 
     // P2-2 negative: custom-named or custom-instruction unconnected Gmail triggers must NOT be hijacked
     for (const customHook of [
-      webhookItem({
-        id: "em_custom_name", name: "Work Gmail", provider: "gmail", category: "email",
-        transport: "daemon_poll", connectionStatus: "setup_required", enabled: true, accountEmail: null,
-        instruction: "",
-      }),
-      webhookItem({
-        id: "em_custom_instr", name: "Gmail", provider: "gmail", category: "email",
-        transport: "daemon_poll", connectionStatus: "setup_required", enabled: true, accountEmail: null,
+      gmailItem({ id: "em_custom_name", name: "Work Gmail", connectionStatus: "setup_required", accountEmail: null }),
+      gmailItem({
+        id: "em_custom_instr",
+        connectionStatus: "setup_required",
+        accountEmail: null,
         instruction: "Triage urgent mail",
       }),
     ]) {
       mocks.webhooks = [customHook]
       mocks.createWebhook.mockReset()
       mocks.createWebhook.mockResolvedValueOnce({
-        webhook: webhookItem({
-          id: "em_fresh_ph", name: "Gmail", provider: "gmail", category: "email",
-          connectionStatus: "setup_required", enabled: true, accountEmail: null, instruction: "",
-        }),
+        webhook: gmailItem({ id: "em_fresh_ph", connectionStatus: "setup_required", accountEmail: null }),
       })
-      const customView = render(
-        <BotWebhooksSheet
-          bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "create", provider: "gmail" }}
-        />,
-      )
-      fireEvent.click(customView.getByRole("button", { name: /Continue with Google/i }))
+      const customView = renderCreateGmail()
+      clickBtn(customView, /Continue with Google/i)
       await waitFor(() => expect(mocks.createWebhook).toHaveBeenCalledTimes(1))
       customView.unmount()
     }
@@ -2854,10 +2481,7 @@ describe("BotWebhooksSheet", () => {
     mocks.gmailOAuthEnabled = true
     mocks.webhooks = [
       imItem({ id: "im_first_1" }),
-      webhookItem({
-        id: "em_strict_1", name: "Gmail", provider: "gmail", category: "email",
-        transport: "daemon_poll", connectionStatus: "setup_required", accountEmail: null,
-      }),
+      gmailItem({ id: "em_strict_1", connectionStatus: "setup_required", accountEmail: null }),
     ]
 
     function IntegratedOAuthHost() {
@@ -2879,74 +2503,49 @@ describe("BotWebhooksSheet", () => {
       )
     }
 
-    // Success path under StrictMode with async connectEmail settling AFTER consumeHandoff
-    let resolveOk!: (res: { ok: true; accountEmail: string; status: "connected"; authType: "oauth" }) => void
-    mocks.connectEmail.mockReset()
-    mocks.connectEmail.mockImplementationOnce(
-      () => new Promise((r) => { resolveOk = r }),
-    )
-    mocks.toastSuccess.mockClear()
-    mocks.trackAnalyticsEvent.mockClear()
-    const okFrag = encodeURIComponent(JSON.stringify({
-      handoffToken: "tok_sheet_strict_ok", botId: "bot_1", webhookId: "em_strict_1",
-      accountEmail: "strict@gmail.com",
-    }))
-    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${okFrag}`)
-    const okHost = render(<StrictMode><IntegratedOAuthHost /></StrictMode>)
-    await waitFor(() => expect(mocks.connectEmail).toHaveBeenCalledTimes(1))
-    await act(async () => {
-      resolveOk({ ok: true, accountEmail: "strict@gmail.com", status: "connected", authType: "oauth" })
-      await Promise.resolve()
+    // Success & error paths under StrictMode with async connectEmail settling AFTER consumeHandoff
+    const runStrictHandoff = async (
+      handoffToken: string,
+      response:
+        | { ok: true, accountEmail: string, status: "connected", authType: "oauth" }
+        | { ok: false, code: "token_expired", error: string },
+    ) => {
+      let settle!: (res: typeof response) => void
+      mocks.connectEmail.mockReset()
+      mocks.connectEmail.mockImplementationOnce(() => new Promise((r) => { settle = r }))
+      mocks.toastSuccess.mockClear()
+      mocks.toastError.mockClear()
+      mocks.trackAnalyticsEvent.mockClear()
+      setGmailOAuthHash({ handoffToken, webhookId: "em_strict_1", accountEmail: "strict@gmail.com" })
+      const host = render(<StrictMode><IntegratedOAuthHost /></StrictMode>)
+      await waitFor(() => expect(mocks.connectEmail).toHaveBeenCalledTimes(1))
+      await act(async () => {
+        settle(response)
+        await Promise.resolve()
+      })
+      return host
+    }
+
+    const okHost = await runStrictHandoff("tok_sheet_strict_ok", {
+      ok: true, accountEmail: "strict@gmail.com", status: "connected", authType: "oauth",
     })
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        m.community_bots_webhook_toast_connected_name({ name: "strict@gmail.com" }),
-      ),
-    )
+    await expectToastSuccess(m.community_bots_webhook_toast_connected_name({ name: "strict@gmail.com" }))
     expect(okHost.getByTestId(tid.botTriggersTab("email"))).toHaveAttribute("aria-selected", "true")
-    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
-      name: "bot_triggers.gmail_oauth_complete", outcome: "ok",
-    }))
+    expectOAuthComplete("ok")
     okHost.unmount()
 
-    // Error path under StrictMode with async connectEmail settling AFTER consumeHandoff
-    let resolveErr!: (res: { ok: false; code: "token_expired"; error: string }) => void
-    mocks.connectEmail.mockReset()
-    mocks.connectEmail.mockImplementationOnce(
-      () => new Promise((r) => { resolveErr = r }),
-    )
-    mocks.toastError.mockClear()
-    mocks.trackAnalyticsEvent.mockClear()
-    const errFrag = encodeURIComponent(JSON.stringify({
-      handoffToken: "tok_sheet_strict_err", botId: "bot_1", webhookId: "em_strict_1",
-      accountEmail: "strict@gmail.com",
-    }))
-    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${errFrag}`)
-    const errHost = render(<StrictMode><IntegratedOAuthHost /></StrictMode>)
-    await waitFor(() => expect(mocks.connectEmail).toHaveBeenCalledTimes(1))
-    await act(async () => {
-      resolveErr({ ok: false, code: "token_expired", error: "OAuth grant expired" })
-      await Promise.resolve()
+    const errHost = await runStrictHandoff("tok_sheet_strict_err", {
+      ok: false, code: "token_expired", error: "OAuth grant expired",
     })
-    await waitFor(() => expect(errHost.getByRole("alert")).toHaveTextContent("OAuth grant expired"))
+    await expectAlertText(errHost, "OAuth grant expired")
     expect(mocks.toastError).toHaveBeenCalledWith("OAuth grant expired")
-    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
-      name: "bot_triggers.gmail_oauth_complete", outcome: "error",
-    }))
+    expectOAuthComplete("error")
     errHost.unmount()
   })
 
   it("maps WeChatQrPanel domain codes to localized errors", async () => {
     const { WeChatQrPanel } = await import("./bot-webhooks-reveal-panels")
-    const webhook = webhookItem({
-      id: "wh_wx",
-      name: "WeChat",
-      provider: "wechat",
-      category: "im",
-      transport: "daemon_poll",
-      connectionStatus: "setup_required",
-      machineName: "Studio Mac",
-    })
+    const webhook = wechatItem({ id: "wh_wx", connectionStatus: "setup_required", machineName: "Studio Mac" })
     const cases: Array<[string, () => string]> = [
       ["trigger_paused", () => m.community_bots_err_trigger_paused()],
       ["machine_offline", () => m.community_machines_err_offline()],
@@ -2959,29 +2558,18 @@ describe("BotWebhooksSheet", () => {
       )
       const highlightedMachine = view.container.querySelector<HTMLElement>("p span.font-medium.text-foreground")
       expect(highlightedMachine?.textContent).toBe("Studio Mac")
-      fireEvent.click(view.getByTestId("bot-im-qr-generate"))
-      await waitFor(() => expect(view.getByRole("alert")).toHaveTextContent(expected()))
+      clickId(view, "bot-im-qr-generate")
+      await expectAlertText(view, expected())
       view.unmount()
     }
   })
 
   it("shows dedicated local mail note on connected OAuth Gmail edit instead of the security heading", () => {
     mocks.webhooks = [
-      webhookItem({
-        id: "em_oauth_1",
-        name: "Gmail",
-        provider: "gmail",
-        category: "email",
-        transport: "daemon_poll",
-        accountEmail: "owner@gmail.com",
-        authType: "oauth",
-        connectionStatus: "connected",
-        machineName: "MacBook Pro",
-        machineOnline: true,
-      }),
+      gmailItem({ id: "em_oauth_1", authType: "oauth", machineName: "MacBook Pro", machineOnline: true }),
     ]
     const view = renderSheet()
-    fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_oauth_1")))
+    clickId(view, tid.botWebhookEdit("em_oauth_1"))
     expect(view.getByText(m.community_bots_email_connected_local_note())).toBeInTheDocument()
     expect(view.queryByText(m.security_boundary_local_heading())).toBeNull()
     view.unmount()

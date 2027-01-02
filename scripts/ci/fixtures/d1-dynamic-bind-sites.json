@@ -3,6 +3,12 @@
     "key": "src/shared/src/db/queries/account-deletion.ts:beginAccountDeletion:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/account-deletion.ts:buildAuthoredMessageIdsQuery:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/account-deletion.ts:buildOwnedServerIdsQuery:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:inArray:1"
   },
   {
@@ -46,12 +52,6 @@
   },
   {
     "key": "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:inArray:22"
-  },
-  {
-    "key": "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:inArray:23"
-  },
-  {
-    "key": "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:inArray:24"
   },
   {
     "key": "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:inArray:3"
@@ -100,12 +100,6 @@
   },
   {
     "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:15"
-  },
-  {
-    "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:16"
-  },
-  {
-    "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:17"
   },
   {
     "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:2"

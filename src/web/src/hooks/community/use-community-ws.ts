@@ -238,6 +238,37 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
         })
       }
 
+      const drainFunnelAfterEvents = (
+        events: readonly Parameters<typeof hasCommunityFunnelTrigger>[0][number][],
+      ) => {
+        if (machineBecameOnline || hasCommunityFunnelTrigger(events)) {
+          if (machineBecameOnline) {
+            firstAgentReplyDrainedRef.current = false
+            firstAgentReplyEpochRef.current += 1
+          }
+          void drainCommunityFunnelEvents(runtime.lifecycle)
+          void drainInvitedHumanJoined(runtime.lifecycle)
+        } else if (
+          !firstAgentReplyDrainedRef.current
+          && hasQualifyingOwnedBotReplyMessage(events, viewerUserIdRef.current)
+        ) {
+          const drainGeneration = runtime.lifecycle.get().generation
+          const drainEpoch = firstAgentReplyEpochRef.current
+          void drainCommunityFunnelEvents(runtime.lifecycle, {
+            onResult: (succeeded) => {
+              if (
+                succeeded
+                && activeViewRef.current === viewToken
+                && runtime.lifecycle.get().generation === drainGeneration
+                && firstAgentReplyEpochRef.current === drainEpoch
+              ) {
+                firstAgentReplyDrainedRef.current = true
+              }
+            },
+          })
+        }
+      }
+
       if (isCommunityBrowserEventBatchCandidate(msg)) {
         if (msg.type !== communityBrowserEventBatchType(contract)) {
 
@@ -306,29 +337,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
           decoded.batch.operationId,
           decoded.batch.operationDigest,
         )
-        if (machineBecameOnline || hasCommunityFunnelTrigger(decoded.events)) {
-          if (machineBecameOnline) {
-            firstAgentReplyDrainedRef.current = false
-            firstAgentReplyEpochRef.current += 1
-          }
-          void drainCommunityFunnelEvents(runtime.lifecycle)
-          void drainInvitedHumanJoined(runtime.lifecycle)
-        } else if (!firstAgentReplyDrainedRef.current && hasQualifyingOwnedBotReplyMessage(decoded.events, viewerUserIdRef.current)) {
-          const drainGeneration = runtime.lifecycle.get().generation
-          const drainEpoch = firstAgentReplyEpochRef.current
-          void drainCommunityFunnelEvents(runtime.lifecycle, {
-            onResult: (succeeded) => {
-              if (
-                succeeded
-                && activeViewRef.current === viewToken
-                && runtime.lifecycle.get().generation === drainGeneration
-                && firstAgentReplyEpochRef.current === drainEpoch
-              ) {
-                firstAgentReplyDrainedRef.current = true
-              }
-            },
-          })
-        }
+        drainFunnelAfterEvents(decoded.events)
         return
       }
 
@@ -346,29 +355,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
         return
       }
       await dispatchCommunityWsEvent(decoded.event, context("single"))
-      if (machineBecameOnline || hasCommunityFunnelTrigger([decoded.event])) {
-        if (machineBecameOnline) {
-          firstAgentReplyDrainedRef.current = false
-          firstAgentReplyEpochRef.current += 1
-        }
-        void drainCommunityFunnelEvents(runtime.lifecycle)
-        void drainInvitedHumanJoined(runtime.lifecycle)
-      } else if (!firstAgentReplyDrainedRef.current && hasQualifyingOwnedBotReplyMessage([decoded.event], viewerUserIdRef.current)) {
-        const drainGeneration = runtime.lifecycle.get().generation
-        const drainEpoch = firstAgentReplyEpochRef.current
-        void drainCommunityFunnelEvents(runtime.lifecycle, {
-          onResult: (succeeded) => {
-            if (
-              succeeded
-              && activeViewRef.current === viewToken
-              && runtime.lifecycle.get().generation === drainGeneration
-              && firstAgentReplyEpochRef.current === drainEpoch
-            ) {
-              firstAgentReplyDrainedRef.current = true
-            }
-          },
-        })
-      }
+      drainFunnelAfterEvents([decoded.event])
     },
     [queryClient, runtime.lifecycle, runtime.ui, runtime.ws, viewToken],
   )

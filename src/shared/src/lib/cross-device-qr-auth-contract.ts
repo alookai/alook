@@ -1,9 +1,6 @@
 import { z } from "zod";
 import {
   QR_SIGNIN_CLIENT_TYPES,
-  QR_SIGNIN_DEVICE_HINTS,
-  QR_SIGNIN_PUBLIC_STATUSES,
-  QR_SIGNIN_RISK_REASONS,
   QR_SIGNIN_SCANNER_CLIENT_TYPES,
   type QrSigninClientType,
   type QrSigninDeviceHint,
@@ -26,9 +23,6 @@ export const qrSigninPkceSchema = mobileHandoffPkceSchema;
 export const qrSigninChallengeCodeSchema = z.string().regex(TWO_DIGIT_CODE_RE);
 export const qrSigninClientTypeSchema = z.enum(QR_SIGNIN_CLIENT_TYPES);
 export const qrSigninScannerClientTypeSchema = z.enum(QR_SIGNIN_SCANNER_CLIENT_TYPES);
-export const qrSigninDeviceHintSchema = z.enum(QR_SIGNIN_DEVICE_HINTS);
-export const qrSigninPublicStatusSchema = z.enum(QR_SIGNIN_PUBLIC_STATUSES);
-export const qrSigninRiskReasonSchema = z.enum(QR_SIGNIN_RISK_REASONS);
 
 export const qrSigninCreateRequestSchema = z.strictObject({
   pkceChallenge: qrSigninPkceSchema,

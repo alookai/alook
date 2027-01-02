@@ -1,6 +1,5 @@
 "use client"
 
-import { useCallback, useState } from "react"
 import { auth_mobile_continue_browser } from "#paraglide/messages/auth_mobile_continue_browser"
 import { auth_welcome_aria } from "#paraglide/messages/auth_welcome_aria"
 import { community_shell_download_all_platforms } from "#paraglide/messages/community_shell_download_all_platforms"
@@ -28,9 +27,6 @@ import {
 } from "#paraglide/messages/community_shell_download_terminal_command"
 import { download_for_linux } from "#paraglide/messages/download_for_linux"
 import { download_for_windows } from "#paraglide/messages/download_for_windows"
-import { overlayLoad } from "@/lib/overlay-load"
-import { createPreloadableLazy } from "@/lib/preloadable-lazy"
-import { isTauri } from "@alook/shared/mode"
 import type { DesktopDownloadDelivery } from "@/lib/product-analytics-contract"
 import {
   DesktopPlatformIcon,
@@ -57,13 +53,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import {
-  useWebDesktopDownloadPrompt,
   WEB_DESKTOP_DIALOG_MARKER,
   WEB_MOBILE_DIALOG_MARKER,
 } from "@/hooks/community/use-web-desktop-download-prompt"
-import { useHydratedClient } from "@/hooks/use-hydrated-client"
-import type { Breakpoint } from "@/hooks/use-mobile"
-import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { tid } from "@/lib/community/testids"
 import {
   currentDownloadTargets,
@@ -71,15 +63,6 @@ import {
   type DownloadEnvironment,
   type DownloadInstaller,
 } from "@/lib/download-platforms"
-import {
-  isWebDesktopDownloadPromptDismissed,
-  useWebDesktopDownloadPromptDismissed,
-} from "@/lib/community/web-desktop-download-prompt"
-import { useCommunityPreviewNavigation } from "./community-preview-navigation"
-
-const LazyPairMachineSheet = createPreloadableLazy(
-  () => import("../machines/pair-machine-sheet").then((m) => m.PairMachineSheet),
-).Component
 
 export type WebDesktopDownloadAction = {
   href: string
@@ -406,136 +389,5 @@ export function WebMobileWelcomeDialog({
         </div>
       </DialogContent>
     </Dialog>
-  )
-}
-
-function WebDesktopDownloadPromptLive({
-  accountId,
-  breakpoint,
-  hasActiveShellOverlay,
-  onExitComplete,
-}: {
-  accountId: string
-  breakpoint: Breakpoint
-  hasActiveShellOverlay: boolean
-  onExitComplete?: () => void
-}) {
-  const {
-    open,
-    showMobileWelcome,
-    environment,
-    installers,
-    pairMounted,
-    pairOpen,
-    pendingTokenId,
-    setPendingTokenId,
-    connectedHostname,
-    handleDismiss,
-    handleDownload,
-    handleWantBots,
-    handleUseTerminal,
-    handlePairOpenChange,
-  } = useWebDesktopDownloadPrompt({ accountId, breakpoint, hasActiveShellOverlay })
-
-  const handleDialogOpenChangeComplete = useCallback(
-    (nextOpen: boolean) => {
-      if (!nextOpen && !pairOpen && !pairMounted) {
-        onExitComplete?.()
-      }
-    },
-    [onExitComplete, pairMounted, pairOpen],
-  )
-
-  return (
-    <>
-      {showMobileWelcome ? (
-        <WebMobileWelcomeDialog
-          open={open}
-          onWantBots={handleWantBots}
-          onJustChat={handleDismiss}
-          onOpenChangeComplete={handleDialogOpenChangeComplete}
-        />
-      ) : (
-        <WebDesktopDownloadDialog
-          open={open}
-          onDismiss={handleDismiss}
-          onDownload={handleDownload}
-          onUseTerminal={handleUseTerminal}
-          onOpenChangeComplete={handleDialogOpenChangeComplete}
-          environment={environment}
-          installers={installers}
-        />
-      )}
-      {pairMounted ? (
-        <LazyPairMachineSheet
-          loadControl={overlayLoad(() => handlePairOpenChange(false), pairOpen)}
-          open={pairOpen}
-          onOpenChange={handlePairOpenChange}
-          pendingTokenId={pendingTokenId}
-          setPendingTokenId={setPendingTokenId}
-          connectedHostname={connectedHostname}
-          mode={{ kind: "pair" }}
-        />
-      ) : null}
-    </>
-  )
-}
-
-function WebDesktopDownloadPromptGate({
-  accountId,
-  breakpoint,
-  hasActiveShellOverlay,
-}: {
-  accountId: string
-  breakpoint: Breakpoint
-  hasActiveShellOverlay: boolean
-}) {
-  const dismissed = useWebDesktopDownloadPromptDismissed(accountId)
-  const [keepMounted, setKeepMounted] = useState(() => !dismissed)
-
-  const handleExitComplete = useCallback(() => {
-    if (isWebDesktopDownloadPromptDismissed(accountId)) {
-      setKeepMounted(false)
-    }
-  }, [accountId])
-
-  if (dismissed && !keepMounted) {
-    return null
-  }
-
-  return (
-    <WebDesktopDownloadPromptLive
-      accountId={accountId}
-      breakpoint={breakpoint}
-      hasActiveShellOverlay={hasActiveShellOverlay}
-      onExitComplete={handleExitComplete}
-    />
-  )
-}
-
-export function WebDesktopDownloadPrompt({
-  accountId,
-  breakpoint,
-  hasActiveShellOverlay = false,
-}: {
-  accountId: string
-  breakpoint: Breakpoint
-  hasActiveShellOverlay?: boolean
-}) {
-  const hydratedClient = useHydratedClient()
-  const isPreview = useCommunityPreviewNavigation()
-  const registry = useOptionalCommunityDbRegistry()
-
-  if (!hydratedClient || isPreview || !registry || isTauri()) {
-    return null
-  }
-
-  return (
-    <WebDesktopDownloadPromptGate
-      key={accountId}
-      accountId={accountId}
-      breakpoint={breakpoint}
-      hasActiveShellOverlay={hasActiveShellOverlay}
-    />
   )
 }

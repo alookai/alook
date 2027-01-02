@@ -7,10 +7,7 @@ import {
   BOT_WEBHOOK_PROVIDERS,
   type BotTriggerCategory,
   type BotTriggerTransport,
-  type BotWebhookProtocol,
   type BotWebhookProvider,
-  type BotWebhookProviderMeta,
-  type BotWebhookSecretMode,
 } from "./bot-webhook-meta"
 export {
   BOT_TRIGGER_CATEGORIES,
@@ -23,8 +20,9 @@ export {
   type BotWebhookProvider,
   type BotWebhookProviderMeta,
   type BotWebhookSecretMode,
-}
-import {
+} from "./bot-webhook-meta"
+import { BotWebhookEventFilterSchema } from "./bot-webhook-event-filter"
+export {
   BOT_WEBHOOK_EVENT_NAME_MAX_LENGTH,
   BOT_WEBHOOK_MAX_EVENT_FILTERS,
   BotWebhookEventFilterSchema,
@@ -107,7 +105,6 @@ export const BOT_WEBHOOK_NAME_MAX_LENGTH = 80
 export const BOT_WEBHOOK_SECRET_MIN_LENGTH = 8
 export const BOT_WEBHOOK_SECRET_MAX_LENGTH = 256
 export const BOT_WEBHOOK_MAX_PER_BOT = 20
-export { BOT_WEBHOOK_MAX_EVENT_FILTERS, BOT_WEBHOOK_EVENT_NAME_MAX_LENGTH }
 export const BOT_WEBHOOK_MAX_BODY_BYTES = 262_144
 export const BOT_WEBHOOK_DELIVERY_RETENTION = 50
 export const BOT_WEBHOOK_DELIVERY_LIST_DEFAULT = 20
@@ -116,8 +113,6 @@ export const BotWebhookProviderSchema = z.enum(BOT_WEBHOOK_PROVIDERS)
 
 export const BotWebhookDeliveryStatusSchema = z.enum(BOT_WEBHOOK_DELIVERY_STATUSES)
 export type BotWebhookDeliveryStatus = z.infer<typeof BotWebhookDeliveryStatusSchema>
-
-export { BotWebhookEventFilterSchema, matchesWebhookEventFilter }
 
 const SigningSecretInputSchema = z
   .string()

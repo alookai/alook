@@ -1,13 +1,7 @@
 import type { ThemePackCustomizability } from "./pack-contract"
 import {
   DEFAULT_THEME_PACK_ID,
-  THEME_MODE_ATTR,
-  THEME_PACK_ATTR,
-  THEME_PACK_CHANGE_EVENT,
   THEME_PACK_RUNTIME_META,
-  isAppThemeRoute,
-  packSupportsMode,
-  resolveEffectiveMode,
   type ThemeMode,
   type ThemePackId,
 } from "./registry-core"
@@ -22,7 +16,7 @@ export {
   resolveEffectiveMode,
   type ThemeMode,
   type ThemePackId,
-}
+} from "./registry-core"
 
 interface ThemePaletteToken {
   readonly label: string
