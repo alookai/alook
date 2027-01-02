@@ -39,7 +39,9 @@ it("resolves Linux x64, Linux ARM64, and dual Linux chip choices when architectu
   expect(currentDownloadTargets({ platform: "linux", architecture: "unsupported" })).toEqual([])
 })
 
-it("does not silently offer an x64 installer to known ARM Windows or unsupported Windows", () => {
+it("offers NSIS EXE for Windows x64/unknown and never offers x64 to ARM or unsupported Windows", () => {
+  expect(currentDownloadTargets({ platform: "windows", architecture: "x64" })).toEqual(["windows-exe"])
+  expect(currentDownloadTargets({ platform: "windows", architecture: "unknown" })).toEqual(["windows-exe"])
   expect(currentDownloadTargets({ platform: "windows", architecture: "arm64" })).toEqual([])
   expect(currentDownloadTargets({ platform: "windows", architecture: "unsupported" })).toEqual([])
 })

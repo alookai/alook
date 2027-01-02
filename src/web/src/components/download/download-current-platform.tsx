@@ -15,7 +15,6 @@ const LABELS = {
   "mac-arm": m.download_for_mac(),
   "mac-intel": m.download_for_mac(),
   "windows-exe": m.download_for_windows(),
-  "windows-msi": m.download_for_windows(),
   "linux-appimage": m.download_for_linux(),
   "linux-deb": m.download_for_linux(),
   "linux-rpm": m.download_for_linux(),

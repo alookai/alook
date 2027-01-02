@@ -29,8 +29,6 @@ export const REQUIRED_PLATFORM_KEYS = [
   "linux-x86_64-appimage",
   "linux-x86_64-deb",
   "linux-x86_64-rpm",
-  "windows-x86_64",
-  "windows-x86_64-msi",
   "windows-x86_64-nsis",
 ]
 
@@ -82,8 +80,6 @@ export function targetSpec(target, version) {
       signature(`bundle/appimage/Alook_${version}_aarch64.AppImage.sig`, `Alook_${version}_aarch64.AppImage`),
     ],
     "windows-x86_64": [
-      asset(`bundle/msi/Alook_${version}_x64_en-US.msi`, `Alook_${version}_x64_en-US.msi`, ["installer", "updater"], ["windows-x86_64", "windows-x86_64-msi"]),
-      signature(`bundle/msi/Alook_${version}_x64_en-US.msi.sig`, `Alook_${version}_x64_en-US.msi`),
       asset(`bundle/nsis/Alook_${version}_x64-setup.exe`, `Alook_${version}_x64-setup.exe`, ["installer", "updater"], ["windows-x86_64-nsis"]),
       signature(`bundle/nsis/Alook_${version}_x64-setup.exe.sig`, `Alook_${version}_x64-setup.exe`),
     ],

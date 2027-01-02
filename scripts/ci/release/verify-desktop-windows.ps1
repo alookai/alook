@@ -32,16 +32,13 @@ $stage = (Resolve-Path -LiteralPath $StageDirectory).Path
     --target "windows-x86_64" --version $ExpectedVersion --stage $stage
 if ($global:LASTEXITCODE -ne 0) { throw "Windows staged artifact manifest validation failed" }
 
-$msi = Join-Path $stage "files\Alook_${ExpectedVersion}_x64_en-US.msi"
 $nsis = Join-Path $stage "files\Alook_${ExpectedVersion}_x64-setup.exe"
 
-foreach ($installer in @($msi, $nsis)) {
-    $signaturePath = "$installer.sig"
-    & node (Join-Path $repositoryRoot "scripts\ci\release\verify-minisign.mjs") `
-        --file $installer --signature $signaturePath --config $TauriConfigPath `
-        --version $ExpectedVersion --trusted-file ([IO.Path]::GetFileName($installer))
-    if ($global:LASTEXITCODE -ne 0) { throw "Minisign verification failed for $installer" }
-}
+$signaturePath = "$nsis.sig"
+& node (Join-Path $repositoryRoot "scripts\ci\release\verify-minisign.mjs") `
+    --file $nsis --signature $signaturePath --config $TauriConfigPath `
+    --version $ExpectedVersion --trusted-file ([IO.Path]::GetFileName($nsis))
+if ($global:LASTEXITCODE -ne 0) { throw "Minisign verification failed for $nsis" }
 
 $resolvedSignTool = Resolve-WindowsSignTool -SignToolPath $SignToolPath
 
@@ -79,7 +76,7 @@ function Assert-EmbeddedMainExecutable {
         [string]$Installer,
 
         [Parameter(Mandatory)]
-        [ValidateSet("msi", "nsis")]
+        [ValidateSet("nsis")]
         [string]$Label
     )
 
@@ -94,20 +91,10 @@ function Assert-EmbeddedMainExecutable {
         $absInstaller = (Resolve-Path -LiteralPath $Installer).Path
         $absExtract = (Resolve-Path -LiteralPath $extractRoot).Path
 
-        if ($Label -eq "msi") {
-            # Tauri WiX MSI embeds app.cab with File Id="Path"; msiexec /a unpacks real filenames cleanly without system changes.
-            $msiProcess = Start-Process -FilePath "msiexec.exe" `
-                -ArgumentList "/a `"$absInstaller`" /qn TARGETDIR=`"$absExtract`"" `
-                -Wait -PassThru -NoNewWindow
-            if ($msiProcess.ExitCode -ne 0) {
-                throw "msiexec administrative extraction failed for $Label (exit $($msiProcess.ExitCode))"
-            }
-        } else {
-            $global:LASTEXITCODE = 0
-            & 7z.exe x -y "-o$absExtract" $absInstaller | Out-Null
-            if ($global:LASTEXITCODE -ne 0) {
-                throw "7-Zip could not extract $Label (exit $global:LASTEXITCODE)"
-            }
+        $global:LASTEXITCODE = 0
+        & 7z.exe x -y "-o$absExtract" $absInstaller | Out-Null
+        if ($global:LASTEXITCODE -ne 0) {
+            throw "7-Zip could not extract $Label (exit $global:LASTEXITCODE)"
         }
 
         $executables = @(Get-ChildItem -LiteralPath $absExtract -Recurse -File -Filter "alook-desktop.exe")
@@ -133,11 +120,9 @@ function Assert-EmbeddedMainExecutable {
     }
 }
 
-foreach ($installer in @($msi, $nsis)) {
-    Assert-Authenticode -Path $installer -Label ([IO.Path]::GetFileName($installer))
-}
-
-Assert-EmbeddedMainExecutable -Installer $msi -Label "msi"
+Assert-Authenticode -Path $nsis -Label ([IO.Path]::GetFileName($nsis))
 Assert-EmbeddedMainExecutable -Installer $nsis -Label "nsis"
 
-Write-Host "Verified staged Windows installers, embedded alook-desktop.exe binaries, Authenticode/RFC 3161 signatures ($ExpectedCommonName), and exact-byte updater signatures."
+$summary = "Verified staged Windows NSIS installer, embedded alook-desktop.exe binary, " +
+  "Authenticode/RFC 3161 signatures ($ExpectedCommonName), and exact-byte updater signatures."
+Write-Host $summary

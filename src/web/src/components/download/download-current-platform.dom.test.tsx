@@ -54,9 +54,9 @@ it.each([["arm", "mac-arm"], ["x86", "mac-intel"]] as const)("uses native 64-bit
   expect(getHighEntropyValues).toHaveBeenCalledWith(["architecture", "bitness"])
 })
 
-it("falls back to the real MSI if the current release has no EXE", () => {
+it("falls back to platform picker if Windows has no EXE installer", () => {
   render(<DownloadCurrentPlatform installers={installers.filter(item => item.id !== "windows-exe")} initialEnvironment={{ platform: "windows", architecture: "x64" }} />)
-  expect(screen.getByRole("link", { name: "Download for Windows" })).toHaveAttribute("href", installers[3].url)
+  expect(screen.getByRole("link", { name: "Choose your platform" })).toHaveAttribute("href", "#desktop")
 })
 
 it.each([
@@ -147,15 +147,42 @@ it("loads installers from GET /api/releases/catalog with stable loading rows and
   vi.stubGlobal("fetch", fetchMock)
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
   render(<DownloadPageClient />)
-  expect(screen.getAllByText("Loading…")).toHaveLength(8)
+  expect(screen.getAllByText("Loading…")).toHaveLength(7)
   expect(screen.queryByText(/We couldn't load the download list/)).toBeNull()
 
   await act(async () => {
-    resolveFetch(Response.json({ installers, unavailable: false }))
+    resolveFetch(Response.json({
+      installers: [
+        ...installers,
+        {
+          id: "windows-msi",
+          version: "1.0.0",
+          bytes: 1000,
+          url: "https://github.com/alookai/alook/releases/download/v1.0.0/Alook_1.0.0_x64_en-US.msi",
+        },
+      ],
+      unavailable: false,
+    }))
   })
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull())
   expect(screen.getByRole("link", { name: /Apple Silicon/ })).toHaveAttribute("href", installers[0].url)
   expect(fetchMock).toHaveBeenCalledWith("/api/releases/catalog", expect.objectContaining({ signal: expect.any(AbortSignal) }))
+})
+
+it("rejects duplicate retired windows-msi entries in catalog responses", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+  const retiredMsi = {
+    id: "windows-msi",
+    version: "1.0.0",
+    bytes: 1000,
+    url: "https://github.com/alookai/alook/releases/download/v1.0.0/Alook_1.0.0_x64_en-US.msi",
+  }
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    installers: [...installers, retiredMsi, retiredMsi],
+    unavailable: false,
+  })))
+  render(<DownloadPageClient />)
+  await waitFor(() => expect(screen.getByText(/We couldn't load the download list/)).toBeTruthy())
 })
 
 it("tracks desktop_download_clicked on primary installer, iOS TestFlight, and platform-list clicks", () => {

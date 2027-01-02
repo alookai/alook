@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { RETIRED_DOWNLOAD_TARGET_IDS } from "@alook/shared/release-manifest"
 import type { DownloadCatalog } from "@/lib/download-catalog"
 import { DOWNLOAD_TARGETS, type DownloadInstaller, type DownloadTargetId } from "@/lib/download-platforms"
 
@@ -37,7 +38,16 @@ function parseDownloadCatalog(value: unknown): DownloadCatalog | null {
   const record = value as Record<string, unknown>
   if (!Array.isArray(record.installers) || typeof record.unavailable !== "boolean") return null
   const installers: DownloadInstaller[] = []
+  const seenRetiredIds = new Set<string>()
   for (const raw of record.installers) {
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const rawId = (raw as Record<string, unknown>).id
+      if (typeof rawId === "string" && RETIRED_DOWNLOAD_TARGET_IDS.has(rawId)) {
+        if (seenRetiredIds.has(rawId)) return null
+        seenRetiredIds.add(rawId)
+        continue
+      }
+    }
     const parsed = parseInstaller(raw)
     if (!parsed) return null
     installers.push(parsed)

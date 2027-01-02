@@ -38,7 +38,7 @@ Start with the **[Desktop App](https://alook.ai/download)** (~7 MB native Tauri 
 
 | Option | Best for | How to start |
 | --- | --- | --- |
-| **Desktop App (Recommended)** | Teams and builders who want to start in 30 seconds | Download for **macOS (Apple Silicon / Intel)**, **Windows (`.exe` / `.msi`)**, or **Linux (`.deb` / `.rpm` / `.AppImage`)** at **[alook.ai/download](https://alook.ai/download)** or **[GitHub Releases](https://github.com/alookai/alook/releases/latest)**. |
+| **Desktop App (Recommended)** | Teams and builders who want to start in 30 seconds | Download for **macOS (Apple Silicon / Intel)**, **Windows (`.exe`)**, or **Linux (`.deb` / `.rpm` / `.AppImage`)** at **[alook.ai/download](https://alook.ai/download)** or **[GitHub Releases](https://github.com/alookai/alook/releases/latest)**. |
 | **Web & Mobile** | Teammates joining an existing room with nothing to install | Sign in at **[alook.ai](https://alook.ai)** (pair a laptop anytime via the Desktop App or `@alook/daemon`). |
 
 **How it works in 30 seconds:**

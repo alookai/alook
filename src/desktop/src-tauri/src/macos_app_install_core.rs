@@ -286,6 +286,22 @@ pub(crate) fn read_bundle_info_from_dir(
     parse_bundle(&bytes)
 }
 
+pub(crate) fn verify_replaceable_dest_bundle(
+    dest_bundle: &Path,
+    expected_bundle_id: &str,
+    parse_bundle: impl Fn(&[u8]) -> Result<BundleInfo, String>,
+) -> Result<BundleInfo, String> {
+    let info = read_bundle_info_from_dir(dest_bundle, parse_bundle)
+        .map_err(|error| format!("destination is not a replaceable Alook app bundle: {error}"))?;
+    if info.bundle_identifier != expected_bundle_id {
+        return Err(format!(
+            "destination bundle identifier mismatch: {}",
+            info.bundle_identifier
+        ));
+    }
+    Ok(info)
+}
+
 pub(crate) fn verify_staged_bundle(
     staged_bundle: &Path,
     expected_bundle_id: &str,
@@ -546,16 +562,18 @@ fn reserve_unique_backup_path(target_dir: &Path, dest_name: &str) -> Result<Path
     Err("could not allocate unique backup path".into())
 }
 
-pub(crate) fn install_bundle_atomically<F, V>(
+pub(crate) fn install_bundle_atomically<F, V, E>(
     source_bundle: &Path,
     target_dir: &Path,
     dest_name: &str,
     copy_fn: F,
     verify_staged: V,
+    verify_existing_dest: E,
 ) -> Result<PathBuf, String>
 where
     F: FnOnce(&Path, &Path) -> Result<(), String>,
     V: FnOnce(&Path) -> Result<(), String>,
+    E: FnMut(&Path) -> Result<(), String>,
 {
     install_bundle_atomically_with_rename(
         source_bundle,
@@ -563,21 +581,24 @@ where
         dest_name,
         copy_fn,
         verify_staged,
+        verify_existing_dest,
         |from, to| fs::rename(from, to).map_err(|error| format!("rename failed: {error}")),
     )
 }
 
-pub(crate) fn install_bundle_atomically_with_rename<F, V, R>(
+pub(crate) fn install_bundle_atomically_with_rename<F, V, E, R>(
     source_bundle: &Path,
     target_dir: &Path,
     dest_name: &str,
     copy_fn: F,
     verify_staged: V,
+    mut verify_existing_dest: E,
     mut rename_fn: R,
 ) -> Result<PathBuf, String>
 where
     F: FnOnce(&Path, &Path) -> Result<(), String>,
     V: FnOnce(&Path) -> Result<(), String>,
+    E: FnMut(&Path) -> Result<(), String>,
     R: FnMut(&Path, &Path) -> Result<(), String>,
 {
     let target_meta = fs::symlink_metadata(target_dir)
@@ -592,6 +613,7 @@ where
             if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
                 return Err("destination exists and is not a replaceable app bundle".into());
             }
+            verify_existing_dest(&dest)?;
             true
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
@@ -624,6 +646,14 @@ where
             let _ = fs::rename(&backup, &dest);
             let _ = fs::remove_dir_all(&stage);
             return Err(format!("failed to move staged bundle into place: {error}"));
+        }
+        if let Err(error) = verify_existing_dest(&backup) {
+            let _ = fs::rename(&dest, &stage);
+            let _ = fs::rename(&backup, &dest);
+            let _ = fs::remove_dir_all(&stage);
+            return Err(format!(
+                "existing destination backup verification failed: {error}"
+            ));
         }
         let _ = fs::remove_dir_all(&backup);
     } else if let Err(error) = rename_fn(&stage, &dest) {
