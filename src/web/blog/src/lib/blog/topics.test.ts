@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 76 published slugs exactly once", () => {
+  it("covers all 77 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(76);
-    expect(new Set(slugs).size).toBe(76);
+    expect(slugs).toHaveLength(77);
+    expect(new Set(slugs).size).toBe(77);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -84,6 +84,7 @@ describe("blogTopics", () => {
         "chatgpt-dots-alternatives",
         "chatgpt-group-chat-retired-alternatives",
         "open-source-slack-alternatives",
+        "viktor-ai-alternatives",
       ],
       [
         "claude-agent-teams",
@@ -233,6 +234,8 @@ describe("blogTopics", () => {
         "Migrate off retired ChatGPT group chats with export steps and verified team alternatives",
       "open-source-slack-alternatives":
         "Compare open-source Slack alternatives by real license, self-hosting limits, and fit for human teams and local coding agents",
+      "viktor-ai-alternatives":
+        "Sort out viktor.com vs viktor.ai and compare 6 alternatives by real 10-person team cost",
       "claude-code-subagents-vs-independent-agents":
         "Choose nested vs independent agents for my Claude Code work",
       "claude-code-agent-teams-vs-subagents":
@@ -336,6 +339,7 @@ describe("topic discovery", () => {
       "chatgpt-dots-alternatives",
       "chatgpt-group-chat-retired-alternatives",
       "open-source-slack-alternatives",
+      "viktor-ai-alternatives",
     ]);
   });
 
