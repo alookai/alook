@@ -3,6 +3,7 @@ import {
   locales as configuredLocales,
   type Locale as CompiledLocale,
 } from "#paraglide/runtime"
+import { toBcp47LangTag } from "./public-routes"
 
 export const BASE_LOCALE = "en" as const
 const SUPPORTED_LOCALES = ["en", "zh-CN", "zh-TW", "ja", "ko"] as const
@@ -27,6 +28,7 @@ export const LOCALE_ENDONYMS: Readonly<Record<LocalePreference, string>> = {
 }
 
 type LocaleResolutionSource =
+  | "url"
   | "cookie"
   | "local_storage"
   | "accept_language"
@@ -217,6 +219,10 @@ export function isClientShellPath(pathname: string): boolean {
   return false
 }
 
+export function isAuthNegotiatedPath(pathname: string): boolean {
+  return pathname === "/sign-in" || pathname.startsWith("/sign-in/")
+}
+
 export function toAnalyticsLocaleSlug(value: LocalePreference): AnalyticsLocaleSlug {
   if (value === "zh-CN") return "zh-cn"
   if (value === "zh-TW") return "zh-tw"
@@ -339,6 +345,21 @@ export function evaluateClientLocaleBootstrap(
     }
   }
 
+  // Public SEO pages are deterministic per URL: lock runtime locale to ssrLocale
+  // so cookie/browser preferences never trigger reload loops or false drift errors.
+  if (!isAuthNegotiatedPath(env.pathname)) {
+    return {
+      runtimeLocale: env.ssrLocale,
+      didReload: false,
+      bootRecord: {
+        locale: env.ssrLocale,
+        desired: env.ssrLocale,
+        source: "url",
+        outcome: "ok",
+      },
+    }
+  }
+
   if (desired === env.ssrLocale) {
     return {
       runtimeLocale: env.ssrLocale,
@@ -398,10 +419,11 @@ export function buildLocaleBootstrapScript(
   activeLocales: readonly SupportedLocale[] = ACTIVE_LOCALES,
 ): string {
   const ssr = JSON.stringify(ssrLocale)
+  const ssrLang = JSON.stringify(toBcp47LangTag(ssrLocale))
   const ssrAttr = JSON.stringify(SSR_LOCALE_ATTR)
   if (activeLocales.length <= 1) {
     return (
-      `(function(){var d=document.documentElement;d.setAttribute(${ssrAttr},${ssr});`
+      `(function(){var d=document.documentElement;d.setAttribute(${ssrAttr},${ssr});d.lang=${ssrLang};`
       + `window.__ALOOK_LOCALE__=${ssr};`
       + `window.__ALOOK_LOCALE_BOOT__={locale:${ssr},desired:${ssr},source:"default",outcome:"ok"};})();`
     )
@@ -414,10 +436,14 @@ export function buildLocaleBootstrapScript(
 
   return (
     `(()=>{try{let s=${ssr},a=${act},d=document.documentElement,W=window,L=location,`
-    + `ok=v=>a.includes(v),rc=()=>{try{let m=document.cookie.match(/(?:^|;\\s*)${LOCALE_COOKIE_NAME}=([^;]*)/),`
+    + `ok=v=>a.includes(v),bcp=v=>v==="zh-CN"?"zh-Hans":v==="zh-TW"?"zh-Hant":v,`
+    + `rc=()=>{try{let m=document.cookie.match(/(?:^|;\\s*)${LOCALE_COOKIE_NAME}=([^;]*)/),`
     + `v=m?decodeURIComponent(m[1]):"";return ok(v)?v:null}catch{return null}},`
-    + `de="en",sr="default",c=rc(),l,t,n;`
+    + `sh=/^\\/[cd](?:\\/|$)/.test(L.pathname),au=/^\\/sign-in(?:\\/|$)/.test(L.pathname);`
     + `d.setAttribute(${ssrAttr},s);`
+    + `if(!sh&&!au){W.__ALOOK_LOCALE__=s;d.lang=bcp(s);`
+    + `W.__ALOOK_LOCALE_BOOT__={locale:s,desired:s,source:"url",outcome:"ok"};return}`
+    + `let de="en",sr="default",c=rc(),l,t,n;`
     + `if(c)de=c,sr="cookie";else{try{let r=localStorage.getItem(${ls});if(ok(r))l=r}catch{}`
     + `if(l)de=l,sr="local_storage";else for(let x of navigator.languages||[]){`
     + `t=String(x||"").trim().toLowerCase().replace(/_/g,"-");`
@@ -427,7 +453,7 @@ export function buildLocaleBootstrapScript(
     + `:/^ja(?:-|$)/.test(t)?"ja"`
     + `:/^ko(?:-|$)/.test(t)?"ko":0;`
     + `if(n&&ok(n)){de=n;sr="navigator";break}}}`
-    + `let sh=/^\\/[cd](?:\\/|$)/.test(L.pathname),fn=sh?de:s,ou="ok",er;`
+    + `let fn=sh?de:s,ou="ok",er;`
     + `if(!sh&&de!==s){let bl=0;if(sr==="local_storage"){`
     + `let tk=s+"->"+de,pv;try{pv=sessionStorage.getItem(${gd})}catch{}`
     + `try{document.cookie=${ck}+"="+encodeURIComponent(de)+"; Path=/; Max-Age=${ma}; SameSite=Lax"`
@@ -435,7 +461,7 @@ export function buildLocaleBootstrapScript(
     + `if(rc()!==de)bl=1;else if(pv!==tk){`
     + `try{sessionStorage.setItem(${gd},tk)}catch{}L.reload();return}}catch{bl=1}}`
     + `ou="error";er=bl?"cookie_blocked":"ssr_cookie_drift"}`
-    + `W.__ALOOK_LOCALE__=fn;d.lang=fn;`
+    + `W.__ALOOK_LOCALE__=fn;d.lang=bcp(fn);`
     + `W.__ALOOK_LOCALE_BOOT__={locale:fn,desired:de,source:sr,outcome:ou,errorCode:er}`
     + `}catch{window.__ALOOK_LOCALE__=${ssr}}})();`
   )

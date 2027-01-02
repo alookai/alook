@@ -77,7 +77,7 @@ describe("i18n pre-hydration bootstrap and cookie-blocked hydration guard", () =
     Object.defineProperty(window, "location", {
       configurable: true,
       value: {
-        pathname: "/pricing",
+        pathname: "/sign-in",
         protocol: "https:",
         reload: reloadSpy,
       },
@@ -108,6 +108,34 @@ describe("i18n pre-hydration bootstrap and cookie-blocked hydration guard", () =
         outcome: "error",
         errorCode: "cookie_blocked",
       })
+
+      // Public SEO pages lock runtimeLocale to ssrLocale with source="url" and BCP-47 lang.
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: {
+          pathname: "/zh-tw/pricing",
+          protocol: "https:",
+          reload: reloadSpy,
+        },
+      })
+      new Function(buildLocaleBootstrapScript("zh-TW", ["en", "zh-CN", "zh-TW", "ja", "ko"]))()
+      expect(reloadSpy).not.toHaveBeenCalled()
+      expect(document.documentElement.getAttribute(SSR_LOCALE_ATTR)).toBe("zh-TW")
+      expect(document.documentElement.lang).toBe("zh-Hant")
+      expect((window as BootWindow).__ALOOK_LOCALE__).toBe("zh-TW")
+      expect((window as BootWindow).__ALOOK_LOCALE_BOOT__).toEqual({
+        locale: "zh-TW",
+        desired: "zh-TW",
+        source: "url",
+        outcome: "ok",
+      })
+
+      // Restore en bootstrap before hydrating English SSR fixture below.
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: { pathname: "/sign-in", protocol: "https:", reload: reloadSpy },
+      })
+      new Function(script)()
 
       // 3. Hydrate with React 19 and assert zero recoverable hydration mismatches (#418/#425).
       const recoverableErrors: unknown[] = []

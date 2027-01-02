@@ -34,6 +34,7 @@ export function BlogEndCta({
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <HeroDownloadCta
+                zone="blog"
                 surface="blog_end"
                 size="lg"
                 testId="blog-end-download-cta"

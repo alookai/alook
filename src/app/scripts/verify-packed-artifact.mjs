@@ -64,6 +64,10 @@ const FORBIDDEN_MARKETING_DIRS = [
   "compare",
   "agents",
   "tools",
+  "zh-cn",
+  "zh-tw",
+  "ja",
+  "ko",
 ];
 
 const SEMVER_LINE_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;

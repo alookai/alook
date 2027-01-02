@@ -379,6 +379,7 @@ export function BlogToc({
             />
           </div>
           <HeroDownloadCta
+            zone="blog"
             surface="blog_sidebar"
             size="default"
             testId="blog-sidebar-try-alook"

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildBreadcrumbSchema,
   buildFaqSchema,
+  buildLocalizedHomeWebPageSchema,
   buildRootPillarSchema,
   serializeJsonLd,
 } from "./json-ld";
@@ -93,6 +94,46 @@ describe("json-ld helpers and public page schemas", () => {
         { "@type": "ListItem", position: 1, name: "Home", item: "https://alook.ai/" },
         { "@type": "ListItem", position: 2, name: "Discord Alternative", item: "https://alook.ai/discord-alternative" },
       ],
+    });
+
+    const jaPillarSchema = JSON.parse(
+      buildRootPillarSchema({
+        title: "Multiplayer AI",
+        description: "Localized pillar description.",
+        path: "/multiplayer-ai",
+        breadcrumbLabel: "Multiplayer AI",
+        dateModified: "2026-12-21",
+        locale: "ja",
+      }),
+    ) as { "@graph": Array<Record<string, unknown>> };
+    expect(jaPillarSchema["@graph"][0]).toMatchObject({
+      "@type": "WebPage",
+      url: "https://alook.ai/ja/multiplayer-ai",
+      inLanguage: "ja",
+      isPartOf: { "@id": "https://alook.ai/#website" },
+      about: { "@id": "https://alook.ai/#software" },
+    });
+    expect(jaPillarSchema["@graph"][1]).toMatchObject({
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, item: "https://alook.ai/ja" },
+        { "@type": "ListItem", position: 2, item: "https://alook.ai/ja/multiplayer-ai" },
+      ],
+    });
+
+    const zhHomeSchema = JSON.parse(
+      buildLocalizedHomeWebPageSchema({
+        title: "Alook",
+        description: "Localized home description.",
+        locale: "zh-TW",
+      }),
+    ) as Record<string, unknown>;
+    expect(zhHomeSchema).toMatchObject({
+      "@type": "WebPage",
+      url: "https://alook.ai/zh-tw",
+      inLanguage: "zh-Hant",
+      isPartOf: { "@id": "https://alook.ai/#website" },
+      about: { "@id": "https://alook.ai/#software" },
     });
   });
 

@@ -13,7 +13,7 @@ import { trackLandingCtaClicked } from "@/lib/analytics"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import Image from "next/image";
-import Link from "next/link";
+import { ZoneLink } from "@/components/layout/zone-link";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useEffect, useRef } from "react";
@@ -123,7 +123,8 @@ export function MarketingNav({
         className={`${containerClassName ?? "mx-auto w-full max-w-5xl px-6"} flex items-center justify-between gap-4 py-2`}
         data-testid={containerTestId}
       >
-        <Link
+        <ZoneLink
+          zone="main"
           prefetch={prefetch}
           href={homeHref}
           aria-label={m.nav_brand_home_aria()}
@@ -141,7 +142,7 @@ export function MarketingNav({
           >
             Alook
           </span>
-        </Link>
+        </ZoneLink>
 
         <div className="relative flex shrink-0 items-center gap-1.5 sm:gap-2 lg:gap-3">
           {MARKETING_SITE_LINKS.map((link) => {
@@ -152,7 +153,17 @@ export function MarketingNav({
             return link.usesDocumentNavigation ? (
               <a key={link.href} href={link.href} aria-current={current} className={className} style={MARKETING_SITE_LINK_STYLE}>{link.label}</a>
             ) : (
-              <Link prefetch={prefetch} key={link.href} href={link.href} aria-current={current} className={className} style={MARKETING_SITE_LINK_STYLE}>{link.label}</Link>
+              <ZoneLink
+                zone="main"
+                prefetch={prefetch}
+                key={link.href}
+                href={link.href}
+                aria-current={current}
+                className={className}
+                style={MARKETING_SITE_LINK_STYLE}
+              >
+                {link.label}
+              </ZoneLink>
             );
           })}
           <GithubOutboundLink
@@ -220,7 +231,8 @@ export function MarketingNav({
                   return link.usesDocumentNavigation ? (
                     <a key={link.href} href={link.href} aria-current={current} className={`marketing-mobile-site-link block ${MARKETING_SITE_LINK_CLASS_NAME}`} style={MARKETING_SITE_LINK_STYLE}>{link.label}</a>
                   ) : (
-                    <Link
+                    <ZoneLink
+                      zone="main"
                       prefetch={prefetch}
                       key={link.href}
                       href={link.href}
@@ -230,7 +242,7 @@ export function MarketingNav({
                       style={MARKETING_SITE_LINK_STYLE}
                     >
                       {link.label}
-                    </Link>
+                    </ZoneLink>
                   );
                 })}
                 <GithubOutboundLink surface="public_nav" target="_blank" rel="noopener noreferrer" className="block rounded-lg px-3 py-2 text-sm transition-colors hover:bg-accent active:translate-y-px">GitHub</GithubOutboundLink>

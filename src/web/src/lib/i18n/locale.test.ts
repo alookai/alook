@@ -10,6 +10,7 @@ import {
   evaluateClientLocaleBootstrap,
   getBuildTimeLocale,
   getDocumentSsrLocale,
+  isAuthNegotiatedPath,
   isClientShellPath,
   isLocalePreference,
   isSupportedLocale,
@@ -136,6 +137,9 @@ describe("i18n locale resolver", () => {
     expect(isClientShellPath("/c/channels/s1/c1")).toBe(true)
     expect(isClientShellPath("/d/token")).toBe(true)
     expect(isClientShellPath("/pricing")).toBe(false)
+    expect(isAuthNegotiatedPath("/sign-in")).toBe(true)
+    expect(isAuthNegotiatedPath("/sign-in/mobile")).toBe(true)
+    expect(isAuthNegotiatedPath("/pricing")).toBe(false)
 
     expect(toAnalyticsLocaleSlug("auto")).toBe("auto")
     expect(toAnalyticsLocaleSlug("en")).toBe("en")
@@ -160,11 +164,12 @@ describe("i18n locale resolver", () => {
     expect(buildLocaleCookieHeader(null, false)).toContain("Max-Age=0")
     expect(buildLocaleCookieHeader(null, false)).not.toContain("Secure")
     expect(buildLocaleBootstrapScript("en")).toContain("data-alook-ssr-locale")
+    expect(buildLocaleBootstrapScript("zh-CN", ["en"])).toContain('d.lang="zh-Hans"')
     expect(buildLocaleBootstrapScript("en", ["en"])).toContain("data-alook-ssr-locale")
-    expect(buildLocaleBootstrapScript("en", ["en"]).length).toBeLessThan(260)
+    expect(buildLocaleBootstrapScript("en", ["en"]).length).toBeLessThan(280)
   })
 
-  it("prevents reload loops on cookie-blocked SSR pages while syncing writable overrides once", () => {
+  it("locks public SEO routes to URL ssrLocale while preventing reload loops on /sign-in", () => {
     const reload = vi.fn()
 
     // 1. Client shell (/c) applies desired locale directly without reload.
@@ -186,10 +191,37 @@ describe("i18n locale resolver", () => {
     expect(shell.didReload).toBe(false)
     expect(shell.bootRecord.outcome).toBe("ok")
 
-    // 2. Prerendered SSR page matching cookie hydrates cleanly.
+    // 2. Public SEO routes stay locked to URL ssrLocale even when cookie/storage/navigator differ.
+    const publicLocked = evaluateClientLocaleBootstrap({
+      ssrLocale: "en",
+      pathname: "/pricing",
+      activeLocales: ["en", "zh-CN"],
+      cookieHeader: "alook_locale=zh-CN",
+      writeCookie: () => {},
+      readCookie: () => "alook_locale=zh-CN",
+      readLocalStorage: () => "zh-CN",
+      readSessionGuard: () => null,
+      writeSessionGuard: () => {},
+      languages: ["zh-Hans-CN"],
+      isHttps: true,
+      reload,
+    })
+    expect(publicLocked).toEqual({
+      runtimeLocale: "en",
+      didReload: false,
+      bootRecord: {
+        locale: "en",
+        desired: "en",
+        source: "url",
+        outcome: "ok",
+      },
+    })
+    expect(reload).not.toHaveBeenCalled()
+
+    // 3. Negotiated /sign-in page matching cookie hydrates cleanly.
     const matched = evaluateClientLocaleBootstrap({
       ssrLocale: "zh-CN",
-      pathname: "/pricing",
+      pathname: "/sign-in",
       activeLocales: ["en", "zh-CN"],
       cookieHeader: "alook_locale=zh-CN",
       writeCookie: () => {},
@@ -205,12 +237,12 @@ describe("i18n locale resolver", () => {
     expect(matched.didReload).toBe(false)
     expect(matched.bootRecord.outcome).toBe("ok")
 
-    // 3. Explicit localStorage override with writable cookie triggers at most 1 reload.
+    // 4. Explicit localStorage override on /sign-in with writable cookie triggers at most 1 reload.
     let cookieStore = ""
     let guardStore: string | null = null
     const firstSync = evaluateClientLocaleBootstrap({
       ssrLocale: "en",
-      pathname: "/",
+      pathname: "/sign-in",
       activeLocales: ["en", "zh-CN"],
       cookieHeader: "",
       writeCookie: (val) => { cookieStore = val },
@@ -229,7 +261,7 @@ describe("i18n locale resolver", () => {
     // Second pass with guard already set does not reload again.
     const guardedSecond = evaluateClientLocaleBootstrap({
       ssrLocale: "en",
-      pathname: "/",
+      pathname: "/sign-in",
       activeLocales: ["en", "zh-CN"],
       cookieHeader: "",
       writeCookie: (val) => { cookieStore = val },
@@ -246,10 +278,10 @@ describe("i18n locale resolver", () => {
     expect(guardedSecond.bootRecord.errorCode).toBe("ssr_cookie_drift")
     expect(reload).toHaveBeenCalledTimes(1)
 
-    // 4. Cookie-blocked browser: 0 reloads, hydrates safely with ssrLocale.
+    // 5. Cookie-blocked browser on /sign-in: 0 reloads, hydrates safely with ssrLocale.
     const blocked = evaluateClientLocaleBootstrap({
       ssrLocale: "en",
-      pathname: "/pricing",
+      pathname: "/sign-in/mobile",
       activeLocales: ["en", "zh-CN"],
       cookieHeader: "",
       writeCookie: () => {},
@@ -272,10 +304,10 @@ describe("i18n locale resolver", () => {
     })
     expect(reload).toHaveBeenCalledTimes(1)
 
-    // 5. Cookie setter throws: caught cleanly, 0 reloads.
+    // 6. Cookie setter throws on /sign-in: caught cleanly, 0 reloads.
     const throwingCookie = evaluateClientLocaleBootstrap({
       ssrLocale: "en",
-      pathname: "/pricing",
+      pathname: "/sign-in",
       activeLocales: ["en", "zh-CN"],
       cookieHeader: "",
       writeCookie: () => { throw new Error("SecurityError") },
@@ -290,10 +322,10 @@ describe("i18n locale resolver", () => {
     expect(throwingCookie.didReload).toBe(false)
     expect(throwingCookie.bootRecord.errorCode).toBe("cookie_blocked")
 
-    // 6. Auto-detected navigator mismatch without localStorage does not reload.
+    // 7. Auto-detected navigator mismatch on /sign-in without localStorage does not reload.
     const navMismatch = evaluateClientLocaleBootstrap({
       ssrLocale: "en",
-      pathname: "/",
+      pathname: "/sign-in",
       activeLocales: ["en", "zh-CN"],
       cookieHeader: "",
       writeCookie: () => {},

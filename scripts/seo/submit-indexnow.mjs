@@ -17,6 +17,7 @@ const KEY_HEX_PATTERN = /^[a-f0-9]{32}$/
 // Fail-closed route guard: never submit authenticated app, auth, invite, API, or internal routes.
 export const DISALLOWED_PATH_SEGMENTS = Object.freeze([
   "/c",
+  "/d",
   "/sign-in",
   "/w",
   "/api",
@@ -25,7 +26,10 @@ export const DISALLOWED_PATH_SEGMENTS = Object.freeze([
   "/invite",
   "/studio",
   "/workspaces",
+  "/_locales",
 ])
+
+const LOCALE_PREFIX_RE = /^\/(?:en|zh-cn|zh-tw|ja|ko)(?=\/|$)/
 
 const XML_ENTITIES = Object.freeze({
   "&amp;": "&",
@@ -74,13 +78,17 @@ export function extractSitemapLocs(xmlText) {
 
 function matchesDisallowedPath(pathname) {
   const lower = pathname.toLowerCase()
-  for (const prefix of DISALLOWED_PATH_SEGMENTS) {
-    if (lower === prefix || lower.startsWith(`${prefix}/`)) {
-      return prefix
+  const stripped = lower.replace(LOCALE_PREFIX_RE, "") || "/"
+  const candidates = stripped === lower ? [lower] : [lower, stripped]
+  for (const candidate of candidates) {
+    for (const prefix of DISALLOWED_PATH_SEGMENTS) {
+      if (candidate === prefix || candidate.startsWith(`${prefix}/`)) {
+        return prefix
+      }
     }
-  }
-  if (lower.startsWith("/analytics-events.")) {
-    return "/analytics-events"
+    if (candidate.startsWith("/analytics-events.")) {
+      return "/analytics-events"
+    }
   }
   return null
 }

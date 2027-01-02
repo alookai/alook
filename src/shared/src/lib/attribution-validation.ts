@@ -66,6 +66,8 @@ export type FirstTouchRecord = {
 
 const PUBLIC_ANALYTICS_PATH_RE =
   /^\/(?:download|pricing|security|changelog|contact|privacy|terms|dpa|solutions|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative|tools(?:\/[^/]+)?|compare(?:\/[^/]+)?|agents(?:\/[^/]+)?|tutorials(?:\/[^/]+)?|usecases(?:\/[^/]+)?|blog(?:\/.*)?)?$/;
+const LOCALIZED_PUBLIC_ANALYTICS_PATH_RE =
+  /^\/(?:zh-cn|zh-tw|ja|ko)(?:\/(?:download|pricing|security|contact|solutions|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative))?$/;
 const REFERRER_HOST_RE =
   /^(?=.{1,255}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const IPV4_HOST_RE = /^\d+(?:\.\d+){3}$/;
@@ -94,15 +96,22 @@ function normalizeSafePath(path: string): string | null {
   return path.length > 1 ? path.replace(/\/+$/, "") : path;
 }
 
+function matchesPublicAnalyticsPath(normalized: string): boolean {
+  return (
+    PUBLIC_ANALYTICS_PATH_RE.test(normalized)
+    || LOCALIZED_PUBLIC_ANALYTICS_PATH_RE.test(normalized)
+  );
+}
+
 export function isPublicAnalyticsPath(path: string): boolean {
   const normalized = normalizeSafePath(path);
-  return normalized !== null && PUBLIC_ANALYTICS_PATH_RE.test(normalized);
+  return normalized !== null && matchesPublicAnalyticsPath(normalized);
 }
 
 export function normalizePublicLandingPage(path: string): string | null {
   const normalized = normalizeSafePath(path);
   if (normalized === null) return null;
-  return normalized === "/c/invite" || PUBLIC_ANALYTICS_PATH_RE.test(normalized) ? normalized : null;
+  return normalized === "/c/invite" || matchesPublicAnalyticsPath(normalized) ? normalized : null;
 }
 
 export function normalizeExternalReferrerHost(rawHost: string | null | undefined): string | null {

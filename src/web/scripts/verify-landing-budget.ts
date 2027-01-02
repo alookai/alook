@@ -1,7 +1,14 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { gzipSync } from "node:zlib"
+import {
+  LOCALIZED_PUBLIC_LOCALES,
+  WAVE1_LOCALIZED_PATHS,
+  toBcp47LangTag,
+  toLocaleUrlSegment,
+  type PublicLocale,
+} from "../src/lib/i18n/public-routes"
 import {
   extractClientReferenceManifestAssets,
   extractNextHtmlAssets as extractHtmlAssets,
@@ -9,6 +16,7 @@ import {
   measureNextStaticAssets,
   readHtmlAttr as readAttr,
 } from "./budget-measure-helpers"
+import { FORBIDDEN_LOCALIZED_PUBLIC_SUBDIRS } from "./dual-locale-export"
 
 export type LandingBuildBudget = {
   maxHtmlRawBytes: number
@@ -81,15 +89,15 @@ export const FORBIDDEN_PUBLIC_HTML_SUBSTRINGS: readonly string[] = [
 // that must render on `/pricing` and must NEVER leak into `/` or `/sign-in` initial JS chunks.
 export const PRICING_PARAGLIDE_CANARY = "Zero per-seat fees. Zero token markup."
 
-// Calibrated to the optimized baseline with ~10–15% headroom so routine copy edits
+// Calibrated to the optimized Wave 1 baseline with ~9–15% headroom so routine copy edits
 // never flake while any real JS/CSS/preload leak immediately breaks the production build:
-//   HTML: 225.3 KiB raw / 35.4 KiB gz
+//   HTML: EN 225.3 KiB raw / 35.4 KiB gz; CJK localized homes 45.4–45.7 KiB gz (6-way hreflang + og:locale)
 //   JS  : 15 chunks, 1,221.6 KiB raw / 394.1 KiB gz (pre-fix: 2,693 KiB raw / 817 KiB gz)
 //   CSS : 5 files, 411.8 KiB raw / 70.8 KiB gz (pre-split: 589.6 KiB raw / 91.6 KiB gz)
 //   Image preloads: 3 tiny hero avatars (Hero LCP uses <picture> + fetchPriority="high" for single-image theme download)
 export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
   maxHtmlRawBytes: 270 * 1024,
-  maxHtmlGzipBytes: 45 * 1024,
+  maxHtmlGzipBytes: 50 * 1024,
   maxLocaleDictGzipBytes: 150 * 1024,
   maxJsChunkCount: 30,
   maxJsRawBytes: 1350 * 1024,
@@ -114,9 +122,10 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
 
 // Budgets for other critical public routes that must stay decoupled from the `/c`
 // community runtime, sync `zod`, community theme CSS, showcase CSS, and lazy-only vendors:
-//   /pricing (prerendered HTML): CSS 407.0 KiB raw / 69.1 KiB gz (pre-split: 585.4 KiB raw / 90.6 KiB gz)
+//   /agents, /agents/claude-code (prerendered HTML): CSS 423.2 KiB raw (Turbopack chunk sharing across Wave 1 routes)
+//   /pricing (prerendered HTML): JS gz <= 420 KiB; CSS 407.0 KiB raw / 69.1 KiB gz (pre-split: 585.4 KiB raw / 90.6 KiB gz)
 //   /sign-in (dynamic client-reference manifest): CSS 274.8 KiB raw / 44.2 KiB gz (pre-split: 453.1 KiB raw / 65.7 KiB gz)
-//   /security (prerendered HTML when present): CSS 394.8 KiB raw / 66.5 KiB gz (pre-split: 573.2 KiB raw / 88.0 KiB gz)
+//   /security (prerendered HTML when present): CSS 440.3 KiB raw (Turbopack chunk sharing across Wave 1 routes) / <= 74 KiB gz
 //   /tools (prerendered HTML): JS 16ch 1,353.1 KiB raw / 418.4 KiB gz | CSS 5f 476.4 KiB raw / 77.4 KiB gz
 const AGENTS_ROUTE_BUDGET = {
   kind: "html" as const,
@@ -124,7 +133,7 @@ const AGENTS_ROUTE_BUDGET = {
   maxJsRawBytes: 1200 * 1024,
   maxJsGzipBytes: 390 * 1024,
   maxCssFileCount: 6,
-  maxCssRawBytes: 420 * 1024,
+  maxCssRawBytes: 430 * 1024,
   maxCssGzipBytes: 74 * 1024,
   forbiddenInitialJsSubstrings: [...FORBIDDEN_PUBLIC_JS_SUBSTRINGS, PRICING_PARAGLIDE_CANARY],
   forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
@@ -185,7 +194,7 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     maxJsRawBytes: 1350 * 1024,
     maxJsGzipBytes: 440 * 1024,
     maxCssFileCount: 7,
-    maxCssRawBytes: 440 * 1024,
+    maxCssRawBytes: 450 * 1024,
     maxCssGzipBytes: 74 * 1024,
     forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
     forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
@@ -499,13 +508,64 @@ export function assertLandingBuildBudget(
   }
 }
 
+const REQUIRED_LOCALIZED_SHELL_HTMLS = [
+  "c.html",
+  "c/invite-shell.html",
+  "sign-in.html",
+  "sign-in/mobile.html",
+] as const
+
+function verifySyncDictScriptInHtml(params: {
+  html: string
+  locale: string
+  prefix: string
+  webRoot: string
+  requireLocaleDict: boolean
+  maxDictGzipBytes: number
+  violations: string[]
+}): number | undefined {
+  const { html, locale, prefix, webRoot, requireLocaleDict, maxDictGzipBytes, violations } = params
+  const escapedLocale = locale.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const dictTagRe = new RegExp(
+    `<script\\b[^>]*\\bsrc="(\\/_next\\/static\\/i18n\\/${escapedLocale}\\.[a-f0-9]{12}\\.js)"[^>]*>`,
+    "i",
+  )
+  const dictMatch = dictTagRe.exec(html)
+  if (!dictMatch && !requireLocaleDict) return undefined
+  if (!dictMatch) {
+    violations.push(`${prefix} SSR HTML is missing synchronous /_next/static/i18n/${locale}.<hash>.js script.`)
+    return undefined
+  }
+  if (/\b(?:async|defer)\b/i.test(dictMatch[0])) {
+    violations.push(`${prefix} Locale dictionary script "${dictMatch[1]}" must not be async or defer.`)
+  }
+  const chunkMatch = /<script\b[^>]*\bsrc="\/_next\/static\/chunks\/[^"]+"[^>]*>/i.exec(html)
+  if (chunkMatch && dictMatch.index > chunkMatch.index) {
+    violations.push(`${prefix} Locale dictionary script "${dictMatch[1]}" must precede Next.js hydration chunks.`)
+  }
+  const dictDiskPath = join(webRoot, "out", dictMatch[1].slice(1))
+  if (!existsSync(dictDiskPath)) {
+    violations.push(`${prefix} Referenced locale dictionary asset missing on disk: ${dictMatch[1]}`)
+    return undefined
+  }
+  const dictGzipBytes = gzipSync(readFileSync(dictDiskPath), { level: 9 }).length
+  if (dictGzipBytes > maxDictGzipBytes) {
+    violations.push(
+      `${prefix} Locale dictionary gzip size ${formatKiB(dictGzipBytes)} `
+      + `exceeds ${formatKiB(maxDictGzipBytes)}`,
+    )
+  }
+  return dictGzipBytes
+}
+
 export function verifyLocalizedLandingHtmlBudgets(
   webRoot: string,
   budget: LandingBuildBudget = LANDING_BUILD_BUDGET,
+  locales: readonly Exclude<PublicLocale, "en">[] = LOCALIZED_PUBLIC_LOCALES,
 ): Array<{ locale: string; htmlRawBytes: number; htmlGzipBytes: number; dictGzipBytes?: number }> {
-  const localesDir = join(webRoot, "out/_locales")
-  if (!existsSync(localesDir)) return []
-  const i18nAssetsDir = join(webRoot, "out/_next/static/i18n")
+  const outDir = join(webRoot, "out")
+  if (!existsSync(outDir)) return []
+  const i18nAssetsDir = join(outDir, "_next/static/i18n")
   const requireLocaleDict = existsSync(i18nAssetsDir)
   const maxDictGzipBytes = budget.maxLocaleDictGzipBytes ?? 150 * 1024
   const measured: Array<{
@@ -515,16 +575,20 @@ export function verifyLocalizedLandingHtmlBudgets(
     dictGzipBytes?: number
   }> = []
   const violations: string[] = []
-  for (const entry of readdirSync(localesDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (!entry.isDirectory()) continue
-    const htmlPath = join(localesDir, entry.name, "index.html")
-    if (!existsSync(htmlPath)) continue
+  const wave1Subpages = WAVE1_LOCALIZED_PATHS.filter((path) => path !== "/")
+
+  for (const locale of locales) {
+    const segment = toLocaleUrlSegment(locale)
+    const prefix = `[/${segment}]`
+    const htmlPath = join(outDir, `${segment}.html`)
+    if (!existsSync(htmlPath)) {
+      violations.push(`${prefix} Missing localized landing HTML at out/${segment}.html.`)
+      continue
+    }
     const html = readFileSync(htmlPath, "utf8")
     const htmlBuffer = Buffer.from(html, "utf8")
     const htmlRawBytes = htmlBuffer.length
     const htmlGzipBytes = gzipSync(htmlBuffer, { level: 9 }).length
-    let dictGzipBytes: number | undefined
-    const prefix = `[/ _locales/${entry.name}]`
     if (htmlRawBytes > budget.maxHtmlRawBytes) {
       violations.push(
         `${prefix} SSR HTML raw size ${formatKiB(htmlRawBytes)} exceeds ${formatKiB(budget.maxHtmlRawBytes)}`,
@@ -534,6 +598,13 @@ export function verifyLocalizedLandingHtmlBudgets(
       violations.push(
         `${prefix} SSR HTML gzip size ${formatKiB(htmlGzipBytes)} exceeds ${formatKiB(budget.maxHtmlGzipBytes)}`,
       )
+    }
+    const expectedLang = toBcp47LangTag(locale)
+    if (!new RegExp(`<html\\b[^>]*\\blang="${expectedLang}"`, "i").test(html)) {
+      violations.push(`${prefix} SSR HTML must declare <html lang="${expectedLang}">.`)
+    }
+    if (html.includes('data-alook-ssr-locale="en"')) {
+      violations.push(`${prefix} SSR HTML leaked Pass 1 data-alook-ssr-locale="en".`)
     }
     if (/<iframe\b[^>]*\bsrc="\/demo(?:[?"#]|$)/i.test(html)) {
       violations.push(`${prefix} SSR HTML eagerly mounts <iframe src="/demo">; keep it viewport-gated.`)
@@ -546,39 +617,56 @@ export function verifyLocalizedLandingHtmlBudgets(
         violations.push(`${prefix} Forbidden SSR HTML marker "${marker}" leaked into public document`)
       }
     }
-    const escapedLocale = entry.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    const dictTagRe = new RegExp(
-      `<script\\b[^>]*\\bsrc="(\\/_next\\/static\\/i18n\\/${escapedLocale}\\.[a-f0-9]{12}\\.js)"[^>]*>`,
-      "i",
-    )
-    const dictMatch = dictTagRe.exec(html)
-    if (dictMatch || requireLocaleDict) {
-      if (!dictMatch) {
-        violations.push(`${prefix} SSR HTML is missing synchronous /_next/static/i18n/${entry.name}.<hash>.js script.`)
-      } else {
-        if (/\b(?:async|defer)\b/i.test(dictMatch[0])) {
-          violations.push(`${prefix} Locale dictionary script "${dictMatch[1]}" must not be async or defer.`)
-        }
-        const chunkMatch = /<script\b[^>]*\bsrc="\/_next\/static\/chunks\/[^"]+"[^>]*>/i.exec(html)
-        if (chunkMatch && dictMatch.index > chunkMatch.index) {
-          violations.push(`${prefix} Locale dictionary script "${dictMatch[1]}" must precede Next.js hydration chunks.`)
-        }
-        const dictDiskPath = join(webRoot, "out", dictMatch[1].slice(1))
-        if (!existsSync(dictDiskPath)) {
-          violations.push(`${prefix} Referenced locale dictionary asset missing on disk: ${dictMatch[1]}`)
-        } else {
-          dictGzipBytes = gzipSync(readFileSync(dictDiskPath), { level: 9 }).length
-          if (dictGzipBytes > maxDictGzipBytes) {
-            violations.push(
-              `${prefix} Locale dictionary gzip size ${formatKiB(dictGzipBytes)} `
-              + `exceeds ${formatKiB(maxDictGzipBytes)}`,
-            )
-          }
-        }
+    const dictGzipBytes = verifySyncDictScriptInHtml({
+      html,
+      locale,
+      prefix,
+      webRoot,
+      requireLocaleDict,
+      maxDictGzipBytes,
+      violations,
+    })
+
+    for (const subPath of wave1Subpages) {
+      const subHtmlPath = join(outDir, segment, `${subPath.slice(1)}.html`)
+      if (!existsSync(subHtmlPath)) {
+        violations.push(`[/${segment}${subPath}] Missing localized Wave 1 HTML at out/${segment}${subPath}.html.`)
+        continue
+      }
+      const subHtml = readFileSync(subHtmlPath, "utf8")
+      if (subHtml.includes('data-alook-ssr-locale="en"')) {
+        violations.push(`[/${segment}${subPath}] SSR HTML leaked Pass 1 data-alook-ssr-locale="en".`)
       }
     }
+
+    for (const forbidden of FORBIDDEN_LOCALIZED_PUBLIC_SUBDIRS) {
+      if (
+        existsSync(join(outDir, segment, forbidden))
+        || existsSync(join(outDir, segment, `${forbidden}.html`))
+      ) {
+        violations.push(`[/${segment}/${forbidden}] Forbidden English-shell/private file emitted under out/${segment}/.`)
+      }
+    }
+
+    for (const shellRel of REQUIRED_LOCALIZED_SHELL_HTMLS) {
+      const shellPath = join(outDir, "_locales", locale, shellRel)
+      if (!existsSync(shellPath)) {
+        violations.push(`[_locales/${locale}/${shellRel}] Missing localized app/auth shell HTML.`)
+        continue
+      }
+      verifySyncDictScriptInHtml({
+        html: readFileSync(shellPath, "utf8"),
+        locale,
+        prefix: `[_locales/${locale}/${shellRel}]`,
+        webRoot,
+        requireLocaleDict,
+        maxDictGzipBytes,
+        violations,
+      })
+    }
+
     measured.push({
-      locale: entry.name,
+      locale,
       htmlRawBytes,
       htmlGzipBytes,
       ...(dictGzipBytes !== undefined ? { dictGzipBytes } : {}),

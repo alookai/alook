@@ -4,6 +4,12 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import {
+  LOCALIZED_PUBLIC_LOCALES,
+  WAVE1_LOCALIZED_PATHS,
+  toBcp47LangTag,
+  toLocaleUrlSegment,
+} from "../src/lib/i18n/public-routes"
+import {
   LANDING_BUILD_BUDGET,
   PRICING_PARAGLIDE_CANARY,
   assertLandingBuildBudget,
@@ -281,17 +287,45 @@ describe("verify-landing-budget", () => {
     expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/pricing\] Paraglide tree-shaking canary/)
   })
 
-  it("enforces the same landing HTML budget on staged out/_locales/<locale>/index.html exports", () => {
+  it("fails closed unless all 4 localized Wave 1 homes, subpages, and app/auth shells satisfy HTML and SEO budgets", () => {
     const webRoot = mkdtempSync(join(tmpdir(), "localized-landing-budget-"))
     tempDirs.push(webRoot)
-    const zhDir = join(webRoot, "out/_locales/zh-CN")
-    mkdirSync(zhDir, { recursive: true })
-    const cleanZhHtml = `<!doctype html><html lang="zh-CN"><head></head><body><main>${CLEAN_LCP_PICTURE}</main></body></html>`
-    writeFileSync(join(zhDir, "index.html"), cleanZhHtml, "utf8")
+    const outDir = join(webRoot, "out")
+    const wave1Subpages = WAVE1_LOCALIZED_PATHS.filter((p) => p !== "/")
+    const seedLocale = (
+      locale: (typeof LOCALIZED_PUBLIC_LOCALES)[number],
+      extraHead = "",
+    ) => {
+      const seg = toLocaleUrlSegment(locale)
+      const lang = toBcp47LangTag(locale)
+      mkdirSync(join(outDir, seg), { recursive: true })
+      mkdirSync(join(outDir, "_locales", locale, "c"), { recursive: true })
+      mkdirSync(join(outDir, "_locales", locale, "sign-in"), { recursive: true })
+      writeFileSync(
+        join(outDir, `${seg}.html`),
+        `<!doctype html><html lang="${lang}" data-alook-ssr-locale="${locale}"><head>${extraHead}</head><body><main>${CLEAN_LCP_PICTURE}</main></body></html>`,
+        "utf8",
+      )
+      for (const sub of wave1Subpages) {
+        writeFileSync(
+          join(outDir, seg, `${sub.slice(1)}.html`),
+          `<!doctype html><html lang="${lang}" data-alook-ssr-locale="${locale}"><body>${sub}</body></html>`,
+          "utf8",
+        )
+      }
+      for (const shell of ["c.html", "c/invite-shell.html", "sign-in.html", "sign-in/mobile.html"]) {
+        writeFileSync(
+          join(outDir, "_locales", locale, shell),
+          `<!doctype html><html lang="${lang}" data-alook-ssr-locale="${locale}"><head>${extraHead}</head><body>${shell}</body></html>`,
+          "utf8",
+        )
+      }
+    }
+
+    for (const locale of LOCALIZED_PUBLIC_LOCALES) seedLocale(locale)
 
     const measured = verifyLocalizedLandingHtmlBudgets(webRoot)
-    expect(measured).toHaveLength(1)
-    expect(measured[0]?.locale).toBe("zh-CN")
+    expect(measured.map((entry) => entry.locale)).toEqual([...LOCALIZED_PUBLIC_LOCALES])
 
     expect(() =>
       verifyLocalizedLandingHtmlBudgets(webRoot, {
@@ -299,65 +333,95 @@ describe("verify-landing-budget", () => {
         maxHtmlRawBytes: 10,
         maxHtmlGzipBytes: 10,
       }),
-    ).toThrow(/\[\/ _locales\/zh-CN\] SSR HTML raw size[\s\S]*SSR HTML gzip size/)
+    ).toThrow(/\[\/zh-cn\] SSR HTML raw size[\s\S]*SSR HTML gzip size/)
+
+    // Fail closed when a localized home is missing (prevents silent empty-array pass).
+    rmSync(join(outDir, "ko.html"))
+    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot)).toThrow(/\[\/ko\] Missing localized landing HTML/)
+    seedLocale("ko")
+
+    // Fail closed on Pass 1 EN leak in subpage or forbidden English-shell file.
+    writeFileSync(join(outDir, "zh-cn/pricing.html"), '<html data-alook-ssr-locale="en"></html>', "utf8")
+    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot)).toThrow(/\[\/zh-cn\/pricing\] SSR HTML leaked Pass 1/)
+    seedLocale("zh-CN")
+
+    writeFileSync(join(outDir, "ja/compare.html"), "<html>bad</html>", "utf8")
+    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot)).toThrow(/\[\/ja\/compare\] Forbidden English-shell/)
+    rmSync(join(outDir, "ja/compare.html"))
 
     writeFileSync(
-      join(zhDir, "index.html"),
-      `<!doctype html><html lang="zh-CN"><head><link href="/fonts/zhi-mang-xing/6.0.1/400.css"/></head><body><iframe src="/demo"></iframe></body></html>`,
+      join(outDir, "zh-cn.html"),
+      `<!doctype html><html lang="zh-CN" data-alook-ssr-locale="zh-CN"><head><link href="/fonts/zhi-mang-xing/6.0.1/400.css"/></head><body><iframe src="/demo"></iframe></body></html>`,
       "utf8",
     )
     expect(() => verifyLocalizedLandingHtmlBudgets(webRoot)).toThrow(
-      /\[\/ _locales\/zh-CN\] SSR HTML eagerly mounts <iframe src="\/demo">[\s\S]*missing the single-image Hero LCP <picture>[\s\S]*\/fonts\/zhi-mang-xing\//,
+      /\[\/zh-cn\] SSR HTML must declare <html lang="zh-Hans">[\s\S]*SSR HTML eagerly mounts <iframe src="\/demo">[\s\S]*missing the single-image Hero LCP <picture>[\s\S]*\/fonts\/zhi-mang-xing\//,
     )
   })
 
-  it("enforces synchronous dict script ordering, asset presence, and gzip cap on localized landing HTML", () => {
+  it("enforces synchronous dict script ordering, asset presence, and gzip cap on localized public and shell HTML", () => {
     const webRoot = mkdtempSync(join(tmpdir(), "localized-dict-budget-"))
     tempDirs.push(webRoot)
-    const zhDir = join(webRoot, "out/_locales/zh-CN")
-    const i18nDir = join(webRoot, "out/_next/static/i18n")
-    mkdirSync(zhDir, { recursive: true })
+    const outDir = join(webRoot, "out")
+    const i18nDir = join(outDir, "_next/static/i18n")
+    mkdirSync(join(outDir, "zh-cn"), { recursive: true })
+    mkdirSync(join(outDir, "_locales/zh-CN/c"), { recursive: true })
+    mkdirSync(join(outDir, "_locales/zh-CN/sign-in"), { recursive: true })
     mkdirSync(i18nDir, { recursive: true })
     const dictUrl = "/_next/static/i18n/zh-CN.0123456789ab.js"
     writeFileSync(join(i18nDir, "zh-CN.0123456789ab.js"), "globalThis.__ALOOK_LOCALE_DICT__=[];", "utf8")
+    const validScripts = `<script src="${dictUrl}"></script><script src="/_next/static/chunks/app.js"></script>`
     const makeZhHtml = (headScripts: string) =>
-      `<!doctype html><html lang="zh-CN"><head>${headScripts}</head>`
+      `<!doctype html><html lang="zh-Hans" data-alook-ssr-locale="zh-CN"><head>${headScripts}</head>`
       + `<body><main>${CLEAN_LCP_PICTURE}</main></body></html>`
-    writeFileSync(
-      join(zhDir, "index.html"),
-      makeZhHtml(`<script src="${dictUrl}"></script><script src="/_next/static/chunks/app.js"></script>`),
-      "utf8",
-    )
+    writeFileSync(join(outDir, "zh-cn.html"), makeZhHtml(validScripts), "utf8")
+    for (const sub of WAVE1_LOCALIZED_PATHS.filter((p) => p !== "/")) {
+      writeFileSync(
+        join(outDir, "zh-cn", `${sub.slice(1)}.html`),
+        `<!doctype html><html lang="zh-Hans" data-alook-ssr-locale="zh-CN"><body>${sub}</body></html>`,
+        "utf8",
+      )
+    }
+    for (const shell of ["c.html", "c/invite-shell.html", "sign-in.html", "sign-in/mobile.html"]) {
+      writeFileSync(join(outDir, "_locales/zh-CN", shell), makeZhHtml(validScripts), "utf8")
+    }
 
-    const measured = verifyLocalizedLandingHtmlBudgets(webRoot)
+    const measured = verifyLocalizedLandingHtmlBudgets(webRoot, LANDING_BUILD_BUDGET, ["zh-CN"])
     expect(measured[0]?.dictGzipBytes).toBeGreaterThan(0)
 
     expect(() =>
-      verifyLocalizedLandingHtmlBudgets(webRoot, {
-        ...LANDING_BUILD_BUDGET,
-        maxLocaleDictGzipBytes: 5,
-      }),
+      verifyLocalizedLandingHtmlBudgets(
+        webRoot,
+        { ...LANDING_BUILD_BUDGET, maxLocaleDictGzipBytes: 5 },
+        ["zh-CN"],
+      ),
     ).toThrow(/Locale dictionary gzip size/)
 
     writeFileSync(
-      join(zhDir, "index.html"),
+      join(outDir, "zh-cn.html"),
       makeZhHtml(`<script async src="${dictUrl}"></script><script src="/_next/static/chunks/app.js"></script>`),
       "utf8",
     )
-    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot)).toThrow(/must not be async or defer/)
+    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot, LANDING_BUILD_BUDGET, ["zh-CN"])).toThrow(
+      /must not be async or defer/,
+    )
 
     writeFileSync(
-      join(zhDir, "index.html"),
+      join(outDir, "zh-cn.html"),
       makeZhHtml(`<script src="/_next/static/chunks/app.js"></script><script src="${dictUrl}"></script>`),
       "utf8",
     )
-    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot)).toThrow(/must precede Next\.js hydration chunks/)
+    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot, LANDING_BUILD_BUDGET, ["zh-CN"])).toThrow(
+      /must precede Next\.js hydration chunks/,
+    )
 
     writeFileSync(
-      join(zhDir, "index.html"),
-      `<!doctype html><html lang="zh-CN"><head></head><body><main>${CLEAN_LCP_PICTURE}</main></body></html>`,
+      join(outDir, "zh-cn.html"),
+      `<!doctype html><html lang="zh-Hans" data-alook-ssr-locale="zh-CN"><head></head><body><main>${CLEAN_LCP_PICTURE}</main></body></html>`,
       "utf8",
     )
-    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot)).toThrow(/missing synchronous \/_next\/static\/i18n\/zh-CN/)
+    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot, LANDING_BUILD_BUDGET, ["zh-CN"])).toThrow(
+      /missing synchronous \/_next\/static\/i18n\/zh-CN/,
+    )
   })
 })

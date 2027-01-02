@@ -96,6 +96,46 @@ describe("attribution-validation first-touch cookie helpers", () => {
     }
     expect(normalizePublicLandingPage("/c/invite")).toBe("/c/invite");
     expect(normalizePublicLandingPage("/pricing/")).toBe("/pricing");
+
+    for (const localizedPath of [
+      "/zh-cn",
+      "/zh-tw",
+      "/ja",
+      "/ko",
+      "/zh-cn/solutions",
+      "/zh-tw/pricing",
+      "/ja/multiplayer-ai",
+      "/ko/download",
+      "/zh-cn/security",
+      "/ja/contact",
+      "/ko/discord-alternative",
+      "/zh-cn/chatgpt-group-chat",
+      "/zh-tw/claude-group-chat",
+      "/ja/ai-team-chat",
+      "/ko/slack-alternative",
+    ]) {
+      expect(isPublicAnalyticsPath(localizedPath), localizedPath).toBe(true);
+      expect(normalizePublicLandingPage(`${localizedPath}/`), localizedPath).toBe(localizedPath);
+    }
+
+    for (const rejectedLocalized of [
+      "/zh-cn/c",
+      "/zh-cn/c/me",
+      "/zh-cn/c/invite",
+      "/zh-cn/c/invite/secret-token",
+      "/ja/sign-in",
+      "/ko/sign-in/mobile",
+      "/zh-tw/d/secret",
+      "/zh-cn/_locales/zh-CN/pricing",
+      "/zh-cn/blog",
+      "/zh-cn/compare",
+      "/zh-cn/tools",
+      "/zh-CN/pricing",
+      "/en/pricing",
+    ]) {
+      expect(isPublicAnalyticsPath(rejectedLocalized), rejectedLocalized).toBe(false);
+      expect(normalizePublicLandingPage(rejectedLocalized), rejectedLocalized).toBeNull();
+    }
   });
 
   it("rejects oversized, control-char, malformed, non-object, expired, and future-skewed payloads", () => {

@@ -1,8 +1,9 @@
 import type { ReactNode } from "react"
-import Link from "next/link"
 import * as m from "#paraglide/messages"
 import { ArrowRight, Check } from "lucide-react"
+import { ZoneLink } from "@/components/layout/zone-link"
 import { Card } from "@/components/ui/card"
+import type { PublicLocale } from "@/lib/i18n/public-routes"
 import { cn } from "@/lib/utils"
 import type { CampaignPillarContent, CampaignRelatedGuide } from "./campaign-pillar-content"
 import { DocumentNavigationLink } from "./document-navigation-link"
@@ -45,13 +46,16 @@ function PillarSection({
   )
 }
 
-function RelatedGuideCard({ guide }: { guide: CampaignRelatedGuide }) {
-  const LinkComponent = guide.crossZone ? DocumentNavigationLink : Link
-  return (
-    <LinkComponent
-      href={guide.href}
-      className="group flex min-h-11 flex-col justify-between gap-3 rounded-xl border border-(--landing-border) bg-card p-5 text-left transition-colors duration-150 hover:border-(--landing-accent) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--landing-text)"
-    >
+function RelatedGuideCard({
+  guide,
+  locale,
+}: {
+  guide: CampaignRelatedGuide
+  locale?: PublicLocale
+}) {
+  const cardClass = "group flex min-h-11 flex-col justify-between gap-3 rounded-xl border border-(--landing-border) bg-card p-5 text-left transition-colors duration-150 hover:border-(--landing-accent) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--landing-text)"
+  const content = (
+    <>
       <div className="space-y-2">
         <span className="inline-block font-mono text-xs text-(--landing-text-muted)">
           {guide.kind}
@@ -65,11 +69,22 @@ function RelatedGuideCard({ guide }: { guide: CampaignRelatedGuide }) {
         <span>{m.campaign_pillar_read_guide()}</span>
         <ArrowRight size={14} aria-hidden="true" />
       </span>
-    </LinkComponent>
+    </>
+  )
+  return guide.crossZone ? (
+    <DocumentNavigationLink href={guide.href} className={cardClass}>{content}</DocumentNavigationLink>
+  ) : (
+    <ZoneLink zone="main" locale={locale} href={guide.href} className={cardClass}>{content}</ZoneLink>
   )
 }
 
-export function CampaignPillarSections({ pillar }: { pillar: CampaignPillarContent }) {
+export function CampaignPillarSections({
+  pillar,
+  locale,
+}: {
+  pillar: CampaignPillarContent
+  locale?: PublicLocale
+}) {
   return (
     <div
       id="guide"
@@ -239,7 +254,7 @@ export function CampaignPillarSections({ pillar }: { pillar: CampaignPillarConte
         >
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
             {pillar.relatedGuides.items.map((guide) => (
-              <RelatedGuideCard key={guide.href} guide={guide} />
+              <RelatedGuideCard key={guide.href} guide={guide} locale={locale} />
             ))}
           </div>
         </PillarSection>

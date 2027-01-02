@@ -1,8 +1,8 @@
-import Link from "next/link"
 import * as m from "#paraglide/messages"
 import { ArrowRight, Bot, Hash, MessagesSquare, Repeat2, Sparkles, Users } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { DocumentNavigationLink } from "@/components/home/document-navigation-link"
+import { ZoneLink } from "@/components/layout/zone-link"
 import {
   buildBreadcrumbSchema,
   DirectoryClosingCta,
@@ -13,6 +13,12 @@ import shared from "@/components/marketing/directory-pages.module.css"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import {
+  localizePublicUrl,
+  toBcp47LangTag,
+  type PublicLocale,
+} from "@/lib/i18n/public-routes"
+import { buildHomeBreadcrumbItem } from "@/lib/seo/json-ld"
 import { getAllSolutionCards } from "@/lib/solutions"
 import { cn } from "@/lib/utils"
 import { SolutionsClickTracker } from "./solutions-click-tracker"
@@ -26,12 +32,13 @@ const SOLUTION_ICONS = {
   repeat: Repeat2,
 } as const
 
-function buildSolutionsSchema(): string {
+function buildSolutionsSchema(locale: PublicLocale): string {
+  const solutionsUrl = localizePublicUrl("/solutions", locale)
   const itemListElement = getAllSolutionCards().map((item, i) => ({
     "@type": "ListItem",
     position: i + 1,
     name: item.title,
-    url: `https://alook.ai${item.href}`,
+    url: localizePublicUrl(item.href, locale),
   }))
   return serializeJsonLd({
     "@context": "https://schema.org",
@@ -39,19 +46,20 @@ function buildSolutionsSchema(): string {
       {
         "@type": "CollectionPage",
         name: m.seo_solutions_schema_name(),
-        url: "https://alook.ai/solutions",
+        url: solutionsUrl,
         description: m.seo_solutions_meta_desc(),
+        inLanguage: toBcp47LangTag(locale),
       },
       { "@type": "ItemList", itemListElement },
       buildBreadcrumbSchema([
-        { name: m.seo_home_breadcrumb(), item: "https://alook.ai/" },
-        { name: m.nav_footer_col_solutions(), item: "https://alook.ai/solutions" },
+        { name: m.seo_home_breadcrumb(), item: buildHomeBreadcrumbItem(locale) },
+        { name: m.nav_footer_col_solutions(), item: solutionsUrl },
       ]),
     ],
   })
 }
 
-export function SolutionsHubView() {
+export function SolutionsHubView({ locale = "en" }: { locale?: PublicLocale } = {}) {
   const cards = getAllSolutionCards()
   const exploreItems = [
     { href: "/compare", title: m.nav_compare(), crossZone: false },
@@ -70,7 +78,7 @@ export function SolutionsHubView() {
   )
 
   return (
-    <DirectoryPageShell currentPath="/solutions" schemaJson={buildSolutionsSchema()}>
+    <DirectoryPageShell currentPath="/solutions" schemaJson={buildSolutionsSchema(locale)}>
       <SolutionsClickTracker>
         <div className={cn(shared.container, "py-8")}>
           <header className="mb-6" aria-labelledby="solutions-hub-heading">
@@ -92,7 +100,9 @@ export function SolutionsHubView() {
               {cards.map((item) => {
                 const Icon = SOLUTION_ICONS[item.icon]
                 return (
-                  <Link
+                  <ZoneLink
+                    zone="main"
+                    locale={locale}
                     key={item.slug}
                     href={item.href}
                     data-solution-slug={item.slug}
@@ -110,7 +120,7 @@ export function SolutionsHubView() {
                         <ArrowRight size={15} aria-hidden="true" />
                       </div>
                     </Card>
-                  </Link>
+                  </ZoneLink>
                 )
               })}
             </div>
@@ -118,15 +128,19 @@ export function SolutionsHubView() {
 
           <nav className="mt-6 flex flex-wrap items-center gap-2.5" aria-label={m.seo_solutions_more_aria()}>
             <span className="pr-1 font-mono text-xs text-muted-foreground">{m.seo_solutions_more_eyebrow()}</span>
-            {exploreItems.map(({ href, title, crossZone }) => {
-              const NavLink = crossZone ? DocumentNavigationLink : Link
-              return (
-                <NavLink key={href} href={href} className={pillClass}>
+            {exploreItems.map(({ href, title, crossZone }) => (
+              crossZone ? (
+                <DocumentNavigationLink key={href} href={href} className={pillClass}>
                   <span>{title}</span>
                   <ArrowRight size={13} aria-hidden="true" />
-                </NavLink>
+                </DocumentNavigationLink>
+              ) : (
+                <ZoneLink key={href} zone="main" locale={locale} href={href} className={pillClass}>
+                  <span>{title}</span>
+                  <ArrowRight size={13} aria-hidden="true" />
+                </ZoneLink>
               )
-            })}
+            ))}
           </nav>
 
           <DirectoryClosingCta
@@ -145,13 +159,15 @@ export function SolutionsHubView() {
                 >
                   <span>{m.common_action_get_started()}</span> <ArrowRight size={16} aria-hidden="true" />
                 </DocumentNavigationLink>
-                <Link
+                <ZoneLink
+                  zone="main"
+                  locale={locale}
                   href="/download"
                   data-variant="secondary"
                   className={cn(buttonVariants({ variant: "secondary", size: "lg" }), "h-11 px-5")}
                 >
                   {m.nav_download()}
-                </Link>
+                </ZoneLink>
               </>
             )}
           />

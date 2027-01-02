@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { parsePnpmLock } from "../../../scripts/ci/runners/pnpm-lock.mjs"
-import { PUBLIC_LOCALIZED_EXACT_ROUTES } from "../src/lib/worker-runtime"
+import { AUTH_LOCALIZED_EXACT_ROUTES } from "../src/lib/worker-runtime"
 import { matchesWorkerFirst, parseRunWorkerFirstRules } from "./verify-blog-dry-run"
 
 type PackageJson = {
@@ -61,26 +61,80 @@ function findInterceptedPublicAssets(
   return assetPaths.filter((pathname) => matchesWorkerFirst(rules, pathname))
 }
 
+function expectStagingNoIndexRunWorkerFirst(toml: string): string[] {
+  expect(toml).not.toMatch(/^run_worker_first\s*=\s*true\s*$/m)
+  const rules = parseRunWorkerFirstRules(toml)
+  expect(rules).not.toBeNull()
+  expect(rules![0]).toBe("/*")
+  for (const rule of rules!) {
+    expect(rule.match(/\*/g)?.length ?? 0, rule).toBeLessThanOrEqual(1)
+  }
+  for (const stagingWorkerRoute of [
+    "/",
+    "/pricing",
+    "/pricing.txt",
+    "/solutions",
+    "/download",
+    "/contact",
+    "/zh-cn",
+    "/zh-cn/pricing",
+    "/zh-cn/__next._tree.txt",
+    "/zh-tw/solutions",
+    "/ja/multiplayer-ai",
+    "/ko/pricing",
+    "/robots.txt",
+    "/sitemap.xml",
+    "/llms.txt",
+    "/_locales/zh-CN/c.html",
+    "/c",
+    "/c/me",
+    "/sign-in",
+    "/sign-in/mobile",
+    "/sign-in.txt",
+  ]) {
+    expect(matchesWorkerFirst(rules!, stagingWorkerRoute), stagingWorkerRoute).toBe(true)
+  }
+  for (const staticAsset of [
+    "/_next/static/chunks/app.js",
+    "/fonts/dm-sans-600.ttf",
+    "/landing/typewriter-workspace.webp",
+    "/contact/gus-photo.jpeg",
+    "/download/testflight.png",
+    "/download/character-blue.svg",
+    "/alook.svg",
+    "/favicon.ico",
+    "/sw.js",
+    "/manifest.json",
+  ]) {
+    expect(matchesWorkerFirst(rules!, staticAsset), staticAsset).toBe(false)
+  }
+  return rules!
+}
+
 function expectNarrowWebRunWorkerFirst(toml: string): string[] {
   expect(toml).not.toMatch(/^run_worker_first\s*=\s*true\s*$/m)
   const rules = parseRunWorkerFirstRules(toml)
   expect(rules).not.toBeNull()
   expect(rules!).not.toContain("/*")
-  expect(rules!.some((rule) => rule.startsWith("!/"))).toBe(true)
   for (const rule of rules!) {
     expect(rule.match(/\*/g)?.length ?? 0, rule).toBeLessThanOrEqual(1)
   }
   for (const workerRoute of [
-    "/",
-    "/index.txt",
-    "/__next._tree.txt",
-    "/_locales/zh-CN/index.html",
+    "/_locales/zh-CN/c.html",
     "/c",
     "/c/me",
     "/c/me/bots",
     "/c/me/machines",
     "/sign-in",
+    "/sign-in/mobile",
     "/sign-in.txt",
+    ...Array.from(AUTH_LOCALIZED_EXACT_ROUTES).flatMap((route) => [route, `${route}.txt`]),
+  ]) {
+    expect(matchesWorkerFirst(rules!, workerRoute), workerRoute).toBe(true)
+  }
+  for (const staticOrPublicRoute of [
+    "/",
+    "/index.txt",
     "/pricing",
     "/pricing.txt",
     "/download",
@@ -93,13 +147,10 @@ function expectNarrowWebRunWorkerFirst(toml: string): string[] {
     "/tools/json-formatter",
     "/solutions",
     "/solutions.txt",
-    ...Array.from(PUBLIC_LOCALIZED_EXACT_ROUTES).flatMap((route) =>
-      route === "/" ? ["/"] : [route, `${route}.txt`],
-    ),
-  ]) {
-    expect(matchesWorkerFirst(rules!, workerRoute), workerRoute).toBe(true)
-  }
-  for (const staticAsset of [
+    "/zh-cn",
+    "/zh-tw/solutions",
+    "/ja/multiplayer-ai",
+    "/ko/pricing",
     "/_next/static/chunks/app.js",
     "/fonts/dm-sans-600.ttf",
     "/alook.svg",
@@ -126,7 +177,7 @@ function expectNarrowWebRunWorkerFirst(toml: string): string[] {
     "/tools/preview.webp",
     "/tools/icon.png",
   ]) {
-    expect(matchesWorkerFirst(rules!, staticAsset), staticAsset).toBe(false)
+    expect(matchesWorkerFirst(rules!, staticOrPublicRoute), staticOrPublicRoute).toBe(false)
   }
   return rules!
 }
@@ -505,7 +556,8 @@ describe("Wrangler and Workers configuration", () => {
           run_worker_first: "[",
         },
       ])
-      expect(expectNarrowWebRunWorkerFirst(staging)).toEqual(parseRunWorkerFirstRules(prod))
+      expectNarrowWebRunWorkerFirst(prod)
+      expectStagingNoIndexRunWorkerFirst(staging)
       expect(readTableEntries(staging, "[[env.staging.services]]")).toEqual([])
       expect(readTableEntries(prod, "[[analytics_engine_datasets]]")).toEqual([
         { binding: '"ANALYTICS"', dataset: '"alook_analytics"' },
@@ -563,17 +615,6 @@ describe("Wrangler and Workers configuration", () => {
         findInterceptedPublicAssets(stagingRules!, publicAssets),
         "src/web/public/** files intercepted by staging run_worker_first",
       ).toEqual([])
-
-      const withoutDownloadExclusions = prodRules!.filter(
-        (rule) => rule !== "!/download/*.svg" && rule !== "!/download/*.png",
-      )
-      expect(findInterceptedPublicAssets(withoutDownloadExclusions, publicAssets)).toEqual([
-        "/download/character-blue.svg",
-        "/download/character-purple.svg",
-        "/download/character-red.svg",
-        "/download/character-teal.svg",
-        "/download/testflight.png",
-      ])
     })
 
     it("isolates api [env.staging] with staging routes while enforcing prod routes, staging resources, multiplier=100, omitted optional bindings, and no cron", () => {

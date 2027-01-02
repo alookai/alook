@@ -62,6 +62,51 @@
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
   Link: <https://alook.ai/solutions.md>; rel="alternate"; type="text/markdown"
 
+/zh-cn
+  Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+
+/zh-cn/*
+  Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+
+/zh-tw
+  Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+
+/zh-tw/*
+  Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+
+/ja
+  Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+
+/ja/*
+  Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+
+/ko
+  Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+
+/ko/*
+  Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+
+/:locale/solutions
+  Link: <https://alook.ai/solutions.md>; rel="alternate"; type="text/markdown"
+
+/:locale/multiplayer-ai
+  Link: <https://alook.ai/multiplayer-ai.md>; rel="alternate"; type="text/markdown"
+
+/:locale/chatgpt-group-chat
+  Link: <https://alook.ai/chatgpt-group-chat.md>; rel="alternate"; type="text/markdown"
+
+/:locale/claude-group-chat
+  Link: <https://alook.ai/claude-group-chat.md>; rel="alternate"; type="text/markdown"
+
+/:locale/discord-alternative
+  Link: <https://alook.ai/discord-alternative.md>; rel="alternate"; type="text/markdown"
+
+/:locale/ai-team-chat
+  Link: <https://alook.ai/ai-team-chat.md>; rel="alternate"; type="text/markdown"
+
+/:locale/slack-alternative
+  Link: <https://alook.ai/slack-alternative.md>; rel="alternate"; type="text/markdown"
+
 /agents
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
 

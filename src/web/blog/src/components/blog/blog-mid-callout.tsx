@@ -83,6 +83,7 @@ export function BlogMidCallout({
 
           <div className="flex shrink-0 flex-wrap items-center gap-3 sm:flex-col sm:items-center sm:gap-1.5">
             <HeroDownloadCta
+              zone="blog"
               surface="blog_mid"
               size="default"
               testId="blog-mid-download-cta"

@@ -1,5 +1,4 @@
 import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
-import Link from "next/link";
 import Image from "next/image";
 import { legal_privacy_title } from "#paraglide/messages/legal_privacy_title";
 import { legal_terms_title } from "#paraglide/messages/legal_terms_title";
@@ -8,6 +7,13 @@ import { nav_use_cases } from "#paraglide/messages/nav_use_cases";
 import * as m from "#paraglide/messages";
 import { BRAND_COPYRIGHT_YEAR, BRAND_SLOGAN } from "@/lib/brand-copy";
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
+import {
+  isCrossZoneNavigation,
+  ZoneLink,
+  type PublicZone,
+} from "@/components/layout/zone-link";
+
+export { isCrossZoneNavigation, ZoneLink, type PublicZone };
 
 const footerLinks: ReadonlyArray<{
   href: string;
@@ -24,33 +30,6 @@ const footerLinks: ReadonlyArray<{
   { href: "/terms", label: legal_terms_title },
   { href: "/dpa", label: "DPA" },
 ];
-
-export type PublicZone = "main" | "blog";
-
-export function isCrossZoneNavigation(href: string, zone: PublicZone): boolean {
-  if (!href.startsWith("/")) return false;
-  const blogOwned = href.startsWith("/blog") || href.startsWith("/og/blog") || href.startsWith("/guides") || href.startsWith("/tutorials") || href.startsWith("/usecases");
-  return zone === "main" ? blogOwned : !blogOwned;
-}
-
-export function ZoneLink({
-  href,
-  zone,
-  prefetch,
-  className,
-  children,
-  ...props
-}: React.ComponentPropsWithoutRef<"a"> & {
-  href: string;
-  zone: PublicZone;
-  prefetch?: boolean;
-}) {
-  return isCrossZoneNavigation(href, zone) ? (
-    <a {...props} href={href} className={className}>{children}</a>
-  ) : (
-    <Link {...props} href={href} prefetch={prefetch} className={className}>{children}</Link>
-  );
-}
 
 export function PublicLayout({
   zone = "main",

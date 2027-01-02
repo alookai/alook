@@ -3,6 +3,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  buildWave1HreflangAlternates,
+  localizePublicUrl,
+  toBcp47LangTag,
+  type PublicLocale,
+} from "../src/lib/i18n/public-routes"
+import {
+  assertLocalizedPublicHtmlSeo,
   assertSyncLocaleDictScriptOrder,
   extractNextStaticRefs,
   injectSyncLocaleDictScript,
@@ -30,6 +37,21 @@ function writeFixtureFile(root: string, rel: string, content: string): void {
   writeFileSync(full, content, "utf8")
 }
 
+function makeSeoHtml(
+  locale: PublicLocale,
+  basePath: string,
+  extraHead = '<script src="/_next/static/chunks/app-abc.js"></script><link href="/_next/static/css/main-123.css"/>',
+): string {
+  const canonical = localizePublicUrl(basePath, locale)
+  const hreflangs = Object.entries(buildWave1HreflangAlternates(basePath))
+    .map(([lang, href]) => `<link rel="alternate" hrefLang="${lang}" href="${href}"/>`)
+    .join("")
+  return (
+    `<!doctype html><html lang="${toBcp47LangTag(locale)}" data-alook-ssr-locale="${locale}">`
+    + `<head><link rel="canonical" href="${canonical}"/>${hreflangs}${extraHead}</head></html>`
+  )
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true })
@@ -37,33 +59,52 @@ afterEach(() => {
 })
 
 describe("dual-locale static export staging", () => {
-  it("stages localized HTML and RSC .txt payloads while verifying identical Pass 1 _next/static chunks", () => {
+  it("overwrites localized Wave 1 HTML/RSC in baseOutDir and stages allowlisted app/auth shells into _locales/<locale>", () => {
     const baseOut = makeTempDir("alook-base-out-")
     const zhOut = makeTempDir("alook-zh-out-")
-    const sharedHtmlEn = '<!doctype html><html lang="en"><script src="/_next/static/chunks/app-abc.js"></script><link href="/_next/static/css/main-123.css"/></html>'
-    const sharedHtmlZh = '<!doctype html><html lang="zh-CN"><script src="/_next/static/chunks/app-abc.js"></script><link href="/_next/static/css/main-123.css"/></html>'
+    const sharedHtmlEn =
+      '<!doctype html><html lang="en" data-alook-ssr-locale="en">'
+      + '<script src="/_next/static/chunks/app-abc.js"></script>'
+      + '<link href="/_next/static/css/main-123.css"/></html>'
+    const sharedShellZh =
+      '<!doctype html><html lang="zh-Hans" data-alook-ssr-locale="zh-CN">'
+      + '<script src="/_next/static/chunks/app-abc.js"></script>'
+      + '<link href="/_next/static/css/main-123.css"/></html>'
 
     writeFixtureFile(baseOut, "_next/static/chunks/app-abc.js", "console.log(1)")
     writeFixtureFile(baseOut, "_next/static/css/main-123.css", "body{}")
     writeFixtureFile(baseOut, "index.html", sharedHtmlEn)
-    writeFixtureFile(baseOut, "pricing.html", sharedHtmlEn)
-    writeFixtureFile(baseOut, "pricing.txt", "0:en-rsc")
+    writeFixtureFile(baseOut, "zh-cn.html", sharedHtmlEn)
+    writeFixtureFile(baseOut, "zh-cn.txt", '0:{"data-alook-ssr-locale":"en"}')
+    writeFixtureFile(baseOut, "zh-cn/pricing.html", sharedHtmlEn)
+    writeFixtureFile(baseOut, "zh-cn/pricing.txt", '0:{"data-alook-ssr-locale":"en"}')
+    writeFixtureFile(baseOut, "zh-cn/pricing/__next.pricing.__PAGE__.txt", "1:en-segment")
     writeFixtureFile(baseOut, "c.html", sharedHtmlEn)
     writeFixtureFile(baseOut, "c/invite-shell.html", sharedHtmlEn)
-    writeFixtureFile(baseOut, "c.txt", "0:en-c-rsc")
-    writeFixtureFile(baseOut, "c/me.html", sharedHtmlEn)
-    writeFixtureFile(baseOut, "robots.txt", "User-agent: *")
+    writeFixtureFile(baseOut, "sign-in.html", sharedHtmlEn)
+    writeFixtureFile(baseOut, "sign-in.txt", "0:en-signin")
+    writeFixtureFile(baseOut, "sign-in/mobile.html", sharedHtmlEn)
+    writeFixtureFile(baseOut, "sign-in/mobile.txt", "0:en-mobile")
 
     writeFixtureFile(zhOut, "_next/static/chunks/app-abc.js", "console.log(1)")
     writeFixtureFile(zhOut, "_next/static/css/main-123.css", "body{}")
-    writeFixtureFile(zhOut, "index.html", sharedHtmlZh)
-    writeFixtureFile(zhOut, "pricing.html", sharedHtmlZh)
-    writeFixtureFile(zhOut, "pricing.txt", "0:zh-rsc")
-    writeFixtureFile(zhOut, "pricing/__next.pricing.__PAGE__.txt", "1:zh-segment")
-    writeFixtureFile(zhOut, "c.html", sharedHtmlZh)
-    writeFixtureFile(zhOut, "c/invite-shell.html", sharedHtmlZh)
+    writeFixtureFile(zhOut, "index.html", sharedShellZh)
+    writeFixtureFile(zhOut, "pricing.html", sharedShellZh)
+    writeFixtureFile(zhOut, "compare.html", sharedShellZh)
+    writeFixtureFile(zhOut, "zh-cn.html", makeSeoHtml("zh-CN", "/"))
+    writeFixtureFile(zhOut, "zh-cn.txt", '0:{"data-alook-ssr-locale":"zh-CN"}')
+    writeFixtureFile(zhOut, "zh-cn/pricing.html", makeSeoHtml("zh-CN", "/pricing"))
+    writeFixtureFile(zhOut, "zh-cn/pricing.txt", '0:{"data-alook-ssr-locale":"zh-CN"}')
+    writeFixtureFile(zhOut, "zh-cn/pricing/__next.pricing.__PAGE__.txt", "1:zh-segment")
+    writeFixtureFile(zhOut, "ja/pricing.html", makeSeoHtml("ja", "/pricing"))
+    writeFixtureFile(zhOut, "c.html", sharedShellZh)
+    writeFixtureFile(zhOut, "c/invite-shell.html", sharedShellZh)
+    writeFixtureFile(zhOut, "sign-in.html", sharedShellZh)
+    writeFixtureFile(zhOut, "sign-in.txt", "0:zh-signin")
+    writeFixtureFile(zhOut, "sign-in/mobile.html", sharedShellZh)
+    writeFixtureFile(zhOut, "sign-in/mobile.txt", "0:zh-mobile")
     writeFixtureFile(zhOut, "c.txt", "0:zh-c-rsc")
-    writeFixtureFile(zhOut, "c/me.html", sharedHtmlZh)
+    writeFixtureFile(zhOut, "c/me.html", sharedShellZh)
     writeFixtureFile(zhOut, "404.html", "<html>404</html>")
     writeFixtureFile(zhOut, "robots.txt", "User-agent: *")
     writeFixtureFile(zhOut, "alook.svg", "<svg/>")
@@ -75,17 +116,33 @@ describe("dual-locale static export staging", () => {
     })
     expect(result).toEqual({
       locale: "zh-CN",
-      copiedHtmlCount: 4,
-      copiedRscCount: 2,
-      verifiedStaticRefCount: 8,
+      copiedHtmlCount: 6,
+      copiedRscCount: 5,
+      stagedPublicHtmlCount: 2,
+      stagedPublicRscCount: 3,
+      verifiedStaticRefCount: 12,
     })
-    expect(readFileSync(join(baseOut, "_locales/zh-CN/pricing.html"), "utf8")).toContain('lang="zh-CN"')
-    expect(readFileSync(join(baseOut, "_locales/zh-CN/pricing.txt"), "utf8")).toBe("0:zh-rsc")
-    expect(readFileSync(join(baseOut, "_locales/zh-CN/pricing/__next.pricing.__PAGE__.txt"), "utf8")).toBe(
-      "1:zh-segment",
-    )
-    expect(readFileSync(join(baseOut, "_locales/zh-CN/c.html"), "utf8")).toContain('lang="zh-CN"')
-    expect(readFileSync(join(baseOut, "_locales/zh-CN/c/invite-shell.html"), "utf8")).toContain('lang="zh-CN"')
+
+    // Wave 1 public routes overwritten directly in baseOutDir
+    expect(readFileSync(join(baseOut, "zh-cn.html"), "utf8")).toContain('lang="zh-Hans"')
+    expect(readFileSync(join(baseOut, "zh-cn.txt"), "utf8")).toContain('"zh-CN"')
+    expect(readFileSync(join(baseOut, "zh-cn/pricing.html"), "utf8")).toContain('href="https://alook.ai/zh-cn/pricing"')
+    expect(readFileSync(join(baseOut, "zh-cn/pricing/__next.pricing.__PAGE__.txt"), "utf8")).toBe("1:zh-segment")
+    // Unrelated locale folder from Pass 2 is NOT copied by zh-CN pass
+    expect(existsSync(join(baseOut, "ja/pricing.html"))).toBe(false)
+
+    // Allowlisted app/auth shells staged in _locales/zh-CN
+    expect(readFileSync(join(baseOut, "_locales/zh-CN/c.html"), "utf8")).toContain('lang="zh-Hans"')
+    expect(readFileSync(join(baseOut, "_locales/zh-CN/c/invite-shell.html"), "utf8")).toContain('lang="zh-Hans"')
+    expect(readFileSync(join(baseOut, "_locales/zh-CN/sign-in.html"), "utf8")).toContain('lang="zh-Hans"')
+    expect(readFileSync(join(baseOut, "_locales/zh-CN/sign-in.txt"), "utf8")).toBe("0:zh-signin")
+    expect(readFileSync(join(baseOut, "_locales/zh-CN/sign-in/mobile.html"), "utf8")).toContain('lang="zh-Hans"')
+    expect(readFileSync(join(baseOut, "_locales/zh-CN/sign-in/mobile.txt"), "utf8")).toBe("0:zh-mobile")
+
+    // Public marketing routes and non-allowlisted files are NOT duplicated into _locales/zh-CN
+    expect(existsSync(join(baseOut, "_locales/zh-CN/index.html"))).toBe(false)
+    expect(existsSync(join(baseOut, "_locales/zh-CN/pricing.html"))).toBe(false)
+    expect(existsSync(join(baseOut, "_locales/zh-CN/compare.html"))).toBe(false)
     expect(existsSync(join(baseOut, "_locales/zh-CN/c.txt"))).toBe(false)
     expect(existsSync(join(baseOut, "_locales/zh-CN/c/me.html"))).toBe(false)
     expect(existsSync(join(baseOut, "_locales/zh-CN/404.html"))).toBe(false)
@@ -93,41 +150,89 @@ describe("dual-locale static export staging", () => {
     expect(existsSync(join(baseOut, "_locales/zh-CN/alook.svg"))).toBe(false)
   })
 
-  it("fails closed when Pass 2 localized HTML references divergent or missing Pass 1 _next/static chunks", () => {
+  it("fails closed on divergent chunks, Pass-1 EN RSC leaks, SEO tag drift, and forbidden English-shell subdirs", () => {
     const baseOut = makeTempDir("alook-base-div-")
     const zhOut = makeTempDir("alook-zh-div-")
 
     writeFixtureFile(baseOut, "_next/static/chunks/app-pass1.js", "1")
-    writeFixtureFile(baseOut, "pricing.html", '<script src="/_next/static/chunks/app-pass1.js"></script>')
-    writeFixtureFile(zhOut, "pricing.html", '<script src="/_next/static/chunks/app-pass2.js"></script>')
+    writeFixtureFile(baseOut, "sign-in.html", '<script src="/_next/static/chunks/app-pass1.js"></script>')
+    writeFixtureFile(zhOut, "sign-in.html", '<script src="/_next/static/chunks/app-pass2.js"></script>')
 
     expect(() =>
       stageLocalizedExportArtifacts({ baseOutDir: baseOut, localeOutDir: zhOut, locale: "zh-CN" }),
     ).toThrow(/divergent \/_next\/static\/ chunks/)
 
     // Missing Pass 1 asset file even if refs match.
-    writeFixtureFile(zhOut, "pricing.html", '<script src="/_next/static/chunks/app-pass1.js"></script>')
+    writeFixtureFile(zhOut, "sign-in.html", '<script src="/_next/static/chunks/app-pass1.js"></script>')
     rmSync(join(baseOut, "_next/static/chunks/app-pass1.js"))
     expect(() =>
       stageLocalizedExportArtifacts({ baseOutDir: baseOut, localeOutDir: zhOut, locale: "zh-CN" }),
     ).toThrow(/missing Pass 1 asset/)
 
-    // Extra HTML file absent from Pass 1.
-    writeFixtureFile(zhOut, "orphan.html", '<script src="/_next/static/chunks/app-pass1.js"></script>')
+    // Extra shell HTML file absent from Pass 1.
+    writeFixtureFile(baseOut, "_next/static/chunks/app-pass1.js", "1")
+    writeFixtureFile(zhOut, "sign-in/orphan.html", '<script src="/_next/static/chunks/app-pass1.js"></script>')
     expect(() =>
       stageLocalizedExportArtifacts({ baseOutDir: baseOut, localeOutDir: zhOut, locale: "zh-CN" }),
     ).toThrow(/without a matching base export HTML file/)
+    rmSync(join(zhOut, "sign-in/orphan.html"))
+
+    // Pass 1 "en" leak in localized RSC payload fails closed.
+    writeFixtureFile(zhOut, "zh-cn.txt", '0:{"data-alook-ssr-locale":"en"}')
+    expect(() =>
+      stageLocalizedExportArtifacts({ baseOutDir: baseOut, localeOutDir: zhOut, locale: "zh-CN" }),
+    ).toThrow(/leaked Pass 1 "en"/)
+    rmSync(join(zhOut, "zh-cn.txt"))
+
+    // Forbidden English-shell directory under baseOutDir/zh-cn fails closed.
+    writeFixtureFile(baseOut, "zh-cn/compare.html", "<html>bad</html>")
+    expect(() =>
+      stageLocalizedExportArtifacts({ baseOutDir: baseOut, localeOutDir: zhOut, locale: "zh-CN" }),
+    ).toThrow(/forbidden English-shell\/private route "zh-cn\/compare"/)
+    rmSync(join(baseOut, "zh-cn/compare.html"))
+
+    // SEO validation catches non-Wave-1 route, wrong lang, wrong ssr-locale, missing canonical, missing hreflang.
+    expect(() =>
+      assertLocalizedPublicHtmlSeo("<html/>", "zh-cn/compare.html", "zh-CN"),
+    ).toThrow(/Wave 1 localized allowlist/)
+    expect(() =>
+      assertLocalizedPublicHtmlSeo('<html lang="zh-CN"></html>', "zh-cn.html", "zh-CN"),
+    ).toThrow(/lang="zh-Hans"/)
+    expect(() =>
+      assertLocalizedPublicHtmlSeo(
+        '<html lang="zh-Hans" data-alook-ssr-locale="en"></html>',
+        "zh-cn.html",
+        "zh-CN",
+      ),
+    ).toThrow(/data-alook-ssr-locale="zh-CN"/)
+    expect(() =>
+      assertLocalizedPublicHtmlSeo(
+        '<html lang="zh-Hans" data-alook-ssr-locale="zh-CN"></html>',
+        "zh-cn.html",
+        "zh-CN",
+      ),
+    ).toThrow(/canonical/)
+    expect(() =>
+      assertLocalizedPublicHtmlSeo(
+        '<html lang="zh-Hans" data-alook-ssr-locale="zh-CN"><link rel="canonical" href="https://alook.ai/zh-cn"/></html>',
+        "zh-cn.html",
+        "zh-CN",
+      ),
+    ).toThrow(/missing hreflang/)
 
     expect(extractNextStaticRefs('<script src="/_next/static/chunks/a.js"/><link href="/_next/static/css/b.css"/>'))
       .toEqual(["/_next/static/chunks/a.js", "/_next/static/css/b.css"])
-    expect(isLocalizableExportArtifact("pricing.html")).toBe(true)
-    expect(isLocalizableExportArtifact("pricing.txt")).toBe(true)
-    expect(isLocalizableExportArtifact("c.html")).toBe(true)
-    expect(isLocalizableExportArtifact("c/invite-shell.html")).toBe(true)
-    expect(isLocalizableExportArtifact("c.txt")).toBe(false)
-    expect(isLocalizableExportArtifact("c/me.html")).toBe(false)
-    expect(isLocalizableExportArtifact(".well-known/security.txt")).toBe(false)
-    expect(isLocalizableExportArtifact("llms.txt")).toBe(false)
+    expect(isLocalizableExportArtifact("zh-cn/pricing.html", "zh-cn")).toBe(true)
+    expect(isLocalizableExportArtifact("zh-cn/pricing.txt", "zh-cn")).toBe(true)
+    expect(isLocalizableExportArtifact("c.html", "zh-cn")).toBe(true)
+    expect(isLocalizableExportArtifact("c/invite-shell.html", "zh-cn")).toBe(true)
+    expect(isLocalizableExportArtifact("sign-in.html", "zh-cn")).toBe(true)
+    expect(isLocalizableExportArtifact("sign-in/mobile.txt", "zh-cn")).toBe(true)
+    expect(isLocalizableExportArtifact("pricing.html", "zh-cn")).toBe(false)
+    expect(isLocalizableExportArtifact("c.txt", "zh-cn")).toBe(false)
+    expect(isLocalizableExportArtifact("c/me.html", "zh-cn")).toBe(false)
+    expect(isLocalizableExportArtifact(".well-known/security.txt", "zh-cn")).toBe(false)
+    expect(isLocalizableExportArtifact("llms.txt", "zh-cn")).toBe(false)
   })
 
   it("stages hashed locale dict scripts and enforces sync ordering before hydration chunks", () => {
@@ -156,14 +261,13 @@ describe("dual-locale static export staging", () => {
     writeFixtureFile(baseOut, "_next/static/chunks/app-abc.js", "console.log(1)")
     writeFixtureFile(
       baseOut,
-      "index.html",
+      "zh-cn.html",
       '<!doctype html><html lang="en"><head><script src="/_next/static/chunks/app-abc.js"></script></head></html>',
     )
     writeFixtureFile(
       zhOut,
-      "index.html",
-      '<!doctype html><html lang="zh-CN"><head>'
-      + '<script src="/_next/static/chunks/app-abc.js" async=""></script></head></html>',
+      "zh-cn.html",
+      makeSeoHtml("zh-CN", "/", '<script src="/_next/static/chunks/app-abc.js" async=""></script>'),
     )
     const ok = stageLocalizedExportArtifacts({
       baseOutDir: baseOut,
@@ -172,7 +276,8 @@ describe("dual-locale static export staging", () => {
       localeDictUrl: dictUrl,
     })
     expect(ok.copiedHtmlCount).toBe(1)
-    const stagedIndexHtml = readFileSync(join(baseOut, "_locales/zh-CN/index.html"), "utf8")
+    expect(ok.stagedPublicHtmlCount).toBe(1)
+    const stagedIndexHtml = readFileSync(join(baseOut, "zh-cn.html"), "utf8")
     expect(stagedIndexHtml).toContain(`<script src="${dictUrl}"></script><script src="/_next/static/chunks/app-abc.js"`)
     expect(injectSyncLocaleDictScript("<head></head>", dictUrl)).toBe(`<head><script src="${dictUrl}"></script></head>`)
     expect(injectSyncLocaleDictScript("<body></body>", dictUrl)).toBe(`<script src="${dictUrl}"></script><body></body>`)

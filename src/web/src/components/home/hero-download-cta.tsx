@@ -5,7 +5,10 @@ import { download_for_linux } from "#paraglide/messages/download_for_linux"
 import { download_for_mac } from "#paraglide/messages/download_for_mac"
 import { download_for_windows } from "#paraglide/messages/download_for_windows"
 import { home_hero_download_cta } from "#paraglide/messages/home_hero_download_cta"
+import { getLocale } from "#paraglide/runtime"
 import { ArrowDown } from "lucide-react"
+import { localizePublicPath, toPublicLocale } from "@/lib/i18n/public-routes"
+import type { PublicZone } from "@/components/layout/zone-link"
 import { SiAndroid, SiApple, SiLinux } from "@icons-pack/react-simple-icons"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
@@ -186,6 +189,7 @@ function withDownloadRef(href: string, downloadRef?: string): string {
 export function HeroDownloadCta({
   fallbackLabel = home_hero_download_cta(),
   surface = "hero",
+  zone = "main",
   downloadRef,
   size,
   testId = "hero-download-cta",
@@ -200,6 +204,7 @@ export function HeroDownloadCta({
 }: {
   fallbackLabel?: string
   surface?: DesktopDownloadSurface
+  zone?: PublicZone
   downloadRef?: string
   size?: "default" | "sm" | "lg"
   testId?: string
@@ -217,8 +222,12 @@ export function HeroDownloadCta({
   const [catalogRequested, setCatalogRequested] = useState(false)
   const { catalog } = useDownloadCatalog(catalogRequested && needsDirectInstallerCatalog(environment))
   const action = resolveHeroDownloadAction(environment, catalog.installers, fallbackLabel)
-  const { label, sizeLabel, iconPlatform } = action
-  const href = withDownloadRef(action.href, downloadRef)
+  const { label, href: rawHref, sizeLabel, iconPlatform } = action
+  const hrefWithRef = withDownloadRef(rawHref, downloadRef)
+  const href =
+    zone === "main" && rawHref.startsWith("/download")
+      ? localizePublicPath(hrefWithRef, toPublicLocale(getLocale()))
+      : hrefWithRef
   const variant = highlight ? "default" : "secondary"
   const requestCatalog = () => {
     if (!catalogRequested && needsDirectInstallerCatalog(environment)) {
@@ -233,7 +242,7 @@ export function HeroDownloadCta({
       onClick={() => trackDesktopDownloadClicked({
         surface,
         platform: environment.platform,
-        delivery: href.startsWith("/download") ? "download_page" : "direct_installer",
+        delivery: rawHref.startsWith("/download") ? "download_page" : "direct_installer",
       })}
       onPointerEnter={requestCatalog}
       onFocus={requestCatalog}

@@ -1356,17 +1356,17 @@ const eslintConfig = defineConfig([
     },
   },
   {
+    // Root `[locale]` causes Next's rule to flag cross-zone/document-nav `<a>` tags and test harnesses.
     files: [
       "**/*.test.ts",
       "**/*.test.tsx",
-      "**/*.integration.test.ts",
-      "lib/db/test-utils.ts",
+      "src/app/(auth)/sign-in/mobile/mobile-sign-in-client.tsx",
+      "src/components/home/faq-connect-machine-replay.tsx",
+      "src/components/privacy/privacy-policy-content.tsx",
+      "src/components/terms/terms-content.tsx",
     ],
     rules: {
-      "@typescript-eslint/no-explicit-any": "off",
-      "@typescript-eslint/no-unused-vars": "off",
-      "@typescript-eslint/no-require-imports": "off",
-      "@typescript-eslint/no-unsafe-function-type": "off",
+      "@next/next/no-html-link-for-pages": "off",
     },
   },
   {

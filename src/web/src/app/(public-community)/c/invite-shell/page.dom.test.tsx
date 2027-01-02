@@ -165,7 +165,7 @@ describe("InviteShellPage signup tracking and token parsing", () => {
     document.cookie = "alook_locale=zh-CN; path=/"
     render(<InviteShellPage />)
 
-    expect(document.documentElement.lang).toBe("zh-CN")
+    expect(document.documentElement.lang).toBe("zh-Hans")
     expect(document.title).toBe(brand_title({}, { locale: "zh-CN" }))
   })
 })

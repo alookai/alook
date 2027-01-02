@@ -1,10 +1,10 @@
 "use client"
 
-import Link from "next/link"
 import * as m from "#paraglide/messages"
 import { ArrowRight, ChevronRight } from "lucide-react"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { HandAccent } from "@/components/brand/hand-accent"
+import { ZoneLink } from "@/components/layout/zone-link"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { trackLandingCtaClicked } from "@/lib/analytics"
 import type { ChangelogEntry } from "@/lib/changelog"
@@ -214,7 +214,8 @@ function ReleaseRow({ entry }: { entry: LandingReleaseEntry }) {
   const extraCount = Math.max(0, getHighlightCount(entry) - 1)
   return (
     <li>
-      <Link
+      <ZoneLink
+        zone="main"
         href={`/changelog#${entry.version}`}
         prefetch={false}
         data-testid={`landing-release-card-${entry.version}`}
@@ -241,7 +242,7 @@ function ReleaseRow({ entry }: { entry: LandingReleaseEntry }) {
         </span>
         <span className="hidden w-16 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums sm:inline">{entry.version}</span>
         <ChevronRight className="size-4 shrink-0 self-center text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
-      </Link>
+      </ZoneLink>
     </li>
   )
 }
@@ -434,7 +435,8 @@ export function LandingReleaseSection({
                             {formatShortReleaseDate(entry.date)}
                           </time>
                           <div className="flex min-w-0 flex-1 flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
-                            <Link
+                            <ZoneLink
+                              zone="main"
                               href={`/changelog#${entry.version}`}
                               prefetch={false}
                               data-testid={`landing-release-card-${entry.version}`}
@@ -454,8 +456,9 @@ export function LandingReleaseSection({
                                   </span>
                                 ) : null}
                               </span>
-                            </Link>
-                            <Link
+                            </ZoneLink>
+                            <ZoneLink
+                              zone="main"
                               href="/download"
                               prefetch={false}
                               data-variant="outline"
@@ -464,7 +467,7 @@ export function LandingReleaseSection({
                             >
                               <span>{m.home_release_try_latest()}</span>
                               <ArrowRight className="size-3.5" aria-hidden="true" />
-                            </Link>
+                            </ZoneLink>
                           </div>
                         </div>
                       </li>
@@ -474,7 +477,8 @@ export function LandingReleaseSection({
               </div>
             )}
 
-            <Link
+            <ZoneLink
+              zone="main"
               href="/changelog"
               prefetch={false}
               data-testid="landing-release-explore-more"
@@ -482,7 +486,7 @@ export function LandingReleaseSection({
             >
               <span>{m.home_release_explore_more()}</span>
               <ArrowRight className="size-4 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
-            </Link>
+            </ZoneLink>
           </div>
         </div>
       </div>

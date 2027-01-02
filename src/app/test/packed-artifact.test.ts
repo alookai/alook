@@ -101,6 +101,8 @@ describe("bundle marketing asset trimming", () => {
       "sign-in.html",
       "c.html",
       "c/invite-shell.html",
+      "_locales/zh-CN/c.html",
+      "_locales/zh-CN/sign-in.html",
       "d.html",
       "demo.html",
       "404.html",
@@ -112,6 +114,9 @@ describe("bundle marketing asset trimming", () => {
       "manifest.json",
       "sw.js",
     ];
+    expect(TRIMMED_MARKETING_ROUTES).toEqual(
+      expect.arrayContaining(["zh-cn", "zh-tw", "ja", "ko"]),
+    );
     for (const rel of preserved) {
       writeFixtureFile(join(root, rel), "keep");
     }
@@ -130,6 +135,9 @@ describe("bundle marketing asset trimming", () => {
 
     trimMarketingAssets(root);
 
+    expect(TRIMMED_MARKETING_ROUTES).toEqual(
+      expect.arrayContaining(["zh-cn", "zh-tw", "ja", "ko"]),
+    );
     for (const rel of preserved) {
       expect(existsSync(join(root, rel)), `preserved self-hosted asset: ${rel}`).toBe(true);
     }
@@ -320,7 +328,7 @@ describe("packed artifact verifier", () => {
 
   it("rejects leftover trimmed marketing directories or invalid embedded daemon version output", () => {
     const first = fixture();
-    writeFixtureFile(join(first.packageRoot, "bundled", "web", "out", "compare", "index.html"), "stale");
+    writeFixtureFile(join(first.packageRoot, "bundled", "web", "out", "zh-cn", "pricing.html"), "stale");
     expect(() => verifyExtractedPackage(first.packageRoot, first.scratchRoot)).toThrow(
       /still contains trimmed marketing directory/,
     );

@@ -7,8 +7,8 @@ import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 /* eslint-disable @next/next/no-html-link-for-pages -- Product entrances require a new document to unload public tracking. */
 
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import Link from "next/link";
 import { Globe } from "lucide-react";
+import { ZoneLink } from "@/components/layout/zone-link";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { TypewriterVisual } from "@/components/brand/typewriter-visual";
@@ -203,7 +203,8 @@ export function HeroSection({
 
       <div className="hero-content relative z-10 mx-auto flex w-full max-w-4xl flex-col items-center px-4 sm:px-6 py-8 max-h-full">
         {/* Brand */}
-        <Link
+        <ZoneLink
+          zone="main"
           href="/"
           prefetch={false}
           aria-label={m.nav_brand_home_aria()}
@@ -220,7 +221,7 @@ export function HeroSection({
           >
             Alook
           </span>
-        </Link>
+        </ZoneLink>
 
         {/* Scalable content zone — all content scales together on short viewports */}
         <div className="typewriter-wrapper flex w-full shrink min-h-0 flex-col items-center" style={{ height: "clamp(192px, calc(100vh - 200px), 750px)" }}>

@@ -20,12 +20,26 @@ describe("public page metadata", () => {
     expect(metadata.description).toEqual(expect.any(String));
     expect(metadata.description!.length).toBeGreaterThan(50);
     expect(metadata.alternates?.canonical).toBe(url);
+    const prefixUrl = (prefix: string) =>
+      url === "https://alook.ai"
+        ? `https://alook.ai/${prefix}`
+        : url.replace("https://alook.ai", `https://alook.ai/${prefix}`);
+    expect(metadata.alternates?.languages).toEqual({
+      en: url,
+      "zh-Hans": prefixUrl("zh-cn"),
+      "zh-Hant": prefixUrl("zh-tw"),
+      ja: prefixUrl("ja"),
+      ko: prefixUrl("ko"),
+      "x-default": url,
+    });
     expect(metadata.openGraph).toEqual({
       type: "website",
       siteName: "Alook",
       title,
       description: metadata.description,
       url,
+      locale: "en_US",
+      alternateLocale: ["zh_CN", "zh_TW", "ja_JP", "ko_KR"],
       images: [SITE_OG_IMAGE],
     });
     expect(metadata.twitter).toEqual({
@@ -44,6 +58,46 @@ describe("public page metadata", () => {
 
   });
 
+  it("emits self-canonical, 6-way hreflang, and og:locale on Wave 1 localized routes while keeping English-only routes unlocalized", () => {
+    const localizedPricing = buildPublicPageMetadata({
+      title: "Pricing JA — Alook",
+      description: "Localized pricing description",
+      path: "/pricing",
+      locale: "ja",
+      alternateTypes: { "text/markdown": "/pricing.md" },
+    });
+    expect(localizedPricing.alternates?.canonical).toBe("https://alook.ai/ja/pricing");
+    expect(localizedPricing.alternates?.languages).toEqual({
+      en: "https://alook.ai/pricing",
+      "zh-Hans": "https://alook.ai/zh-cn/pricing",
+      "zh-Hant": "https://alook.ai/zh-tw/pricing",
+      ja: "https://alook.ai/ja/pricing",
+      ko: "https://alook.ai/ko/pricing",
+      "x-default": "https://alook.ai/pricing",
+    });
+    expect(localizedPricing.alternates?.types).toEqual({ "text/markdown": "/pricing.md" });
+    expect(localizedPricing.openGraph).toMatchObject({
+      url: "https://alook.ai/ja/pricing",
+      locale: "ja_JP",
+      alternateLocale: ["en_US", "zh_CN", "zh_TW", "ko_KR"],
+    });
+
+    const englishOnly = buildPublicPageMetadata({
+      title: "Example — Alook",
+      description: "Example description",
+      path: "/compare/alook-vs-slack",
+      locale: "zh-CN",
+      alternateTypes: { "text/markdown": "/compare/alook-vs-slack.md" },
+    });
+    expect(englishOnly.alternates?.canonical).toBe("https://alook.ai/compare/alook-vs-slack");
+    expect(englishOnly.alternates?.languages).toBeUndefined();
+    expect(englishOnly.openGraph).toMatchObject({
+      url: "https://alook.ai/compare/alook-vs-slack",
+    });
+    expect((englishOnly.openGraph as Record<string, unknown>).locale).toBeUndefined();
+    expect((englishOnly.openGraph as Record<string, unknown>).alternateLocale).toBeUndefined();
+  });
+
   it("keeps nested public page canonical URLs under the site origin and preserves text/markdown alternate", () => {
     const metadata = buildPublicPageMetadata({
       title: "Example — Alook",
@@ -51,6 +105,7 @@ describe("public page metadata", () => {
       path: "/example/nested",
     });
     expect(metadata.alternates?.canonical).toBe("https://alook.ai/example/nested");
+    expect(metadata.alternates?.languages).toBeUndefined();
     expect(metadata.alternates?.types).toEqual({ "text/markdown": "/llms.txt" });
   });
 
