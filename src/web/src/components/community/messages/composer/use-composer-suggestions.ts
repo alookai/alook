@@ -26,6 +26,10 @@ import type {
   ChannelRefCandidateSource,
   MentionCandidateSource,
 } from "./composer-types"
+import {
+  useComposerSkillPicker,
+  type SkillPickerCandidate,
+} from "@/hooks/community/use-composer-skill-picker"
 
 type ComposerSuggestionsOptions = {
   editorRef: { current: Editor | null }
@@ -38,6 +42,7 @@ type ComposerSuggestionsOptions = {
   channelRefCandidates: ChannelRefCandidate[]
   channelRefCandidateSource?: ChannelRefCandidateSource
   onChannelRefIntent?: () => void
+  enableSlashSkills?: boolean
 }
 
 function mentionItemsEqual(a: MentionItem[], b: MentionItem[]): boolean {
@@ -90,6 +95,7 @@ export function useComposerSuggestions({
   channelRefCandidates,
   channelRefCandidateSource,
   onChannelRefIntent,
+  enableSlashSkills = false,
 }: ComposerSuggestionsOptions) {
   const [mentionPopup, setMentionPopup] = useAtom(useCreateAtom<MentionPopupState>(EMPTY_MENTION_STATE))
   const mentionPopupRef = useRef(mentionPopup)
@@ -157,7 +163,15 @@ export function useComposerSuggestions({
   )
 
   const channelRefCandidatesRef = useRef(channelRefCandidates)
-  const onChannelRefIntentRef = useRef(onChannelRefIntent)
+  const onChannelRefIntentRef = useRef<(() => void) | undefined>(undefined)
+  const selectSlashSkillRef = useRef<(skill: SkillPickerCandidate) => void>(() => {})
+  const clearSlashRangeRef = useRef<() => void>(() => {})
+  const skillPicker = useComposerSkillPicker({
+    enabled: enableSlashSkills,
+    scope,
+    query: channelRefPopupState.command ? (channelRefPopupState.query ?? "") : "",
+    onClearSlashQuery: useCallback(() => { clearSlashRangeRef.current() }, []),
+  })
   useEffect(() => {
     channelRefCandidatesRef.current = channelRefCandidates
   }, [channelRefCandidates])
@@ -168,15 +182,12 @@ export function useComposerSuggestions({
         ? { status: "error" }
         : channelRefCandidateSource.loading
           ? { status: "loading" }
-          : channelRefPopup.items.length > 0
+          : channelRefPopup.items.length > 0 || skillPicker.slashSkills.length > 0
             ? { status: "ready" }
             : channelRefCandidates.length === 0
               ? { status: "empty" }
               : undefined
       : undefined
-  useEffect(() => {
-    onChannelRefIntentRef.current = onChannelRefIntent
-  }, [onChannelRefIntent])
 
   // eslint-disable-next-line react-hooks/refs -- runtime suggestion callbacks read these refs
   const [channelRefExtension] = useState(() =>
@@ -188,8 +199,41 @@ export function useComposerSuggestions({
       onIntentRef: onChannelRefIntentRef,
       setPopup: publishChannelRef,
       queryRef: channelRefQueryRef,
+      leadingItems: {
+        getItems: () => skillPicker.slashSkillsRef.current,
+        onSelect: (item) => selectSlashSkillRef.current(item as SkillPickerCandidate),
+      },
     }),
   )
+
+  const { armSkillFetch, selectSlashSkill } = skillPicker
+  useEffect(() => {
+    selectSlashSkillRef.current = selectSlashSkill
+    onChannelRefIntentRef.current = enableSlashSkills
+      ? () => {
+        armSkillFetch()
+        onChannelRefIntent?.()
+      }
+      : onChannelRefIntent
+    clearSlashRangeRef.current = () => {
+      const editor = editorRef.current
+      publishChannelRef(EMPTY_CHANNEL_REF_STATE)
+      if (!editor || editor.isDestroyed) return
+      const pluginKey = channelRefExtension.options.suggestion.pluginKey as {
+        getState?: (state: unknown) => { active?: boolean; range?: { from: number; to: number } } | undefined
+      } | undefined
+      const pluginState = editor.view?.state ? pluginKey?.getState?.(editor.view.state) : undefined
+      if (pluginState?.range) {
+        editor.chain().focus().deleteRange(pluginState.range).run()
+      }
+      if (pluginState?.active && pluginKey) {
+        exitSuggestion(editor.view, pluginKey as Parameters<typeof exitSuggestion>[1])
+      }
+    }
+  }, [
+    armSkillFetch, channelRefExtension, editorRef, enableSlashSkills,
+    onChannelRefIntent, publishChannelRef, selectSlashSkill,
+  ])
 
   const resetPopups = useCallback((editor = editorRef.current, exit = true) => {
     if (editor && editorRef.current !== editor) return
@@ -318,6 +362,11 @@ export function useComposerSuggestions({
     channelRefPresentation,
     channelRefPopupRef,
     channelRefExtension,
+    slashSkills: skillPicker.slashSkills,
+    selectSlashSkill: skillPicker.selectSlashSkill,
+    pendingPage: skillPicker.pendingPage,
+    pendingPageRef: skillPicker.pendingPageRef,
+    clearPendingPage: skillPicker.clearPendingPage,
     resetPopups,
     bindEditor,
     refreshBackOwner,

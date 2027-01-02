@@ -192,25 +192,10 @@ export function useComposerController(
     onDeferredSubmit,
     replyingTo,
   }), [
-    addPendingFiles,
-    awaitPendingFiles,
-    context,
-    enterKeyHint,
-    hideAttach,
-    hoverCapable,
-    isForumThreadBody,
-    onAcceptSend,
-    onDeferredSubmit,
-    onDirty,
-    onDraftChange,
-    onTyping,
-    pendingFiles,
-    readPendingFiles,
-    replyingTo,
-    resolvedPlaceholder,
-    restorePendingFiles,
-    sendContract,
-    transferPendingFiles,
+    addPendingFiles, awaitPendingFiles, context, enterKeyHint, hideAttach, hoverCapable,
+    isForumThreadBody, onAcceptSend, onDeferredSubmit, onDirty, onDraftChange, onTyping,
+    pendingFiles, readPendingFiles, replyingTo, resolvedPlaceholder, restorePendingFiles,
+    sendContract, transferPendingFiles,
   ])
   const latestRef = useRef(latestSnapshot)
   useLayoutEffect(() => {
@@ -274,18 +259,11 @@ export function useComposerController(
     try { operation() } finally { protocol.setState((state) => ({ ...state, suppress: previous })) }
   }, [protocol])
   const suggestions = useComposerSuggestions({
-    editorRef,
-    canSuggest,
-    scope,
-    isComposingRef,
-    members,
-    context,
-    mentionCandidates,
-    channelRefCandidates,
-    channelRefCandidateSource,
-    onChannelRefIntent,
+    editorRef, canSuggest, scope, isComposingRef, members, context, mentionCandidates,
+    channelRefCandidates, channelRefCandidateSource, onChannelRefIntent,
+    enableSlashSkills: !isForumThreadBody && !hideAttach,
   })
-  const { resetPopups, bindEditor, refreshBackOwner } = suggestions
+  const { resetPopups, bindEditor, refreshBackOwner, pendingPage, pendingPageRef, clearPendingPage } = suggestions
   useLayoutEffect(() => {
     refreshBackOwnerRef.current = refreshBackOwner
   }, [refreshBackOwner])
@@ -721,7 +699,8 @@ export function useComposerController(
         const preparedFiles = await latestRef.current.awaitPendingFiles()
         if (!isCurrent()) return
         const sendable = hasSendableContent(targetEditor.state.doc)
-        if (!sendable && preparedFiles.length === 0) return
+        const attachedPage = pendingPageRef?.current ?? null
+        if (!sendable && preparedFiles.length === 0 && !attachedPage) return
         const currentDraftKey = protocol.get().draftKey ?? ""
         const isInboxReply = /(?:^|:)inbox\//.test(currentDraftKey)
         const isTaskReply = /(?:^|:)task\//.test(currentDraftKey)
@@ -748,10 +727,11 @@ export function useComposerController(
           : resolveInferredQuoteReplyToId(targetEditor.state.doc)
         const trimmedNonQuote = nonQuoteMarkdown.trim()
         const hasQuoteDiff = trimmedNonQuote !== markdown
-        const meta = inferredReplyToId || hasQuoteDiff
+        const meta = inferredReplyToId || hasQuoteDiff || attachedPage
           ? {
             ...(inferredReplyToId ? { inferredReplyToId } : {}),
             ...(hasQuoteDiff ? { nonQuoteMarkdown: trimmedNonQuote } : {}),
+            ...(attachedPage ? { page: attachedPage } : {}),
           }
           : undefined
         const payload = pendingFilesToSendAttachments([...preparedFiles])
@@ -791,6 +771,7 @@ export function useComposerController(
         const activeDraftKey = protocol.get().draftKey
         if (activeDraftKey) clearComposerDraft(activeDraftKey)
         latestRef.current.transferPendingFiles()
+        clearPendingPage?.()
         protocol.setState((state) => ({ ...state, nextLongPasteIndex: 1 }))
         resetPopups()
       } catch {
@@ -801,7 +782,10 @@ export function useComposerController(
         sendInFlightAtom.set(false)
       }
     })()
-  }, [clearTypingTimer, editor, pickerKeyboard, protocol, resetPopups, sendInFlightAtom, setComposing, syncDocState])
+  }, [
+    clearPendingPage, clearTypingTimer, editor, pendingPageRef, pickerKeyboard,
+    protocol, resetPopups, sendInFlightAtom, setComposing, syncDocState,
+  ])
 
   useLayoutEffect(() => {
     sendRef.current = send
@@ -866,6 +850,7 @@ export function useComposerController(
       if (activeDraftKey) clearComposerDraft(activeDraftKey)
       if (options?.transferFiles) latestRef.current.transferPendingFiles()
       else clearPendingFiles()
+      clearPendingPage?.()
       protocol.setState((state) => ({ ...state, nextLongPasteIndex: 1 }))
       resetPopups()
     },
@@ -883,7 +868,11 @@ export function useComposerController(
       }
       return true
     },
-    isEmpty: () => !editor || (!hasSendableContent(editor.state.doc) && latestRef.current.readPendingFiles().length === 0),
+    isEmpty: () =>
+      !editor
+      || (!hasSendableContent(editor.state.doc)
+        && latestRef.current.readPendingFiles().length === 0
+        && !pendingPageRef?.current),
     openFilePicker: () => {
       if (!protocol.get().active) return
       const input = fileInputRef.current
@@ -892,8 +881,8 @@ export function useComposerController(
       input.click()
     },
   }), [
-    clearPendingFiles, clearTypingTimer, editor, emitDirtyTransition,
-    fileInputRef, pickerKeyboard, protocol, resetPopups,
+    clearPendingFiles, clearPendingPage, clearTypingTimer, editor, emitDirtyTransition,
+    fileInputRef, pendingPageRef, pickerKeyboard, protocol, resetPopups,
     send, setComposing, suppressSuggestions, syncDocState,
   ])
 
@@ -939,8 +928,7 @@ export function useComposerController(
       })
   }, [clearTypingTimer, protocol, sendInFlightAtom])
 
-  const memesTriggerVisible = enableMemes && !isForumThreadBody && !hideAttach
-
+  const isSendable = docState.sendable || pendingFiles.length > 0 || Boolean(pendingPage)
   return {
     ...attachmentInputHandlers,
     isForumThreadBody,
@@ -951,6 +939,10 @@ export function useComposerController(
     channelRefPopup: suggestions.channelRefPopup,
     channelRefPresentation: suggestions.channelRefPresentation,
     channelRefRetry: channelRefCandidateSource?.retry,
+    slashSkills: suggestions.slashSkills,
+    onSelectSlashSkill: suggestions.selectSlashSkill,
+    pendingPage,
+    onRemovePendingPage: clearPendingPage,
     replyingTo,
     onCancelReply: onCancelReply ? () => { if (protocol.get().active) onCancelReply() } : undefined,
     pendingFiles,
@@ -962,9 +954,8 @@ export function useComposerController(
     showSend: !isForumThreadBody,
     preserveFocusOnSend,
     sending: sendInFlight,
-    sendDisabled:
-      !active || sendInFlight || pendingFiles.some((file) => file.preparationFailed) || (!docState.sendable && pendingFiles.length === 0),
-    memesTriggerVisible,
+    sendDisabled: !active || sendInFlight || pendingFiles.some((file) => file.preparationFailed) || !isSendable,
+    memesTriggerVisible: enableMemes && !isForumThreadBody && !hideAttach,
     memesDisabled: !active || sendInFlight,
     inputTestId,
     sendTestId,

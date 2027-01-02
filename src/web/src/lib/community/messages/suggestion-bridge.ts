@@ -46,6 +46,10 @@ export type SuggestionBridgeOptions<
   onDismiss?: () => void
   onExitCleanup?: () => void
   analyticsSurface?: "mention" | "channel_ref"
+  leadingItems?: {
+    getItems: () => readonly unknown[]
+    onSelect: (item: unknown) => void
+  }
 }
 
 export function createSuggestionBridge<
@@ -65,6 +69,7 @@ export function createSuggestionBridge<
     onDismiss,
     onExitCleanup,
     analyticsSurface,
+    leadingItems,
   } = options
 
   return () => {
@@ -155,7 +160,9 @@ export function createSuggestionBridge<
           dismiss()
           return true
         }
-        if (cur.items.length === 0) {
+        const leading = leadingItems?.getItems() ?? []
+        const total = leading.length + cur.items.length
+        if (total === 0) {
           if (event.key === "Enter") {
             dismiss()
           }
@@ -165,7 +172,7 @@ export function createSuggestionBridge<
           event.preventDefault()
           setPopup({
             ...cur,
-            selectedIndex: (cur.selectedIndex + 1) % cur.items.length,
+            selectedIndex: (cur.selectedIndex + 1) % total,
           })
           return true
         }
@@ -173,15 +180,20 @@ export function createSuggestionBridge<
           event.preventDefault()
           setPopup({
             ...cur,
-            selectedIndex: (cur.selectedIndex - 1 + cur.items.length) % cur.items.length,
+            selectedIndex: (cur.selectedIndex - 1 + total) % total,
           })
           return true
         }
         if (event.key === "Enter" || event.key === "Tab") {
           event.preventDefault()
-          const item = cur.items[cur.selectedIndex]
-          if (item && cur.command) {
-            cur.command(mapSelectedItem(item))
+          if (cur.selectedIndex < leading.length) {
+            const skillItem = leading[cur.selectedIndex]
+            if (skillItem !== undefined) leadingItems?.onSelect(skillItem)
+          } else {
+            const item = cur.items[cur.selectedIndex - leading.length]
+            if (item && cur.command) {
+              cur.command(mapSelectedItem(item))
+            }
           }
           dismiss()
           return true

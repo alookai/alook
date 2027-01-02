@@ -480,6 +480,7 @@ export function useMessageChannelController({
       queryClient: profileQueryClient,
       markdown,
       attachments,
+      ...(meta?.page ? { page: meta.page } : {}),
       mentionType,
       messageScope,
       viewer: { id: viewer.id, name: viewer.name, avatar: viewer.avatar },

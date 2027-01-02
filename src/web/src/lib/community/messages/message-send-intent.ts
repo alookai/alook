@@ -10,6 +10,7 @@ import {
 } from "@/lib/analytics-foundation"
 import { rememberLocalSentNonce } from "@/lib/community/analytics/core-message-e2e"
 import { isAbortError } from "@/lib/errors"
+import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 import { sendNonce, tempMessageId, toAttachmentVm, type SendMessageArgs } from "@/lib/community/messages/message-send-input"
 import { zipUploadResultsWithDimensions, type UploadFileArgs, type UploadFileResult } from "@/lib/community/media/attachment-upload"
 import { isVideoUploadFile } from "@/lib/community/media/video-upload-prep"
@@ -27,9 +28,12 @@ export function messageSendError(error: unknown): Error {
 }
 
 export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStreamScope,
-  input: Pick<SendMessageArgs, "content" | "author" | "replyTo" | "nonce" | "mentionType" | "analyticsOperation"> & { attachments?: SendAttachment[] },
+  input: Pick<SendMessageArgs, "content" | "author" | "replyTo" | "nonce" | "mentionType" | "analyticsOperation"> & {
+    attachments?: SendAttachment[]
+    page?: AlookPageEmbed
+  },
 ): string | undefined {
-  if (!input.content && !input.attachments?.length) return undefined
+  if (!input.content && !input.attachments?.length && !input.page) return undefined
   const content = input.content
   const nonce = input.nonce ?? sendNonce()
   const startedToken = !peekAnalyticsTimerToken("inbox.reply_optimistic")
@@ -52,6 +56,7 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
       content,
       createdAt: new Date().toISOString(),
       ...(input.replyTo ? { replyTo: toOptimisticReplyPreview(input.replyTo) } : {}),
+      ...(input.page ? { pages: [input.page] } : {}),
     },
     localUploads: input.attachments?.map((attachment) => {
       const previewObjectUrl = attachment.previewObjectUrl ?? URL.createObjectURL(attachment.file)

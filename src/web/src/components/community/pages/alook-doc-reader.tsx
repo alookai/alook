@@ -5,11 +5,12 @@ import { getLocale } from "#paraglide/runtime"
 
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { common_state_copied } from "#paraglide/messages/common_state_copied"
+import { community_messages_artifact_type_skill } from "#paraglide/messages/community_messages_artifact_type_skill"
 import { community_messages_on_this_page } from "#paraglide/messages/community_messages_on_this_page"
 import { community_pages_doc_copy_code_aria } from "#paraglide/messages/community_pages_doc_copy_code_aria"
 import { community_pages_doc_empty } from "#paraglide/messages/community_pages_doc_empty"
 import { Fragment, useCallback, useMemo, useState } from "react"
-import { Check, Copy } from "@/components/icons/lucide"
+import { Blocks, Check, Copy } from "@/components/icons/lucide"
 import { LazyMermaidDiagramBlock } from "@/components/community/messages/markdown/mermaid-diagram-block-lazy"
 import { MessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -27,12 +28,22 @@ import {
   type DocHeading,
   type DocNode,
 } from "@alook/shared/doc-markdown-ast"
+import type { AlookSkillMeta } from "@alook/shared/skill-markdown"
 import { tid } from "@/lib/community/testids"
+import { cn } from "@/lib/utils"
 import styles from "./alook-doc-editorial.module.css"
 
 const INITIAL_DOC_BLOCK_BATCH = 28
 
-function CodeBlockView({ language, code }: { language: string; code: string }) {
+export function CodeBlockView({
+  language,
+  code,
+  borderless = false,
+}: {
+  language: string
+  code: string
+  borderless?: boolean
+}) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = useCallback(() => {
@@ -45,9 +56,29 @@ function CodeBlockView({ language, code }: { language: string; code: string }) {
   }, [code])
 
   return (
-    <div className={styles.codeBlock}>
-      <div className={styles.codeHeader}>
-        <span className={styles.codeLang}>{language || "text"}</span>
+    <div
+      className={
+        borderless
+          ? "overflow-hidden rounded-xl bg-muted/35 dark:bg-white/3"
+          : styles.codeBlock
+      }
+    >
+      <div
+        className={
+          borderless
+            ? "flex items-center justify-between gap-3 bg-muted/55 py-1.5 pr-2 pl-3.5 dark:bg-white/4"
+            : styles.codeHeader
+        }
+      >
+        <span
+          className={
+            borderless
+              ? "font-mono text-xs font-medium leading-snug text-muted-foreground select-none"
+              : styles.codeLang
+          }
+        >
+          {language || "text"}
+        </span>
         <button
           type="button"
           className={styles.codeCopy}
@@ -58,9 +89,22 @@ function CodeBlockView({ language, code }: { language: string; code: string }) {
           <span>{copied ? common_state_copied() : common_action_copy()}</span>
         </button>
       </div>
-      <pre>
-        <code>{code}</code>
-      </pre>
+      {borderless ? (
+        <ScrollArea orientation="horizontal">
+          <pre
+            className={cn(
+              "m-0 bg-transparent px-3 py-3 font-mono text-xs",
+              "leading-relaxed text-foreground sm:px-4 sm:py-3.5 sm:text-13",
+            )}
+          >
+            <code>{code}</code>
+          </pre>
+        </ScrollArea>
+      ) : (
+        <pre>
+          <code>{code}</code>
+        </pre>
+      )}
     </div>
   )
 }
@@ -279,6 +323,57 @@ function collectDocCodeLanguages(node: DocNode, out: string[] = []): string[] {
   return out
 }
 
+export function SkillEditorialHeader({
+  title,
+  eyebrowCode,
+  description,
+  slot = "skill-metadata-header",
+}: {
+  title: string
+  eyebrowCode?: string
+  description?: string
+  slot?: string
+}) {
+  return (
+    <div className={cn(styles.headerBlock, "mb-7")} data-slot={slot}>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5",
+            "text-2xs font-semibold leading-snug text-muted-foreground",
+          )}
+        >
+          <Blocks className="size-3 shrink-0" aria-hidden="true" />
+          <span>{community_messages_artifact_type_skill()}</span>
+        </span>
+        {eyebrowCode && (
+          <code className="font-mono text-xs leading-snug text-muted-foreground">
+            {eyebrowCode}
+          </code>
+        )}
+      </div>
+      <h1 className="text-balance text-2xl font-bold leading-tight tracking-tight text-foreground sm:text-3xl">
+        {title}
+      </h1>
+      {description && (
+        <p className="mt-2 text-base leading-relaxed text-muted-foreground">{description}</p>
+      )}
+    </div>
+  )
+}
+
+export function AlookDocProse({ markdown }: { markdown: string }) {
+  const rendered = useMemo(
+    () => renderDocBlocks(fallbackTextToDocJson(markdown).content, new Map<string, number>(), "asset-md"),
+    [markdown],
+  )
+  return (
+    <div className={`${styles.prose} ${styles.readerProse}`}>
+      {markdown.trim() ? rendered : <p className="text-muted-foreground">{community_pages_doc_empty()}</p>}
+    </div>
+  )
+}
+
 function scrollToDocHeading(id: string): void {
   const el = document.getElementById(id)
   if (el) {
@@ -294,6 +389,8 @@ export function AlookDocReader({
   fullscreen,
   headerless = false,
   headings: externalHeadings,
+  isSkill = false,
+  skillMeta,
 }: {
   title: string
   markdown: string
@@ -302,6 +399,8 @@ export function AlookDocReader({
   fullscreen: boolean
   headerless?: boolean
   headings?: DocHeading[]
+  isSkill?: boolean
+  skillMeta?: AlookSkillMeta
 }) {
   const parsed = useMemo(() => {
     if (externalDoc) {
@@ -358,10 +457,18 @@ export function AlookDocReader({
         data-headerless={headerless ? "true" : "false"}
       >
         <article className={styles.article} data-testid={tid.docReader}>
-          <div className={styles.headerBlock}>
-            <h1 className={styles.docTitle}>{title}</h1>
-            <p className={styles.byline}>{formatDocUpdatedMeta(updatedAt)}</p>
-          </div>
+          {isSkill ? (
+            <SkillEditorialHeader
+              title={title}
+              eyebrowCode={skillMeta?.name && skillMeta.name !== title ? skillMeta.name : undefined}
+              description={skillMeta?.description}
+            />
+          ) : (
+            <div className={styles.headerBlock}>
+              <h1 className={styles.docTitle}>{title}</h1>
+              <p className={styles.byline}>{formatDocUpdatedMeta(updatedAt)}</p>
+            </div>
+          )}
           <div className={`${styles.prose} ${styles.readerProse}`}>
             {markdown.trim() ? renderedBlocks : (
               <p className="text-muted-foreground">{community_pages_doc_empty()}</p>

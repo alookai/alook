@@ -15,6 +15,7 @@ import {
 import { isAbortError } from "@/lib/errors"
 import type { ActiveViewGuard, SendMessageArgs } from "@/lib/community/messages/message-send-input"
 import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
+import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 import type { UploadFileArgs, UploadFileResult } from "@/lib/community/media/attachment-upload"
 import type { CommunityRuntime } from "@/stores/community/runtime"
 import { communityWsEndTyping } from "@/hooks/community/use-community-ws"
@@ -86,6 +87,7 @@ export async function runAcceptedMessageIntent({
     onError?.(error, "before_send")
     return
   }
+  const attachedPage = payload.message.pages?.[0]
   try {
     await sendMessageAsync({
       assertActive,
@@ -98,6 +100,7 @@ export async function runAcceptedMessageIntent({
       ...(payload.message.replyTo?.seq != null ? { replyToSeq: payload.message.replyTo.seq } : {}),
       mentionType: payload.mentionType,
       attachments: uploadedAttachments,
+      ...(attachedPage ? { page: { id: attachedPage.id } } : {}),
       nonce,
       author: viewer,
       ...(unblockTaskMessageId ? { unblockTaskMessageId } : {}),
@@ -116,6 +119,7 @@ export function acceptChannelMessage({
   queryClient,
   markdown,
   attachments,
+  page,
   mentionType,
   messageScope,
   viewer,
@@ -130,6 +134,7 @@ export function acceptChannelMessage({
   queryClient?: QueryClient
   markdown: string
   attachments?: SendAttachment[]
+  page?: AlookPageEmbed
   mentionType?: MentionType
   messageScope: MessageStreamScope
   viewer: Viewer
@@ -140,7 +145,16 @@ export function acceptChannelMessage({
   channelId: string
   clearReply?: () => void
 }): boolean {
-  const nonce = acceptMessageIntent(runtime, messageScope, { content: markdown, attachments, mentionType, author: viewer, replyTo: replyTo ?? undefined, nonce: requestedNonce, analyticsOperation })
+  const nonce = acceptMessageIntent(runtime, messageScope, {
+    content: markdown,
+    attachments,
+    ...(page ? { page } : {}),
+    mentionType,
+    author: viewer,
+    replyTo: replyTo ?? undefined,
+    nonce: requestedNonce,
+    analyticsOperation,
+  })
   if (nonce === undefined) return false
   startBotReplyTtftForNonce(queryClient, messageScope, nonce, {
     content: markdown,
