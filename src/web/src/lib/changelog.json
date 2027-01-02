@@ -1,5 +1,17 @@
 [
   {
+    "version": "v27.1.201",
+    "date": "2027-01-02",
+    "summary": "Unified Alook Pages, VPN & Upload Resilience, and Full 5-Locale Error Localization",
+    "highlights": [
+      "Unified Alook Pages with skill pages, bundle file-tree navigation, slash picker, external writer permissions, first-class Game artifacts, and faster HTML Page edge cold opens.",
+      "Hardened mobile and desktop network recovery across VPN switches, added two-phase upload stall detection and idempotent message send retries, and fixed blank avatars in iOS WebKit share-card PNG exports.",
+      "Completed end-to-end 5-locale error localization across Web, API, and Desktop IPC, launched localized marketing routes, and added Gmail OAuth REST API support with polling circuit breakers.",
+      "Standardized Windows desktop distribution on hardened NSIS installers with downgrade protection, expanded Trusted Device & mobile keystore signing, and auto-disabled orphaned schedules when their source channel or message is deleted."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v27.1.201"
+  },
+  {
     "version": "v27.1.101",
     "date": "2027-01-01",
     "summary": "Mermaid Pages, Live Activity Redesign, and Network & IM Hardening",

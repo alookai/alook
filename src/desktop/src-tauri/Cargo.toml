@@ -1,6 +1,6 @@
 [package]
 name = "alook-desktop"
-version = "27.1.101"
+version = "27.1.201"
 edition = "2021"
 description = "Alook | Multi-Agent Collaboration for Team and Friends"
 

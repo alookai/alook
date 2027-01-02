@@ -1,6 +1,6 @@
 {
   "name": "@alook/db-query-check",
-  "version": "27.1.101",
+  "version": "27.1.201",
   "private": true,
   "type": "module",
   "exports": {

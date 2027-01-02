@@ -1,5 +1,11 @@
 [
   {
+    "version": "v27.1.201",
+    "date": "2027-01-02",
+    "summary": "Unified Alook Pages, VPN & Upload Resilience, and Full 5-Locale Error Localization",
+    "highlightCount": 4
+  },
+  {
     "version": "v27.1.101",
     "date": "2027-01-01",
     "summary": "Mermaid Pages, Live Activity Redesign, and Network & IM Hardening",
