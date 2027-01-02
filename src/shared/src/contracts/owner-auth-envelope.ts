@@ -3,6 +3,7 @@ import { z } from "zod";
 export const OWNER_SIG_VERIFY_CAPABILITY = "owner-sig-v1";
 export const OWNER_SIG_ENFORCED_CAPABILITY = "owner-sig-enforced-v1";
 export const OWNER_MSG_SIG_CAPABILITY = "owner-msg-sig-v1";
+export const OWNER_BOT_CERT_CAPABILITY = "owner-bot-cert-v1";
 export const OWNER_AUTH_CAPABILITY_HEADER = "x-alook-owner-auth-v1";
 
 export const OWNER_AUTH_CTRL_DOMAIN = "alook-owner-ctrl-v1\n";
@@ -211,6 +212,7 @@ export const OwnerMachineSecurityMetadataSchema = z.object({
   ownerSig: z.boolean(),
   ownerSigEnforced: z.boolean(),
   ownerMsgSig: z.boolean(),
+  ownerBotCert: z.boolean().optional(),
   pinnedRootKeyId: OwnerKeyIdSchema.optional(),
   machineBotKeyId: OwnerKeyIdSchema.optional(),
   machineBotPubKey: OwnerPubKeySchema.optional(),

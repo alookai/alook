@@ -1,3 +1,5 @@
+#[path = "owner_auth_bot_remote.rs"]
+mod owner_auth_bot_remote;
 #[path = "owner_auth_bridge.rs"]
 pub(super) mod owner_auth_bridge;
 #[path = "owner_auth_crypto.rs"]
@@ -10,6 +12,10 @@ mod owner_auth_pake;
 pub(crate) mod owner_auth_qr;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use owner_auth_bot_remote::{
+    attest_remote_bot_in, install_local_daemon_bot_cert, read_local_daemon_bot_key,
+    renew_device_in, BOT_CERT_OFFLINE_RENEW_GRACE_MS,
+};
 use owner_auth_bridge::{bridge_result, send_bridge_request, sync_daemon_for_ctx};
 #[cfg(all(test, unix))]
 use owner_auth_bridge::post_bridge_sync;
@@ -32,7 +38,7 @@ pub(crate) const NATIVE_REBIND_SECRET_HEADER: &str = "X-Alook-Native-Rebind-Secr
 const OWNER_DEVICES_VERSION: u32 = 3;
 const MAX_DEVICES_BYTES: u64 = 256 * 1024;
 pub(super) const MAX_TRUSTED_DEVICES: usize = 64;
-const MAX_RECENT_RENEW_NONCES: usize = 64;
+pub(super) const MAX_RECENT_RENEW_NONCES: usize = 64;
 const MAX_CHALLENGES_PER_MIN: usize = 10;
 const MAX_ACTIVE_PAKE_SESSIONS: usize = 8;
 const MAX_PAKE_ATTEMPTS: u8 = 3;
@@ -41,7 +47,7 @@ const MAX_PAKE_ATTEMPTS: u8 = 3;
 #[serde(rename_all = "camelCase")]
 pub(super) struct TimedKey {
     pub(super) key: String,
-    expires_at: u64,
+    pub(super) expires_at: u64,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -59,7 +65,7 @@ pub(crate) struct StoredDevicesState {
     #[serde(default)]
     pub(crate) trusted_devices: Vec<TrustedDeviceRecord>,
     #[serde(default)]
-    recent_renew_nonces: Vec<TimedKey>,
+    pub(super) recent_renew_nonces: Vec<TimedKey>,
     #[serde(default)]
     cached_revocation_list: Option<OwnerRevocationList>,
 }
@@ -293,7 +299,12 @@ fn build_state_snapshot(
 pub(super) fn enforce_device_capacity(
     devices: &mut StoredDevicesState, exclude_id: Option<&str>, now_ms: u64,
 ) -> Result<(), String> {
-    devices.trusted_devices.retain(|d| d.expires_at > now_ms && exclude_id.is_none_or(|id| d.device_key_id != id));
+    devices.trusted_devices.retain(|d| {
+        let live = d.expires_at > now_ms
+            || (is_bot_message_scopes(&d.allowed_scopes)
+                && d.expires_at.saturating_add(BOT_CERT_OFFLINE_RENEW_GRACE_MS) > now_ms);
+        live && exclude_id.is_none_or(|id| d.device_key_id != id)
+    });
     if devices.trusted_devices.len() >= MAX_TRUSTED_DEVICES {
         return Err("trusted devices capacity exceeded (max 64); remove an existing device first".into());
     }
@@ -402,7 +413,7 @@ pub(crate) fn start_pairing_in(
         let exp = now_ms.saturating_add(OWNER_PAIR_SESSION_TTL_MS);
         acct.challenge_timestamps.push_back(now_ms);
         acct.pake_sessions.insert(req_id.into(), PakeSession {
-            x, w, p_a, device_label: label, requested_scopes: scopes,
+            x, w, p_a, device_label: label.clone(), requested_scopes: scopes,
             attempts_left: MAX_PAKE_ATTEMPTS, expires_at: exp,
         });
         let mut out = json!({
@@ -412,6 +423,7 @@ pub(crate) fn start_pairing_in(
             "pakeA": URL_SAFE_NO_PAD.encode(p_a),
             "ownerRootPubKey": acct.identity.pub_key,
             "rootKeyId": acct.identity.key_id,
+            "deviceLabel": label,
         });
         if let Some(dl) = desktop_label.map(sanitize_dialog_label).filter(|s| !s.is_empty()) {
             out.as_object_mut().expect("object").insert("desktopLabel".into(), Value::String(dl));
@@ -502,79 +514,6 @@ pub(crate) fn finish_pairing_in(
             "confirmA": confirm_a,
         }))
     })?.ok_or_else(|| "device protection is not enabled on this computer".to_string())
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn renew_device_in(
-    dir: &Path, owner_user_id: &str, current_cert: &OwnerDeviceCert, renew_pop_sig: &str,
-    iat: u64, nonce: &str, store: &dyn OwnerKeyStore, now_ms: u64,
-) -> Result<(OwnerDeviceCert, u64), String> {
-    let run = || -> Result<(OwnerDeviceCert, u64), String> {
-        if current_cert.v != 1 || current_cert.owner_user_id != owner_user_id {
-            return Err("device cert account mismatch".into());
-        }
-        if current_cert.expires_at <= now_ms { return Err("device cert has expired".into()); }
-        if current_cert.expires_at.saturating_sub(now_ms) >= OWNER_DEVICE_RENEW_WINDOW_MS {
-            return Err("device cert not yet within 7-day renewal window".into());
-        }
-        if iat.abs_diff(now_ms) > OWNER_AUTH_CLOCK_SKEW_MS {
-            return Err("renew PoP iat outside +-5m clock skew window".into());
-        }
-        if !is_valid_b64url(nonce, 16, 128) { return Err("invalid renew nonce".into()); }
-        let (raw_dev_pub, computed_id) = decode_ed25519_pubkey(&current_cert.device_pub_key)?;
-        if computed_id != current_cert.device_key_id { return Err("device cert keyId mismatch".into()); }
-        let scopes = validate_cert_scopes(&current_cert.allowed_scopes)?;
-
-        with_account_mut(dir, owner_user_id, store, |acct| {
-            if current_cert.issuer_key_id != acct.identity.key_id { return Err("device cert issuer mismatch".into()); }
-            verify_ed25519_b64(
-                acct.identity.key_pair.public_key().as_ref(),
-                signing_input(OWNER_AUTH_CERT_DOMAIN, &cert_signing_value(current_cert))?.as_bytes(),
-                &current_cert.issuer_sig,
-            )?;
-            let pop_in = signing_input(OWNER_AUTH_RENEW_DOMAIN, &json!({
-                "v": 1, "ownerUserId": owner_user_id, "deviceKeyId": current_cert.device_key_id,
-                "iat": iat, "nonce": nonce,
-            }))?;
-            verify_ed25519_b64(&raw_dev_pub, pop_in.as_bytes(), renew_pop_sig)?;
-            if acct.devices.revoked_entries.iter().any(|r| r.key == current_cert.device_key_id) {
-                return Err("[device_revoked] device key has been revoked".into());
-            }
-            acct.devices.recent_renew_nonces.retain(|e| e.expires_at > now_ms);
-            let nonce_key = format!("{}:{nonce}", current_cert.device_key_id);
-            if acct.devices.recent_renew_nonces.iter().any(|e| e.key == nonce_key) {
-                return Err("renew PoP nonce already used".into());
-            }
-            let fresh = sign_device_cert(
-                &acct.identity.key_pair, &acct.identity.key_id, owner_user_id, &current_cert.device_pub_key,
-                &current_cert.device_label, &scopes, now_ms, now_ms.saturating_add(OWNER_DEVICE_MAX_LIFETIME_MS),
-                Some(OWNER_DEVICE_CERT_ISSUE_TTL_MS), now_ms,
-            )?;
-            if let Some(ex) = acct.devices.trusted_devices.iter_mut().find(|d| d.device_key_id == fresh.device_key_id) {
-                ex.issued_at = fresh.issued_at;
-                ex.enrolled_at = fresh.enrolled_at;
-                ex.max_lifetime_exp = fresh.max_lifetime_exp;
-                ex.expires_at = fresh.expires_at;
-                ex.last_renewed_at = now_ms;
-                ex.last_active_at = now_ms;
-                ex.renew_counter = ex.renew_counter.saturating_add(1);
-            } else {
-                enforce_device_capacity(&mut acct.devices, None, now_ms)?;
-                let rec = TrustedDeviceRecord::from_cert(&fresh, current_cert.issued_at, now_ms, 1);
-                acct.devices.trusted_devices.push(rec);
-            }
-            if acct.devices.recent_renew_nonces.len() >= MAX_RECENT_RENEW_NONCES {
-                acct.devices.recent_renew_nonces.remove(0);
-            }
-            acct.devices.is_primary = true;
-            acct.devices.recent_renew_nonces.push(TimedKey {
-                key: nonce_key, expires_at: now_ms.saturating_add(OWNER_AUTH_CLOCK_SKEW_MS * 2),
-            });
-            acct.save_devices()?;
-            Ok((fresh, acct.devices.revocation_rev))
-        })
-    };
-    run().map_err(|e| tag_err("renew_failed", e))
 }
 
 pub(crate) fn lookup_device_label_in(
@@ -687,6 +626,16 @@ pub enum OwnerPairingRequest {
     #[serde(rename_all = "camelCase")]
     RenewDevice { current_cert: OwnerDeviceCert, renew_pop_sig: String, iat: u64, nonce: String },
     #[serde(rename_all = "camelCase")]
+    AttestRemoteBot {
+        current_cert: OwnerDeviceCert,
+        attest_sig: String,
+        machine_id: String,
+        bot_pub_key: String,
+        device_label: String,
+        iat: u64,
+        nonce: String,
+    },
+    #[serde(rename_all = "camelCase")]
     RevokeDevice { device_key_id: String },
 }
 
@@ -696,32 +645,21 @@ pub struct OwnerSyncDaemonRequest {
     mode: String,
     owner_handle: Option<String>,
     primary_device_label: Option<String>,
+    cert: Option<OwnerDeviceCert>,
 }
 
-fn map_owner_auth_error(
-    err: String,
-    default_code: &'static str,
-) -> crate::ipc_error::TauriCommandError {
-    if err == "untrusted_caller" {
-        return crate::ipc_error::TauriCommandError::new("untrusted_caller", "Caller is not trusted");
-    }
-    if let Some(rest) = err.strip_prefix('[') {
-        if let Some(end) = rest.find(']') {
-            let tag = &rest[..end];
-            if !tag.is_empty()
-                && tag
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-            {
-                let code = tag.to_string();
-                return crate::ipc_error::TauriCommandError::new(code, err);
-            }
-        }
+fn map_owner_auth_error(err: String, default_code: &'static str) -> crate::ipc_error::TauriCommandError {
+    use crate::ipc_error::TauriCommandError as E;
+    if err == "untrusted_caller" { return E::new("untrusted_caller", "Caller is not trusted"); }
+    if let Some(tag) = err.strip_prefix('[').and_then(|r| r.split_once(']')).map(|(t, _)| t)
+        .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
+    {
+        return E::new(tag.to_string(), err);
     }
     if err.starts_with("invalid deviceKeyId") || err.starts_with("unsupported local daemon sync mode") {
-        return crate::ipc_error::TauriCommandError::new("invalid_request", err);
+        return E::new("invalid_request", err);
     }
-    crate::ipc_error::TauriCommandError::new(default_code, err)
+    E::new(default_code, err)
 }
 
 #[tauri::command]
@@ -827,18 +765,15 @@ async fn owner_auth_pairing_inner(
         } => {
             let clean_label = validate_device_label(&device_label)?;
             let scopes = validate_cert_scopes(&requested_scopes)?;
-            let is_bot_signer = is_bot_message_scopes(&scopes);
-            let (title, msg) = if is_bot_signer {
-                ("Allow Remote Computer", format!(
-                    "Allow bots on \"{clean_label}\" to coordinate with your other bots?\n\n\
-                    You'll see a 6-digit code to enter on \"{clean_label}\".",
-                ))
+            let (title, body) = if is_bot_message_scopes(&scopes) {
+                (
+                    "Allow Remote Computer",
+                    format!("Allow bots on \"{clean_label}\" to coordinate with your other bots?"),
+                )
             } else {
-                ("Allow Sign-In", format!(
-                    "Allow \"{clean_label}\" to sign in?\n\n\
-                    You'll see a 6-digit code to enter on \"{clean_label}\".",
-                ))
+                ("Allow Sign-In", format!("Allow \"{clean_label}\" to sign in?"))
             };
+            let msg = format!("{body}\n\nYou'll see a 6-digit code to enter on \"{clean_label}\".");
             if !ctx.confirm(title, msg, "Allow").await? {
                 return Ok(json!({ "status": "cancelled" }));
             }
@@ -865,6 +800,17 @@ async fn owner_auth_pairing_inner(
             let (cert, min_rev) = ctx.run_blocking(move |d, oid| {
                 renew_device_in(
                     &d, &oid, &current_cert, &renew_pop_sig, iat, &nonce, default_key_store(), now_unix_ms(),
+                )
+            }).await?;
+            Ok(json!({ "cert": cert, "minRevocationRev": min_rev }))
+        }
+        OwnerPairingRequest::AttestRemoteBot {
+            current_cert, attest_sig, machine_id, bot_pub_key, device_label, iat, nonce,
+        } => {
+            let (cert, min_rev) = ctx.run_blocking(move |d, oid| {
+                attest_remote_bot_in(
+                    &d, &oid, &current_cert, &attest_sig, &machine_id, &bot_pub_key, &device_label,
+                    iat, &nonce, default_key_store(), now_unix_ms(),
                 )
             }).await?;
             Ok(json!({ "cert": cert, "minRevocationRev": min_rev }))
@@ -917,6 +863,18 @@ async fn owner_auth_sync_local_daemon_inner(
 ) -> Result<OwnerTrustBridgeResult, String> {
     let ctx = CmdCtx::guard(&window)?;
     let mode = request.mode.as_str();
+    if matches!(mode, "read_bot_key" | "install_bot_cert") {
+        let target = crate::local_bridge::resolve_bridge_target(Some(&ctx.owner_id))
+            .ok_or_else(|| "[bridge_unavailable] local daemon bridge target unavailable".to_string())?;
+        let res = if mode == "read_bot_key" {
+            read_local_daemon_bot_key(&target, &ctx.owner_id).await
+        } else {
+            let cert = request.cert.as_ref().ok_or_else(|| "[bridge_rejected] missing machine bot cert".to_string())?;
+            install_local_daemon_bot_cert(&target, cert).await
+        };
+        crate::local_bridge::ensure_active_account_unchanged(&ctx.owner_id, ctx.auth_gen)?;
+        return res;
+    }
     if !matches!(mode, "bootstrap" | "enable" | "rebind" | "commit_primary") {
         return Err(format!("unsupported local daemon sync mode: {mode}"));
     }

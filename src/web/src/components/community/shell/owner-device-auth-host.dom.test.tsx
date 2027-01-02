@@ -6,6 +6,7 @@ import {
   OWNER_DEVICE_CERT_HINT_PREFIX,
   clearDesktopOwnerAuthCaches,
   dispatchIncomingOwnerSecurityChangedFrame,
+  emitOwnerTrustedDevicesChanged,
   getAccountProtectionEnabled,
   rememberActiveOwnerUserId,
   resetOwnerStubForTest,
@@ -55,6 +56,7 @@ const mocks = vi.hoisted(() => ({
   sendDeviceChallenge: vi.fn(() => true),
   sendDeviceApprove: vi.fn(() => true),
   sendDeviceReject: vi.fn(() => true),
+  syncSecondaryDesktopBotCertIfNeeded: vi.fn(async () => "ok" as "ok" | "skipped" | "offline"),
   syncDesktopInventorySnapshot: vi.fn(async () => Date.now() as number | null),
 }))
 
@@ -128,6 +130,7 @@ vi.mock("@/lib/owner-auth/owner-signer", async (importOriginal) => ({
   sendDeviceChallenge: mocks.sendDeviceChallenge,
   sendDeviceApprove: mocks.sendDeviceApprove,
   sendDeviceReject: mocks.sendDeviceReject,
+  syncSecondaryDesktopBotCertIfNeeded: mocks.syncSecondaryDesktopBotCertIfNeeded,
   subscribeOwnerDeviceFrames: (cb: DeviceFrameListener) => {
     mocks.deviceFrameListener = cb
     return () => { if (mocks.deviceFrameListener === cb) mocks.deviceFrameListener = null }
@@ -1113,5 +1116,150 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it("syncs inventory on onOwnerTrustedDevicesChanged and triggers Path A secondary bot cert sync on mount & post-pairing", async () => {
+    mocks.isDesktopOwnerAuthAvailable.mockReturnValue(true)
+    mocks.accessConnected = true
+    mocks.syncDesktopInventorySnapshot.mockClear()
+    mocks.syncSecondaryDesktopBotCertIfNeeded.mockClear()
+    setActiveOwnerWsSender(mocks.wsSend)
+    rememberActiveOwnerUserId("u-sec-bot")
+    setAccountProtectionEnabled("u-sec-bot", true)
+
+    const secPrimary = await createOwnerKeyFixture("u-sec-bot")
+    const secOther = await createOwnerKeyFixture("u-sec-bot")
+    const now = Date.now()
+    const validSecondaryCert = await secPrimary.issueCert({
+      devicePubKey: secOther.pubKey,
+      deviceKeyId: secOther.keyId,
+      deviceLabel: "Secondary Mac",
+      allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+      issuedAt: now - 1_000,
+      expiresAt: now + 10 * 86_400_000,
+      enrolledAt: now - 1_000,
+      maxLifetimeExp: now + 80 * 86_400_000,
+    })
+    mocks.getDesktopOwnerState.mockResolvedValue(secOther.makeDesktopState([], 0, { isPrimary: false }))
+    mocks.getStoredDeviceAuth.mockResolvedValue({
+      deviceId: "dev_sec_1",
+      deviceKeyId: secOther.keyId,
+      devicePubKey: secOther.pubKey,
+      deviceLabel: "Secondary Mac",
+      ownerUserId: "u-sec-bot",
+      ownerRootPubKey: secPrimary.pubKey,
+      minRevocationRev: 0,
+      cert: validSecondaryCert,
+    })
+    const { server: signedServer } = await secPrimary.makeSignedInventory("Mac Studio", 0, [])
+    mocks.apiFetch.mockResolvedValue(signedServer)
+
+    // 1. Paired secondary_desktop triggers syncSecondaryDesktopBotCertIfNeeded on check + catches unexpected errors safely.
+    mocks.syncSecondaryDesktopBotCertIfNeeded.mockRejectedValueOnce(new Error("transient bridge err"))
+    const { qc, view } = renderHost(<OwnerDeviceAuthHost viewerId="u-sec-bot" />)
+    const invSpy = vi.spyOn(qc, "invalidateQueries")
+    await waitFor(() => expect(mocks.syncSecondaryDesktopBotCertIfNeeded).toHaveBeenCalledWith("u-sec-bot"))
+    await waitFor(() => expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "owner_security.secondary_bot_sync",
+      outcome: "error",
+      errorCode: "sync_failed",
+    })))
+
+    // 2. onOwnerTrustedDevicesChanged triggers syncDesktopInventorySnapshot + invalidates inventory query.
+    mocks.syncDesktopInventorySnapshot.mockClear()
+    invSpy.mockClear()
+    act(() => { emitOwnerTrustedDevicesChanged() })
+    await waitFor(() => expect(mocks.syncDesktopInventorySnapshot).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(invSpy).toHaveBeenCalled())
+    view.unmount()
+
+    // 3. Completing manual secondary-desktop pairing triggers syncSecondaryDesktopBotCertIfNeeded immediately.
+    mocks.syncSecondaryDesktopBotCertIfNeeded.mockClear()
+    mocks.syncSecondaryDesktopBotCertIfNeeded.mockResolvedValue("ok")
+    mocks.getStoredDeviceAuth.mockResolvedValue(null)
+    setDesktopRole("u-sec-bot", "secondary_desktop")
+    let resolveApproval!: (v: unknown) => void
+    mocks.requestDeviceApproval.mockImplementationOnce(() => ({
+      requestId: "req_sec_pair_1",
+      promise: new Promise((r) => { resolveApproval = r }),
+      submitCode: vi.fn(async () => undefined),
+      cancel: vi.fn(),
+    }))
+    const { view: view2 } = renderHost(
+      <OwnerDeviceAuthHost
+        viewerId="u-sec-bot"
+        initialAuthEvent={{ kind: "message", scope: "message:send", pathname: "/c/test" }}
+        onlineAccount={false}
+      />,
+    )
+    const dialog = await waitFor(() => view2.getByTestId("device-verification-blocking-dialog"))
+    const buttons = Array.from(dialog.querySelectorAll("button"))
+    const sendBtn = buttons.find((b) => !b.disabled)
+    expect(sendBtn).toBeDefined()
+    fireEvent.click(sendBtn!)
+    await waitFor(() => expect(mocks.requestDeviceApproval).toHaveBeenCalledTimes(1))
+    act(() => {
+      resolveApproval({
+        cert: validSecondaryCert,
+        ownerRootPubKey: secPrimary.pubKey,
+        minRevocationRev: 0,
+      })
+    })
+    await waitFor(() => expect(mocks.syncSecondaryDesktopBotCertIfNeeded).toHaveBeenCalledWith("u-sec-bot"))
+    view2.unmount()
+  })
+
+  it("P1-2: parses structured TauriCommandError device_revoked during silent renewal and sends revoked reject", async () => {
+    mocks.isDesktopOwnerAuthAvailable.mockReturnValue(true)
+    mocks.accessConnected = true
+    mocks.sendDeviceReject.mockClear()
+    mocks.trackAnalyticsEvent.mockClear()
+    rememberActiveOwnerUserId("u-1")
+    setDesktopRole("u-1", "main_computer")
+
+    const { desktopState, server } = await primary.makeSignedInventory("Main Mac", 1, [])
+    mocks.getDesktopOwnerState.mockResolvedValue(desktopState)
+    mocks.apiFetch.mockResolvedValue(server)
+    mocks.renewDeviceCertOnDesktop.mockRejectedValueOnce({
+      code: "device_revoked",
+      message: "[device_revoked] device key has been revoked",
+    })
+
+    const now = Date.now()
+    const revokedCert = await primary.issueCert({
+      devicePubKey: other.pubKey,
+      deviceKeyId: other.keyId,
+      deviceLabel: "Revoked Box",
+      allowedScopes: ["bot:message"],
+      issuedAt: now - 10 * 86_400_000,
+      expiresAt: now + 2 * 86_400_000,
+    })
+
+    const { view } = renderHost(<OwnerDeviceAuthHost viewerId="u-1" onlineAccount={false} />)
+    await waitFor(() => expect(mocks.deviceFrameListener).not.toBeNull())
+    act(() => {
+      mocks.deviceFrameListener?.({
+        type: "owner_device:request",
+        requestId: "bren_revoked_ipc_1",
+        kind: "renew",
+        devicePubKey: other.pubKey,
+        deviceKeyId: other.keyId,
+        deviceLabel: "Revoked Box",
+        currentCert: revokedCert,
+        renewPopSig: "R".repeat(86),
+        iat: now,
+        nonce: "nonce_revoked_ipc_1234",
+      })
+    })
+    await waitFor(() => expect(mocks.sendDeviceReject).toHaveBeenCalledWith({
+      requestId: "bren_revoked_ipc_1",
+      reason: "revoked",
+    }))
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "owner_security.silent_renew",
+      outcome: "error",
+      errorCode: "device_revoked",
+    }))
+    view.unmount()
   })
 })

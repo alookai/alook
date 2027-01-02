@@ -3,7 +3,7 @@ import {
 } from "#paraglide/messages/community_machines_owner_protection_check_failed"
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared/mode"
 import {
-  OwnerDeviceWsFrameSchema, computeSha256Hex, normalizeOwnerSignedPayload,
+  OWNER_PAIR_SESSION_TTL_MS, OwnerDeviceWsFrameSchema, computeSha256Hex, normalizeOwnerSignedPayload,
   type OwnerAuthEnvelope, type OwnerAuthScope, type OwnerCertAllowedScopes,
   type OwnerDeviceCert, type OwnerDeviceWsFrame, type OwnerMessageAuthInput,
   type OwnerRevocationList, type OwnerSignedPayload,
@@ -15,16 +15,36 @@ import { isOutdatedNativeError, parseTauriCommandError } from "@/lib/community/n
 import { formatTauriCommandErrorCode } from "@/lib/community/native-error-messages"
 import {
   CHANNEL_MSG_RE, FORWARD_MSG_RE, OwnerEgressDeniedError, emitOwnerAuthRequired,
-  gateUserWsOutboundFrame, getAccountProtectionEnabled, getActiveOwnerUserId,
-  getActiveOwnerWsSender, getDesktopRole, getOwnerAccountEpoch,
-  getPersistedAccountProtectionHint, hasAuthorizedDeviceCertHint,
-  isOwnerSigningActive, isPlainRecord, normalizeOwnerAuthPath, readOwnerSignContext,
+  emitOwnerTrustedDevicesChanged, gateUserWsOutboundFrame, getAccountProtectionEnabled,
+  getActiveOwnerUserId, getActiveOwnerWsSender, getDesktopRole, getOwnerAccountEpoch,
+  getPersistedAccountProtectionHint, hasAuthorizedDeviceCertHint, isOwnerSigningActive,
+  isPlainRecord, normalizeOwnerAuthPath, readOwnerSignContext,
   registerIncomingOwnerDeviceDispatcher, registerOwnerCacheClearer, rememberActiveOwnerUserId,
   setAccountProtectionEnabled, setDesktopRole, setDeviceCertHint, stripOwnerSignContext,
 } from "./egress-stub"
 import {
-  getStoredDeviceAuth, handleOwnerDeviceWsFrame, randomBase64Url, signEnvelopeWithDeviceCert,
+  getStoredDeviceAuth, handleOwnerDeviceWsFrame, randomBase64Url,
+  requestSecondaryBotAttestation, signEnvelopeWithDeviceCert,
 } from "./device-auth"
+
+export type RemoteMachineBotApprovalOutcome = {
+  machineId: string
+  cert: OwnerDeviceCert
+  minRevocationRev: number
+}
+export type RemoteMachineBotApprovalHandle = {
+  requestId: string
+  machineId: string
+  code: string
+  command: string
+  expiresAt: number
+  promise: Promise<RemoteMachineBotApprovalOutcome>
+  cancel: () => void
+}
+export type SecondaryBotSyncOutcome = "ok" | "skipped" | "offline"
+type BotAttestRequestFrame = Extract<OwnerDeviceWsFrame, { type: "owner_device:request" }> & {
+  kind: "bot_attest"
+}
 
 type RejectFrame = Extract<OwnerDeviceWsFrame, { type: "owner_device:reject" }>
 type ResponderFrame = Extract<
@@ -53,7 +73,7 @@ export type DesktopOwnerStateSnapshot = {
 type DesktopStartPairingResult =
   | {
     status: "started"; requestId: string; code: string; pakeA: string
-    ownerRootPubKey: string; rootKeyId: string; desktopLabel?: string
+    ownerRootPubKey: string; rootKeyId: string; desktopLabel?: string; deviceLabel?: string
   }
   | { status: "cancelled" }
 type DesktopFinishPairingResult =
@@ -78,7 +98,7 @@ export type DesktopStageQrDeviceResult =
 const BRACKET_CODE_RE = /^\[([a-z0-9_]+)\]/
 const IPC_ERROR_CODES = new Set([
   "keychain_locked", "keychain_unavailable", "devices_store_corrupt", "outdated_native",
-  "bridge_unavailable", "bridge_rejected", "sign_failed", "renew_failed", "device_revoked",
+  "bridge_unavailable", "bridge_rejected", "sign_failed", "renew_failed", "attest_failed", "device_revoked",
   "crl_refresh_failed", "ipc_failed", "bridge_bootstrap_failed",
 ])
 
@@ -179,6 +199,11 @@ export const finishDevicePairingOnDesktop = (input: {
 export const renewDeviceCertOnDesktop = (input: {
   currentCert: OwnerDeviceCert; renewPopSig: string; iat: number; nonce: string
 }) => invokePairing<DesktopRenewDeviceCertResult>("renewDevice", input, true, (r) => isPlainRecord(r.cert))
+
+const attestRemoteBotOnDesktop = (input: {
+  currentCert: OwnerDeviceCert; attestSig: string; machineId: string
+  botPubKey: string; deviceLabel: string; iat: number; nonce: string
+}) => invokePairing<DesktopRenewDeviceCertResult>("attestRemoteBot", input, true, (r) => isPlainRecord(r.cert))
 
 export const revokeDeviceOnDesktop = (deviceKeyId: string) => invokePairing<DesktopRevokeDeviceResult>(
   "revokeDevice", { deviceKeyId }, true, (r) => r.status === "revoked" || r.status === "cancelled",
@@ -284,6 +309,7 @@ export function handleIncomingOwnerDeviceFrame(msg: unknown): void {
   const parsed = OwnerDeviceWsFrameSchema.safeParse(msg)
   if (!parsed.success) return
   const frame = parsed.data
+  if (interceptRemoteBotFrame(frame)) return
   if (
     frame.type === "owner_device:request"
     || frame.type === "owner_device:submit"
@@ -309,7 +335,8 @@ function sendResponderFrame(frame: Record<string, unknown>): boolean {
 }
 
 export const sendDeviceChallenge = (p: {
-  requestId: string; ownerRootPubKey: string; rootKeyId: string; pakeA: string; desktopLabel?: string
+  requestId: string; ownerRootPubKey: string; rootKeyId: string; pakeA: string
+  desktopLabel?: string; targetMachineId?: string; deviceLabel?: string
 }): boolean => sendResponderFrame({ type: "owner_device:challenge", ...p })
 export const sendDeviceApprove = (p: {
   requestId: string; ownerRootPubKey: string; cert: OwnerDeviceCert; minRevocationRev?: number; confirmA?: string
@@ -317,6 +344,247 @@ export const sendDeviceApprove = (p: {
 export const sendDeviceReject = (p: {
   requestId: string; reason?: RejectFrame["reason"]; attemptsLeft?: number
 }): boolean => sendResponderFrame({ type: "owner_device:reject", ...p })
+
+const BOT_CERT_RENEW_WINDOW_MS = 7 * 86_400_000
+const SECONDARY_ATTEST_TIMEOUT_MS = 15_000
+const REMOTE_MACHINE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+type RemoteBotSession = {
+  epoch: number
+  machineId: string
+  deviceLabel: string
+  ownerRootPubKey: string
+  finishing: boolean
+  onWrongCode?: (attemptsLeft: number) => void
+  timer: ReturnType<typeof setTimeout>
+  resolve: (out: RemoteMachineBotApprovalOutcome) => void
+  reject: (err: Error) => void
+}
+const activeRemoteBotApprovals = new Map<string, RemoteBotSession>()
+const attestInFlightByOwner = new Map<string, Promise<SecondaryBotSyncOutcome>>()
+const trackBotOp = (name: string, outcome: "ok" | "error", errorCode?: string) =>
+  trackAnalyticsEvent({ kind: "operation", name, outcome, ...(errorCode ? { errorCode } : {}) })
+const syncLocalBot = <T>(request: Record<string, unknown>, rethrow = false) =>
+  invokeOwnerAuth<T>("owner_auth_sync_local_daemon", { request }, rethrow)
+
+function clearRemoteBotSessions(): void {
+  for (const s of activeRemoteBotApprovals.values()) {
+    clearTimeout(s.timer)
+    s.reject(new Error("Account session changed"))
+  }
+  activeRemoteBotApprovals.clear()
+  attestInFlightByOwner.clear()
+}
+registerOwnerCacheClearer(clearRemoteBotSessions)
+
+function failRemoteBot(
+  id: string, err: Error, rejectReason?: "invalid" | "expired" | "cancelled" | "too_many_attempts",
+  errorCode?: string, attemptsLeft?: number, cancelChallenge = true,
+): void {
+  const s = activeRemoteBotApprovals.get(id)
+  if (!s) return
+  clearTimeout(s.timer)
+  activeRemoteBotApprovals.delete(id)
+  if (cancelChallenge) void cancelDeviceChallengeOnDesktop(id).catch(() => {})
+  if (rejectReason) {
+    try {
+      sendDeviceReject({
+        requestId: id, reason: rejectReason, ...(attemptsLeft !== undefined ? { attemptsLeft } : {}),
+      })
+    } catch {}
+  }
+  if (errorCode) trackBotOp("owner_auth.remote_bot_approve", "error", errorCode)
+  s.reject(err)
+}
+
+export async function handleRemoteBotAttestFrame(frame: BotAttestRequestFrame): Promise<boolean> {
+  if (!isDesktopOwnerAuthAvailable()) return false
+  const epoch = getOwnerAccountEpoch()
+  const state = await getDesktopOwnerState().catch(() => null)
+  if (epoch !== getOwnerAccountEpoch()) return false
+  if (!state?.isPrimary || (frame.currentCert && state.rootKeyId !== frame.currentCert.issuerKeyId)) return false
+  try {
+    if (!frame.currentCert || !frame.attestSig || !frame.machineId || !frame.botPubKey
+      || frame.iat === undefined || !frame.nonce) throw new Error("malformed")
+    const res = await attestRemoteBotOnDesktop({
+      currentCert: frame.currentCert, attestSig: frame.attestSig, machineId: frame.machineId,
+      botPubKey: frame.botPubKey, deviceLabel: frame.deviceLabel, iat: frame.iat, nonce: frame.nonce,
+    })
+    if (epoch !== getOwnerAccountEpoch()) return false
+    if (!res) throw new Error("attest_failed")
+    sendDeviceApprove({
+      requestId: frame.requestId, ownerRootPubKey: state.rootPubKey,
+      cert: res.cert, minRevocationRev: res.minRevocationRev,
+    })
+    emitOwnerTrustedDevicesChanged()
+    trackBotOp("owner_auth.remote_bot_attest_respond", "ok")
+  } catch (err) {
+    if (epoch !== getOwnerAccountEpoch()) return false
+    const p = parseTauriCommandError(err)
+    const rev = p.code === "device_revoked" || p.message.includes("[device_revoked]")
+    sendDeviceReject({ requestId: frame.requestId, reason: rev ? "revoked" : "invalid" })
+    trackBotOp("owner_auth.remote_bot_attest_respond", "error", rev ? "revoked" : "invalid")
+  }
+  return true
+}
+
+function interceptRemoteBotFrame(frame: OwnerDeviceWsFrame): boolean {
+  if (frame.type === "owner_device:request" && frame.kind === "bot_attest") {
+    void handleRemoteBotAttestFrame({ ...frame, kind: "bot_attest" }).catch(() => {})
+    return true
+  }
+  const id = frame.requestId
+  const remote = activeRemoteBotApprovals.get(id)
+  if (!remote) return false
+  if (frame.type === "owner_device:submit") {
+    if (remote.finishing) return true
+    remote.finishing = true
+    void finishDevicePairingOnDesktop({
+      requestId: id, devicePubKey: frame.devicePubKey,
+      deviceLabel: remote.deviceLabel, pakeB: frame.pakeB, confirmB: frame.confirmB,
+    }).then((res) => {
+      if (activeRemoteBotApprovals.get(id) !== remote || remote.epoch !== getOwnerAccountEpoch()) return
+      if (!res) throw new Error("Failed finishing remote bot pairing")
+      if (res.status === "wrong_code") {
+        remote.finishing = false
+        sendDeviceReject({ requestId: id, reason: "wrong_code", attemptsLeft: res.attemptsLeft })
+        return remote.onWrongCode?.(res.attemptsLeft)
+      }
+      if (res.status === "too_many_attempts") {
+        return failRemoteBot(
+          id, new Error("Too many incorrect pairing codes"), "too_many_attempts", "too_many_attempts", 0, false,
+        )
+      }
+      if (res.status !== "approved") return
+      clearTimeout(remote.timer)
+      activeRemoteBotApprovals.delete(id)
+      sendDeviceApprove({
+        requestId: id, ownerRootPubKey: remote.ownerRootPubKey,
+        cert: res.cert, minRevocationRev: res.minRevocationRev, confirmA: res.confirmA,
+      })
+      emitOwnerTrustedDevicesChanged()
+      trackBotOp("owner_auth.remote_bot_approve", "ok")
+      remote.resolve({ machineId: remote.machineId, cert: res.cert, minRevocationRev: res.minRevocationRev })
+    }).catch((err) => {
+      if (activeRemoteBotApprovals.get(id) !== remote || remote.epoch !== getOwnerAccountEpoch()) return
+      failRemoteBot(
+        id, err instanceof Error ? err : new Error("Remote bot approval failed"), "invalid", "finish_error",
+      )
+    })
+    return true
+  }
+  if (frame.type === "owner_device:reject" || (frame.type === "owner_device:status" && frame.status !== "pending")) {
+    const isRej = frame.type === "owner_device:reject"
+    failRemoteBot(
+      id, new Error(`Remote bot approval ${isRej ? `rejected (${frame.reason ?? "denied"})` : frame.status}`),
+      undefined, isRej ? undefined : frame.status,
+    )
+    return true
+  }
+  return false
+}
+
+export async function startRemoteMachineBotApproval(input: {
+  machineId: string
+  machineLabel: string
+  timeoutMs?: number
+  onWrongCode?: (attemptsLeft: number) => void
+}): Promise<RemoteMachineBotApprovalHandle | null> {
+  if (!isDesktopOwnerAuthAvailable()) return null
+  const machineId = input.machineId.trim()
+  if (!REMOTE_MACHINE_ID_RE.test(machineId)) throw new Error("Invalid machineId")
+  const rawLabel = (input.machineLabel.trim() || `Machine ${machineId}`).slice(0, 120)
+  const requestId = `rbot_${randomBase64Url(12)}`
+  const epoch = getOwnerAccountEpoch()
+  const started = await startDevicePairingOnDesktop({
+    requestId, deviceLabel: rawLabel, requestedScopes: ["bot:message"],
+  })
+  if (!started || started.status === "cancelled") return null
+  if (epoch !== getOwnerAccountEpoch()) {
+    void cancelDeviceChallengeOnDesktop(requestId).catch(() => {})
+    return null
+  }
+  const deviceLabel = started.deviceLabel ?? rawLabel
+  const ttlMs = input.timeoutMs ?? OWNER_PAIR_SESSION_TTL_MS
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const promise = new Promise<RemoteMachineBotApprovalOutcome>((resolve, reject) => {
+    timer = setTimeout(
+      () => failRemoteBot(requestId, new Error("Remote bot approval timed out"), "expired"), ttlMs,
+    )
+    activeRemoteBotApprovals.set(requestId, {
+      epoch, machineId, deviceLabel, ownerRootPubKey: started.ownerRootPubKey,
+      finishing: false, onWrongCode: input.onWrongCode, resolve, reject, timer,
+    })
+  })
+  const cleanupUnsent = () => {
+    if (timer) clearTimeout(timer)
+    activeRemoteBotApprovals.delete(requestId)
+    void cancelDeviceChallengeOnDesktop(requestId).catch(() => {})
+  }
+  let sent = false
+  try {
+    sent = sendDeviceChallenge({
+      requestId, ownerRootPubKey: started.ownerRootPubKey, rootKeyId: started.rootKeyId,
+      pakeA: started.pakeA, targetMachineId: machineId, deviceLabel,
+    })
+  } catch (err) {
+    cleanupUnsent()
+    throw err
+  }
+  if (!sent) {
+    cleanupUnsent()
+    throw new Error("WebSocket is not connected")
+  }
+  return {
+    requestId, machineId, code: started.code, expiresAt: Date.now() + ttlMs, promise,
+    command: `npx --yes @alook/daemon@latest daemon pair-bots --code ${started.code} --id ${machineId}`,
+    cancel: () => failRemoteBot(requestId, new Error("Remote bot approval cancelled"), "cancelled"),
+  }
+}
+
+export async function syncSecondaryDesktopBotCertIfNeeded(
+  ownerUserId?: string, options?: { nowMs?: number; timeoutMs?: number },
+): Promise<SecondaryBotSyncOutcome> {
+  const ownerId = ownerUserId?.trim() || getActiveOwnerUserId()
+  if (!isDesktopOwnerAuthAvailable() || !ownerId || getDesktopRole(ownerId) !== "secondary_desktop") return "skipped"
+  const existing = attestInFlightByOwner.get(ownerId)
+  if (existing) return existing
+  const epoch = getOwnerAccountEpoch()
+  const run = (async (): Promise<SecondaryBotSyncOutcome> => {
+    const nowMs = options?.nowMs ?? Date.now()
+    const info = await syncLocalBot<{
+      status: string; pubKey?: string; machineId?: string; botPubKey?: string
+      botKeyId?: string; botCertExpiresAt?: number
+    }>({ mode: "read_bot_key" }).catch(() => null)
+    if (epoch !== getOwnerAccountEpoch()) return "skipped"
+    if (!info || info.status !== "ready" || !info.machineId || !info.botPubKey || !info.botKeyId || !info.pubKey
+      || (info.botCertExpiresAt && info.botCertExpiresAt - nowMs >= BOT_CERT_RENEW_WINDOW_MS)) return "skipped"
+    try {
+      const res = await requestSecondaryBotAttestation({
+        ownerUserId: ownerId, expectedRootPubKey: info.pubKey, machineId: info.machineId,
+        botKeyId: info.botKeyId, botPubKey: info.botPubKey, nowMs,
+        timeoutMs: options?.timeoutMs ?? SECONDARY_ATTEST_TIMEOUT_MS, send: sendResponderFrame,
+      })
+      if (epoch !== getOwnerAccountEpoch()) return "skipped"
+      if (!res.ok) {
+        if (res.reason === "root_mismatch") trackBotOp("owner_auth.secondary_bot_attest", "error", "root_mismatch")
+        return "skipped"
+      }
+      const ok = (await syncLocalBot<{ status: string }>({ mode: "install_bot_cert", cert: res.cert }, true))?.status
+        === "installed"
+      if (epoch !== getOwnerAccountEpoch()) return "skipped"
+      trackBotOp("owner_auth.secondary_bot_attest", ok ? "ok" : "error", ok ? undefined : "install_failed")
+      return ok ? "ok" : "skipped"
+    } catch (err) {
+      if (epoch !== getOwnerAccountEpoch()) return "skipped"
+      const msg = err instanceof Error ? err.message : String(err ?? "")
+      const offline = msg.includes("not connected") || msg.includes("desktop_offline") || msg.includes("timed out")
+      trackBotOp("owner_auth.secondary_bot_attest", "error", offline ? "offline" : "failed")
+      return offline ? "offline" : "skipped"
+    }
+  })().finally(() => { if (attestInFlightByOwner.get(ownerId) === run) attestInFlightByOwner.delete(ownerId) })
+  attestInFlightByOwner.set(ownerId, run)
+  return run
+}
 
 type OwnerProtectionProbe = () => Promise<{ inventory?: { rootKeyId?: string | null } } | null | undefined>
 
@@ -651,4 +919,5 @@ export function resetOwnerSignerForTest(): void {
   bootstrapInFlight = null
   protectionProbeInFlight.clear()
   serverRootKeyIdByOwner.clear()
+  clearRemoteBotSessions()
 }

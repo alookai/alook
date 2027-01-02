@@ -98,7 +98,17 @@ describe("cli-daemon-commands owner security subcommands coverage", () => {
     expect((await runCli(["daemon", "revoke-owner-device", "--json", "{bad", "--base-dir", baseDir])).error)
       .toBeDefined();
 
-    // 5. daemon pair-bots error path (missing saved machine in empty dir -> throws CliError cleanly)
+    // 5. daemon pair-bots error paths: neither --code nor --ws-url, --code without running bridge, and --ws-url empty dir
+    const missingOpts = await runCli(["daemon", "pair-bots", "--base-dir", baseDir]);
+    expect(missingOpts.error).toBeDefined();
+    expect(String(missingOpts.error)).toMatch(/either --code <6-digit> or --ws-url <url>/);
+
+    const codeNoBridge = await runCli([
+      "daemon", "pair-bots", "--code", "123456", "--id", MACHINE_ID, "--base-dir", baseDir,
+    ]);
+    expect(codeNoBridge.error).toBeDefined();
+    expect(String(codeNoBridge.error)).toMatch(/running daemon bridge not found|failed connecting/i);
+
     const emptyDir = tmp.mkDir();
     expect((await runCli([
       "daemon", "pair-bots", "--ws-url", "ws://127.0.0.1:0", "--token", "tok_1", "--base-dir", emptyDir,

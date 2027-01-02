@@ -14,24 +14,22 @@ export * from "../contracts/machine-accounts-contract";
 import type { OwnerSecurityBlockFrame } from "../contracts/owner-security-blocks";
 export * from "../contracts/owner-security-blocks";
 import { UntrustedRuntimeConfigSchema } from "./runtime-config-schema";
-import {
-  AgentWakeCommandSchema,
-  LocalWakesArraySchema,
-  MAX_LOCAL_WAKE_FRAMES,
-  UnreadNoticeSchema,
-} from "./local-wakes";
 export {
   AgentWakeCommandSchema,
   LocalWakesArraySchema,
   MAX_LOCAL_WAKE_FRAMES,
   UnreadNoticeSchema,
-};
+} from "./local-wakes";
 import { EmailApproveSendCommandSchema, EmailConnectCommandSchema, type EmailApproveSendResultFrame, type EmailConnectResultFrame } from "../contracts/email-trigger-contract";
 import { ImConfigSyncCommandSchema, ImQrStartCommandSchema, type ExternalSendRequest, type ImCommand, type ImStatusFrame } from "../contracts/im-contract";
 import {
   OwnerAuthEnvelopeSchema, OwnerRevocationListHostCommandSchema,
   type MachineBotReadyFields, type OwnerAuthEnvelope, type OwnerRevocationListHostCommand,
 } from "../contracts/owner-auth-envelope";
+import {
+  OwnerBotCertHostCommandSchema,
+  type OwnerBotCertHostCommand,
+} from "../contracts/owner-bot-cert-contract";
 export * from "../contracts/im-contract";
 import type { BotFeedbackInput } from "./feedback";
 import type { ForwardRequest } from "./forward";
@@ -788,7 +786,7 @@ interface BotLifecycleProfileFields {
 
 export type HostCommand =
   | { type: "machine:heartbeat"; nonce: string }
-  | OwnerRevocationListHostCommand
+  | OwnerRevocationListHostCommand | OwnerBotCertHostCommand
   | RuntimeModelDiscoveryCommand
   | PiiCommand
   | LocalTriggerCommand
@@ -1277,6 +1275,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   }),
   DiagnosticCollectCommandSchema,
   OwnerRevocationListHostCommandSchema,
+  ...OwnerBotCertHostCommandSchema.options,
   ...RemoteClonesHostCommandSchema.options,
 ]);
 

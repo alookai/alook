@@ -3,6 +3,7 @@ import { homedir } from "os";
 import { join, resolve } from "node:path";
 import { createBuiltinAgentDriverSdk, scrubAgentDriverDiagnosticText } from "@alook/agent-driver/host";
 import { formatHandle } from "@alook/shared/lib/discriminator";
+import type { BotPairCodeResult } from "../auth/owner-bot-cert-renew.js";
 import { attachOwnerSecurityBlockReplay } from "../auth/owner-security-block-log.js";
 import {
   AccountAutoSwitchCoordinator,
@@ -129,7 +130,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let localClonesRef: ReturnType<typeof createDaemonLocalCloneRuntime> | null = null;
   let localTriggersRef: LocalTriggerManager | null = null;
   let prepareUnreadDeliveryRef: PrepareUnreadDeliveryController | null = null;
-  let wsHandlersRef: { onOwnerTrustChanged: () => void; onBotsCacheAdded: () => void } | null = null;
+  let wsHandlersRef: {
+    onOwnerTrustChanged: () => void;
+    onBotsCacheAdded: () => void;
+    completeRemoteBotPair?: (code: string) => Promise<BotPairCodeResult>;
+  } | null = null;
 
   const telemetryDir = opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase;
   const legacyTelemetryDir = resolve(telemetryDir) !== resolve(workingDirectoryBase)
@@ -352,6 +357,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     nativeRebindSecret: opts.nativeRebindSecret,
     getPrevImConfig: (botId, triggerId) => imConnectorManager.getTriggerConfig(botId, triggerId),
     onTelemetry: telemetry.recordOpTelemetry,
+    onMachineAuthRotated: () => router?.notifyOwnerTrustChanged(),
   });
   const e2eeKeyFile = opts.machineId ? `e2ee-key-${opts.machineId}.json` : "e2ee-key.json";
   const e2eeKey = loadOrCreateMachineE2eeKey(
@@ -837,7 +843,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     opts, channel, imConnectorManager, runtimeUpdater, accountsService, localPiiStore, localTriggers, inboxAckBeacons,
     selfMachineId: opts.machineId, e2eeKey, peerKeyPinStore, replayGuard: tunnelReplayGuard,
     protectedTransferDirs,
-    ...(ownerIngress ? { ownerIngress } : {}),
+    ...(ownerIngress ? { ownerIngress, onBotCertInstalled: () => router?.notifyOwnerTrustChanged() } : {}),
+    hostname: opts.hostname,
     onOpTelemetry: telemetry.recordOpTelemetry,
     recordPiiTelemetry: telemetry.recordPiiTelemetry,
     onRpcStart: () => { activeRpcOps += 1; },
@@ -861,6 +868,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,
   });
+  if (wsHandlersRef.completeRemoteBotPair) localServices.completeRemoteBotPair = wsHandlersRef.completeRemoteBotPair;
 
   telemetry.startQuotaRefreshTimer();
   telemetry.startOpTelemetryTimer();

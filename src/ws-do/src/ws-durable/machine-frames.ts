@@ -4,6 +4,7 @@ import { handleAccountsResultFrame } from "./machine-accounts"
 import { handleEmailApproveSendResultFrame, handleEmailConnectResultFrame, handleImStatusFrame } from "./machine-im"
 import { handleRuntimeModelsFrame } from "./machine-models"
 import { handleMachineTunnelUplinkFrame } from "./machine-control"
+import { handleOwnerBotCertMachineFrame } from "./owner-machine-bot-cert"
 import { handleOwnerSecurityBlockFrame } from "./owner-security-blocks"
 import { setBoundedMapEntry } from "./bounded-map"
 import {
@@ -141,6 +142,10 @@ export async function handleCommunityMachineMessage(
       return
     case "owner:security_block":
       await handleOwnerSecurityBlockFrame(context, parsed, identity)
+      return
+    case "owner:bot_cert_renew":
+    case "owner:bot_cert_submit":
+      await handleOwnerBotCertMachineFrame(context, parsed, identity)
       return
     default:
       return

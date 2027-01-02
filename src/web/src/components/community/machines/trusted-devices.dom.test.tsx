@@ -582,7 +582,11 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
       ...devA, deviceKeyId: "F".repeat(22), deviceLabel: "VPS Bot",
       allowedScopes: ["bot:message"] as ["bot:message"], lastActiveAt: 0,
     }
-    const signed2 = await primaryKey.makeSignedInventory("Main Mac", 2, [devA, devBotOnly])
+    const devRestricted = {
+      ...devA, deviceKeyId: "G".repeat(22), deviceLabel: "Legacy Phone",
+      allowedScopes: ["pii:manage"] as ["pii:manage"], lastActiveAt: 0,
+    }
+    const signed2 = await primaryKey.makeSignedInventory("Main Mac", 2, [devA, devBotOnly, devRestricted])
     mocks.isTauri = false
     mocks.isDesktop = false
     mocks.desktopAvailable = false
@@ -597,9 +601,10 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
       },
     })
     const { view: webProofView } = renderWithQc(<Probe />)
-    await waitFor(() => expect(latest.trustedDevices).toHaveLength(2))
+    await waitFor(() => expect(latest.trustedDevices).toHaveLength(3))
     expect(latest.trustedDevices[0]!.current).toBe(true)
-    expect(latest.trustedDevices[1]!.needsUpdate).toBe(true)
+    expect(latest.trustedDevices[1]!.needsUpdate).toBe(false)
+    expect(latest.trustedDevices[2]!.needsUpdate).toBe(true)
     fireEvent.click(webProofView.getByText("remove"))
     expect(mocks.toastError).toHaveBeenCalled()
     fireEvent.click(webProofView.getByText("retry"))

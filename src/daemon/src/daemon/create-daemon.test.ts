@@ -7185,4 +7185,89 @@ describe("local triggers daemon lifecycle wiring", () => {
       expect(sends).toHaveLength(2);
     });
   });
+
+  it("wires completeRemoteBotPair and onBotCertInstalled through createDaemon local bridge and WS channel", async () => {
+    const net = await import("node:net");
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const { OwnerTrustStore } = await import("../auth/owner-trust-store.js");
+    const { generateEd25519KeyPair, makeDeviceCert } = await import("../auth/owner-auth.test-helpers.js");
+    const dataDir = makeTempWorkdir("remote-bot-pair-e2e-");
+    const trustDir = mkdtempSync(join(tmpdir(), "alook-daemon-bot-pair-"));
+    try {
+      const root = generateEd25519KeyPair();
+      const ownerTrustStore = new OwnerTrustStore({
+        daemonDir: trustDir,
+        machineId: "cm_bot_pair_e2e",
+      });
+      ownerTrustStore.bootstrap({
+        ownerUserId: "u_owner_pair",
+        ownerRootPubKey: root.pubKey,
+        ownerHandle: "alex#1024",
+      });
+      const ma = ownerTrustStore.ensureMachineAuthKey()!;
+
+      await withDaemon({
+        machineKey: "cmk_bot_pair_e2e",
+        machineId: "cm_bot_pair_e2e",
+        daemonDataDir: dataDir,
+        ownerTrustStore,
+        minimal: true,
+      }, async ({ daemon, ws, frames }) => {
+        const endpoint = daemon.localBridge?.endpoint;
+        expect(endpoint).toBeTruthy();
+        const token = fs.readFileSync(path.join(dataDir, "local-bridge.token"), "utf8").trim();
+
+        // 1. Calling complete-bot-pair via live local bridge invokes createDaemon's completeRemoteBotPair wiring.
+        const body = JSON.stringify({ code: "123456", machineId: "cm_bot_pair_e2e" });
+        const rawReq = [
+          "POST /v1/owner-trust/complete-bot-pair HTTP/1.1",
+          "Host: localhost",
+          "Connection: close",
+          `Authorization: Bearer ${token}`,
+          "Content-Type: application/json",
+          `Content-Length: ${Buffer.byteLength(body)}`,
+          "",
+          body,
+        ].join("\r\n");
+        const response = await new Promise<{ status: number; json: Record<string, unknown> }>((resolve, reject) => {
+          const chunks: Buffer[] = [];
+          const sock = net.createConnection(endpoint!, () => sock.write(rawReq));
+          sock.on("data", (chunk: Buffer) => chunks.push(chunk));
+          sock.on("error", reject);
+          sock.on("end", () => {
+            const full = Buffer.concat(chunks).toString("utf8");
+            const [head, payload = ""] = full.split("\r\n\r\n");
+            resolve({ status: Number(head?.split(" ")[1] ?? 0), json: JSON.parse(payload) as Record<string, unknown> });
+          });
+        });
+        expect(response.status).toBe(400);
+        expect(response.json.code).toBe("NO_ACTIVE_CHALLENGE");
+
+        // 2. Installing a bot:message cert over WS triggers onBotCertInstalled -> fresh HostReady with cert expiry.
+        const now = Date.now();
+        const botCert = makeDeviceCert({
+          root,
+          device: ma,
+          ownerUserId: "u_owner_pair",
+          allowedScopes: ["bot:message"],
+          issuedAt: now,
+          expiresAt: now + 14 * 86_400_000,
+        });
+        ws.emit("message", JSON.stringify({
+          type: "owner:bot_cert_install",
+          requestId: "bren_e2e_1",
+          cert: botCert,
+        }));
+        await vi.waitFor(() => {
+          expect(frames()).toContainEqual(expect.objectContaining({
+            type: "ready",
+            machineBotCertExpiresAt: botCert.expiresAt,
+          }));
+        }, { timeout: 3_000 });
+      });
+    } finally {
+      rmSync(trustDir, { recursive: true, force: true });
+    }
+  });
 });

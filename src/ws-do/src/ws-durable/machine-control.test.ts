@@ -10,6 +10,7 @@ import {
   PiiCommandSchema,
 } from "@alook/shared"
 import {
+  OWNER_BOT_CERT_CAPABILITY,
   OWNER_SIG_ENFORCED_CAPABILITY,
   OWNER_SIG_VERIFY_CAPABILITY,
 } from "@alook/shared/owner-auth"
@@ -1225,19 +1226,26 @@ describe("on-demand model discovery dispatch", () => {
             CONTROL_HEARTBEAT_CAPABILITY,
             OWNER_SIG_VERIFY_CAPABILITY,
             OWNER_SIG_ENFORCED_CAPABILITY,
+            OWNER_BOT_CERT_CAPABILITY,
           ],
           pinnedRootKeyId,
           runningAgents: [],
         }),
       )
-      const attachment = ws.deserializeAttachment() as { ownerSig?: boolean; ownerSigEnforced?: boolean }
+      const attachment = ws.deserializeAttachment() as {
+        ownerSig?: boolean
+        ownerSigEnforced?: boolean
+        ownerBotCert?: boolean
+      }
       expect(attachment.ownerSig).toBe(true)
       expect(attachment.ownerSigEnforced).toBe(true)
+      expect(attachment.ownerBotCert).toBe(true)
       const readyMeta = mockUpsertMachineByMachineId.mock.calls.at(-1)?.[3] as {
         metadata?: string
       } | undefined
       const meta = readyMeta?.metadata ? JSON.parse(readyMeta.metadata) : null
       expect(meta?.ownerSecurity?.pinnedRootKeyId).toBe(pinnedRootKeyId)
+      expect(meta?.ownerSecurity?.ownerBotCert).toBe(true)
 
       // P1-3b: steady-state online HostReady with changed pinnedRootKeyId broadcasts community:machine.updated
       const nextRootKeyId = "Q".repeat(22)
@@ -1514,5 +1522,104 @@ describe("on-demand model discovery dispatch", () => {
       expect(wireLegacy.ownerAuth).toBeUndefined()
       expect(PiiCommandSchema.omit({ ownerAuth: true }).safeParse(wireLegacy).success).toBe(true)
     })
+
+    it(
+      "R2 P1-2: broadcasts community:machine.updated when machineBotCertExpiresAt or machineBotKeyId changes on an already-online machine",
+      async () => {
+        const ownerId = "u_bot_cert_live_refresh"
+        const machineId = "cm_online_pinned_1"
+        const rootKeyId = "R".repeat(22)
+        const botKeyId1 = "B".repeat(22)
+        const botKeyId2 = "C".repeat(22)
+        const exp1 = 1_800_000_000_000
+        const exp2 = 1_801_000_000_000
+        const caps = [
+          CONTROL_HEARTBEAT_CAPABILITY, OWNER_SIG_VERIFY_CAPABILITY,
+          OWNER_SIG_ENFORCED_CAPABILITY, OWNER_BOT_CERT_CAPABILITY,
+        ]
+        const mkMeta = (extra?: Record<string, unknown>) => JSON.stringify({
+          ownerSecurity: {
+            ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true, ownerBotCert: true,
+            pinnedRootKeyId: rootKeyId, ...extra,
+          },
+        })
+        const node = createConnectedMachineDO({ userId: ownerId, machineId })
+
+        const hasMachineUpdated = async () => {
+          const bodies = await Promise.all(
+            mockStubFetch.mock.calls.map(async (call) => {
+              const arg = call[0]
+              if (arg instanceof Request) return arg.clone().text()
+              return String((call[1] as { body?: unknown } | undefined)?.body ?? "")
+            }),
+          )
+          return bodies.some((body) => body.includes("community:machine.updated"))
+        }
+
+        // 1. Steady-state ready with newly installed bot cert (expiresAt + keyId added) -> broadcasts MACHINE_UPDATED.
+        mockUpsertMachineByMachineId.mockResolvedValueOnce({
+          machine: {
+            id: machineId, userId: ownerId, status: "online", availableRuntimes: [], daemonVersion: "27.1.102",
+            metadata: mkMeta({ machineBotKeyId: botKeyId1, machineBotCertExpiresAt: exp1 }),
+          },
+          priorStatus: "online", priorAvailableRuntimes: [], priorDaemonVersion: "27.1.102",
+          priorMetadata: mkMeta(),
+        })
+        mockStubFetch.mockClear()
+        await node.durable.webSocketMessage(node.ws as never, JSON.stringify({
+          type: "ready", runtimeReport: [], capabilities: caps, runningAgents: [], daemonVersion: "27.1.102",
+          pinnedRootKeyId: rootKeyId, machineBotKeyId: botKeyId1, machineBotCertExpiresAt: exp1,
+        }))
+        expect(await hasMachineUpdated()).toBe(true)
+
+        // 2. Steady-state ready with renewed machineBotCertExpiresAt -> broadcasts MACHINE_UPDATED.
+        mockUpsertMachineByMachineId.mockResolvedValueOnce({
+          machine: {
+            id: machineId, userId: ownerId, status: "online", availableRuntimes: [], daemonVersion: "27.1.102",
+            metadata: mkMeta({ machineBotKeyId: botKeyId1, machineBotCertExpiresAt: exp2 }),
+          },
+          priorStatus: "online", priorAvailableRuntimes: [], priorDaemonVersion: "27.1.102",
+          priorMetadata: mkMeta({ machineBotKeyId: botKeyId1, machineBotCertExpiresAt: exp1 }),
+        })
+        mockStubFetch.mockClear()
+        await node.durable.webSocketMessage(node.ws as never, JSON.stringify({
+          type: "ready", runtimeReport: [], capabilities: caps, runningAgents: [], daemonVersion: "27.1.102",
+          pinnedRootKeyId: rootKeyId, machineBotKeyId: botKeyId1, machineBotCertExpiresAt: exp2,
+        }))
+        expect(await hasMachineUpdated()).toBe(true)
+
+        // 3. Steady-state ready with rotated machineBotKeyId -> broadcasts MACHINE_UPDATED.
+        mockUpsertMachineByMachineId.mockResolvedValueOnce({
+          machine: {
+            id: machineId, userId: ownerId, status: "online", availableRuntimes: [], daemonVersion: "27.1.102",
+            metadata: mkMeta({ machineBotKeyId: botKeyId2, machineBotCertExpiresAt: exp2 }),
+          },
+          priorStatus: "online", priorAvailableRuntimes: [], priorDaemonVersion: "27.1.102",
+          priorMetadata: mkMeta({ machineBotKeyId: botKeyId1, machineBotCertExpiresAt: exp2 }),
+        })
+        mockStubFetch.mockClear()
+        await node.durable.webSocketMessage(node.ws as never, JSON.stringify({
+          type: "ready", runtimeReport: [], capabilities: caps, runningAgents: [], daemonVersion: "27.1.102",
+          pinnedRootKeyId: rootKeyId, machineBotKeyId: botKeyId2, machineBotCertExpiresAt: exp2,
+        }))
+        expect(await hasMachineUpdated()).toBe(true)
+
+        // 4. Identical metadata -> no redundant MACHINE_UPDATED broadcast.
+        mockUpsertMachineByMachineId.mockResolvedValueOnce({
+          machine: {
+            id: machineId, userId: ownerId, status: "online", availableRuntimes: [], daemonVersion: "27.1.102",
+            metadata: mkMeta({ machineBotKeyId: botKeyId2, machineBotCertExpiresAt: exp2 }),
+          },
+          priorStatus: "online", priorAvailableRuntimes: [], priorDaemonVersion: "27.1.102",
+          priorMetadata: mkMeta({ machineBotKeyId: botKeyId2, machineBotCertExpiresAt: exp2 }),
+        })
+        mockStubFetch.mockClear()
+        await node.durable.webSocketMessage(node.ws as never, JSON.stringify({
+          type: "ready", runtimeReport: [], capabilities: caps, runningAgents: [], daemonVersion: "27.1.102",
+          pinnedRootKeyId: rootKeyId, machineBotKeyId: botKeyId2, machineBotCertExpiresAt: exp2,
+        }))
+        expect(await hasMachineUpdated()).toBe(false)
+      },
+    )
   })
 })

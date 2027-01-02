@@ -162,7 +162,7 @@ pub struct OwnerStateSnapshot {
     pub signed_inventory: Option<OwnerAuthEnvelope>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OwnerTrustBridgeResult {
     pub status: String,
@@ -174,6 +174,14 @@ pub struct OwnerTrustBridgeResult {
     pub state: Option<OwnerStateSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daemon_synced: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_pub_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_key_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_cert_expires_at: Option<u64>,
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {

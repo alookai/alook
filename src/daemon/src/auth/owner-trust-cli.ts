@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as os from "node:os";
 import * as readline from "node:readline";
 import { BUSINESS_SCHEMA_VERSION, type DaemonImTriggerConfig } from "@alook/shared";
@@ -12,6 +13,9 @@ import {
   verifySpake2ConfirmA,
 } from "@alook/shared/owner-auth";
 import { stripTrailingSlashes } from "../credentials/credential-broker.js";
+import { resolveLocalBridgePath, resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
+import { readPrivateRegularFile } from "../cli/private-json-file.js";
+import { LOCAL_BRIDGE_EXPECTED_OWNER_HEADER } from "../daemon/local-bridge-server.js";
 import {
   DEFAULT_BASE_DIR,
   credentialFilePathByMachineId,
@@ -395,4 +399,53 @@ export async function daemonPairBots(opts: {
     ws.addEventListener("error", () => finish(new Error("WebSocket error during bot pairing")));
     ws.addEventListener("close", () => finish(new Error("WebSocket closed before pairing completed")));
   });
+}
+
+/** Complete a Main-Computer-initiated bot:message pairing via the running daemon's local bridge. */
+export async function daemonPairBotsViaLocalBridge(opts: {
+  code: string; id?: string; baseDir?: string; socketPath?: string; authToken?: string; timeoutMs?: number;
+}): Promise<{ machineId: string; certExpiresAt: number }> {
+  const digits = opts.code.replace(/\D/g, "");
+  if (!OWNER_PAIR_CODE_RE.test(digits)) throw new Error("pairing code must be 6 digits");
+  const { baseDir, machineId, store } = resolveTrustStore(opts);
+  const st = store.getStatus();
+  if (!st.pinned || "corrupt" in st) throw new Error(`machine '${machineId}' is not pinned; trust-owner first`);
+  const socketPath = resolveLocalBridgePath({ explicitPath: opts.socketPath, daemonDataDir: baseDir });
+  if (!socketPath) throw new Error("unable to resolve running daemon local bridge socket path");
+  let token = opts.authToken?.trim() ?? "";
+  if (!token) {
+    const tp = resolveLocalBridgeTokenPath({ socketPath, daemonDataDir: baseDir });
+    const read = tp ? readPrivateRegularFile(tp, 4096) : null;
+    token = read?.ok ? read.text.trim() : "";
+    if (!token) throw new Error(`running daemon bridge not found at ${socketPath}; start the daemon first`);
+  }
+  const owner = (readCredentialFile(credentialFilePathByMachineId(baseDir, machineId))?.ownerUserId
+    ?? st.trust.ownerUserId).trim();
+  const payload = Buffer.from(JSON.stringify({ code: digits, machineId }), "utf8");
+  const { status, body } = await new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+    const req = http.request({
+      socketPath, path: "/v1/owner-trust/complete-bot-pair", method: "POST", timeout: opts.timeoutMs ?? 20_000,
+      headers: {
+        "content-type": "application/json", "content-length": String(payload.byteLength),
+        authorization: `Bearer ${token}`, ...(owner ? { [LOCAL_BRIDGE_EXPECTED_OWNER_HEADER]: owner } : {}),
+      },
+    }, (res) => {
+      let raw = "";
+      res.setEncoding("utf8").on("data", (c: string) => { raw += c; }).on("end", () => {
+        let body: Record<string, unknown> = {};
+        try {
+          const v: unknown = JSON.parse(raw);
+          if (v && typeof v === "object" && !Array.isArray(v)) body = v as Record<string, unknown>;
+        } catch {}
+        resolve({ status: res.statusCode ?? 500, body });
+      });
+    });
+    req.on("timeout", () => req.destroy(new Error("timed out waiting for daemon bot pairing confirmation")))
+      .on("error", (err) => reject(new Error(`failed connecting to running daemon bridge: ${err.message}`)))
+      .end(payload);
+  });
+  if (status === 200 && body.ok === true && typeof body.certExpiresAt === "number") {
+    return { machineId, certExpiresAt: body.certExpiresAt };
+  }
+  throw new Error(typeof body.error === "string" && body.error ? body.error : `bot pairing failed (HTTP ${status})`);
 }

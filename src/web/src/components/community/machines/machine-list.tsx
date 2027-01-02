@@ -16,7 +16,6 @@ import {
 } from "#paraglide/messages/community_machines_mobile_computer_nearby"
 import { community_machines_needs_agent_copy } from "#paraglide/messages/community_machines_needs_agent_copy"
 import { community_machines_ready_for_bots_suffix } from "#paraglide/messages/community_machines_ready_for_bots_suffix"
-import { community_machines_update_dialog_desc } from "#paraglide/messages/community_machines_update_dialog_desc"
 import {
   community_onboarding_machine_gallery_title,
 } from "#paraglide/messages/community_onboarding_machine_gallery_title"
@@ -45,6 +44,7 @@ import type { MachineSummary } from "@/hooks/community/use-machines"
 import { useDesktopLocalReconnect, useLocalDaemonState } from "@/hooks/community/use-desktop-local-daemon"
 import {
   cleanupDeletedLocalMachine,
+  findLocalMachineForAccount,
   findOwnedLocalMachine,
   isDesktopLocalDaemonSupported,
 } from "@/lib/community/desktop-local-daemon"
@@ -74,7 +74,7 @@ import { machineName } from "@/lib/community/bots/machine-name"
 import { MachineCard } from "./machine-card"
 import { MachineDeleteDialog } from "./machine-delete-dialog"
 import { MACHINE_LIST_HEADING_CLASSES, MachineListSkeleton } from "./machine-list-skeleton"
-import { MachineRefreshDialog } from "./machine-refresh-dialog"
+import { MachineRefreshDialog, MachineUpdateDialog } from "./machine-refresh-dialog"
 import { PairMachineSheet, type PairMachineSheetMode } from "./pair-machine-sheet"
 import {
   captureMachinesPublication,
@@ -151,7 +151,7 @@ const MachineConnectTile = createPreloadableLazy(
   { silent: true },
 ).Component
 
-export { MachineListSkeleton }
+export { MachineListSkeleton, MachineUpdateDialog }
 
 function latchOnboardingForAccount(accountId: string | null | undefined): void {
   if (!accountId) return
@@ -165,31 +165,6 @@ export function canUpdateMachine(
   controllerMode: AlookMode,
 ): boolean {
   return controllerMode !== "dev" && isOnlineUpdatableMachine(machine, latestVersion)
-}
-
-export function MachineUpdateDialog({
-  machine,
-  onOpenChange,
-  onConfirm,
-}: {
-  machine: MachineSummary | null
-  onOpenChange: (open: boolean) => void
-  onConfirm: (machine: MachineSummary) => void
-}) {
-  return (
-    <ConfirmDialog
-      alert
-      open={!!machine}
-      onOpenChange={onOpenChange}
-      title={msg.community_machines_list_update_confirm_title({
-        machineName: machine ? machineName(machine) : msg.community_machines_this_computer(),
-      })}
-      description={community_machines_update_dialog_desc()}
-      confirmLabel={msg.community_machines_list_install_update()}
-      confirmTestId={tid.machineUpdateConfirm}
-      onConfirm={() => { if (machine) onConfirm(machine) }}
-    />
-  )
 }
 
 export function MachineList({ onBack }: { onBack?: () => void } = {}) {
@@ -773,6 +748,14 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                   refreshing={pendingCommands.get(m.id) === "refresh"}
                   suppressEmptyRuntimeNotice={showNeedsAgentStrip}
                   verifiedOwnerRoot={verifiedOwnerRoot}
+                  isLocalMachine={Boolean(
+                    findLocalMachineForAccount(localDaemonState.localMachines, m.id, accountId)
+                    || (localDaemonState.autoPairedMachine?.accountId === accountId
+                      && localDaemonState.autoPairedMachine?.machineId === m.id),
+                  )}
+                  onBotApproved={() => {
+                    void queryClient.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
+                  }}
                   onUpdate={
                     canUpdateMachine(m, latestVersion, controllerMode)
                       ? () => setConfirmUpdate(m)

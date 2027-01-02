@@ -18,6 +18,7 @@ import type { LocalTriggerManager } from "../triggers/manager.js";
 import type { BotWriteFence } from "./daemon-bot-sync.js";
 import type { RuntimeReprobeResult } from "./runtime-self-heal.js";
 import type { OwnerBotProfilePin } from "../auth/owner-trust-store.js";
+import type { BotPairCodeResult } from "../auth/owner-bot-cert-renew.js";
 import type { DaemonGateway } from "../auth/daemon-gateway.js";
 import type { TransferProtectedDirs } from "../credentials/remote-transfer.js";
 
@@ -80,6 +81,7 @@ export interface DaemonLocalServices {
     seedBotProfiles?: Record<string, OwnerBotProfilePin>;
     seedImTriggers: DaemonImTriggerConfig[];
   };
+  completeRemoteBotPair?: (code: string) => Promise<BotPairCodeResult>;
   wakeIngress: (frame: unknown) => Promise<LocalWakeIngressOutcome>;
   reprobeRuntimes?: () => Promise<RuntimeReprobeResult>;
   getWakeCounters?: () => LocalWakeBoundaryCounters;

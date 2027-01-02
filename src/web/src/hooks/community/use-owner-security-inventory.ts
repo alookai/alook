@@ -4,7 +4,11 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { CancelledError, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import * as m from "#paraglide/messages"
 import { isDesktop, isTauri } from "@alook/shared/mode"
-import type { OwnerRevocationList, OwnerSecurityInventory } from "@alook/shared/owner-auth"
+import {
+  isBotMessageCertScopes,
+  type OwnerRevocationList,
+  type OwnerSecurityInventory,
+} from "@alook/shared/owner-auth"
 import { toast } from "sonner"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { isAbortError } from "@/lib/errors"
@@ -573,6 +577,7 @@ export function useOwnerSecurityInventory({
     current: Boolean(d?.localKeyId && item.deviceKeyId === d.localKeyId),
     needsUpdate:
       Array.isArray(item.allowedScopes)
+      && !isBotMessageCertScopes(item.allowedScopes)
       && !(item.allowedScopes as readonly string[]).includes("message:send"),
   }))
 

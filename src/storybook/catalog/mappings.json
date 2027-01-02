@@ -1814,6 +1814,20 @@
     ],
     "reason": "The authored stories mount OwnerMessageBlockedNotice and RecentSecurityBlocksSection across desktop light/dark and mobile viewports."
   },
+  "src/web/src/components/community/machines/remote-bot-approval-alert.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-remote-bot-approval--desktop-states-light",
+        "region": "In-place MachineCard remote bot approval states (idle, command, errors, and #12 mutual exclusion)"
+      },
+      {
+        "story": "web-business-remote-bot-approval--mobile-states-light",
+        "region": "Mobile 390px in-place command wrapping, wrong-code feedback, and error states"
+      }
+    ],
+    "reason": "The authored stories mount RemoteBotApprovalAlert inside MachineCard across desktop light/dark and mobile 390px viewports."
+  },
   "src/web/src/components/community/machines/use-message-list-security-block-alerts.tsx": {
     "kind": "composition",
     "examples": [
