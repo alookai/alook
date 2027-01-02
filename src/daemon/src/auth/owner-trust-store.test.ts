@@ -862,11 +862,20 @@ describe("OwnerTrustStore V2", () => {
     expect(tightStore.bootstrap({
       ownerUserId: OWNER_ID, ownerRootPubKey: root.pubKey, seedBotProfiles: nearCapProfiles,
     })).toMatchObject({ ok: true });
-    for (let i = 0; i < 40; i += 1) {
+    const tightSeed = Array.from({ length: 36 }, (_, i) => ({
+      botId: "b_0", scheduleId: `ev_tight_${i}`, title: `T${i}`, description: `D${i}`, sourceMessageRef: "",
+    }));
+    tightStore.seedAuthorizedSchedules(tightSeed);
+    expect(Object.keys(tightStore.getStatus().trust!.authorizedSchedules).length).toBe(36);
+    for (let i = 36; i < 42; i += 1) {
       tightStore.recordAuthorizedSchedule("b_0", `ev_tight_${i}`, { title: `T${i}`, description: `D${i}` }, true);
     }
     expect(fs.statSync(tightStore.trustFilePath).size).toBeLessThanOrEqual(256 * 1024);
-    expect(tightStore.getStatus()).toMatchObject({ pinned: true });
+    const tightReloaded = new OwnerTrustStore({ daemonDir: tightDir, machineId: MACHINE_ID, now: () => now });
+    expect(tightReloaded.getStatus()).toMatchObject({ pinned: true });
+    const tightPins = tightReloaded.getStatus().trust!.authorizedSchedules;
+    expect(tightPins["b_0:ev_tight_0"]).toBeUndefined();
+    expect(tightPins["b_0:ev_tight_41"]).toBeDefined();
   });
 
   it("enforces ?creatorId isolation, one-shot schedulesSeeded across rebind, and 256 digest-only pins < 75 KiB", async () => {
@@ -934,19 +943,143 @@ describe("OwnerTrustStore V2", () => {
       fetchSpy.mockRestore();
     }
 
-    // 256 digest-only schedule pins stay strictly < 70 KiB (well under 256 KiB OWNER_TRUST_MAX_BYTES!)
-    for (let i = 0; i < 260; i += 1) {
-      gw.recordAuthorizedSchedule(
-        "bot_1", `sch_cap_${i}`,
-        { title: `Task ${i}`, description: "x".repeat(4000), sourceMessageRef: `/.dm/gus#1813#${i + 1}` },
+    // 256 digest-only schedule pins stay strictly < 75 KiB (well under 256 KiB OWNER_TRUST_MAX_BYTES!)
+    // Bulk-seed 254 pins across 4 bots (64+64+64+62 honoring MAX_SEED_SCHEDULES_PER_BOT=64) in 1 atomic write,
+    // then cross the 256 cap via 6 real DaemonGateway -> OwnerTrustStore -> fsyncSync writes.
+    const capDir = tmp.mkDir();
+    const capStore = new OwnerTrustStore({ daemonDir: capDir, machineId: MACHINE_ID, now: () => now });
+    expect(capStore.bootstrap({
+      ownerUserId: OWNER_ID,
+      ownerRootPubKey: root.pubKey,
+      seedBotIds: ["bot_1", "bot_2", "bot_3", "bot_4"],
+    })).toMatchObject({ ok: true });
+    const capGw = new DaemonGateway(capStore);
+    const largeDesc = "x".repeat(4000);
+    const seedBotIds = ["bot_1", "bot_2", "bot_3", "bot_4"] as const;
+    const bulkItems = Array.from({ length: 254 }, (_, i) => ({
+      botId: seedBotIds[Math.floor(i / 64)]!,
+      scheduleId: `sch_cap_${i}`,
+      title: `Task ${i}`,
+      description: largeDesc,
+      sourceMessageRef: `/.dm/gus#1813#${i + 1}`,
+    }));
+    capStore.seedAuthorizedSchedules(bulkItems);
+    expect(Object.keys(capStore.getStatus().trust!.authorizedSchedules).length).toBe(254);
+    for (let i = 254; i < 260; i += 1) {
+      capGw.recordAuthorizedSchedule(
+        "bot_1",
+        `sch_cap_${i}`,
+        { title: `Task ${i}`, description: largeDesc, sourceMessageRef: `/.dm/gus#1813#${i + 1}` },
         true,
       );
     }
-    const trustSize = fs.statSync(store.trustFilePath).size;
+    const trustSize = fs.statSync(capStore.trustFilePath).size;
     expect(trustSize).toBeLessThan(75 * 1024);
-    const reloaded = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => now });
+    expect(fs.readFileSync(capStore.trustFilePath, "utf8")).not.toContain("x".repeat(100));
+    const reloaded = new OwnerTrustStore({ daemonDir: capDir, machineId: MACHINE_ID, now: () => now });
     expect(reloaded.getStatus()).toMatchObject({ pinned: true });
-    expect(Object.keys(reloaded.getStatus().trust!.authorizedSchedules).length).toBe(256);
+    const reloadedPins = reloaded.getStatus().trust!.authorizedSchedules;
+    expect(Object.keys(reloadedPins).length).toBe(256);
+    for (let i = 0; i < 4; i += 1) expect(reloadedPins[`bot_1:sch_cap_${i}`]).toBeUndefined();
+    expect(reloadedPins["bot_1:sch_cap_4"]).toBeDefined();
+    expect(reloadedPins["bot_1:sch_cap_259"]).toBeDefined();
+    const reloadedGw = new DaemonGateway(reloaded);
+    expect(reloadedGw.gateWsCommand(makeSchedCmd("sch_cap_259", "Task 259", largeDesc, { seq: 260 })).ok).toBe(true);
+    expect(reloadedGw.gateWsCommand(makeSchedCmd("sch_cap_0", "Task 0", largeDesc, { seq: 1 })).ok).toBe(false);
+  });
+
+  it(
+    "refreshes trustCache on writeTrustAtomic without re-reading unchanged files and fails closed on overwrite",
+    () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(NOW);
+      const dir = tmp.mkDir();
+      const store = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => Date.now() });
+      const root1 = generateEd25519KeyPair();
+      const root2 = generateEd25519KeyPair();
+      expect(store.bootstrap({ ownerUserId: OWNER_ID, ownerRootPubKey: root1.pubKey }).ok).toBe(true);
+      expect(store.getStatus().pinned).toBe(true);
+
+      const origOpen = nodeFs.openSync;
+      const origLstat = nodeFs.lstatSync;
+      const mutableFs = nodeFs as unknown as {
+        openSync: typeof nodeFs.openSync;
+        lstatSync: typeof nodeFs.lstatSync;
+      };
+      let trustReads = 0;
+      mutableFs.openSync = ((...args: Parameters<typeof nodeFs.openSync>) => {
+        if (String(args[0]) === store.trustFilePath) trustReads += 1;
+        return origOpen(...args);
+      }) as typeof nodeFs.openSync;
+      syncBuiltinESMExports();
+      try {
+        // Consecutive atomic writes + forceStat status checks reuse the populated trustCache with 0 disk re-reads
+        store.recordAuthorizedBot("bot_a", { name: "Alpha" });
+        store.recordAuthorizedBot("bot_b", { name: "Beta" });
+        expect(store.getStatus(true).trust?.authorizedBots["bot_b"]?.name).toBe("Beta");
+        expect(trustReads).toBe(0);
+
+        // External overwrite (different content + size) invalidates cache on forceStat and reloads new root
+        const overwritten = { ...store.getStatus().trust!, ownerRootPubKey: root2.pubKey, rootKeyId: root2.keyId };
+        fs.writeFileSync(store.trustFilePath, `${JSON.stringify(overwritten)}\n`, "utf8");
+        vi.advanceTimersByTime(2_000);
+        expect(store.getStatus(true).trust?.ownerRootPubKey).toBe(root2.pubKey);
+        expect(trustReads).toBe(1);
+
+        // Same-size/same-mtime external overwrite with adjacent 64-bit NTFS bigint inode still invalidates cache
+        const realStat = origLstat(store.trustFilePath, { bigint: true });
+        let fakeIno = 75_153_818_782_543_070n;
+        let lstatMode: "normal" | "bigint" | "bad_size" | "non_file" | "throw" = "bigint";
+        mutableFs.lstatSync = ((...args: Parameters<typeof nodeFs.lstatSync>) => {
+          if (String(args[0]) === store.trustFilePath && (args[1] as fs.StatSyncOptions | undefined)?.bigint) {
+            if (lstatMode === "throw") throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+            if (lstatMode === "bad_size") {
+              return Object.assign(Object.create(Object.getPrototypeOf(realStat)), realStat, { size: 1n });
+            }
+            if (lstatMode === "non_file") {
+              return Object.assign(Object.create(Object.getPrototypeOf(realStat)), realStat, {
+                isFile: () => false,
+              });
+            }
+            if (lstatMode === "bigint") {
+              const cur = origLstat(store.trustFilePath, { bigint: true });
+              return Object.assign(Object.create(Object.getPrototypeOf(cur)), cur, { ino: fakeIno });
+            }
+          }
+          return origLstat(...args);
+        }) as typeof nodeFs.lstatSync;
+        syncBuiltinESMExports();
+
+        store.recordAuthorizedBot("bot_c", { name: "Gamma" });
+        const writesBeforeIno = trustReads;
+        const swapped = { ...store.getStatus().trust!, ownerRootPubKey: root1.pubKey, rootKeyId: root1.keyId };
+        fs.writeFileSync(store.trustFilePath, `${JSON.stringify(swapped)}\n`, "utf8");
+        fakeIno = 75_153_818_782_543_071n;
+        expect(store.getStatus(true).trust?.ownerRootPubKey).toBe(root1.pubKey);
+        expect(trustReads).toBe(writesBeforeIno + 1);
+
+        // Fallback when post-write lstatSync fails, sees non-file, or mismatched size -> trustCache stays null
+        for (const mode of ["bad_size", "non_file", "throw"] as const) {
+          lstatMode = mode;
+          store.recordAuthorizedBot(`bot_${mode}`, { name: mode });
+          lstatMode = "normal";
+          const beforeRead = trustReads;
+          expect(store.getStatus().trust?.authorizedBots[`bot_${mode}`]?.name).toBe(mode);
+          expect(trustReads).toBe(beforeRead + 1);
+        }
+
+        // External corruption still fails closed
+        fs.writeFileSync(store.trustFilePath, "{corrupt", "utf8");
+        expect(store.getStatus(true)).toMatchObject({ pinned: true, trust: null, corrupt: true });
+      } finally {
+        mutableFs.openSync = origOpen;
+        mutableFs.lstatSync = origLstat;
+        syncBuiltinESMExports();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("distinguishes adjacent 64-bit NTFS bigint inodes > Number.MAX_SAFE_INTEGER when validating trustCache", () => {

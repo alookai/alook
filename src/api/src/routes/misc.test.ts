@@ -239,6 +239,13 @@ describe("misc Phase 3 routes (releases, daemon, marketing, privacy, internal)",
     )
     expect(currentRes.status).toBe(204)
 
+    const legacyMsiRes = await app.request(
+      "https://alook.ai/api/desktop/update/windows/x86_64/1.0.0?bundle_type=msi",
+      undefined,
+      env,
+    )
+    expect(legacyMsiRes.status).toBe(204)
+
     const catalogRes = await app.request(
       "https://alook.ai/api/releases/catalog",
       undefined,

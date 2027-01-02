@@ -303,6 +303,12 @@ export class OwnerTrustStore {
     writePrivateTextAtomic(this.trustFilePath, serialized);
     this.trustCache = null;
     this.cachedBotSignerCert = null;
+    try {
+      const st = fs.lstatSync(this.trustFilePath, { bigint: true });
+      if (!st.isFile() || st.size !== BigInt(Buffer.byteLength(serialized, "utf8"))) return;
+      const state: LoadedTrust = { state: "pinned", trust: record };
+      this.trustCache = { state, mtimeNs: st.mtimeNs, size: st.size, ino: st.ino, checkedAt: Date.now() };
+    } catch {}
   }
 
   private updatePinnedTrust(mutator: (trust: OwnerTrustRecord) => OwnerTrustRecord | null): void {

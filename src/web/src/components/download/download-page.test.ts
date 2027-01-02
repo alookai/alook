@@ -94,7 +94,7 @@ describe("complete server-rendered download page", () => {
   it("keeps browsing/release fallbacks and store links when the catalog cannot load", () => {
     const html = renderToStaticMarkup(createElement(DownloadPageView, { catalog: { installers: [], unavailable: true } }))
     expect(html).toContain("We couldn&#x27;t load the download list.")
-    expect(html.match(/Not available right now/g)).toHaveLength(8)
+    expect(html.match(/Not available right now/g)).toHaveLength(7)
     const { window } = new JSDOM(html)
     try {
       expectStoreDestinations(window.document)

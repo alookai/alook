@@ -177,12 +177,13 @@ fn write_staged_artifact_creates_nested_cache_dir_and_cleanup_removes_temp_files
 
 #[test]
 fn silent_quit_install_policy_avoids_interactive_auth_prompts() {
-    assert!(can_install_silently_on_quit("windows", false, false));
-    assert!(can_install_silently_on_quit("macos", true, false));
-    assert!(!can_install_silently_on_quit("macos", false, false));
-    assert!(can_install_silently_on_quit("linux", false, true));
-    assert!(!can_install_silently_on_quit("linux", false, false));
-    assert!(!can_install_silently_on_quit("freebsd", true, true));
+    assert!(can_install_silently_on_quit("windows", true, false, false));
+    assert!(!can_install_silently_on_quit("windows", false, false, false));
+    assert!(can_install_silently_on_quit("macos", false, true, false));
+    assert!(!can_install_silently_on_quit("macos", false, false, false));
+    assert!(can_install_silently_on_quit("linux", false, false, true));
+    assert!(!can_install_silently_on_quit("linux", false, false, false));
+    assert!(!can_install_silently_on_quit("freebsd", true, true, true));
 }
 
 #[test]
@@ -318,12 +319,31 @@ fn native_update_menu_uses_each_platform_convention() {
 }
 
 #[test]
-fn tauri_config_sets_passive_windows_updater_install_mode() {
+fn tauri_config_hardens_updater_and_windows_nsis_bundle() {
     let config: serde_json::Value =
         serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
     assert_eq!(
         config["plugins"]["updater"]["windows"]["installMode"].as_str(),
         Some("passive")
+    );
+    assert_eq!(
+        config["plugins"]["updater"]["allowDowngrades"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        config["plugins"]["updater"]["requireSignedVersion"].as_bool(),
+        Some(true)
+    );
+    let win_config: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.windows.conf.json")).unwrap();
+    assert_eq!(win_config["bundle"]["targets"], serde_json::json!(["nsis"]));
+    assert_eq!(
+        win_config["bundle"]["windows"]["allowDowngrades"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        win_config["bundle"]["windows"]["nsis"]["installerHooks"].as_str(),
+        Some("windows/hooks.nsh")
     );
 }
 

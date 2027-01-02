@@ -649,6 +649,10 @@ fn atomic_install_handles_fresh_replace_non_precreated_backup_and_rollback() {
             Ok(())
         },
         |stage| verify_staged_bundle(stage, "ai.alook.desktop", parse_xml_bytes).map(|_| ()),
+        |existing| {
+            verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_xml_bytes)
+                .map(|_| ())
+        },
     )
     .unwrap();
     assert_eq!(
@@ -666,6 +670,10 @@ fn atomic_install_handles_fresh_replace_non_precreated_backup_and_rollback() {
             Ok(())
         },
         |stage| verify_staged_bundle(stage, "ai.alook.desktop", parse_xml_bytes).map(|_| ()),
+        |existing| {
+            verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_xml_bytes)
+                .map(|_| ())
+        },
         |from, to| {
             rename_calls += 1;
             if rename_calls == 1 {
@@ -695,6 +703,10 @@ fn atomic_install_handles_fresh_replace_non_precreated_backup_and_rollback() {
         APP_BUNDLE_NAME,
         |_src, _stage| Err("simulated ditto error".into()),
         |_stage| Ok(()),
+        |existing| {
+            verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_xml_bytes)
+                .map(|_| ())
+        },
     );
     assert!(copy_err.is_err());
     assert_eq!(
@@ -711,6 +723,10 @@ fn atomic_install_handles_fresh_replace_non_precreated_backup_and_rollback() {
             Ok(())
         },
         |stage| verify_staged_bundle(stage, "ai.alook.desktop", parse_xml_bytes).map(|_| ()),
+        |existing| {
+            verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_xml_bytes)
+                .map(|_| ())
+        },
     );
     assert!(verify_err.is_err());
     assert_eq!(
@@ -728,6 +744,10 @@ fn atomic_install_handles_fresh_replace_non_precreated_backup_and_rollback() {
             Ok(())
         },
         |stage| verify_staged_bundle(stage, "ai.alook.desktop", parse_xml_bytes).map(|_| ()),
+        |existing| {
+            verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_xml_bytes)
+                .map(|_| ())
+        },
         |from, to| {
             rollback_calls += 1;
             if rollback_calls == 2 {
@@ -757,6 +777,7 @@ fn atomic_install_handles_fresh_replace_non_precreated_backup_and_rollback() {
             APP_BUNDLE_NAME,
             |_src, _stage| Ok(()),
             |_stage| Ok(()),
+            |_existing| Ok(()),
         )
         .is_err());
 
@@ -769,9 +790,149 @@ fn atomic_install_handles_fresh_replace_non_precreated_backup_and_rollback() {
             APP_BUNDLE_NAME,
             |_src, _stage| Ok(()),
             |_stage| Ok(()),
+            |_existing| Ok(()),
         )
         .is_err());
     }
+}
+
+#[test]
+fn rejects_non_alook_existing_destination_and_toctou_backup_swap() {
+    let root = TempDir::new("dest-bundle-id-guard");
+    let source = root.path().join("SourceAlook.app");
+    create_fake_bundle(&source, "ai.alook.desktop", "Alook", "v-new");
+
+    for (label, bad_id) in [
+        ("foreign-id", "com.other.alook"),
+        ("case-mismatch", "AI.ALOOK.DESKTOP"),
+        ("padded-id", " ai.alook.desktop "),
+    ] {
+        let apps = root.path().join(label);
+        fs::create_dir(&apps).unwrap();
+        let dest = apps.join(APP_BUNDLE_NAME);
+        create_fake_bundle(&dest, bad_id, "Other", "keep");
+        let mut copied = false;
+        let err = install_bundle_atomically(
+            &source,
+            &apps,
+            APP_BUNDLE_NAME,
+            |_src, _stage| {
+                copied = true;
+                Ok(())
+            },
+            |_stage| Ok(()),
+            |existing| {
+                verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_xml_bytes)
+                    .map(|_| ())
+            },
+        );
+        assert!(err.is_err(), "{label} must be rejected");
+        assert!(!copied, "{label} must fail before staging copy");
+        assert_eq!(fs::read_to_string(dest.join("Contents/MacOS/Other")).unwrap(), "keep");
+    }
+
+    let missing_plist_apps = root.path().join("missing-plist");
+    let missing_dest = missing_plist_apps.join(APP_BUNDLE_NAME);
+    fs::create_dir_all(&missing_dest).unwrap();
+    fs::write(missing_dest.join("notes.txt"), "user-data").unwrap();
+    assert!(install_bundle_atomically(
+        &source,
+        &missing_plist_apps,
+        APP_BUNDLE_NAME,
+        |_src, _stage| panic!("copy must not run for non-bundle dir"),
+        |_stage| Ok(()),
+        |existing| {
+            verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_xml_bytes)
+                .map(|_| ())
+        },
+    )
+    .is_err());
+    assert_eq!(fs::read_to_string(missing_dest.join("notes.txt")).unwrap(), "user-data");
+
+    let malformed_apps = root.path().join("malformed-plist");
+    let malformed_dest = malformed_apps.join(APP_BUNDLE_NAME);
+    fs::create_dir_all(malformed_dest.join("Contents")).unwrap();
+    fs::write(malformed_dest.join("Contents/Info.plist"), "<broken").unwrap();
+    assert!(install_bundle_atomically(
+        &source,
+        &malformed_apps,
+        APP_BUNDLE_NAME,
+        |_src, _stage| panic!("copy must not run for malformed plist"),
+        |_stage| Ok(()),
+        |existing| {
+            verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_xml_bytes)
+                .map(|_| ())
+        },
+    )
+    .is_err());
+    assert_eq!(
+        fs::read_to_string(malformed_dest.join("Contents/Info.plist")).unwrap(),
+        "<broken"
+    );
+
+    #[cfg(unix)]
+    {
+        let symlink_plist_apps = root.path().join("symlink-plist");
+        let symlink_dest = symlink_plist_apps.join(APP_BUNDLE_NAME);
+        fs::create_dir_all(symlink_dest.join("Contents")).unwrap();
+        let outside_plist = root.path().join("outside.plist");
+        fs::write(&outside_plist, xml_bundle_plist("ai.alook.desktop", "Alook", "1.0")).unwrap();
+        std::os::unix::fs::symlink(&outside_plist, symlink_dest.join("Contents/Info.plist"))
+            .unwrap();
+        assert!(install_bundle_atomically(
+            &source,
+            &symlink_plist_apps,
+            APP_BUNDLE_NAME,
+            |_src, _stage| panic!("copy must not run for symlinked Info.plist"),
+            |_stage| Ok(()),
+            |existing| {
+                verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_xml_bytes)
+                    .map(|_| ())
+            },
+        )
+        .is_err());
+    }
+
+    let toctou_apps = root.path().join("toctou");
+    fs::create_dir(&toctou_apps).unwrap();
+    let toctou_dest = toctou_apps.join(APP_BUNDLE_NAME);
+    create_fake_bundle(&toctou_dest, "ai.alook.desktop", "Alook", "v-old");
+    let foreign_swap = root.path().join("ForeignSwap.app");
+    create_fake_bundle(&foreign_swap, "com.other.swapped", "Other", "precious");
+    let mut swap_step = 0usize;
+    let toctou_err = install_bundle_atomically_with_rename(
+        &source,
+        &toctou_apps,
+        APP_BUNDLE_NAME,
+        |_src, stage| {
+            create_fake_bundle(stage, "ai.alook.desktop", "Alook", "v-new");
+            Ok(())
+        },
+        |stage| verify_staged_bundle(stage, "ai.alook.desktop", parse_xml_bytes).map(|_| ()),
+        |existing| {
+            verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_xml_bytes)
+                .map(|_| ())
+        },
+        |from, to| {
+            swap_step += 1;
+            if swap_step == 1 {
+                fs::remove_dir_all(from).unwrap();
+                fs::rename(&foreign_swap, to).map_err(|error| error.to_string())
+            } else {
+                fs::rename(from, to).map_err(|error| error.to_string())
+            }
+        },
+    );
+    assert!(toctou_err.is_err());
+    assert_eq!(
+        fs::read_to_string(toctou_dest.join("Contents/MacOS/Other")).unwrap(),
+        "precious"
+    );
+    let entries: Vec<_> = fs::read_dir(&toctou_apps)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries, vec!["Alook.app"]);
 }
 
 #[test]

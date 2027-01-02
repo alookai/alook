@@ -13,7 +13,6 @@ const RELEASE_DOWNLOAD_TARGETS = [
   { id: "mac-arm", suffix: "_aarch64.dmg" },
   { id: "mac-intel", suffix: "_x64.dmg" },
   { id: "windows-exe", suffix: "_x64-setup.exe" },
-  { id: "windows-msi", suffix: "_x64_en-US.msi" },
   { id: "linux-deb", suffix: "_amd64.deb" },
   { id: "linux-rpm", suffix: ".x86_64.rpm" },
   { id: "linux-appimage", suffix: "_amd64.AppImage" },
@@ -22,6 +21,12 @@ const RELEASE_DOWNLOAD_TARGETS = [
   { id: "linux-arm64-appimage", suffix: "_aarch64.AppImage" },
   { id: "android-apk", suffix: "_android.apk" },
 ] as const
+
+export const RETIRED_DOWNLOAD_TARGET_IDS: ReadonlySet<string> = new Set(["windows-msi"])
+const RETIRED_DESKTOP_UPDATER_PLATFORM_KEYS: ReadonlySet<string> = new Set([
+  "windows-x86_64-msi",
+  "windows-aarch64-msi",
+])
 
 export type DownloadTargetId = (typeof RELEASE_DOWNLOAD_TARGETS)[number]["id"]
 export type DownloadInstaller = { id: DownloadTargetId; version: string; url: string; bytes: number }
@@ -64,17 +69,9 @@ const DESKTOP_UPDATER_PLATFORM_MAP = {
     suffix: ".rpm",
     architecture: /(?:^|[._-])(?:aarch64|arm64)(?:[._-]|$)/i,
   },
-  "windows-x86_64-msi": {
-    suffix: ".msi",
-    architecture: /(?:^|[._-])(?:x64|x86_64)(?:[._-]|$)/i,
-  },
   "windows-x86_64-nsis": {
     suffix: "-setup.exe",
     architecture: /(?:^|[._-])(?:x64|x86_64)(?:[._-]|$)/i,
-  },
-  "windows-aarch64-msi": {
-    suffix: ".msi",
-    architecture: /(?:^|[._-])(?:aarch64|arm64)(?:[._-]|$)/i,
   },
   "windows-aarch64-nsis": {
     suffix: "-setup.exe",
@@ -246,6 +243,7 @@ function validateDesktopUpdater(
 
   const normalizedPlatforms: Partial<Record<DesktopUpdaterPlatformKey, DesktopUpdaterPlatformEntry>> = {}
   for (const key of platformKeys) {
+    if (RETIRED_DESKTOP_UPDATER_PLATFORM_KEYS.has(key)) continue
     if (!isDesktopUpdaterPlatformKey(key)) {
       return { ok: false, error: `Unsupported desktopUpdater platform key: ${key}` }
     }
@@ -269,6 +267,9 @@ function validateDesktopUpdater(
       signature,
     }
   }
+  if (Object.keys(normalizedPlatforms).length === 0) {
+    return { ok: false, error: "desktopUpdater.platforms must include at least one platform" }
+  }
 
   return {
     ok: true,
@@ -291,13 +292,22 @@ export function validateReleaseManifest(input: unknown): ReleaseManifestValidati
   if (!isIsoTimestamp(input.syncedAt)) {
     return { ok: false, error: "Manifest syncedAt must be an ISO-8601 timestamp" }
   }
-  if (!Array.isArray(input.installers) || input.installers.length > RELEASE_DOWNLOAD_TARGETS.length) {
+  const maxInstallers = RELEASE_DOWNLOAD_TARGETS.length + RETIRED_DOWNLOAD_TARGET_IDS.size
+  if (!Array.isArray(input.installers) || input.installers.length > maxInstallers) {
     return { ok: false, error: "Manifest installers must be a valid array" }
   }
 
   const seenIds = new Set<DownloadTargetId>()
+  const seenRetiredIds = new Set<string>()
   const installers: DownloadInstaller[] = []
   for (const entry of input.installers) {
+    if (isPlainRecord(entry) && typeof entry.id === "string" && RETIRED_DOWNLOAD_TARGET_IDS.has(entry.id)) {
+      if (seenRetiredIds.has(entry.id)) {
+        return { ok: false, error: `Duplicate installer id: ${entry.id}` }
+      }
+      seenRetiredIds.add(entry.id)
+      continue
+    }
     const validated = validateInstallerEntry(entry, seenIds)
     if (!validated.ok) return validated
     installers.push(validated.installer)

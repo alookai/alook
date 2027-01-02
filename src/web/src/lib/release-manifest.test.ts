@@ -106,6 +106,69 @@ describe("validateReleaseManifest", () => {
     }
   })
 
+  it("strips retired windows-msi entries from live KV manifests without failing validation", () => {
+    const base = makeValidManifest()
+    const raw = {
+      ...base,
+      installers: [
+        ...base.installers,
+        {
+          id: "windows-msi",
+          version: "1.2.0",
+          url: makeInstallerUrl("1.2.0", "Alook_1.2.0_x64_en-US.msi"),
+          bytes: 42_000_000,
+        },
+      ],
+      desktopUpdater: {
+        ...base.desktopUpdater!,
+        platforms: {
+          ...base.desktopUpdater!.platforms,
+          "windows-x86_64-msi": {
+            url: makeInstallerUrl("1.2.0", "Alook_1.2.0_x64_en-US.msi"),
+            signature: "dW50cnVzdGVkIGNvbW1lbnQ6IG1zaQ==",
+          },
+          "windows-aarch64-msi": {
+            url: makeInstallerUrl("1.2.0", "Alook_1.2.0_arm64_en-US.msi"),
+            signature: "dW50cnVzdGVkIGNvbW1lbnQ6IG1zaTI=",
+          },
+        },
+      },
+    }
+    const result = validateReleaseManifest(raw)
+    expect(result).toEqual({ ok: true, manifest: base })
+  })
+
+  it("rejects duplicate retired windows-msi entries and retired-only desktopUpdater platforms", () => {
+    const base = makeValidManifest()
+    const retiredInstaller = {
+      id: "windows-msi",
+      version: "1.2.0",
+      url: makeInstallerUrl("1.2.0", "Alook_1.2.0_x64_en-US.msi"),
+      bytes: 42_000_000,
+    }
+    expect(
+      validateReleaseManifest({
+        ...base,
+        installers: [base.installers[0]!, retiredInstaller, retiredInstaller],
+      }).ok,
+    ).toBe(false)
+
+    expect(
+      validateReleaseManifest({
+        ...base,
+        desktopUpdater: {
+          ...base.desktopUpdater!,
+          platforms: {
+            "windows-x86_64-msi": {
+              url: makeInstallerUrl("1.2.0", "Alook_1.2.0_x64_en-US.msi"),
+              signature: "sig",
+            },
+          },
+        },
+      }).ok,
+    ).toBe(false)
+  })
+
   it.each([
     ["non-object", null],
     ["unsupported schemaVersion", { ...makeValidManifest(), schemaVersion: 2 }],
