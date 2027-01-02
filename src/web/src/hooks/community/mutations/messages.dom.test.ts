@@ -2889,7 +2889,14 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
   it("preserves top-level openerSeq in useCreateThread before schema stripping, ignores invalid values, and falls back to cached parent seq", async () => {
     const mod = await loadMod()
     await installCanonicalRegistry()
-    await seedParent("dm", "dm_root_th")
+    const { writeCommunityCollectionRows } = await import("@/lib/community-db/write")
+    const { canonicalChannelRow } = await import("@/lib/community-db/schema")
+    await writeCommunityCollectionRows(
+      canonicalRegistry,
+      "channels",
+      [canonicalChannelRow(channelResourceFixture({ id: "dm_root_th", serverId: null, type: "dm", name: null }))],
+      (row) => row.id,
+    )
     const { ingestMessages } = await import("@/lib/community-db/sync")
     ingestMessages(canonicalRegistry, "dm_root_th", [
       postedMessage("m_parent_opener", 14, "dm_root_th", { authorId: "u_me", content: "Opener" }),
@@ -3017,7 +3024,6 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
             userId: "u_cold_peer",
             name: "ColdBot",
             discriminator: "9001",
-            avatar: null,
             avatarVersion: 1,
             status: "online",
             preview: "",
