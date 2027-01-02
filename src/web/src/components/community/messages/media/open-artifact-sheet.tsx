@@ -31,13 +31,16 @@ import {
   trackEmptyStateCtaClick,
   useTrackEmptyStateShown,
 } from "@/hooks/community/use-empty-state-telemetry"
-import { ListFilter, Shield } from "@/components/icons/lucide"
+import { Gamepad2, ListFilter, Shield } from "@/components/icons/lucide"
 import {
   ARTIFACT_TOOLBAR_ICON_BTN_CLASS,
+  ArtifactActionBar,
   ArtifactCornerActions,
   ArtifactErrorState,
+  ArtifactWindowButtons,
   PageLoadingOverlay,
 } from "@/components/community/pages/page-loading-overlay"
+import { useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -80,11 +83,36 @@ import { cn } from "@/lib/utils"
 import { LazyAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
 import { LazyAlookSlidesSheetSurface } from "@/components/community/pages/alook-slides-sheet-lazy"
 import { LazyAlookDashboardSheetSurface } from "@/components/community/pages/alook-dashboard-sheet-lazy"
-import { usePageInteractiveBridge } from "@/hooks/community/use-page-interactive-bridge"
+import {
+  usePageInteractiveBridge,
+  type PageSurfaceColor,
+} from "@/hooks/community/use-page-interactive-bridge"
 import { PageSharePopover } from "./page-share-popover"
 
 const DEFAULT_ARTIFACT_SHEET_WIDTH = 760
 const MIN_ARTIFACT_SHEET_WIDTH = 420
+const GAME_SURFACE_TONES = {
+  dark: {
+    icon: "text-white/75",
+    title: "text-white",
+    bar: "bg-white/12 text-white ring-white/18 dark:ring-white/18",
+    vars: {
+      "--foreground": "#ffffff",
+      "--control-ghost-hover": "rgb(255 255 255 / 14%)",
+      "--accent": "rgb(255 255 255 / 18%)",
+    },
+  },
+  light: {
+    icon: "text-neutral-600",
+    title: "text-neutral-900",
+    bar: "bg-white/80 text-neutral-900 ring-black/12 dark:ring-black/12",
+    vars: {
+      "--foreground": "#171717",
+      "--control-ghost-hover": "rgb(0 0 0 / 7%)",
+      "--accent": "rgb(0 0 0 / 10%)",
+    },
+  },
+} as const
 
 function DocTocPopover({ headings }: { headings: DocHeading[] }) {
   const trigger = useRef<HTMLButtonElement>(null)
@@ -153,10 +181,12 @@ function DocTocPopover({ headings }: { headings: DocHeading[] }) {
 function OpenArtifactSheetContainer({
   open,
   fullscreen,
+  surfaceBackground,
   children,
 }: {
   open: boolean
   fullscreen: boolean
+  surfaceBackground?: string
   children: React.ReactNode
 }) {
   const resize = useSheetResize({
@@ -179,9 +209,11 @@ function OpenArtifactSheetContainer({
         "--open-artifact-width": `${resize.width}px`,
         "--open-artifact-max-width": "85vw",
         maxWidth: "none",
+        ...(surfaceBackground ? { backgroundColor: surfaceBackground } : {}),
       } as React.CSSProperties}
       className={cn(
         "data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:max-w-none data-[side=right]:overflow-hidden",
+        surfaceBackground && "transition-colors duration-200",
         fullscreen
           ? "data-[side=right]:sm:inset-2 data-[side=right]:sm:left-2 data-[side=right]:sm:right-2 data-[side=right]:sm:h-auto data-[side=right]:sm:w-auto data-[side=right]:sm:rounded-xl data-[side=right]:sm:border"
           : "data-[side=right]:sm:inset-y-2 data-[side=right]:sm:right-2 data-[side=right]:sm:h-auto data-[side=right]:sm:w-[clamp(26.25rem,var(--open-artifact-width),min(var(--open-artifact-max-width),calc(var(--app-safe-width)-1rem)))] data-[side=right]:sm:rounded-xl data-[side=right]:sm:border",
@@ -205,6 +237,10 @@ export function OpenArtifactSheet({
   onOpenChange: (open: boolean) => void
 }) {
   const [fullscreen, setFullscreen] = useState(false)
+  const [gameSurface, setGameSurface] = useState<{ key: string; color: PageSurfaceColor | null }>({
+    key: "",
+    color: null,
+  })
   const [openSession, setOpenSession] = useState<{ key: string | null; nonce: number }>({
     key: null,
     nonce: 0,
@@ -244,6 +280,13 @@ export function OpenArtifactSheet({
   const displayedSourceMessageId = open ? resolvedSourceMessageId : retainedTarget?.sourceMessageId
   const displayedNonce = open ? openSession.nonce : (retainedTarget?.openNonce ?? openSession.nonce)
   const pageKey = activePageKey ?? retainedTarget?.pageKey ?? "none"
+  const activeGameSurface = open && displayedPage?.type === "game" && gameSurface.key === pageKey
+    ? gameSurface.color
+    : null
+  const handleGameSurfaceChange = useCallback(
+    (color: PageSurfaceColor | null) => setGameSurface({ key: pageKey, color }),
+    [pageKey],
+  )
 
   if (!open && !retainedTarget) {
     return null
@@ -257,12 +300,18 @@ export function OpenArtifactSheet({
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen) {
           setFullscreen(false)
+          setGameSurface({ key: "", color: null })
           setRetainedTarget(null)
         }
       }}
       modal
     >
-      <OpenArtifactSheetContainer key={pageKey} open={open} fullscreen={fullscreen}>
+      <OpenArtifactSheetContainer
+        key={pageKey}
+        open={open}
+        fullscreen={fullscreen}
+        surfaceBackground={activeGameSurface?.background}
+      >
         {displayedPage?.type === "docs" || displayedPage?.type === "skill" ? (
           <LazyAlookDocSheetSurface
             loadControl={{ active: open, dismiss: () => onOpenChange(false) }}
@@ -348,6 +397,8 @@ export function OpenArtifactSheet({
             fullscreen={fullscreen}
             onToggleFullscreen={() => setFullscreen((current) => !current)}
             onClose={() => onOpenChange(false)}
+            surfaceColor={activeGameSurface}
+            onSurfaceColorChange={handleGameSurfaceChange}
           />
         )}
       </OpenArtifactSheetContainer>
@@ -363,6 +414,8 @@ function OpenArtifactSheetSurface({
   fullscreen,
   onToggleFullscreen,
   onClose,
+  surfaceColor,
+  onSurfaceColorChange,
 }: {
   openNonce: number
   page: AlookPageOpenTarget | null
@@ -371,8 +424,11 @@ function OpenArtifactSheetSurface({
   fullscreen: boolean
   onToggleFullscreen: () => void
   onClose: () => void
+  surfaceColor: PageSurfaceColor | null
+  onSurfaceColorChange: (color: PageSurfaceColor | null) => void
 }) {
   const owner = useApplicationOwner()
+  const embedded = Boolean(useDesktopPaneItem())
   const { mode: scopedMode } = useThemeScope()
   const [retryNonce, setRetryNonce] = useState(0)
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -475,10 +531,12 @@ function OpenArtifactSheetSurface({
   const handleRetry = useCallback(() => {
     clearPrefetch()
     resetFrameReveal()
+    onSurfaceColorChange(null)
     setRetryNonce((current) => current + 1)
     void tokenQuery.refetch()
-  }, [clearPrefetch, resetFrameReveal, tokenQuery])
+  }, [clearPrefetch, onSurfaceColorChange, resetFrameReveal, tokenQuery])
 
+  const isGame = typeInfo.kind === "game"
   const botName = tokenQuery.data?.botName ?? null
   const artifactBlocked = Boolean(verifiedEmbed && !verifiedEmbed.ok)
   useTrackEmptyStateShown("pages", "artifact_blocked", artifactBlocked)
@@ -495,7 +553,25 @@ function OpenArtifactSheetSurface({
     liveTicket: tokenQuery.data?.liveTicket,
     viewer: tokenQuery.data?.viewer,
     onFrameReady: handleFrameLoad,
+    onSurfaceColor: isGame ? onSurfaceColorChange : undefined,
   })
+
+  const activeSurface = isGame && frameResetKey ? surfaceColor : null
+  const surfaceToneKey = activeSurface ? (activeSurface.isDark ? "dark" : "light") : null
+  const surfaceTone = surfaceToneKey ? GAME_SURFACE_TONES[surfaceToneKey] : null
+  const gameHeaderStyle = activeSurface && surfaceTone
+    ? ({ backgroundColor: activeSurface.background, ...surfaceTone.vars } as React.CSSProperties)
+    : undefined
+  const closeTooltip = isGame
+    ? community_bots_tasks_close_tooltip()
+    : community_messages_media_close_page()
+  const shareAction = page && tokenQuery.data ? (
+    <PageSharePopover
+      pageId={page.id}
+      page={page}
+      canManageShare={Boolean(tokenQuery.data.canManageShare)}
+    />
+  ) : undefined
 
   return (
     <>
@@ -504,23 +580,50 @@ function OpenArtifactSheetSurface({
       </SheetTitle>
       <SheetDescription className="sr-only">{typeInfo.label}</SheetDescription>
 
-      <ArtifactCornerActions
-        fullscreen={fullscreen}
-        onToggleFullscreen={onToggleFullscreen}
-        onClose={onClose}
-        closeTooltip={
-          typeInfo.kind === "game"
-            ? community_bots_tasks_close_tooltip()
-            : community_messages_media_close_page()
-        }
-        leading={page && tokenQuery.data ? (
-          <PageSharePopover
-            pageId={page.id}
-            page={page}
-            canManageShare={Boolean(tokenQuery.data.canManageShare)}
-          />
-        ) : undefined}
-      />
+      {isGame ? (
+        <header
+          data-surface-tone={surfaceToneKey ?? undefined}
+          style={gameHeaderStyle}
+          className={cn(
+            "flex shrink-0 items-center gap-2 bg-background px-3 py-2 transition-colors duration-200 sm:pr-3 sm:pl-4",
+            embedded ? "justify-end" : "justify-between",
+          )}
+        >
+          {!embedded && (
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Gamepad2
+                className={cn("size-4 shrink-0", surfaceTone ? surfaceTone.icon : "text-muted-foreground")}
+                aria-hidden="true"
+              />
+              <span
+                className={cn(
+                  "truncate text-sm font-medium leading-snug",
+                  surfaceTone ? surfaceTone.title : "text-foreground",
+                )}
+              >
+                {page?.title ?? typeInfo.label}
+              </span>
+            </div>
+          )}
+          <ArtifactActionBar className={surfaceTone?.bar}>
+            {shareAction}
+            <ArtifactWindowButtons
+              fullscreen={fullscreen}
+              onToggleFullscreen={onToggleFullscreen}
+              onClose={onClose}
+              closeTooltip={closeTooltip}
+            />
+          </ArtifactActionBar>
+        </header>
+      ) : (
+        <ArtifactCornerActions
+          fullscreen={fullscreen}
+          onToggleFullscreen={onToggleFullscreen}
+          onClose={onClose}
+          closeTooltip={closeTooltip}
+          leading={shareAction}
+        />
+      )}
 
       <div className="relative flex min-h-0 flex-1 flex-col bg-background">
         {(tokenQuery.isPending || tokenQuery.isFetching) && (

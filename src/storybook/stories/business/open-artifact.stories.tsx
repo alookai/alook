@@ -440,9 +440,11 @@ export const GameCards: Story = {
     await waitFor(async () => {
       const sheet = document.querySelector<HTMLElement>(`[data-testid="${tid.openArtifactSheet}"]`)
       const share = document.querySelector<HTMLElement>(`[data-testid="${tid.openArtifactShareTrigger}"]`)
+      const header = sheet?.querySelector<HTMLElement>("header") ?? null
       await expect(sheet).not.toBeNull()
       await expect(share).not.toBeNull()
-      await expect(sheet!.querySelector("header")).toBeNull()
+      await expect(header).not.toBeNull()
+      await expect(getComputedStyle(header!).borderBottomWidth).toBe("0px")
       await expect(sheet!.querySelector('[data-slot="sheet-description"]')?.textContent).toBe("Game")
     }, { timeout: 8000 })
 
@@ -461,13 +463,54 @@ export const GameSheet: Story = {
       expectedTheme: "light",
       minButtons: 3,
       waitForTestId: tid.openArtifactShareTrigger,
+      expectBorderlessHeader: true,
       openShare: true,
     })
     const sheet = document.querySelector<HTMLElement>(`[data-testid="${tid.openArtifactSheet}"]`)!
-    await expect(sheet.querySelector("header")).toBeNull()
+    const header = sheet.querySelector<HTMLElement>("header")!
+    const surfaceBody = header.nextElementSibling as HTMLElement | null
+    await expect(header).not.toBeNull()
+    await expect(header.querySelector("svg.lucide-gamepad-2")).not.toBeNull()
+    await expect(header.querySelector("span.truncate")?.textContent).toBe("Starlight Rally")
+    await expect(getComputedStyle(header).borderBottomWidth).toBe("0px")
     await expect(sheet.querySelector('[data-slot="sheet-description"]')?.textContent).toBe("Game")
-    const cornerBar = sheet.querySelector<HTMLElement>(`[data-testid="${tid.sheetCornerActions}"]`)
-    await expect(cornerBar).not.toBeNull()
+    await expect(sheet.querySelector(`[data-testid="${tid.sheetCornerActions}"]`)).toBeNull()
+    await expect(surfaceBody).not.toBeNull()
+    await expect(header.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      surfaceBody!.getBoundingClientRect().top + 0.5,
+    )
+    const frame = sheet.querySelector<HTMLElement>(`[data-testid="${tid.openArtifactFrame}"]`)
+    if (frame) {
+      await expect(header.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        frame.getBoundingClientRect().top + 0.5,
+      )
+    }
+  },
+}
+
+export const GameSheetMobileDark: Story = {
+  globals: { theme: "dark", viewport: { value: "mobile1" } },
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={gameWithCoverPage} />,
+  play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+    await assertUnifiedToolbarGeometry({
+      expectedTheme: "dark",
+      minButtons: 2,
+      waitForTestId: tid.openArtifactShareTrigger,
+      expectBorderlessHeader: true,
+    })
+    const sheet = document.querySelector<HTMLElement>(`[data-testid="${tid.openArtifactSheet}"]`)!
+    const header = sheet.querySelector<HTMLElement>("header")!
+    const surfaceBody = header.nextElementSibling as HTMLElement | null
+    await expect(header).not.toBeNull()
+    await expect(getComputedStyle(header).borderBottomWidth).toBe("0px")
+    await expect(sheet.querySelector(`[data-testid="${tid.sheetCornerActions}"]`)).toBeNull()
+    await expect(surfaceBody).not.toBeNull()
+    await expect(header.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      surfaceBody!.getBoundingClientRect().top + 0.5,
+    )
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth + 1)
   },
 }
 

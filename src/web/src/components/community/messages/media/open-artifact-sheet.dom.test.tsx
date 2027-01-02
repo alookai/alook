@@ -1250,10 +1250,14 @@ describe("OpenArtifactSheet", () => {
 
       const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
       expect(screen.getByTestId(tid.publicPageLoading).textContent).toContain("Loading Game")
-      expect(screen.getByTestId(tid.openArtifactSheet).querySelector("header")).toBeNull()
-
-      const cornerBar = screen.getByTestId(tid.sheetCornerActions)
-      expect(cornerBar).toHaveClass("shadow-(--e2)", "ring-foreground/12")
+      const sheet = screen.getByTestId(tid.openArtifactSheet)
+      const header = sheet.querySelector("header")
+      expect(header).not.toBeNull()
+      expect(header?.querySelector("svg.lucide-gamepad-2")).not.toBeNull()
+      expect(header?.textContent).toContain("Starlight Rally")
+      expect(header?.nextElementSibling?.contains(frame)).toBe(true)
+      expect(screen.queryByTestId(tid.sheetCornerActions)).toBeNull()
+      expect(header?.querySelector('[data-slot="artifact-action-bar"]')).not.toBeNull()
 
       const postMessage = vi.fn()
       const fakeFrameWin = { postMessage } as unknown as Window
@@ -1683,5 +1687,143 @@ describe("OpenArtifactSheet", () => {
     })
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" })
     view.unmount()
+  })
+
+  it("syncs Game sheet header and safe-area surface color with contrast tones, resets on switch/retry, and preserves standard HTML pages", async () => {
+    const fetchSpy = vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce(viewerTokenFixture("game-a", { staticDirect: true, canManageShare: true }))
+      .mockResolvedValueOnce(viewerTokenFixture("game-b", { staticDirect: true, canManageShare: true }))
+      .mockResolvedValueOnce(viewerTokenFixture("html-page", { staticDirect: true, canManageShare: true }))
+
+    const gameA = { kind: "alook_page" as const, id: "pg_game_a", type: "game", title: "T-Rex Runner" }
+    const gameB = { kind: "alook_page" as const, id: "pg_game_b", type: "game", title: "Aurora Drift" }
+    const view = renderCommunity(<OpenArtifactSheet page={gameA} open onOpenChange={vi.fn()} />)
+
+    const frameA = (await waitFor(() => screen.getByTestId(tid.openArtifactFrame))) as HTMLIFrameElement
+    const sheetA = screen.getByTestId(tid.openArtifactSheet)
+    const headerA = sheetA.querySelector("header")!
+    expect(headerA).not.toBeNull()
+    expect(headerA.getAttribute("data-surface-tone")).toBeNull()
+    expect(headerA.style.backgroundColor).toBe("")
+    expect(sheetA.style.backgroundColor).toBe("")
+
+    const fakeWinA = { postMessage: vi.fn() } as unknown as Window
+    Object.defineProperty(frameA, "contentWindow", { configurable: true, value: fakeWinA })
+
+    // Light game (#ffffff) applies seamless white to sheet container + header and switches to dark ink
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeWinA,
+        data: { channel: "alook-page-v1", event: "frame.ready", backgroundColor: "#ffffff" },
+      }))
+    })
+    expect(headerA.getAttribute("data-surface-tone")).toBe("light")
+    expect(headerA.style.backgroundColor).toBe("rgb(255, 255, 255)")
+    expect(sheetA.style.backgroundColor).toBe("rgb(255, 255, 255)")
+    expect(headerA.style.getPropertyValue("--foreground")).toBe("#171717")
+    expect(headerA.querySelector("span.truncate")).toHaveClass("text-neutral-900")
+    expect(headerA.querySelector('[data-slot="artifact-action-bar"]')).toHaveClass("bg-white/80")
+
+    // Dark theme update (#0f172a) flips to white ink and dark-surface translucent capsule
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeWinA,
+        data: { channel: "alook-page-v1", event: "frame.theme", backgroundColor: "#0f172a" },
+      }))
+    })
+    expect(headerA.getAttribute("data-surface-tone")).toBe("dark")
+    expect(headerA.style.backgroundColor).toBe("rgb(15, 23, 42)")
+    expect(sheetA.style.backgroundColor).toBe("rgb(15, 23, 42)")
+    expect(headerA.style.getPropertyValue("--foreground")).toBe("#ffffff")
+    expect(headerA.querySelector("span.truncate")).toHaveClass("text-white")
+    expect(headerA.querySelector('[data-slot="artifact-action-bar"]')).toHaveClass("bg-white/12")
+
+    // Transparent/gradient update reverts cleanly to native bg-background fallback
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeWinA,
+        data: { channel: "alook-page-v1", event: "frame.theme", backgroundColor: "rgba(0, 0, 0, 0)" },
+      }))
+    })
+    expect(headerA.getAttribute("data-surface-tone")).toBeNull()
+    expect(headerA.style.backgroundColor).toBe("")
+    expect(sheetA.style.backgroundColor).toBe("")
+
+    // Re-apply dark color, then switch to gameB -> zero color bleed across games
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeWinA,
+        data: { channel: "alook-page-v1", event: "frame.theme", backgroundColor: "#0f172a" },
+      }))
+    })
+    expect(headerA.getAttribute("data-surface-tone")).toBe("dark")
+
+    view.rerender(<OpenArtifactSheet page={gameB} open onOpenChange={vi.fn()} />)
+    await waitFor(() => expect(screen.getByTestId(tid.openArtifactFrame)).toBeInTheDocument())
+    const sheetB = screen.getByTestId(tid.openArtifactSheet)
+    const headerB = sheetB.querySelector("header")!
+    expect(headerB.getAttribute("data-surface-tone")).toBeNull()
+    expect(headerB.style.backgroundColor).toBe("")
+    expect(sheetB.style.backgroundColor).toBe("")
+
+    // Standard HTML page keeps floating ArtifactCornerActions with no header and ignores frame.theme
+    view.rerender(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
+    const htmlFrame = (await waitFor(() => screen.getByTestId(tid.openArtifactFrame))) as HTMLIFrameElement
+    const htmlSheet = screen.getByTestId(tid.openArtifactSheet)
+    expect(htmlSheet.querySelector("header")).toBeNull()
+    expect(screen.getByTestId(tid.sheetCornerActions)).toBeTruthy()
+    const fakeHtmlWin = { postMessage: vi.fn() } as unknown as Window
+    Object.defineProperty(htmlFrame, "contentWindow", { configurable: true, value: fakeHtmlWin })
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeHtmlWin,
+        data: { channel: "alook-page-v1", event: "frame.theme", backgroundColor: "#0f172a" },
+      }))
+    })
+    expect(htmlSheet.style.backgroundColor).toBe("")
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
+    view.unmount()
+  })
+
+  it("renders a right-aligned titleless in-flow header with auto surface color for embedded Game Desktop Side Panels", async () => {
+    const { DesktopPaneItemContext } = await import("@/contexts/community/desktop-pane-context")
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce(
+      viewerTokenFixture("game-embedded", { staticDirect: true, canManageShare: true }),
+    )
+    const gamePage = { kind: "alook_page" as const, id: "pg_game_pane", type: "game", title: "Starlight Rally" }
+    renderCommunity(
+      <DesktopPaneItemContext value={{ active: true, close: vi.fn(), guard: () => () => {} }}>
+        <OpenArtifactSheet page={gamePage} open onOpenChange={vi.fn()} />
+      </DesktopPaneItemContext>,
+    )
+
+    const frame = (await waitFor(() => screen.getByTestId(tid.openArtifactFrame))) as HTMLIFrameElement
+    const sheet = screen.getByTestId(tid.openArtifactSheet)
+    const header = sheet.querySelector("header")!
+    expect(header).not.toBeNull()
+    expect(header).toHaveClass("justify-end")
+    expect(header.querySelector("span.truncate")).toBeNull()
+    expect(header.querySelector("svg.lucide-gamepad-2")).toBeNull()
+    expect(header.nextElementSibling?.contains(frame)).toBe(true)
+    expect(screen.getByTestId(tid.openArtifactShareTrigger)).toBeTruthy()
+    expect(screen.getByTestId(tid.openArtifactFullscreen)).toBeTruthy()
+    expect(screen.queryByLabelText("Close")).toBeNull()
+
+    const fakeWin = { postMessage: vi.fn() } as unknown as Window
+    Object.defineProperty(frame, "contentWindow", { configurable: true, value: fakeWin })
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeWin,
+        data: { channel: "alook-page-v1", event: "frame.ready", backgroundColor: "#0f172a" },
+      }))
+    })
+    expect(header.getAttribute("data-surface-tone")).toBe("dark")
+    expect(header.style.backgroundColor).toBe("rgb(15, 23, 42)")
   })
 })

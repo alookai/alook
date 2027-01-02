@@ -15,6 +15,53 @@ import { isAbortError } from "@/lib/errors"
 const CH = "alook-page-v1"
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 export interface PendingPageSend { reqId: string; text: string; pageId: string }
+export interface PageSurfaceColor {
+  readonly background: string
+  readonly isDark: boolean
+}
+
+const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i
+const RGB_COLOR_RE = new RegExp(
+  "^rgba?\\(\\s*(\\d{1,3})\\s*[,\\s]\\s*(\\d{1,3})\\s*[,\\s]\\s*(\\d{1,3})"
+  + "(?:\\s*[,/]\\s*(\\d*(?:\\.\\d+)?%?))?\\s*\\)$",
+  "i",
+)
+
+function linearizeChannel(channel: number): number {
+  const s = channel / 255
+  return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+}
+
+export function parsePageSurfaceColor(raw: unknown): PageSurfaceColor | null {
+  if (typeof raw !== "string") return null
+  const value = raw.trim()
+  let r: number
+  let g: number
+  let b: number
+  const hex = HEX_COLOR_RE.exec(value)
+  if (hex) {
+    const digits = hex[1]!
+    const full = digits.length === 3
+      ? `${digits[0]}${digits[0]}${digits[1]}${digits[1]}${digits[2]}${digits[2]}`
+      : digits
+    r = Number.parseInt(full.slice(0, 2), 16)
+    g = Number.parseInt(full.slice(2, 4), 16)
+    b = Number.parseInt(full.slice(4, 6), 16)
+  } else {
+    const rgb = RGB_COLOR_RE.exec(value)
+    if (!rgb) return null
+    r = Number(rgb[1])
+    g = Number(rgb[2])
+    b = Number(rgb[3])
+    if (r > 255 || g > 255 || b > 255) return null
+    if (rgb[4] !== undefined) {
+      const alpha = rgb[4].endsWith("%") ? Number.parseFloat(rgb[4]) / 100 : Number.parseFloat(rgb[4])
+      if (!Number.isFinite(alpha) || alpha < 0.9) return null
+    }
+  }
+  const luminance = 0.2126 * linearizeChannel(r) + 0.7152 * linearizeChannel(g) + 0.0722 * linearizeChannel(b)
+  return { background: `rgb(${r}, ${g}, ${b})`, isDark: luminance < 0.45 }
+}
 
 export function usePageInteractiveBridge(opts: {
   iframeRef: React.RefObject<HTMLIFrameElement | null>
@@ -29,6 +76,7 @@ export function usePageInteractiveBridge(opts: {
   liveTicket?: string | null
   viewer?: PageViewerIdentity | null
   onFrameReady?: () => void
+  onSurfaceColor?: (color: PageSurfaceColor | null) => void
 }) {
   const {
     iframeRef,
@@ -43,6 +91,7 @@ export function usePageInteractiveBridge(opts: {
     liveTicket,
     viewer,
     onFrameReady,
+    onSurfaceColor,
   } = opts
   const [pendingState, setPendingState] = useState<PendingPageSend | null>(null)
   const [sending, setSending] = useState(false)
@@ -50,6 +99,7 @@ export function usePageInteractiveBridge(opts: {
   const sendingRef = useRef(false)
   const initMetaRef = useRef({ isLive, liveTicket, viewer })
   const onFrameReadyRef = useRef(onFrameReady)
+  const onSurfaceColorRef = useRef(onSurfaceColor)
   const inFlightTicketRef = useRef<Promise<PageViewerTokenResponse> | null>(null)
   useEffect(() => {
     initMetaRef.current = { isLive, liveTicket, viewer }
@@ -57,6 +107,9 @@ export function usePageInteractiveBridge(opts: {
   useEffect(() => {
     onFrameReadyRef.current = onFrameReady
   }, [onFrameReady])
+  useEffect(() => {
+    onSurfaceColorRef.current = onSurfaceColor
+  }, [onSurfaceColor])
   const pendingSend = enabled && pageId && allowedOrigin && pendingState?.pageId === pageId ? pendingState : null
 
   const setPending = useCallback((next: PendingPageSend | null) => {
@@ -93,7 +146,14 @@ export function usePageInteractiveBridge(opts: {
       const msg = event.data
       if (!isRec(msg) || msg.channel !== CH) return
       if (msg.event === "frame.ready") {
+        if ("backgroundColor" in msg) {
+          onSurfaceColorRef.current?.(parsePageSurfaceColor(msg.backgroundColor))
+        }
         onFrameReadyRef.current?.()
+        return
+      }
+      if (msg.event === "frame.theme") {
+        onSurfaceColorRef.current?.(parsePageSurfaceColor(msg.backgroundColor))
         return
       }
       if (typeof msg.id !== "string") return

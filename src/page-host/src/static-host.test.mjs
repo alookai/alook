@@ -1999,4 +1999,103 @@ describe("static HTML page host", () => {
     loading.fireDomLoaded();
     expect(loading.posted).toEqual([{ msg: { channel: "alook-page-v1", event: "frame.ready" }, origin: "*" }]);
   });
+
+  it("samples surface color in precedence order on frame.ready and emits frame.theme only when load changes it", async () => {
+    const { ALOOK_PAGE_SDK_JS } = await import("./page-sdk.mjs");
+    const runSurfaceSdk = ({
+      readyState = "interactive",
+      bodyBg = "rgba(0, 0, 0, 0)",
+      htmlBg = "rgba(0, 0, 0, 0)",
+      childBg = null,
+      childRect = { top: 0, width: 390, height: 600 },
+      metaTheme = null,
+      innerWidth = 390,
+      throwStyle = false,
+    }) => {
+      const posted = [];
+      let loadCb = null;
+      const firstChild = childBg === null
+        ? null
+        : { bg: childBg, getBoundingClientRect: () => childRect };
+      const body = { bg: bodyBg, firstElementChild: firstChild };
+      const docEl = { bg: htmlBg };
+      const win = {
+        innerWidth,
+        parent: { postMessage: (msg, origin) => posted.push({ msg, origin }) },
+        addEventListener: (ev, cb) => { if (ev === "load") loadCb = cb; },
+        location: { protocol: "https:", host: "art-1.alook.page" },
+      };
+      const doc = {
+        readyState,
+        body,
+        documentElement: docEl,
+        addEventListener: () => {},
+        querySelector: (sel) => (
+          sel === 'meta[name="theme-color"]' && metaTheme !== null
+            ? { getAttribute: () => metaTheme }
+            : null
+        ),
+      };
+      const getComputedStyle = (el) => {
+        if (throwStyle) throw new Error("style unavailable");
+        return el ? { backgroundColor: el.bg } : null;
+      };
+      new Function("window", "document", "getComputedStyle", ALOOK_PAGE_SDK_JS)(win, doc, getComputedStyle);
+      return {
+        posted,
+        setBodyBg: (next) => { body.bg = next; },
+        fireLoad: () => loadCb?.(),
+      };
+    };
+
+    // 1. body opaque background wins directly on frame.ready; unchanged load does not emit frame.theme
+    const fromBody = runSurfaceSdk({ bodyBg: "rgb(255, 255, 255)", htmlBg: "rgb(15, 23, 42)" });
+    expect(fromBody.posted).toEqual([
+      { msg: { channel: "alook-page-v1", event: "frame.ready", backgroundColor: "rgb(255, 255, 255)" }, origin: "*" },
+    ]);
+    fromBody.fireLoad();
+    expect(fromBody.posted).toHaveLength(1);
+
+    // 2. translucent body (alpha < 0.9) falls through to documentElement; load change emits frame.theme
+    const fromHtml = runSurfaceSdk({ bodyBg: "rgba(0, 0, 0, 0.5)", htmlBg: "rgba(15, 23, 42, 95%)" });
+    expect(fromHtml.posted).toEqual([
+      {
+        msg: { channel: "alook-page-v1", event: "frame.ready", backgroundColor: "rgba(15, 23, 42, 95%)" },
+        origin: "*",
+      },
+    ]);
+    fromHtml.setBodyBg("rgb(246, 242, 233)");
+    fromHtml.fireLoad();
+    expect(fromHtml.posted).toHaveLength(2);
+    expect(fromHtml.posted[1]).toEqual({
+      msg: { channel: "alook-page-v1", event: "frame.theme", backgroundColor: "rgb(246, 242, 233)" },
+      origin: "*",
+    });
+
+    // 3. full-width top firstElementChild is used when body and html are transparent; narrow child is skipped
+    const fromChild = runSurfaceSdk({ childBg: "rgb(15, 23, 42)", childRect: { top: 0, width: 390, height: 500 } });
+    expect(fromChild.posted[0]?.msg).toEqual({
+      channel: "alook-page-v1",
+      event: "frame.ready",
+      backgroundColor: "rgb(15, 23, 42)",
+    });
+
+    const narrowChild = runSurfaceSdk({
+      childBg: "rgb(15, 23, 42)",
+      childRect: { top: 0, width: 120, height: 500 },
+      metaTheme: "#0f172a",
+    });
+    expect(narrowChild.posted[0]?.msg).toEqual({
+      channel: "alook-page-v1",
+      event: "frame.ready",
+      backgroundColor: "#0f172a",
+    });
+
+    // 4. invalid / transparent values and throwing getComputedStyle fall back cleanly (omit backgroundColor)
+    const invalidMeta = runSurfaceSdk({ metaTheme: "url(javascript:alert(1))" });
+    expect(invalidMeta.posted).toEqual([{ msg: { channel: "alook-page-v1", event: "frame.ready" }, origin: "*" }]);
+
+    const throwing = runSurfaceSdk({ bodyBg: "rgb(255, 255, 255)", throwStyle: true });
+    expect(throwing.posted).toEqual([{ msg: { channel: "alook-page-v1", event: "frame.ready" }, origin: "*" }]);
+  });
 });

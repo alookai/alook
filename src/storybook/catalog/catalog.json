@@ -16574,6 +16574,12 @@
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {
+      "id": "web-business-open-artifact--game-sheet-mobile-dark",
+      "title": "Web/Business/Open Artifact",
+      "name": "Game Sheet Mobile Dark",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
       "id": "web-business-open-artifact--side-container",
       "title": "Web/Business/Open Artifact",
       "name": "Side Container",

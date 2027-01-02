@@ -4,7 +4,7 @@ import { setLocale } from "#paraglide/runtime"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import * as apiClient from "@/lib/api/client"
 import { ApiError } from "@/lib/errors"
-import { usePageInteractiveBridge } from "./use-page-interactive-bridge"
+import { parsePageSurfaceColor, usePageInteractiveBridge } from "./use-page-interactive-bridge"
 
 const ALLOWED_ORIGIN = "https://art-demo.alook.page"
 
@@ -637,5 +637,103 @@ describe("usePageInteractiveBridge", () => {
     } finally {
       setLocale("en", { reload: false })
     }
+  })
+
+  it("parses valid opaque surface colors with WCAG luminance and rejects injection or translucent values", () => {
+    expect(parsePageSurfaceColor("#fff")).toEqual({ background: "rgb(255, 255, 255)", isDark: false })
+    expect(parsePageSurfaceColor("#ffffff")).toEqual({ background: "rgb(255, 255, 255)", isDark: false })
+    expect(parsePageSurfaceColor("#f6f2e9")).toEqual({ background: "rgb(246, 242, 233)", isDark: false })
+    expect(parsePageSurfaceColor("#0f172a")).toEqual({ background: "rgb(15, 23, 42)", isDark: true })
+    expect(parsePageSurfaceColor("rgb(15, 23, 42)")).toEqual({ background: "rgb(15, 23, 42)", isDark: true })
+    expect(parsePageSurfaceColor("rgba(255, 255, 255, 0.95)")).toEqual({
+      background: "rgb(255, 255, 255)",
+      isDark: false,
+    })
+    expect(parsePageSurfaceColor("rgb(246 242 233 / 95%)")).toEqual({
+      background: "rgb(246, 242, 233)",
+      isDark: false,
+    })
+
+    for (const bad of [
+      null,
+      undefined,
+      123,
+      "",
+      "transparent",
+      "rgba(0, 0, 0, 0)",
+      "rgba(0, 0, 0, 0.89)",
+      "rgb(255 255 255 / 50%)",
+      "rgb(256, 0, 0)",
+      "url(javascript:alert(1))",
+      "#fff; background: red",
+      "expression(alert(1))",
+    ]) {
+      expect(parsePageSurfaceColor(bad)).toBeNull()
+    }
+  })
+
+  it("forwards trusted frame.ready and frame.theme surface colors and rejects untrusted origins or sources", () => {
+    const { iframeRef, contentWindow } = makeIframeRef()
+    const onFrameReady = vi.fn()
+    const onSurfaceColor = vi.fn()
+    renderHook(() =>
+      usePageInteractiveBridge({
+        iframeRef,
+        allowedOrigin: ALLOWED_ORIGIN,
+        pageId: "pg_surface",
+        canWrite: false,
+        canSend: false,
+        botName: null,
+        enabled: true,
+        onFrameReady,
+        onSurfaceColor,
+      }),
+    )
+
+    // Untrusted origin and wrong source are ignored
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: "https://evil.example",
+      source: contentWindow,
+      data: { channel: "alook-page-v1", event: "frame.ready", backgroundColor: "#ffffff" },
+    }))
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: window,
+      data: { channel: "alook-page-v1", event: "frame.theme", backgroundColor: "#0f172a" },
+    }))
+    expect(onFrameReady).not.toHaveBeenCalled()
+    expect(onSurfaceColor).not.toHaveBeenCalled()
+
+    // frame.ready without backgroundColor does not touch surface color
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", event: "frame.ready" },
+    }))
+    expect(onFrameReady).toHaveBeenCalledTimes(1)
+    expect(onSurfaceColor).not.toHaveBeenCalled()
+
+    // Trusted frame.ready with backgroundColor parses and reports surface color
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", event: "frame.ready", backgroundColor: "#ffffff" },
+    }))
+    expect(onSurfaceColor).toHaveBeenLastCalledWith({ background: "rgb(255, 255, 255)", isDark: false })
+
+    // Trusted frame.theme updates color and clears on invalid/transparent payload
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", event: "frame.theme", backgroundColor: "#0f172a" },
+    }))
+    expect(onSurfaceColor).toHaveBeenLastCalledWith({ background: "rgb(15, 23, 42)", isDark: true })
+
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", event: "frame.theme", backgroundColor: "rgba(0, 0, 0, 0)" },
+    }))
+    expect(onSurfaceColor).toHaveBeenLastCalledWith(null)
   })
 })
