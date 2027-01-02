@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { notFound } from "next/navigation"
 import * as m from "#paraglide/messages"
 import { DISCORD_ALTERNATIVE_PILLAR } from "@/components/home/campaign-pillar-content"
 import { CampaignPillarSections } from "@/components/home/campaign-pillar-sections"
@@ -15,6 +16,7 @@ import {
 import { buildRootPillarSchema } from "@/lib/seo/json-ld"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 
+export const dynamicParams = false
 export const generateStaticParams = generateLocalizedStaticParams
 
 export async function generateMetadata({
@@ -23,7 +25,8 @@ export async function generateMetadata({
   params: Promise<{ locale: string }>
 }): Promise<Metadata> {
   const { locale: segment } = await params
-  const locale = fromLocaleUrlSegment(segment) ?? "en"
+  const locale = fromLocaleUrlSegment(segment)
+  if (!locale) return {}
   return buildPublicPageMetadata({
     title: DISCORD_ALTERNATIVE_META_TITLE,
     description: DISCORD_ALTERNATIVE_META_DESCRIPTION,
@@ -39,7 +42,8 @@ export default async function LocalizedDiscordAlternativePage({
   params: Promise<{ locale: string }>
 }) {
   const { locale: segment } = await params
-  const locale = fromLocaleUrlSegment(segment) ?? "en"
+  const locale = fromLocaleUrlSegment(segment)
+  if (!locale) notFound()
   const pageSchemaJson = buildRootPillarSchema({
     title: DISCORD_ALTERNATIVE_META_TITLE,
     description: DISCORD_ALTERNATIVE_META_DESCRIPTION,

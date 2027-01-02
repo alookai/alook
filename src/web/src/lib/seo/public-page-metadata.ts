@@ -50,9 +50,11 @@ export function buildPublicPageMetadata({
       title,
       description,
       url,
-      locale: toOgLocale(effectiveLocale),
       ...(isLocalizedRoute
-        ? { alternateLocale: toOgAlternateLocales(effectiveLocale) }
+        ? {
+            locale: toOgLocale(effectiveLocale),
+            alternateLocale: toOgAlternateLocales(effectiveLocale),
+          }
         : {}),
       images: [SITE_OG_IMAGE],
     },

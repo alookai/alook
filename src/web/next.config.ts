@@ -6,8 +6,10 @@ const pkg = JSON.parse(readFileSync(path.resolve(__dirname, "package.json"), "ut
 const daemonPkg = JSON.parse(readFileSync(path.resolve(__dirname, "../daemon/package.json"), "utf-8"));
 const buildId = process.env.ALOOK_WEB_BUILD_ID;
 
+const isDevServer = process.env.NODE_ENV === "development";
+
 const nextConfig: NextConfig = {
-  output: "export",
+  ...(isDevServer ? {} : { output: "export" }),
   generateBuildId: async () => {
     if (!buildId || !/^[a-zA-Z0-9_-]+$/.test(buildId)) throw new Error("Use pnpm build:next to produce the Web build identity");
     return buildId;

@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { notFound } from "next/navigation"
 import {
   buildSecurityMetadata,
   SecurityView,
@@ -8,6 +9,7 @@ import {
   generateLocalizedStaticParams,
 } from "@/lib/i18n/public-routes"
 
+export const dynamicParams = false
 export const generateStaticParams = generateLocalizedStaticParams
 
 export async function generateMetadata({
@@ -16,7 +18,9 @@ export async function generateMetadata({
   params: Promise<{ locale: string }>
 }): Promise<Metadata> {
   const { locale: segment } = await params
-  return buildSecurityMetadata(fromLocaleUrlSegment(segment) ?? "en")
+  const locale = fromLocaleUrlSegment(segment)
+  if (!locale) return {}
+  return buildSecurityMetadata(locale)
 }
 
 export default async function LocalizedSecurityPage({
@@ -25,5 +29,7 @@ export default async function LocalizedSecurityPage({
   params: Promise<{ locale: string }>
 }) {
   const { locale: segment } = await params
-  return <SecurityView locale={fromLocaleUrlSegment(segment) ?? "en"} />
+  const locale = fromLocaleUrlSegment(segment)
+  if (!locale) notFound()
+  return <SecurityView locale={locale} />
 }

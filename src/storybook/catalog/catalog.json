@@ -955,6 +955,126 @@
       "reason": "Static Next.js page shell delegating visual output to DashboardShellClient -> AlookDashboardView."
     },
     {
+      "source": "src/web/src/app/[locale]/[pillar]/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "LocalizedCampaignPillarPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Localized thin server route wrapper for CampaignPillarRoute across the 5 Wave 1 pillars"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this localized route wrapper. Route metadata and live rendering are verified separately."
+    },
+    {
+      "source": "src/web/src/app/[locale]/contact/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "LocalizedContactPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--contact",
+          "region": "Localized thin server route wrapper delegating to ContactView"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component reused by this localized route wrapper. Route metadata and live rendering are verified separately."
+    },
+    {
+      "source": "src/web/src/app/[locale]/discord-alternative/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "LocalizedDiscordAlternativePage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Localized thin server route wrapper for DiscordAlternativePage reusing LandingPage sections"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this localized route wrapper. Route metadata and live rendering are verified separately."
+    },
+    {
+      "source": "src/web/src/app/[locale]/download/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "LocalizedDownloadPage"
+      ],
+      "kind": "environment",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--downloads-unavailable",
+          "region": "Localized thin server route wrapper delegating to DownloadPageClient"
+        }
+      ],
+      "reason": "Server request headers and release catalog select DownloadPageView inputs. The actual view is exposed in its supported unavailable state; real release discovery and platform inference are verified separately."
+    },
+    {
+      "source": "src/web/src/app/[locale]/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "LocalizedHomePage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Localized thin server route wrapper delegating to SessionLandingPage without separate UI"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component reused by this localized route wrapper. Route metadata and live rendering are verified separately."
+    },
+    {
+      "source": "src/web/src/app/[locale]/pricing/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "LocalizedPricingPage"
+      ],
+      "kind": "nonvisual",
+      "examples": [
+        {
+          "story": "web-pages-pricing--plans",
+          "region": "Localized thin server route wrapper delegating to PricingRouteView without separate UI"
+        }
+      ],
+      "reason": "Metadata and route wrapper adds no independent painted layout. The actual PricingFrame and PricingDetails composition and billing dialogs are exposed separately; this route wrapper is not claimed as mounted."
+    },
+    {
+      "source": "src/web/src/app/[locale]/security/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "LocalizedSecurityPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--security",
+          "region": "Localized thin server route wrapper delegating to SecurityView"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component reused by this localized route wrapper. Route metadata and live rendering are verified separately."
+    },
+    {
+      "source": "src/web/src/app/[locale]/solutions/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "LocalizedSolutionsPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--solutions",
+          "region": "Localized thin server route wrapper for SolutionsHubView"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component reused by this localized route wrapper. Route metadata and live rendering are verified separately."
+    },
+    {
       "source": "src/web/src/app/_og/render-og-image.tsx",
       "application": "Web",
       "candidates": [
@@ -1461,6 +1581,21 @@
       "reason": "Mounted directly inside ContactPage for copying Gus's Alook account handle."
     },
     {
+      "source": "src/web/src/app/contact/contact-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "ContactView"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--contact",
+          "region": "Shared contact page view rendered by English and localized routes"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/app/contact/page.tsx",
       "application": "Web",
       "candidates": [
@@ -1665,6 +1800,21 @@
       "reason": "The route/controller delegates public chrome to PricingFrame and data-dependent output to PricingDetails and FounderPlanChangeDialog. Pages/Pricing mounts the same PricingFrame and PricingDetails composition; service, analytics and checkout commands are not executed by the appearance story."
     },
     {
+      "source": "src/web/src/app/pricing/pricing-route-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "PricingRouteView"
+      ],
+      "kind": "nonvisual",
+      "examples": [
+        {
+          "story": "web-pages-pricing--plans",
+          "region": "Shared server view for PricingClient and localized Pricing JSON-LD without separate UI"
+        }
+      ],
+      "reason": "Shared route view wrapper adds no independent painted layout. The actual PricingFrame and PricingDetails composition and billing dialogs are exposed separately."
+    },
+    {
       "source": "src/web/src/app/pricing/pricing-view.tsx",
       "application": "Web",
       "candidates": [
@@ -1730,7 +1880,6 @@
       "source": "src/web/src/app/security/page.tsx",
       "application": "Web",
       "candidates": [
-        "Icon",
         "SecurityPage"
       ],
       "kind": "composition",
@@ -1738,6 +1887,22 @@
         {
           "story": "web-pages-public-pages--security",
           "region": "Original security and self-hosting page"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/app/security/security-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "Icon",
+        "SecurityView"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--security",
+          "region": "Shared security and self-hosting page view rendered by English and localized routes"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -9825,7 +9990,6 @@
       "application": "Web",
       "candidates": [
         "CampaignPillarSections",
-        "LinkComponent",
         "PillarSection",
         "RelatedGuideCard"
       ],
@@ -12608,7 +12772,6 @@
       "application": "Web",
       "candidates": [
         "Icon",
-        "NavLink",
         "SolutionsHubView"
       ],
       "kind": "composition",

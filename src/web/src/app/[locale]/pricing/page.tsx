@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { notFound } from "next/navigation"
 import {
   buildPricingMetadata,
   PricingRouteView,
@@ -8,6 +9,7 @@ import {
   generateLocalizedStaticParams,
 } from "@/lib/i18n/public-routes"
 
+export const dynamicParams = false
 export const generateStaticParams = generateLocalizedStaticParams
 
 export async function generateMetadata({
@@ -16,7 +18,9 @@ export async function generateMetadata({
   params: Promise<{ locale: string }>
 }): Promise<Metadata> {
   const { locale: segment } = await params
-  return buildPricingMetadata(fromLocaleUrlSegment(segment) ?? "en")
+  const locale = fromLocaleUrlSegment(segment)
+  if (!locale) return {}
+  return buildPricingMetadata(locale)
 }
 
 export default async function LocalizedPricingPage({
@@ -25,5 +29,7 @@ export default async function LocalizedPricingPage({
   params: Promise<{ locale: string }>
 }) {
   const { locale: segment } = await params
-  return <PricingRouteView locale={fromLocaleUrlSegment(segment) ?? "en"} />
+  const locale = fromLocaleUrlSegment(segment)
+  if (!locale) notFound()
+  return <PricingRouteView locale={locale} />
 }

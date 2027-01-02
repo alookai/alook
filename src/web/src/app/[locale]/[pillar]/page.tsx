@@ -11,6 +11,8 @@ import {
   WAVE1_CAMPAIGN_PILLAR_SLUGS,
 } from "@/lib/i18n/public-routes"
 
+export const dynamicParams = false
+
 export function generateStaticParams() {
   return LOCALE_URL_SEGMENTS.flatMap((locale) =>
     WAVE1_CAMPAIGN_PILLAR_SLUGS.map((pillar) => ({ locale, pillar })),
@@ -23,8 +25,8 @@ export async function generateMetadata({
   params: Promise<{ locale: string; pillar: string }>
 }): Promise<Metadata> {
   const { locale: segment, pillar } = await params
-  if (!isWave1CampaignPillarSlug(pillar)) return {}
-  const locale = fromLocaleUrlSegment(segment) ?? "en"
+  const locale = fromLocaleUrlSegment(segment)
+  if (!locale || !isWave1CampaignPillarSlug(pillar)) return {}
   return buildCampaignPageMetadata(pillar, locale)
 }
 

@@ -112,7 +112,7 @@ describe("Wave 1 thin [locale] static routes", () => {
 
     const downloadMeta = await generateDownloadMetadata({ params: Promise.resolve({ locale: "ja" }) })
     expect(downloadMeta.alternates?.canonical).toBe("https://alook.ai/ja/download")
-    expect(renderToStaticMarkup(LocalizedDownloadPage())).toBe("")
+    expect(renderToStaticMarkup(await LocalizedDownloadPage({ params: Promise.resolve({ locale: "ja" }) }))).toBe("")
 
     const securityMeta = await generateSecurityMetadata({ params: Promise.resolve({ locale: "zh-tw" }) })
     expect(securityMeta.alternates?.canonical).toBe("https://alook.ai/zh-tw/security")
@@ -125,7 +125,33 @@ describe("Wave 1 thin [locale] static routes", () => {
 
     const contactMeta = await generateContactMetadata({ params: Promise.resolve({ locale: "ko" }) })
     expect(contactMeta.alternates?.canonical).toBe("https://alook.ai/ko/contact")
-    const contactHtml = renderToStaticMarkup(LocalizedContactPage())
+    const contactHtml = renderToStaticMarkup(
+      await LocalizedContactPage({ params: Promise.resolve({ locale: "ko" }) }),
+    )
     expect(contactHtml).toContain("gus@alook.ai")
+  })
+
+  it("rejects unknown locale segments (such as /device) with empty metadata and notFound()", async () => {
+    const invalid = { params: Promise.resolve({ locale: "device" }) }
+    expect(await generateHomeMetadata(invalid)).toEqual({})
+    expect(await generateSolutionsMetadata(invalid)).toEqual({})
+    expect(await generateDiscordMetadata(invalid)).toEqual({})
+    expect(await generatePricingMetadata(invalid)).toEqual({})
+    expect(await generateDownloadMetadata(invalid)).toEqual({})
+    expect(await generateSecurityMetadata(invalid)).toEqual({})
+    expect(await generateContactMetadata(invalid)).toEqual({})
+    expect(await generatePillarMetadata({ params: Promise.resolve({ locale: "device", pillar: "multiplayer-ai" }) }))
+      .toEqual({})
+
+    await expect(LocalizedHomePage(invalid)).rejects.toThrow("NEXT_NOT_FOUND")
+    await expect(LocalizedSolutionsPage(invalid)).rejects.toThrow("NEXT_NOT_FOUND")
+    await expect(LocalizedDiscordPage(invalid)).rejects.toThrow("NEXT_NOT_FOUND")
+    await expect(LocalizedPricingPage(invalid)).rejects.toThrow("NEXT_NOT_FOUND")
+    await expect(LocalizedDownloadPage(invalid)).rejects.toThrow("NEXT_NOT_FOUND")
+    await expect(LocalizedSecurityPage(invalid)).rejects.toThrow("NEXT_NOT_FOUND")
+    await expect(LocalizedContactPage(invalid)).rejects.toThrow("NEXT_NOT_FOUND")
+    await expect(
+      LocalizedPillarPage({ params: Promise.resolve({ locale: "device", pillar: "multiplayer-ai" }) }),
+    ).rejects.toThrow("NEXT_NOT_FOUND")
   })
 })

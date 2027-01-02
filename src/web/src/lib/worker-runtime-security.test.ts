@@ -748,12 +748,13 @@ describe("thin edge Worker runtime", () => {
   it("adds X-Robots-Tag: noindex, nofollow across staging.alook.ai and ENVIRONMENT=staging while leaving alook.ai untouched", async () => {
     const assets = makeAssets({
       "/": '<html lang="en">home-en</html>',
-      "/_locales/zh-CN": '<html lang="zh-CN">home-zh</html>',
+      "/zh-cn": '<html lang="zh-Hans">home-zh</html>',
       "/pricing": '<html lang="en">pricing-en</html>',
       "/pricing.txt": "0:pricing-en-rsc",
       "/solutions": '<html lang="en">solutions-en</html>',
       "/tools/agents-md-generator": '<html lang="en">tool-en</html>',
       "/sign-in": '<html lang="en">signin-en</html>',
+      "/_locales/zh-CN/sign-in": '<html lang="zh-Hans">signin-zh</html>',
       "/c": '<html lang="en">shell-en</html>',
       "/404": "<main>404</main>",
     })
@@ -777,6 +778,7 @@ describe("thin edge Worker runtime", () => {
 
     const stagingPaths = [
       "/",
+      "/zh-cn",
       "/pricing",
       "/pricing.txt",
       "/solutions",
@@ -793,13 +795,18 @@ describe("thin edge Worker runtime", () => {
       expect(res.headers.get("X-Robots-Tag"), pathname).toBe("noindex, nofollow")
     }
 
-    // Localized GET, HEAD, 304, 404, 405, and 301 on staging.alook.ai all receive noindex, nofollow.
-    const zhStaging = await runFetch("https://staging.alook.ai/", baseEnv, {
-      headers: { "Accept-Language": "zh-CN" },
-    })
+    // Localized subdirectory, negotiated /sign-in, HEAD, 304, 404, 405, and 301 on staging all receive noindex.
+    const zhStaging = await runFetch("https://staging.alook.ai/zh-cn", baseEnv)
     expect(zhStaging.status).toBe(200)
     expect(zhStaging.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
     expect(await zhStaging.text()).toContain("home-zh")
+
+    const zhSignInStaging = await runFetch("https://staging.alook.ai/sign-in", baseEnv, {
+      headers: { "Accept-Language": "zh-CN" },
+    })
+    expect(zhSignInStaging.status).toBe(200)
+    expect(zhSignInStaging.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await zhSignInStaging.text()).toContain("signin-zh")
 
     const headStaging = await runFetch("https://staging.alook.ai/pricing", baseEnv, { method: "HEAD" })
     expect(headStaging.status).toBe(200)

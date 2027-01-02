@@ -600,6 +600,28 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
       const localeRedirect = resolveLocalePrefixRedirect(url)
       if (localeRedirect) return localeRedirect
 
+      if (
+        env.ASSETS
+        && normalizedPath !== "/c"
+        && !normalizedPath.startsWith("/c/")
+        && normalizedPath !== "/d"
+        && !normalizedPath.startsWith("/d/")
+      ) {
+        const assetResponse = await env.ASSETS.fetch(sanitized)
+        if (assetResponse.ok || assetResponse.status === 304) {
+          if (method === "HEAD" && assetResponse.body) {
+            void assetResponse.body.cancel().catch(() => undefined)
+            return new Response(null, {
+              status: assetResponse.status,
+              statusText: assetResponse.statusText,
+              headers: assetResponse.headers,
+            })
+          }
+          return assetResponse
+        }
+        void assetResponse.body?.cancel?.().catch(() => undefined)
+      }
+
       return await serveNotFound(sanitized, env.ASSETS)
     },
   }

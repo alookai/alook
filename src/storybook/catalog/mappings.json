@@ -5149,6 +5149,116 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/app/[locale]/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Localized thin server route wrapper delegating to SessionLandingPage without separate UI"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component reused by this localized route wrapper. Route metadata and live rendering are verified separately."
+  },
+  "src/web/src/app/[locale]/solutions/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--solutions",
+        "region": "Localized thin server route wrapper for SolutionsHubView"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component reused by this localized route wrapper. Route metadata and live rendering are verified separately."
+  },
+  "src/web/src/app/[locale]/[pillar]/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Localized thin server route wrapper for CampaignPillarRoute across the 5 Wave 1 pillars"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by this localized route wrapper. Route metadata and live rendering are verified separately."
+  },
+  "src/web/src/app/[locale]/discord-alternative/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Localized thin server route wrapper for DiscordAlternativePage reusing LandingPage sections"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by this localized route wrapper. Route metadata and live rendering are verified separately."
+  },
+  "src/web/src/app/[locale]/pricing/page.tsx": {
+    "kind": "nonvisual",
+    "examples": [
+      {
+        "story": "web-pages-pricing--plans",
+        "region": "Localized thin server route wrapper delegating to PricingRouteView without separate UI"
+      }
+    ],
+    "reason": "Metadata and route wrapper adds no independent painted layout. The actual PricingFrame and PricingDetails composition and billing dialogs are exposed separately; this route wrapper is not claimed as mounted."
+  },
+  "src/web/src/app/[locale]/download/page.tsx": {
+    "kind": "environment",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--downloads-unavailable",
+        "region": "Localized thin server route wrapper delegating to DownloadPageClient"
+      }
+    ],
+    "reason": "Server request headers and release catalog select DownloadPageView inputs. The actual view is exposed in its supported unavailable state; real release discovery and platform inference are verified separately."
+  },
+  "src/web/src/app/[locale]/security/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--security",
+        "region": "Localized thin server route wrapper delegating to SecurityView"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component reused by this localized route wrapper. Route metadata and live rendering are verified separately."
+  },
+  "src/web/src/app/[locale]/contact/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--contact",
+        "region": "Localized thin server route wrapper delegating to ContactView"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component reused by this localized route wrapper. Route metadata and live rendering are verified separately."
+  },
+  "src/web/src/app/pricing/pricing-route-view.tsx": {
+    "kind": "nonvisual",
+    "examples": [
+      {
+        "story": "web-pages-pricing--plans",
+        "region": "Shared server view for PricingClient and localized Pricing JSON-LD without separate UI"
+      }
+    ],
+    "reason": "Shared route view wrapper adds no independent painted layout. The actual PricingFrame and PricingDetails composition and billing dialogs are exposed separately."
+  },
+  "src/web/src/app/security/security-view.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--security",
+        "region": "Shared security and self-hosting page view rendered by English and localized routes"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/app/contact/contact-view.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--contact",
+        "region": "Shared contact page view rendered by English and localized routes"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/app/discord-alternative/page.tsx": {
     "kind": "composition",
     "examples": [

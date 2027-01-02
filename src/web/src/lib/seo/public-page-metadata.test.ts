@@ -93,8 +93,8 @@ describe("public page metadata", () => {
     expect(englishOnly.alternates?.languages).toBeUndefined();
     expect(englishOnly.openGraph).toMatchObject({
       url: "https://alook.ai/compare/alook-vs-slack",
-      locale: "en_US",
     });
+    expect((englishOnly.openGraph as Record<string, unknown>).locale).toBeUndefined();
     expect((englishOnly.openGraph as Record<string, unknown>).alternateLocale).toBeUndefined();
   });
 

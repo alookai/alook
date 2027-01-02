@@ -1331,6 +1331,9 @@ const eslintConfig = defineConfig([
       "react/jsx-child-element-spacing": "warn",
       "tailwind-canonical-classes/tailwind-canonical-classes": ["warn", { cssPath: "./src/app/globals.css" }],
       "@next/next/no-img-element": "off", "@next/next/no-before-interactive-script-outside-document": "off",
+      // Root `[locale]` and `[locale]/[pillar]` dynamic segments cause Next's rule to flag every 1-2 segment
+      // cross-zone `<a>` (e.g. Blog `/tutorials`, `/c/me`, legal anchors); ZoneLink handles internal routing.
+      "@next/next/no-html-link-for-pages": "off",
     },
   },
   {

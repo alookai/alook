@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { notFound } from "next/navigation"
 import {
   LANDING_META_DESCRIPTION,
   LANDING_META_TITLE,
@@ -16,6 +17,7 @@ import {
 } from "@/lib/seo/json-ld"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 
+export const dynamicParams = false
 export const generateStaticParams = generateLocalizedStaticParams
 
 export async function generateMetadata({
@@ -24,7 +26,8 @@ export async function generateMetadata({
   params: Promise<{ locale: string }>
 }): Promise<Metadata> {
   const { locale: segment } = await params
-  const locale = fromLocaleUrlSegment(segment) ?? "en"
+  const locale = fromLocaleUrlSegment(segment)
+  if (!locale) return {}
   return buildPublicPageMetadata({
     title: LANDING_META_TITLE,
     description: LANDING_META_DESCRIPTION,
@@ -42,7 +45,8 @@ export default async function LocalizedHomePage({
   params: Promise<{ locale: string }>
 }) {
   const { locale: segment } = await params
-  const locale = fromLocaleUrlSegment(segment) ?? "en"
+  const locale = fromLocaleUrlSegment(segment)
+  if (!locale) notFound()
   const webPageSchemaJson = buildLocalizedHomeWebPageSchema({
     title: LANDING_META_TITLE,
     description: LANDING_META_DESCRIPTION,
