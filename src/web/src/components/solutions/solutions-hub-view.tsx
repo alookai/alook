@@ -2,7 +2,7 @@ import * as m from "#paraglide/messages"
 import { ArrowRight, Bot, Hash, MessagesSquare, Repeat2, Sparkles, Users } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { DocumentNavigationLink } from "@/components/home/document-navigation-link"
-import { ZoneLink } from "@/components/layout/public-layout"
+import { ZoneLink } from "@/components/layout/zone-link"
 import {
   buildBreadcrumbSchema,
   DirectoryClosingCta,

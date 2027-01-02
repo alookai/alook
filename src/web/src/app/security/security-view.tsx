@@ -13,7 +13,7 @@ import {
 } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link"
-import { ZoneLink } from "@/components/layout/public-layout"
+import { ZoneLink } from "@/components/layout/zone-link"
 import { LandingFooter } from "@/components/home/landing-footer"
 import { PublicSiteHeader } from "@/components/home/public-site-header"
 import landing from "@/components/home/landing-page.module.css"

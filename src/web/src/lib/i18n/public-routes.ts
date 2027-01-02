@@ -30,7 +30,7 @@ export const WAVE1_LOCALIZED_PATHS = [
 ] as const
 export type Wave1LocalizedPath = (typeof WAVE1_LOCALIZED_PATHS)[number]
 
-export const WAVE1_LOCALIZED_PATH_SET: ReadonlySet<string> = new Set(WAVE1_LOCALIZED_PATHS)
+const WAVE1_LOCALIZED_PATH_SET: ReadonlySet<string> = new Set(WAVE1_LOCALIZED_PATHS)
 
 const BCP47_LANG_TAGS: Readonly<Record<PublicLocale, string>> = {
   en: "en",

@@ -8,7 +8,7 @@ import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Globe } from "lucide-react";
-import { ZoneLink } from "@/components/layout/public-layout";
+import { ZoneLink } from "@/components/layout/zone-link";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { TypewriterVisual } from "@/components/brand/typewriter-visual";

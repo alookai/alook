@@ -2,7 +2,7 @@
 
 import { lazy, useRef, type PointerEvent as ReactPointerEvent } from "react"
 import * as m from "#paraglide/messages"
-import { ZoneLink } from "@/components/layout/public-layout"
+import { ZoneLink } from "@/components/layout/zone-link"
 import { RuntimeBadge } from "@/components/community/machines/machine-runtimes"
 import { AGENT_RUNTIME_PAGES } from "@/lib/agents"
 import { tid } from "@/lib/community/testids"

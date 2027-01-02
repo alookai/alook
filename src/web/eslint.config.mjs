@@ -1328,12 +1328,9 @@ const eslintConfig = defineConfig([
       "@next/next/no-script-component-in-head": "off", "@next/next/no-styled-jsx-in-document": "off", "@next/next/no-title-in-document-head": "off",
       "@next/next/no-typos": "off", "@next/next/google-font-display": "off", "@next/next/google-font-preconnect": "off",
       "@next/next/inline-script-id": "off", "@next/next/next-script-for-ga": "off", "@next/next/no-assign-module-variable": "off",
-      "react/jsx-child-element-spacing": "warn",
+      "react/jsx-child-element-spacing": "warn", "@next/next/no-html-link-for-pages": "off",
       "tailwind-canonical-classes/tailwind-canonical-classes": ["warn", { cssPath: "./src/app/globals.css" }],
       "@next/next/no-img-element": "off", "@next/next/no-before-interactive-script-outside-document": "off",
-      // Root `[locale]` and `[locale]/[pillar]` dynamic segments cause Next's rule to flag every 1-2 segment
-      // cross-zone `<a>` (e.g. Blog `/tutorials`, `/c/me`, legal anchors); ZoneLink handles internal routing.
-      "@next/next/no-html-link-for-pages": "off",
     },
   },
   {

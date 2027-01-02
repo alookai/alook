@@ -1,12 +1,6 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 import {
-  LANDING_META_DESCRIPTION,
-  LANDING_META_TITLE,
-} from "@/components/home/landing-content"
-import { SessionLandingPage } from "@/components/home/session-landing-page"
-import { LANDING_RELEASE_PREVIEW } from "@/lib/changelog-summary"
-import {
   fromLocaleUrlSegment,
   generateLocalizedStaticParams,
 } from "@/lib/i18n/public-routes"
@@ -28,6 +22,9 @@ export async function generateMetadata({
   const { locale: segment } = await params
   const locale = fromLocaleUrlSegment(segment)
   if (!locale) return {}
+  const { LANDING_META_DESCRIPTION, LANDING_META_TITLE } = await import(
+    "@/components/home/landing-content"
+  )
   return buildPublicPageMetadata({
     title: LANDING_META_TITLE,
     description: LANDING_META_DESCRIPTION,
@@ -47,6 +44,15 @@ export default async function LocalizedHomePage({
   const { locale: segment } = await params
   const locale = fromLocaleUrlSegment(segment)
   if (!locale) notFound()
+  const [
+    { LANDING_META_DESCRIPTION, LANDING_META_TITLE },
+    { SessionLandingPage },
+    { LANDING_RELEASE_PREVIEW },
+  ] = await Promise.all([
+    import("@/components/home/landing-content"),
+    import("@/components/home/session-landing-page"),
+    import("@/lib/changelog-summary"),
+  ])
   const webPageSchemaJson = buildLocalizedHomeWebPageSchema({
     title: LANDING_META_TITLE,
     description: LANDING_META_DESCRIPTION,

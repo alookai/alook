@@ -13,7 +13,7 @@ import { trackLandingCtaClicked } from "@/lib/analytics"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import Image from "next/image";
-import { ZoneLink } from "@/components/layout/public-layout";
+import { ZoneLink } from "@/components/layout/zone-link";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useEffect, useRef } from "react";

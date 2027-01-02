@@ -1,7 +1,7 @@
 "use client"
 
 import * as m from "#paraglide/messages"
-import { ZoneLink } from "@/components/layout/public-layout"
+import { ZoneLink } from "@/components/layout/zone-link"
 import { buttonVariants } from "@/components/ui/button"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { PaperSticker } from "@/components/brand/paper-sticker"

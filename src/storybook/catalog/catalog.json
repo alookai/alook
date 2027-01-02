@@ -12441,8 +12441,7 @@
       "source": "src/web/src/components/layout/public-layout.tsx",
       "application": "Web",
       "candidates": [
-        "PublicLayout",
-        "ZoneLink"
+        "PublicLayout"
       ],
       "kind": "composition",
       "examples": [
@@ -12471,6 +12470,21 @@
         }
       ],
       "reason": "Shared shell rendered by ErrorContent and NotFoundContent in public error stories."
+    },
+    {
+      "source": "src/web/src/components/layout/zone-link.tsx",
+      "application": "Web",
+      "candidates": [
+        "ZoneLink"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Zone- and locale-aware navigation link helper used across public headers, hero, and footer"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/marketing/directory-shell.tsx",

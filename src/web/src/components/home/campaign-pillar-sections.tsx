@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import * as m from "#paraglide/messages"
 import { ArrowRight, Check } from "lucide-react"
-import { ZoneLink } from "@/components/layout/public-layout"
+import { ZoneLink } from "@/components/layout/zone-link"
 import { Card } from "@/components/ui/card"
 import type { PublicLocale } from "@/lib/i18n/public-routes"
 import { cn } from "@/lib/utils"
