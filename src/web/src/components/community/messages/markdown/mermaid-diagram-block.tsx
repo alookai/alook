@@ -226,7 +226,7 @@ export function MermaidDiagramBlock({
         ariaLabel={m.community_messages_markdown_diagram_actions_aria()}
         data-streamdown="mermaid-block-actions"
         visible={copied || showActions}
-        className="border-b border-border/60 bg-muted/35 px-3 pb-0"
+        className="bg-muted/35 px-3 pb-0"
       >
         {onQuoteBlock && (
           <MessageBlockActionButton

@@ -14007,6 +14007,12 @@
       "source": "src/storybook/stories/business/approval-hidden-chars.stories.tsx"
     },
     {
+      "id": "web-business-approvalhiddenchars--email-approval-ko-single-line-labels",
+      "title": "Web/Business/ApprovalHiddenChars",
+      "name": "Email Approval Ko Single Line Labels",
+      "source": "src/storybook/stories/business/approval-hidden-chars.stories.tsx"
+    },
+    {
       "id": "web-business-archived-post-notice--restorable-light",
       "title": "Web/Business/Archived post notice",
       "name": "Restorable Light",
@@ -17292,6 +17298,12 @@
       "id": "web-business-trusted-devices--trusted-devices-mobile",
       "title": "Web/Business/Trusted Devices",
       "name": "Trusted Devices Mobile",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--trusted-devices-mobile-ja",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Trusted Devices Mobile Ja",
       "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
     },
     {

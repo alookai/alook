@@ -1808,7 +1808,7 @@ describe("BotWebhooksSheet", () => {
 
     const view = renderSheet()
 
-    // Telegram edit status card shows @username, Update credentials disclosure, and Access & name summary
+    // Telegram edit status card shows @username, Update connection disclosure, and Access & name summary
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("im_tg_edit")))
     expect(view.getByText("@ops_bot")).toBeInTheDocument()
     fireEvent.click(view.getByRole("button", { name: m.community_bots_trigger_update_credentials() }))
@@ -2945,6 +2945,7 @@ describe("BotWebhooksSheet", () => {
       category: "im",
       transport: "daemon_poll",
       connectionStatus: "setup_required",
+      machineName: "Studio Mac",
     })
     const cases: Array<[string, () => string]> = [
       ["trigger_paused", () => m.community_bots_err_trigger_paused()],
@@ -2956,9 +2957,33 @@ describe("BotWebhooksSheet", () => {
       const view = render(
         <WeChatQrPanel botId="bot_1" webhook={webhook} starting={false} onStartQr={onStartQr} onBack={vi.fn()} />,
       )
+      const highlightedMachine = view.container.querySelector<HTMLElement>("p span.font-medium.text-foreground")
+      expect(highlightedMachine?.textContent).toBe("Studio Mac")
       fireEvent.click(view.getByTestId("bot-im-qr-generate"))
       await waitFor(() => expect(view.getByRole("alert")).toHaveTextContent(expected()))
       view.unmount()
     }
+  })
+
+  it("shows dedicated local mail note on connected OAuth Gmail edit instead of the security heading", () => {
+    mocks.webhooks = [
+      webhookItem({
+        id: "em_oauth_1",
+        name: "Gmail",
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+        accountEmail: "owner@gmail.com",
+        authType: "oauth",
+        connectionStatus: "connected",
+        machineName: "MacBook Pro",
+        machineOnline: true,
+      }),
+    ]
+    const view = renderSheet()
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_oauth_1")))
+    expect(view.getByText(m.community_bots_email_connected_local_note())).toBeInTheDocument()
+    expect(view.queryByText(m.security_boundary_local_heading())).toBeNull()
+    view.unmount()
   })
 })

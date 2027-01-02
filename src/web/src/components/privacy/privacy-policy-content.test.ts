@@ -98,6 +98,14 @@ describe("shared Privacy policy", () => {
     expect(PRIVACY_POLICY.title).toBe(legal_privacy_title())
     expect(PRIVACY_POLICY.description).toBe(legal_privacy_short_description())
     expect(PRIVACY_POLICY.title).not.toBe("Privacy Policy")
+    const zhHtml = renderToStaticMarkup(createElement(PrivacyPolicyContent))
+    expect(zhHtml).not.toContain("</a>.")
+    expect(zhHtml).toContain("</a>。") // cjk-fixture
+
+    setLocale("ko")
+    const koHtml = renderToStaticMarkup(createElement(PrivacyPolicyContent))
+    expect(koHtml).not.toContain("을(를)") // cjk-fixture
+    expect(koHtml).toContain("</a>을 ") // cjk-fixture
   })
 
   afterEach(() => {

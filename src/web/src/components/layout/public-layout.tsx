@@ -1,9 +1,9 @@
 import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 import Link from "next/link";
 import Image from "next/image";
-import { community_bots_privacy_heading } from "#paraglide/messages/community_bots_privacy_heading";
+import { legal_privacy_title } from "#paraglide/messages/legal_privacy_title";
+import { legal_terms_title } from "#paraglide/messages/legal_terms_title";
 import { nav_blog } from "#paraglide/messages/nav_blog";
-import { nav_terms } from "#paraglide/messages/nav_terms";
 import { nav_use_cases } from "#paraglide/messages/nav_use_cases";
 import * as m from "#paraglide/messages";
 import { BRAND_COPYRIGHT_YEAR, BRAND_SLOGAN } from "@/lib/brand-copy";
@@ -20,8 +20,8 @@ const footerLinks: ReadonlyArray<{
   { href: "https://github.com/alookai/alook", label: "GitHub", external: true },
   { href: DISCORD_INVITE_URL, label: "Discord", external: true },
   { href: "https://x.com/alook_ai", label: "X", external: true },
-  { href: "/privacy", label: community_bots_privacy_heading },
-  { href: "/terms", label: nav_terms },
+  { href: "/privacy", label: legal_privacy_title },
+  { href: "/terms", label: legal_terms_title },
   { href: "/dpa", label: "DPA" },
 ];
 
@@ -120,7 +120,7 @@ export function PublicLayout({
       {typeof footer !== "string" && footer}
 
       {footer === "simple" && (
-        <footer className="border-t border-border px-6 py-12">
+        <footer className="px-6 py-12">
           <div className={`mx-auto flex ${maxWClass} items-center justify-center`}>
             <span className="text-2xs font-mono text-muted-foreground">
               {m.home_footer_copyright({ year: BRAND_COPYRIGHT_YEAR })}
@@ -130,7 +130,7 @@ export function PublicLayout({
       )}
 
       {footer === "rich" && (
-        <footer className="border-t border-border px-6 py-12">
+        <footer className="px-6 py-12">
           <div className={`mx-auto flex ${maxWClass} flex-col items-center justify-between gap-6 sm:flex-row`}>
             <div className="flex items-center gap-4">
               <ZoneLink href="/" zone={zone} className="flex items-center gap-1">

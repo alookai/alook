@@ -448,6 +448,21 @@ export const SubmittedLight: Story = {
       circle.style.animation = "none"
       await expect(getComputedStyle(circle).opacity).toBe("0")
     }
+    const heading = sent.querySelector<HTMLElement>("p")
+    await expect(heading).not.toBeNull()
+    const prevFontSize = document.documentElement.style.fontSize
+    document.documentElement.style.fontSize = "125%"
+    try {
+      await waitFor(async () => {
+        const style = getComputedStyle(heading!)
+        const fontSize = parseFloat(style.fontSize)
+        const lineHeight = parseFloat(style.lineHeight)
+        await expect(fontSize).toBeGreaterThanOrEqual(35)
+        await expect(lineHeight / fontSize).toBeGreaterThanOrEqual(1.2)
+      })
+    } finally {
+      document.documentElement.style.fontSize = prevFontSize
+    }
   },
 }
 
@@ -513,6 +528,22 @@ export const ReplyMobileLight: Story = {
   play: async () => {
     await expect(window.innerWidth).toBeLessThanOrEqual(420)
     await openFeedbackPopover()
+    const popover = document.querySelector<HTMLElement>('[data-testid="community-server-rail-feedback-popover"]')
+    await expect(popover).not.toBeNull()
+    await waitFor(async () => {
+      const running = popover!.getAnimations({ subtree: true }).some((anim) => anim.playState === "running")
+      await expect(running).toBe(false)
+    })
+    const dismissBtn = document.querySelector<HTMLButtonElement>('[data-slot="feedback-reply-dismiss"]')
+    await expect(dismissBtn).not.toBeNull()
+    const rect = dismissBtn!.getBoundingClientRect()
+    const before = getComputedStyle(dismissBtn!, "::before")
+    const topInset = before.content !== "none" ? (parseFloat(before.top) || 0) : 0
+    const bottomInset = before.content !== "none" ? (parseFloat(before.bottom) || 0) : 0
+    const leftInset = before.content !== "none" ? (parseFloat(before.left) || 0) : 0
+    const rightInset = before.content !== "none" ? (parseFloat(before.right) || 0) : 0
+    await expect(rect.height - topInset - bottomInset).toBeGreaterThanOrEqual(44)
+    await expect(rect.width - leftInset - rightInset).toBeGreaterThanOrEqual(44)
   },
 }
 

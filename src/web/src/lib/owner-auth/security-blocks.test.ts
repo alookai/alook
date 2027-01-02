@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { setLocale } from "#paraglide/runtime"
 import { encodeCommunityBrowserEvent } from "@alook/shared"
 import {
   OWNER_SECURITY_BLOCK_RING_MAX_ITEMS,
@@ -548,5 +549,59 @@ describe("owner security blocks store & shared ring", () => {
       item: makeBlock("blk_unregistered"),
     })).toBe(true)
     registerIncomingOwnerSecurityBlockDispatcher(dispatchIncomingOwnerSecurityBlockFrame)
+  })
+
+  it("renders dedicated natural single-event toast descriptions for every category without grammar splices", () => {
+    const categories: Array<{
+      category: OwnerSecurityBlockCategory
+      enContains: string
+      zhContains: string
+    }> = [
+      { category: "message", enContains: "blocked a chat message.", zhContains: "拦截了一条聊天消息。" }, // cjk-fixture
+      {
+        category: "bot_settings",
+        enContains: "blocked a bot settings change.",
+        zhContains: "拦截了一次 Bot 设置修改。", // cjk-fixture
+      },
+      { category: "schedule", enContains: "blocked a schedule change.", zhContains: "拦截了一次定时任务修改。" }, // cjk-fixture
+      {
+        category: "trigger",
+        enContains: "blocked an external trigger update.",
+        zhContains: "拦截了一次外部触发器修改。", // cjk-fixture
+      },
+      {
+        category: "remote_machine",
+        enContains: "blocked a remote computer action.",
+        zhContains: "拦截了一次远程电脑操作。", // cjk-fixture
+      },
+      { category: "security_sync", enContains: "blocked a security update.", zhContains: "拦截了一次安全同步。" }, // cjk-fixture
+    ]
+    const baseTime = NOW + 60_000
+    try {
+      for (const [idx, entry] of categories.entries()) {
+        resetOwnerSecurityBlocks()
+        toastAddMock.mockReset()
+        setLocale("en")
+        dispatchIncomingOwnerSecurityBlockFrame({
+          type: "community:owner.security_block",
+          item: makeBlock(`blk_en_${idx}`, { category: entry.category, machineLabel: "Work Mac" }),
+        }, baseTime + idx * 10_000)
+        const enDesc = String(toastAddMock.mock.calls[0]?.[0]?.description ?? "")
+        expect(enDesc).toContain(entry.enContains)
+        expect(enDesc).not.toMatch(/\ba [AEIOU]/)
+
+        resetOwnerSecurityBlocks()
+        toastAddMock.mockReset()
+        setLocale("zh-CN")
+        dispatchIncomingOwnerSecurityBlockFrame({
+          type: "community:owner.security_block",
+          item: makeBlock(`blk_zh_${idx}`, { category: entry.category, machineLabel: "Work Mac" }),
+        }, baseTime + idx * 10_000 + 1_000)
+        const zhDesc = String(toastAddMock.mock.calls[0]?.[0]?.description ?? "")
+        expect(zhDesc).toContain(entry.zhContains)
+      }
+    } finally {
+      setLocale("en")
+    }
   })
 })

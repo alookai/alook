@@ -54,7 +54,7 @@ import {
 } from "#paraglide/messages/legal_privacy_delete_step_1_user_settings"
 import { legal_privacy_title } from "#paraglide/messages/legal_privacy_title"
 import { legal_terms_title } from "#paraglide/messages/legal_terms_title"
-import { pricing_action_unavailable } from "#paraglide/messages/pricing_action_unavailable"
+import { common_status_unavailable } from "#paraglide/messages/common_status_unavailable"
 import { community_settings_web_version } from "#paraglide/messages/community_settings_web_version"
 import { community_shell_spotlight_whats_new } from "#paraglide/messages/community_shell_spotlight_whats_new"
 import { community_social_profile_set_status } from "#paraglide/messages/community_social_profile_set_status"
@@ -185,7 +185,7 @@ function getUserSettingsTabs(): SettingsShellTab<UserSettingsTab>[] {
 
 function formatStorageSize(state: StorageSizeState): string {
   if (state === "loading") return community_settings_storage_calculating()
-  if (state === "unavailable") return pricing_action_unavailable()
+  if (state === "unavailable") return common_status_unavailable()
   return formatBytes(state)
 }
 

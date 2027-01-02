@@ -13,7 +13,7 @@ import { community_bots_quota_title } from "#paraglide/messages/community_bots_q
 import { community_bots_quota_unavailable } from "#paraglide/messages/community_bots_quota_unavailable"
 import { community_bots_quota_updated_ago } from "#paraglide/messages/community_bots_quota_updated_ago"
 import { community_bots_quota_live_button } from "#paraglide/messages/community_bots_quota_live_button"
-import { pricing_action_unavailable } from "#paraglide/messages/pricing_action_unavailable"
+import { common_status_unavailable } from "#paraglide/messages/common_status_unavailable"
 import { getLocale } from "#paraglide/runtime"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { ChevronRight, Gauge } from "@/components/icons/lucide"
@@ -225,7 +225,7 @@ function backendPlaceholder(entry: MachineBackendQuota): string {
   if (entry.capability === "supported" && entry.snapshot.status === "pending") {
     return m.community_settings_computer_use_checking()
   }
-  return pricing_action_unavailable()
+  return common_status_unavailable()
 }
 
 type BackendQuotaSummary = {
@@ -428,7 +428,7 @@ export function MachineQuotaCard({
             </span>
           </div>
           <span className="shrink-0 text-xs text-muted-foreground">
-            {isAvailable ? pricing_action_unavailable() : backendPlaceholder(entry)}
+            {isAvailable ? common_status_unavailable() : backendPlaceholder(entry)}
           </span>
         </div>
         {hasHistory && onSelectDay && (

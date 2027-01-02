@@ -64,6 +64,20 @@ describe("PublicLayout zone navigation", () => {
     expect(container.innerHTML).toContain('<a href="/usecases"')
     expect(container.innerHTML).toContain('data-next-link="true" href="/privacy"')
     expect(container.innerHTML).toContain('data-next-link="true" href="/dpa"')
+    const footer = container.querySelector("footer")
+    expect(footer).not.toBeNull()
+    expect(footer!.className).not.toContain("border-t")
+    expect(footer!.textContent).toContain("Privacy Policy")
+    expect(footer!.textContent).toContain("Terms of Service")
+  })
+
+  it("renders simple footer without a top divider border", () => {
+    const { container } = render(
+      <PublicLayout zone="main" footer="simple">content</PublicLayout>,
+    )
+    const footer = container.querySelector("footer")
+    expect(footer).not.toBeNull()
+    expect(footer!.className).not.toContain("border-t")
   })
 
   it.each(["simple", "rich"] as const)(

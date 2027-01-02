@@ -153,8 +153,23 @@ export const ChatInlineMobile: Story = {
   play: async ({ canvasElement }) => {
     await expect(window.innerWidth).toBeLessThanOrEqual(420)
     await waitFor(async () => {
-      await expect(canvasElement.querySelectorAll('[data-slot="owner-message-blocked-notice"]').length).toBe(2)
+      const notices = [...canvasElement.querySelectorAll<HTMLElement>('[data-slot="owner-message-blocked-notice"]')]
+      await expect(notices.length).toBe(2)
       await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth)
+      for (const notice of notices) {
+        const btns = [...notice.querySelectorAll<HTMLButtonElement>("button")]
+        await expect(btns.length).toBeGreaterThanOrEqual(2)
+        for (const btn of btns) {
+          const rect = btn.getBoundingClientRect()
+          const before = getComputedStyle(btn, "::before")
+          const topInset = before.content !== "none" ? (parseFloat(before.top) || 0) : 0
+          const bottomInset = before.content !== "none" ? (parseFloat(before.bottom) || 0) : 0
+          await expect(rect.height - topInset - bottomInset).toBeGreaterThanOrEqual(44)
+        }
+        const firstRect = btns[0]!.getBoundingClientRect()
+        const secondRect = btns[1]!.getBoundingClientRect()
+        await expect(secondRect.left - firstRect.right).toBeGreaterThanOrEqual(14)
+      }
     })
   },
 }

@@ -60,9 +60,9 @@ import { OwnerApprovalCardHeader, OwnerApprovalCardShell } from "./owner-approva
 function EnvelopeRecipientRow({ label, addresses }: { label: string; addresses?: readonly string[] }) {
   if (!addresses?.length) return null
   return (
-    <div className="flex items-start gap-2">
-      <dt className="w-10 shrink-0 pt-0.5 text-muted-foreground">{label}</dt>
-      <dd className="flex min-w-0 flex-1 flex-wrap gap-1">
+    <div className="contents">
+      <dt className="shrink-0 pt-0.5 whitespace-nowrap text-muted-foreground">{label}</dt>
+      <dd className="flex min-w-0 flex-wrap gap-1">
         {addresses.map((address, idx) => (
           <Badge
             key={`${idx}:${address}`}
@@ -229,10 +229,14 @@ export function EmailSendApprovalCard({
 
       {pending || detailsOpen ? (
         <>
-          <dl className="space-y-1 rounded-lg bg-muted/40 p-2 text-xs">
-            <div className="flex items-baseline gap-2">
-              <dt className="w-10 shrink-0 text-muted-foreground">{community_social_email_from()}</dt>
-              <dd className="min-w-0 flex-1 truncate font-mono text-foreground">{safeAccountEmail}</dd>
+          <dl
+            className={
+              "grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1 rounded-lg bg-muted/40 p-2 text-xs"
+            }
+          >
+            <div className="contents">
+              <dt className="shrink-0 whitespace-nowrap text-muted-foreground">{community_social_email_from()}</dt>
+              <dd className="min-w-0 truncate font-mono text-foreground">{safeAccountEmail}</dd>
             </div>
             <EnvelopeRecipientRow label={community_social_email_to()} addresses={safeTo} />
             <EnvelopeRecipientRow label={community_social_email_cc()} addresses={safeCc} />
