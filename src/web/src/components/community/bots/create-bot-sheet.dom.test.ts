@@ -10,6 +10,8 @@ import { renderCommunity as rtlRender } from "@/test/community-owner-harness"
 import {
   normalizeRuntimes,
   firstHealthyRuntimeId,
+  readLastBotAgentPreferences,
+  saveLastBotAgentSelection,
 } from "@/lib/community/bots/machines"
 import { CreateBotSheet, firstOnlineMachineId } from "./create-bot-sheet"
 import type { CommunityMachineSummary, RuntimeReasoningCatalog } from "@alook/shared"
@@ -127,13 +129,14 @@ vi.mock("@/hooks/community/use-bots", () => ({
 
 vi.mock("@/components/community/shell/community-sheet", () => {
   return {
-    CommunitySheet: ({ children, footer, description }: {
+    CommunitySheet: ({ children, footer, description, dirty }: {
       description?: React.ReactNode
+      dirty?: boolean
       children?: React.ReactNode
       footer?: React.ReactNode | ((requestClose: () => void) => React.ReactNode)
     }) => React.createElement(
       "div",
-      { "data-mock": "sheet" },
+      { "data-mock": "sheet", "data-dirty": String(Boolean(dirty)) },
       React.createElement("div", { "data-testid": "sheet-description" }, description),
       children,
       typeof footer === "function" ? footer(vi.fn()) : footer,
@@ -177,14 +180,16 @@ vi.mock("./model-field", () => ({
 }))
 
 vi.mock("./reasoning-effort-field", () => ({
-  ReasoningEffortField: ({ onChange, daemonVersion, runtime }: {
+  ReasoningEffortField: ({ onChange, daemonVersion, runtime, value }: {
     runtime: { reasoning?: RuntimeReasoningCatalog } | null
+    value: string | null
     onChange: (value: string | null) => void
     daemonVersion?: string
   }) => {
     reasoningDaemonVersionRenders.push(daemonVersion)
     return React.createElement("button", {
       "data-testid": "set-reasoning-effort",
+      "data-value": value ?? "",
       onClick: () => onChange(runtime?.reasoning?.models[0]?.supportedReasoningEfforts[0]?.value ?? "xhigh"),
     })
   },
@@ -232,6 +237,7 @@ function render(props: Partial<React.ComponentProps<typeof CreateBotSheet>> = {}
 
 describe("CreateBotSheet — auto-select defaults", () => {
   beforeEach(() => {
+    window.localStorage.clear()
     useMachinesMock.mockReset()
     createMutateAsync.mockReset()
     createMutateAsync.mockResolvedValue({ bot: { id: "b1", name: "MyBot" } })
@@ -470,6 +476,60 @@ describe("CreateBotSheet — auto-select defaults", () => {
     expect(checkedValue(renderer, "bot-machine")).toBe("server")
     expect(checkedValue(renderer, "bot-runtime")).toBe("codex-cli")
   })
+
+  it("pins last used agent #1, restores its model/effort with dirty=false, and switches combos stably", () => {
+    const codexCatalog: RuntimeReasoningCatalog = {
+      updateMode: "live_next_turn",
+      defaultModelId: "gpt-5.4",
+      models: [{ id: "gpt-5.4", supportedReasoningEfforts: [{ value: "high" }, { value: "low" }] }],
+    }
+    const claudeCatalog: RuntimeReasoningCatalog = {
+      updateMode: "live_next_turn",
+      defaultModelId: "claude-opus-4-5",
+      models: [{ id: "claude-opus-4-5", supportedReasoningEfforts: [{ value: "medium" }] }],
+    }
+    saveLastBotAgentSelection("viewer", "claude", { model: "claude-opus-4-5", reasoningEffort: "medium" })
+    saveLastBotAgentSelection("viewer", "codex-cli", { model: "gpt-5.4", reasoningEffort: "high" })
+    setMachines(
+      onlineMachine("mac", [
+        { id: "claude", reasoning: claudeCatalog },
+        { id: "codex-cli", reasoning: codexCatalog },
+        { id: "cursor", status: "unhealthy" },
+      ]),
+      onlineMachine("backup", [{ id: "claude", reasoning: claudeCatalog }]),
+    )
+
+    const view = render()
+    expect(radios(view, "bot-runtime").map((r) => r.value)).toEqual(["codex-cli", "claude"])
+    expect(checkedValue(view, "bot-runtime")).toBe("codex-cli")
+    expect(view.getByTestId("set-model")).toHaveAttribute("data-value", "gpt-5.4")
+    expect(view.getByTestId("set-reasoning-effort")).toHaveAttribute("data-value", "high")
+    expect(view.container.querySelector('[data-mock="sheet"]')).toHaveAttribute("data-dirty", "false")
+    expect(view.container.querySelector('[data-slot="bot-runtime-hidden-unavailable"]')).toHaveTextContent(
+      "1 unavailable on this machine",
+    )
+
+    // Switching to Claude restores Claude's saved combo without jumping rows mid-click.
+    fireEvent.click(view.container.querySelector<HTMLInputElement>('input[name="bot-runtime"][value="claude"]')!)
+    expect(radios(view, "bot-runtime").map((r) => r.value)).toEqual(["codex-cli", "claude"])
+    expect(checkedValue(view, "bot-runtime")).toBe("claude")
+    expect(view.getByTestId("set-model")).toHaveAttribute("data-value", "claude-opus-4-5")
+    expect(view.getByTestId("set-reasoning-effort")).toHaveAttribute("data-value", "medium")
+    expect(readLastBotAgentPreferences("viewer").lastRuntime).toBe("claude")
+
+    // Switching machine re-evaluates preferred healthy runtime + saved combo.
+    fireEvent.click(view.container.querySelector<HTMLInputElement>('input[name="bot-machine"][value="backup"]')!)
+    expect(checkedValue(view, "bot-runtime")).toBe("claude")
+    expect(view.getByTestId("set-model")).toHaveAttribute("data-value", "claude-opus-4-5")
+    view.unmount()
+
+    // Reopening pins Claude at #1 with Last used badge and its saved combo.
+    const reopened = render()
+    expect(radios(reopened, "bot-runtime").map((r) => r.value)).toEqual(["claude", "codex-cli"])
+    expect(checkedValue(reopened, "bot-runtime")).toBe("claude")
+    expect(reopened.getByText("Last used")).toBeInTheDocument()
+    reopened.unmount()
+  })
 })
 
 describe("actual create-sheet avatar ownership", () => {
@@ -526,6 +586,7 @@ it("offers explicit sources for new bots and retains a healthy legacy binding du
 
 describe("CreateBotSheet — success toast Open DM action", () => {
   beforeEach(() => {
+    window.localStorage.clear()
     useMachinesMock.mockReset()
     createMutateAsync.mockReset()
   })

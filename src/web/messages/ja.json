@@ -2105,6 +2105,7 @@
   "community_bots_runtime_codex_auto": "Codex（自動）",
   "community_bots_runtime_cursor_builtin": "Cursor（組み込み）",
   "community_bots_runtime_empty_hint": "このマシンに AI エージェントが見つかりませんでした。Claude Code、Codex、Cursor、または OpenCode をインストールしてから Alook を再起動してください。",
+  "community_bots_runtime_hidden_unavailable": "このパソコンでは他 {count} 件が利用できません",
   "community_bots_runtime_install_brew": "Homebrew でインストール済み",
   "community_bots_runtime_install_native": "ネイティブインストール済み",
   "community_bots_runtime_install_npm": "npm でインストール済み",

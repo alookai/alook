@@ -217,6 +217,7 @@ vi.mock("@/lib/avatar/seed-url", () => ({
 }))
 
 import { EditBotSheet } from "./edit-bot-sheet"
+import { readLastBotAgentPreferences, saveLastBotAgentSelection } from "@/lib/community/bots/machines"
 
 const BOT: BotSummary = {
   id: "b1",
@@ -261,6 +262,7 @@ function runtimeRadio(renderer: ReturnType<typeof render>, value: string) {
 
 describe("EditBotSheet — model switch toast (online-only)", () => {
   beforeEach(() => {
+    window.localStorage.clear()
     toastSuccess.mockReset()
     toastError.mockReset()
     toastApiError.mockReset()
@@ -369,6 +371,7 @@ describe("EditBotSheet — model switch toast (online-only)", () => {
 
 describe("EditBotSheet — reasoning effort", () => {
   beforeEach(() => {
+    window.localStorage.clear()
     reasoningFieldRenders.length = 0
     toastSuccess.mockReset()
     toastApiError.mockReset()
@@ -485,6 +488,7 @@ describe("EditBotSheet — reasoning effort", () => {
 
 describe("EditBotSheet — provider switch AlertDialog + toast", () => {
   beforeEach(() => {
+    window.localStorage.clear()
     toastSuccess.mockReset()
     toastError.mockReset()
     toastApiError.mockReset()
@@ -539,6 +543,7 @@ describe("EditBotSheet — provider switch AlertDialog + toast", () => {
 
 describe("EditBotSheet — current unhealthy runtime stays selectable (Alli #1287 / Ruthann #1289)", () => {
   beforeEach(() => {
+    window.localStorage.clear()
     useMachinesMock.mockReturnValue({
       machines: [
         {
@@ -553,15 +558,65 @@ describe("EditBotSheet — current unhealthy runtime stays selectable (Alli #128
     })
   })
 
-  it("selected current runtime is not disabled even when unhealthy; other unhealthy candidates are", () => {
+  it("keeps selected unhealthy runtime selectable and collapses other unhealthy options into stacked hint", () => {
     const renderer = renderSheet({ ...BOT, runtime: "claude" })
     const current = runtimeRadio(renderer, "claude")
-    const otherUnhealthy = runtimeRadio(renderer, "cursor")
     const healthy = runtimeRadio(renderer, "codex-cli")
     expect(current.checked).toBe(true)
     expect(current.disabled).toBe(false)
-    expect(otherUnhealthy.disabled).toBe(true)
     expect(healthy.disabled).toBe(false)
+    expect(renderer.container.querySelector('input[name="edit-bot-runtime"][value="cursor"]')).toBeNull()
+    expect(renderer.container.querySelector('[data-slot="bot-runtime-hidden-unavailable"]')).toHaveTextContent(
+      "1 unavailable on this machine",
+    )
+  })
+
+  it("preserves bot config on open, pins lastUsedRuntime, and restores target combo on switch", async () => {
+    const codexCatalog: RuntimeReasoningCatalog = {
+      updateMode: "live_next_turn",
+      defaultModelId: "gpt-5.4",
+      models: [{ id: "gpt-5.4", supportedReasoningEfforts: [{ value: "high" }] }],
+    }
+    useMachinesMock.mockReturnValue({
+      machines: [
+        {
+          id: "mac1",
+          daemonVersion: "0.1.24",
+          availableRuntimes: [
+            { id: "claude", status: "healthy" },
+            { id: "codex-cli", status: "healthy", reasoning: codexCatalog },
+          ],
+        },
+      ],
+    })
+    saveLastBotAgentSelection("viewer", "codex-cli", { model: "gpt-5.4", reasoningEffort: "high" })
+    updateMutateAsync.mockResolvedValue({
+      bot: { ...BOT, runtime: "codex-cli", modelName: "gpt-5.4", reasoningEffort: "high" },
+    })
+
+    const renderer = renderSheet({ ...BOT, runtime: "claude", modelName: "claude-sonnet-4-6", reasoningEffort: "low" })
+    // Existing bot's runtime stays selected on open while codex-cli is pinned #1 with Last used.
+    const radios = [...renderer.container.querySelectorAll<HTMLInputElement>('input[name="edit-bot-runtime"]')]
+    expect(radios.map((el) => el.value)).toEqual(["codex-cli", "claude"])
+    expect(runtimeRadio(renderer, "claude").checked).toBe(true)
+    expect(renderer.getByText("Last used")).toBeInTheDocument()
+    expect(saveButton(renderer)).toBeDisabled()
+
+    // Explicitly switching to codex-cli restores codex-cli's saved combo and persists immediately.
+    pickRuntime(renderer, "codex-cli")
+    expect(runtimeRadio(renderer, "codex-cli").checked).toBe(true)
+    expect(reasoningFieldRenders.at(-1)?.value).toBe("high")
+    expect(readLastBotAgentPreferences("viewer").lastRuntime).toBe("codex-cli")
+
+    act(() => { fireEvent.click(saveButton(renderer)) })
+    fireEvent.click(renderer.getByTestId("provider-confirm-action"))
+    await flush()
+    expect(updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      id: "b1",
+      runtime: "codex-cli",
+      model: "gpt-5.4",
+      reasoningEffort: "high",
+    }))
   })
 
   it("shows a stored removed runtime as unavailable and allows switching without changing bot data first", () => {

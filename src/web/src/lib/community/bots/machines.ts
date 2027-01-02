@@ -5,7 +5,20 @@ import { CommunityResourceError } from "@/lib/errors"
 import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
-import { isPresenceOnline, type CommunityMachineRuntime, CommunityMachineListReadSchema, type CommunityMachineIdentityCache, type CommunityMachineSummary, type DailyQuotaHistoryEntry, type MachineCapacitySummary, type ProviderQuotaObservation, type QuotaLimit } from "@alook/shared"
+import {
+  isPresenceOnline,
+  resolveReasoningEffort,
+  validateRuntimeModelFormat,
+  type CommunityMachineRuntime,
+  CommunityMachineListReadSchema,
+  type CommunityMachineIdentityCache,
+  type CommunityMachineSummary,
+  type DailyQuotaHistoryEntry,
+  type MachineCapacitySummary,
+  type ProviderQuotaObservation,
+  type QuotaLimit,
+  type ReasoningEffort,
+} from "@alook/shared"
 
 type MachineQuotaSnapshot =
   | { status: "pending" }
@@ -122,6 +135,107 @@ export function normalizeRuntimes(machine: MachineSummary | undefined, selectedR
 
 export function firstHealthyRuntimeId(options: BotRuntimeOption[]): string {
   return options.find((o) => !o.unhealthy)?.id ?? ""
+}
+
+export type LastBotAgentCombo = {
+  model?: string | null
+  reasoningEffort?: ReasoningEffort | null
+}
+
+export type LastBotAgentPreferences = {
+  lastRuntime?: string | null
+  byRuntime?: Record<string, LastBotAgentCombo>
+}
+
+export type ResolvedRuntimeCombo = {
+  model: string | null
+  reasoningEffort: ReasoningEffort | null
+}
+
+const LAST_BOT_AGENT_PREFIX = "community:lastBotAgent:"
+
+export function lastBotAgentStorageKey(accountId: string): string {
+  return `${LAST_BOT_AGENT_PREFIX}${encodeURIComponent(accountId)}`
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v)
+const cleanToken = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
+
+export function readLastBotAgentPreferences(accountId: string): LastBotAgentPreferences {
+  if (!accountId || typeof window === "undefined") return {}
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(lastBotAgentStorageKey(accountId)) ?? "null") as unknown
+    if (!isRecord(parsed)) return {}
+    const lastRuntime = cleanToken(parsed.lastRuntime)
+    const byRuntime: Record<string, LastBotAgentCombo> = {}
+    if (isRecord(parsed.byRuntime)) {
+      for (const [id, entry] of Object.entries(parsed.byRuntime)) {
+        const cleanId = cleanToken(id)
+        if (!cleanId || !isRecord(entry)) continue
+        byRuntime[cleanId] = { model: cleanToken(entry.model), reasoningEffort: cleanToken(entry.reasoningEffort) }
+      }
+    }
+    return { ...(lastRuntime ? { lastRuntime } : {}), ...(Object.keys(byRuntime).length ? { byRuntime } : {}) }
+  } catch {
+    return {}
+  }
+}
+
+export function saveLastBotAgentSelection(accountId: string, runtimeId: string, combo: LastBotAgentCombo): void {
+  const cleanRuntime = cleanToken(runtimeId)
+  if (!accountId || !cleanRuntime || typeof window === "undefined") return
+  try {
+    const byRuntime: Record<string, LastBotAgentCombo> = {
+      ...(readLastBotAgentPreferences(accountId).byRuntime ?? {}),
+      [cleanRuntime]: { model: cleanToken(combo.model), reasoningEffort: cleanToken(combo.reasoningEffort) },
+    }
+    const payload: LastBotAgentPreferences = { lastRuntime: cleanRuntime, byRuntime }
+    window.localStorage.setItem(lastBotAgentStorageKey(accountId), JSON.stringify(payload))
+  } catch {
+    // Ignore storage quota or private-mode write failures.
+  }
+}
+
+export function preferredHealthyRuntimeId(options: BotRuntimeOption[], preferredId?: string | null): string {
+  if (preferredId && options.some((o) => o.id === preferredId && !o.unhealthy)) return preferredId
+  return firstHealthyRuntimeId(options)
+}
+
+export function resolveSavedRuntimeCombo(
+  options: BotRuntimeOption[],
+  runtimeId: string,
+  prefs: LastBotAgentPreferences,
+): ResolvedRuntimeCombo {
+  const saved = prefs.byRuntime?.[runtimeId]
+  if (!saved) return { model: null, reasoningEffort: null }
+  const option = options.find((item) => item.id === runtimeId) ?? null
+  const catalogIds = option?.reasoning?.models.map((item) => item.id)
+  const rawModel = cleanToken(saved.model)
+  const model = rawModel && !validateRuntimeModelFormat(runtimeId, rawModel, catalogIds) ? rawModel : null
+  const rawEffort = cleanToken(saved.reasoningEffort)
+  if (!rawEffort) return { model, reasoningEffort: null }
+  const resolution = resolveReasoningEffort(option, model, rawEffort)
+  return { model, reasoningEffort: resolution.options.length > 0 && !resolution.supported ? null : rawEffort }
+}
+
+export function pickPreferredRuntimeSelection(
+  accountId: string,
+  options: BotRuntimeOption[],
+): { runtime: string } & ResolvedRuntimeCombo {
+  const prefs = readLastBotAgentPreferences(accountId)
+  const runtime = preferredHealthyRuntimeId(options, prefs.lastRuntime)
+  const combo = runtime ? resolveSavedRuntimeCombo(options, runtime, prefs) : { model: null, reasoningEffort: null }
+  return { runtime, ...combo }
+}
+
+export function selectRuntimeWithSavedCombo(
+  accountId: string,
+  options: BotRuntimeOption[],
+  runtimeId: string,
+): ResolvedRuntimeCombo {
+  const combo = resolveSavedRuntimeCombo(options, runtimeId, readLastBotAgentPreferences(accountId))
+  saveLastBotAgentSelection(accountId, runtimeId, combo)
+  return combo
 }
 
 export function hasHealthyRuntime(machine: MachineSummary | null | undefined): boolean {

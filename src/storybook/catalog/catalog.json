@@ -3095,6 +3095,7 @@
       "application": "Web",
       "candidates": [
         "BotRuntimeFields",
+        "HiddenUnavailableHint",
         "MachineModelField"
       ],
       "kind": "composition",
@@ -14423,6 +14424,30 @@
       "title": "Web/Business/Attachments and rich content",
       "name": "Inline Content",
       "source": "src/storybook/stories/business/attachments.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-agent-picker--create-bot-remembered-desktop-light",
+      "title": "Web/Business/Bot agent picker",
+      "name": "Create Bot Remembered Desktop Light",
+      "source": "src/storybook/stories/business/bot-agent-picker.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-agent-picker--create-bot-mobile-dark-125",
+      "title": "Web/Business/Bot agent picker",
+      "name": "Create Bot Mobile Dark 125",
+      "source": "src/storybook/stories/business/bot-agent-picker.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-agent-picker--edit-bot-unavailable-preserved",
+      "title": "Web/Business/Bot agent picker",
+      "name": "Edit Bot Unavailable Preserved",
+      "source": "src/storybook/stories/business/bot-agent-picker.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-agent-picker--all-unavailable-mobile",
+      "title": "Web/Business/Bot agent picker",
+      "name": "All Unavailable Mobile",
+      "source": "src/storybook/stories/business/bot-agent-picker.stories.tsx"
     },
     {
       "id": "web-business-bot-email-triggers--triggers-and-chooser-light",
