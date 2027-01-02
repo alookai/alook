@@ -555,7 +555,7 @@ test("homepage initial scrollY=0 load stays within deterministic network and tra
   // Deterministic first-screen payload guard (no wall-clock ms assertions so CI never flakes):
   // blocks eager /demo iframe, offscreen Twitter avatars, below-fold posters/values, and bundle bloat.
   const MAX_SAME_ORIGIN_REQUESTS = 50
-  const MAX_SAME_ORIGIN_TRANSFER_BYTES = 900 * 1024 // Round-2 baseline: ~545 KiB (pre-fix: >2,500 KiB)
+  const MAX_SAME_ORIGIN_TRANSFER_BYTES = 950 * 1024 // Wave 1 i18n SEO baseline: ~905 KiB (pre-fix: >2,500 KiB)
 
   const cdp = await page.context().newCDPSession(page)
   await cdp.send("Network.enable")

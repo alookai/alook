@@ -9,7 +9,21 @@ const buildId = process.env.ALOOK_WEB_BUILD_ID;
 const isDevServer = process.env.NODE_ENV === "development";
 
 const nextConfig: NextConfig = {
-  ...(isDevServer ? {} : { output: "export" }),
+  ...(isDevServer
+    ? {
+        async rewrites() {
+          return {
+            afterFiles: [
+              {
+                // Keep unknown single-segment paths (e.g. /device) from matching /[locale] in `next dev`.
+                source: "/:segment((?!zh-cn$|zh-tw$|ja$|ko$)[^/]+)",
+                destination: "/__alook_not_found/0/404",
+              },
+            ],
+          };
+        },
+      }
+    : { output: "export" }),
   generateBuildId: async () => {
     if (!buildId || !/^[a-zA-Z0-9_-]+$/.test(buildId)) throw new Error("Use pnpm build:next to produce the Web build identity");
     return buildId;
