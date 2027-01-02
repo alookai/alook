@@ -897,6 +897,18 @@ describe("canonical execution plan", () => {
       )
     }
 
+    for (const androidProguardFile of [
+      "src/desktop/src-tauri/plugins/mobile-push/android/proguard-rules.pro",
+      "src/desktop/src-tauri/gen/android/app/build.gradle.kts",
+    ]) {
+      const androidPlan = plan([androidProguardFile])
+      expect(androidPlan.full, androidProguardFile).toBe(false)
+      expect(androidPlan.jobs.test_linux, androidProguardFile).toBe(true)
+      expect(androidPlan.suites.ci_contracts, androidProguardFile).toContain(
+        "scripts/ci/contracts/android-r8-proguard-contract.test.ts",
+      )
+    }
+
     for (const guardedPiiRouteFile of [
       "src/daemon/src/credentials/credential-proxy.ts",
       "src/daemon/src/credentials/proxy-attachment-transport.ts",

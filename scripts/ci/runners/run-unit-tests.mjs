@@ -27,6 +27,7 @@ export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
   "scripts/ci/contracts/actor-egress-contract.test.ts",
   "scripts/ci/contracts/agents-doc-contract.test.ts",
   "scripts/ci/contracts/android-notification-policy-contract.test.ts",
+  "scripts/ci/contracts/android-r8-proguard-contract.test.ts",
   "scripts/ci/contracts/api-error-code-contract.test.ts",
   "scripts/ci/contracts/bot-running-ssot-contract.test.ts",
   "scripts/ci/contracts/bot-wake-contract.test.ts",

@@ -381,6 +381,7 @@ describe("native unit selection boundary", () => {
     expect(isNoCoverageCiContractSpec(spec("ci-scripts", "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts"))).toBe(true)
     for (const astSpec of [
       "scripts/ci/contracts/agents-doc-contract.test.ts",
+      "scripts/ci/contracts/android-r8-proguard-contract.test.ts",
       "scripts/ci/contracts/canonical-ref-contract.test.ts",
       "scripts/ci/contracts/daemon-vitest-shared-alias-contract.test.ts",
       "scripts/ci/contracts/dev-registry-isolation.test.ts",
