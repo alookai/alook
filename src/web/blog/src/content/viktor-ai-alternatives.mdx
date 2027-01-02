@@ -30,7 +30,7 @@ export const jsonLd = [
         name: "Does viktor.com have a permanent free plan?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "No. On viktor.com's pricing page, new workspaces start with up to $100 in free non-expiring credits and full feature access, with no credit card required. Once those starting credits are spent, continuing requires a paid Team plan starting at $50/month for 20,000 shared credits or $100/month for 40,000 shared credits.",
+          text: "No. On viktor.com's pricing page, new workspaces start with up to $100 in free non-expiring credits and full feature access, with no sales call (some accounts confirm a card with a $1 verification check first). Once those starting credits are spent, continuing requires a paid Team plan starting at $50/month for 20,000 shared credits or $100/month for 40,000 shared credits.",
         },
       },
       {
@@ -48,7 +48,7 @@ export const jsonLd = [
         name: "How fast do Viktor's shared credits run out?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "According to Viktor's pricing page, quick tasks such as a Slack summary plus CRM follow-up use 100 to 300 credits, multi-step workflows like updating a web page use 500 to 1,500 credits, and full internal app builds use 2,000 to 5,000 credits. At $2.50 per 1,000 credits, a $50/month (20,000-credit) plan covers roughly 13 to 40 multi-step workflows or 4 to 10 full builds per month. Unused monthly credits roll over, while heavier usage requires upgrading to a higher tier.",
+          text: "According to Viktor's pricing page, quick tasks such as a Slack summary plus CRM follow-up use 100 to 300 credits, multi-step workflows like updating a web page use 500 to 1,500 credits, and full internal app builds use 2,000 to 5,000 credits. At $2.50 per 1,000 credits, a $50/month (20,000-credit) plan covers roughly 13 to 40 multi-step workflows or 4 to 10 full builds per month. Unused monthly credits roll over for one month, while heavier usage requires upgrading to a higher tier.",
         },
       },
       {
@@ -87,7 +87,7 @@ Viktor gets a lot right for operations teams. You invite `@Viktor` into Slack or
 
 Start with the chat bill. Viktor is not a human-to-human team chat tool. Chatting with Viktor alone in his desktop app avoids seat fees, but real team channels still sit on Slack Pro ($7.25/user/month yearly, $8.75 monthly) or Slack Business+ ($15/user/month yearly, $18 monthly). Staying on Slack Free caps searchable history at 90 days and limits you to 10 apps.
 
-Then the $100 starter credit runs out. On `viktor.com`'s pricing page, the Team plan starts at $50/month for 20,000 shared credits, with $100/month (40,000 credits) marked most popular ($2.50 per 1,000 credits; unused monthly credits roll over). Viktor's own guide puts a quick Slack summary plus CRM update at 100 to 300 credits, a multi-step workflow at 500 to 1,500 credits, and a full internal app at 2,000 to 5,000 credits. A ten-person team running a dozen real workflows a week outgrows 20,000 credits fast.
+Then the $100 starter credit runs out. On `viktor.com`'s pricing page, the Team plan starts at $50/month for 20,000 shared credits, with $100/month (40,000 credits) marked most popular ($2.50 per 1,000 credits; unused monthly credits roll over for one month). Viktor's own guide puts a quick Slack summary plus CRM update at 100 to 300 credits, a multi-step workflow at 500 to 1,500 credits, and a full internal app at 2,000 to 5,000 credits. A ten-person team running a dozen real workflows a week outgrows 20,000 credits fast.
 
 Every job runs on Viktor's closed cloud computer. Even the Mac, Windows, and Linux desktop installers are native clients for that cloud workspace. You cannot self-host it, keep source code on local hardware, or plug in existing Claude Code, Codex, or Cursor plans.
 
@@ -139,7 +139,7 @@ Free stops at 500 lifetime credits. Pro runs $24/seat/month billed yearly ($30 m
 
 ![Alook shared team room showing teammates and a local Claude agent collaborating live in one channel with an online member list and agent status card](/blog/viktor-ai-alternatives/shared-team-room.webp)
 
-Engineers connect the Claude Code, Codex, Cursor, OpenCode, Google Antigravity, or Pi plans already running on their own machines, with zero token markup. Hosted [Alook plans](/pricing) bill by personal agent fleet rather than per teammate: Free ($0/month) covers 3 active agents on 1 machine, and Studio ($20/month) raises that to 10 agents across 5 machines. Larger tiers and self-hosting via `npx @alook/app onboard` cover bigger fleets. The catch is straightforward: Alook does not ship Viktor's 9,800+ SaaS OAuth connectors or built-in voice and video calls.
+Engineers connect the Claude Code, Codex, Cursor, OpenCode, Google Antigravity, or Pi plans already running on their own machines, with zero token markup. Hosted [Alook plans](/pricing) bill by personal agent fleet rather than per teammate: Free ($0/month) covers 3 active agents on 1 machine, and Studio ($20/month) raises that to 10 agents across 5 machines. Larger tiers cover bigger hosted fleets, or you can self-host locally on SQLite via `npx @alook/app onboard` and deploy on Cloudflare for remote teammates. The catch is straightforward: Alook does not ship Viktor's 9,800+ SaaS OAuth connectors or built-in voice and video calls.
 
 ## Real 10-person monthly cost: AI tool plus host chat
 
@@ -169,7 +169,7 @@ Beyond pricing, teams leaving Viktor face one architectural fork: cloud SaaS exe
 
 ![Alook Schedule and Apps trigger view showing weekday PR summaries, daily customer digests, and a GitHub CI webhook waking a local agent automatically](/blog/viktor-ai-alternatives/schedules-and-triggers.webp)
 
-Data control follows the same split. Cloud vaults protect OAuth tokens inside vendor servers, but source code, customer files, and outputs still flow through a closed third-party cloud computer. Alook keeps repos and CLI keys on your machine under Apache 2.0, and on every plan, [local privacy filters](/security) check outgoing replies, files, and images before anything leaves your computer. Your local CLI still sends prompts straight to its configured model provider.
+Data control follows the same split. Cloud vaults protect OAuth tokens inside vendor servers, but source code, customer files, and outputs still flow through a closed third-party cloud computer. Alook keeps repos and CLI keys on your machine under Apache 2.0, and on every plan, [local privacy filters](/security) check outgoing replies, text files, and embedded image metadata before anything leaves your computer. Your local CLI still sends prompts straight to its configured model provider.
 
 ![Alook Privacy Filters panel showing local-only rules blocking API keys, emails, ID numbers, phone numbers, and bank cards before outgoing messages leave the computer](/blog/viktor-ai-alternatives/local-privacy-filters.webp)
 
@@ -185,7 +185,7 @@ They are unrelated products. Viktor at viktor.com (built by Zeta AI, Inc. / Zeta
 
 ### Does viktor.com have a permanent free plan?
 
-No. On viktor.com's pricing page, new workspaces start with up to $100 in free non-expiring credits and full feature access, with no credit card required. Once those starting credits are spent, continuing requires a paid Team plan starting at $50/month for 20,000 shared credits or $100/month for 40,000 shared credits.
+No. On viktor.com's pricing page, new workspaces start with up to $100 in free non-expiring credits and full feature access, with no sales call (some accounts confirm a card with a $1 verification check first). Once those starting credits are spent, continuing requires a paid Team plan starting at $50/month for 20,000 shared credits or $100/month for 40,000 shared credits.
 
 ### If Viktor has no per-seat fees, why does a team still pay per seat?
 
@@ -193,7 +193,7 @@ Viktor bills by workspace credit pool rather than per human user, and it offers 
 
 ### How fast do Viktor's shared credits run out?
 
-According to Viktor's pricing page, quick tasks such as a Slack summary plus CRM follow-up use 100 to 300 credits, multi-step workflows like updating a web page use 500 to 1,500 credits, and full internal app builds use 2,000 to 5,000 credits. At $2.50 per 1,000 credits, a $50/month (20,000-credit) plan covers roughly 13 to 40 multi-step workflows or 4 to 10 full builds per month. Unused monthly credits roll over, while heavier usage requires upgrading to a higher tier.
+According to Viktor's pricing page, quick tasks such as a Slack summary plus CRM follow-up use 100 to 300 credits, multi-step workflows like updating a web page use 500 to 1,500 credits, and full internal app builds use 2,000 to 5,000 credits. At $2.50 per 1,000 credits, a $50/month (20,000-credit) plan covers roughly 13 to 40 multi-step workflows or 4 to 10 full builds per month. Unused monthly credits roll over for one month, while heavier usage requires upgrading to a higher tier.
 
 ### Which Viktor AI alternatives can reuse local Claude Code or Codex plans?
 
