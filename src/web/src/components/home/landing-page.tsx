@@ -234,7 +234,11 @@ export function LandingPageShell({
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="hero-open-source-link"
-                    className="inline-flex items-center gap-1.5 rounded-xs text-current transition-colors duration-150 hover:text-(--landing-text) hover:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+                    className={
+                      "alook-field-touch relative inline-flex items-center gap-1.5 rounded-xs text-current "
+                      + "transition-colors duration-150 hover:text-(--landing-text) hover:underline underline-offset-4 "
+                      + "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+                    }
                   >
                     <svg
                       className="size-3.5 shrink-0 opacity-80"

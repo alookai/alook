@@ -39,6 +39,7 @@ export interface LocalBridgeServerOptions {
     | "ownerIngress"
     | "onOwnerTrustChanged"
     | "getOwnerTrustSeeds"
+    | "completeRemoteBotPair"
     | "wakeIngress"
     | "reprobeRuntimes"
     | "getWakeCounters"
@@ -378,7 +379,9 @@ export async function startLocalBridgeServer(
     const pathname = (req.url ?? "/").split("?")[0] ?? "/";
     const routeTimeoutMs = method === "POST" && pathname === "/v1/runtimes/reprobe"
       ? reprobeTimeoutMs
-      : socketTimeoutMs;
+      : method === "POST" && pathname === "/v1/owner-trust/complete-bot-pair"
+        ? Math.max(socketTimeoutMs, 20_000)
+        : socketTimeoutMs;
 
     req.socket.setTimeout(routeTimeoutMs, () => {
       req.socket.destroy();
@@ -581,6 +584,29 @@ export async function startLocalBridgeServer(
         return;
       }
 
+      if (pathname === "/v1/owner-trust/complete-bot-pair") {
+        if (method !== "POST") {
+          req.resume();
+          return writeJson(res, 405, { ok: false, code: "METHOD_NOT_ALLOWED", error: "method not allowed" });
+        }
+        const record = await readJsonObjectBody();
+        if (!record) return;
+        const reqMid = typeof record.machineId === "string" ? record.machineId.trim() : "";
+        if (reqMid && localServices.machineId && reqMid !== localServices.machineId) {
+          return writeJson(res, 409, {
+            ok: false, code: "MACHINE_MISMATCH",
+            error: `Running daemon is '${localServices.machineId}', not '${reqMid}'.`,
+          });
+        }
+        const code = typeof record.code === "string" ? record.code.trim() : "";
+        if (!code) return writeJson(res, 400, { ok: false, code: "INVALID_CODE", error: "code is required" });
+        if (!localServices.completeRemoteBotPair) {
+          return writeJson(res, 503, { ok: false, code: "UNAVAILABLE", error: "bot pairing controller unavailable" });
+        }
+        const result = await localServices.completeRemoteBotPair(code);
+        return writeJson(res, result.ok ? 200 : result.code === "TIMEOUT" ? 408 : 400, result);
+      }
+
       if (pathname.startsWith("/v1/owner-trust/")) {
         if (!localServices.ownerIngress) {
           req.resume();
@@ -601,6 +627,7 @@ export async function startLocalBridgeServer(
           pathname,
           req,
           record,
+          machineId: localServices.machineId,
           daemonOwnerUserId: localServices.ownerUserId,
           getSeeds: localServices.getOwnerTrustSeeds,
         });

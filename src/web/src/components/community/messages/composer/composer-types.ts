@@ -1,4 +1,5 @@
 import type { CommunityChannelResource, MentionType } from "@alook/shared"
+import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 import type { ChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
 import type { MentionContext } from "@/lib/community/messages/mention-extension"
 import type { ComposerQuoteInput, QuoteChipJumpTarget } from "@/lib/community/messages/message-selection-quote"
@@ -16,6 +17,7 @@ export type ComposerReplyTarget = {
 export type ComposerSendMeta = {
   inferredReplyToId?: string
   nonQuoteMarkdown?: string
+  page?: AlookPageEmbed
 }
 
 export type ComposerMention = {
@@ -97,6 +99,7 @@ type ComposerBaseProps = {
   mode?: ComposerMode
   placeholder?: string
   enableMemes?: boolean
+  enableSlashSkills?: boolean
   hideAttach?: boolean
   preserveFocusOnSend?: boolean
   disableSlotQuoteTarget?: boolean

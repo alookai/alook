@@ -303,9 +303,23 @@ export function dispatchIncomingOwnerSecurityChangedFrame(
   return true
 }
 
+const trustedDevicesChangedListeners = new Set<() => void>()
+
+export function onOwnerTrustedDevicesChanged(fn: () => void): () => void {
+  trustedDevicesChangedListeners.add(fn)
+  return () => { trustedDevicesChangedListeners.delete(fn) }
+}
+
+export function emitOwnerTrustedDevicesChanged(): void {
+  for (const fn of trustedDevicesChangedListeners) {
+    try { fn() } catch { /* isolate */ }
+  }
+}
+
 export function resetOwnerStubForTest(): void {
   activeWsSender = null
   storageWritable = true
+  trustedDevicesChangedListeners.clear()
   clearDesktopOwnerAuthCaches()
   clearStoredCertHints()
 }

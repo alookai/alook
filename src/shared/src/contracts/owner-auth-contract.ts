@@ -10,6 +10,27 @@ import {
   deriveSpake2PasswordScalar,
   spake2FinishB,
 } from "./owner-auth-pake";
+import {
+  OWNER_AUTH_BOT_ATTEST_DOMAIN,
+  OwnerBotCertHostCommandSchema,
+  OwnerBotCertMachineFrameSchema,
+  OwnerDeviceRejectReasonSchema,
+  type OwnerBotCertChallengeHostCommand,
+  type OwnerBotCertHostCommand,
+  type OwnerBotCertInstallHostCommand,
+  type OwnerBotCertMachineFrame,
+  type OwnerBotCertRejectHostCommand,
+} from "./owner-bot-cert-contract";
+export {
+  OWNER_AUTH_BOT_ATTEST_DOMAIN,
+  OwnerBotCertHostCommandSchema,
+  OwnerBotCertMachineFrameSchema,
+  type OwnerBotCertChallengeHostCommand,
+  type OwnerBotCertHostCommand,
+  type OwnerBotCertInstallHostCommand,
+  type OwnerBotCertMachineFrame,
+  type OwnerBotCertRejectHostCommand,
+};
 
 export {
   OWNER_PAIR_CODE_RE,
@@ -37,6 +58,7 @@ import {
   OWNER_AUTH_RENEW_DOMAIN,
   OWNER_AUTH_REVOKE_DOMAIN,
   OWNER_AUTH_SCOPES,
+  OWNER_BOT_CERT_CAPABILITY,
   OWNER_DEVICE_CERT_MAX_TTL_MS,
   OWNER_DEVICE_MAX_LIFETIME_MS,
   OWNER_ED25519_PUBKEY_RE,
@@ -101,6 +123,7 @@ export {
   OWNER_AUTH_RENEW_DOMAIN,
   OWNER_AUTH_REVOKE_DOMAIN,
   OWNER_AUTH_SCOPES,
+  OWNER_BOT_CERT_CAPABILITY,
   OWNER_DEVICE_CERT_MAX_TTL_MS,
   OWNER_DEVICE_MAX_LIFETIME_MS,
   OWNER_ED25519_PUBKEY_RE,
@@ -161,13 +184,16 @@ export const OwnerDeviceWsFrameSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("owner_device:request"),
     requestId: OwnerIdStr,
-    kind: z.enum(["pair", "renew"]),
+    kind: z.enum(["pair", "renew", "bot_attest"]),
     devicePubKey: OwnerPubKeySchema.optional(),
     deviceKeyId: OwnerKeyIdSchema.optional(),
     deviceLabel: LabelStr,
     requestedScopes: OwnerCertAllowedScopesSchema.optional(),
     currentCert: OwnerDeviceCertSchema.optional(),
     renewPopSig: OwnerSigSchema.optional(),
+    attestSig: OwnerSigSchema.optional(),
+    machineId: OwnerIdStr.optional(),
+    botPubKey: OwnerPubKeySchema.optional(),
     iat: TimestampMsSchema.optional(),
     nonce: NonceStr.optional(),
   }),
@@ -177,6 +203,8 @@ export const OwnerDeviceWsFrameSchema = z.discriminatedUnion("type", [
     ownerRootPubKey: OwnerPubKeySchema,
     rootKeyId: OwnerKeyIdSchema,
     desktopLabel: LabelStr.optional(),
+    targetMachineId: OwnerIdStr.optional(),
+    deviceLabel: LabelStr.optional(),
     pakeA: P256PointStr,
   }),
   z.strictObject({
@@ -199,15 +227,15 @@ export const OwnerDeviceWsFrameSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("owner_device:reject"),
     requestId: OwnerIdStr,
-    reason: z.enum([
-      "denied", "cancelled", "expired", "revoked", "invalid", "wrong_code", "too_many_attempts",
-    ]).optional(),
+    reason: OwnerDeviceRejectReasonSchema.optional(),
     attemptsLeft: z.number().int().min(0).max(3).optional(),
   }),
   z.strictObject({
     type: z.literal("owner_device:status"),
     requestId: OwnerIdStr,
-    status: z.enum(["desktop_offline", "pending", "expired", "rate_limited", "invalid"]),
+    status: z.enum([
+      "desktop_offline", "machine_offline", "machine_unsupported", "pending", "expired", "rate_limited", "invalid",
+    ]),
   }),
 ]);
 export type OwnerDeviceWsFrame = z.infer<typeof OwnerDeviceWsFrameSchema>;

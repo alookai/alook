@@ -5,7 +5,7 @@ import type {
   LocalTriggerResultFrame,
   PiiResultFrame,
 } from "@alook/shared";
-import type { OwnerAuthErrorCode } from "@alook/shared/owner-auth";
+import type { OwnerAuthErrorCode, OwnerBotCertMachineFrame } from "@alook/shared/owner-auth";
 import type { DaemonGateway } from "../auth/daemon-gateway.js";
 import type {
   AgentId,
@@ -141,4 +141,21 @@ export type OutboundFrame =
   | MachineTunnelResFrame
   | MachineUpdateStatusFrame
   | OwnerSecurityBlockFrame
+  | OwnerBotCertMachineFrame
   | { type: "ping" };
+
+export const HEARTBEAT_TIMER_JUMP_SLACK_MS = 10_000;
+export const DEFAULT_RECONNECT_BASE_MS = 500;
+export const DEFAULT_RECONNECT_MAX_MS = 30_000;
+export const DEFAULT_AUDIT_ACK_RETRY_MS = 5_000;
+
+export type ResyncProvider = () => {
+  ready: HostReady;
+  sessions: AgentSessionReport[];
+  activities?: HostAgentActivity[] | Promise<HostAgentActivity[]>;
+  onActivitySent?: (activity: HostAgentActivity) => void;
+};
+
+export function describeErr(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}

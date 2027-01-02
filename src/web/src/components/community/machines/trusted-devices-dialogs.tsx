@@ -23,19 +23,8 @@ import {
   type DeviceKind,
 } from "@/hooks/community/use-owner-security-inventory"
 import { cn } from "@/lib/utils"
+import { renderHighlightedEntity } from "@/lib/community/highlighted-entity-text"
 import { PresenceStatus } from "../presence-status"
-
-export function renderHighlightedEntity(
-  template: string,
-  entity: string,
-  asStrong = false,
-): React.ReactNode {
-  const [before, after = ""] = template.split("\u0000")
-  const highlight = asStrong
-    ? <strong className="font-medium text-foreground">{entity}</strong>
-    : <span className="font-medium text-foreground">{entity}</span>
-  return <>{before}{highlight}{after}</>
-}
 
 export function formatMatchCode(code: string): string {
   const digits = code.replace(/\D/g, "").slice(0, 6)
@@ -114,7 +103,7 @@ export function DeviceRow({
           {icon ?? (Icon ? <Icon className="size-4.5" aria-hidden="true" /> : null)}
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <span
               translate={wrap ? undefined : "no"}
               className={cn(
@@ -211,7 +200,10 @@ export function DeviceApprovalRequestDialog({
       className={PANEL_SURFACE}
       kind={deviceKind ?? inferTrustedDeviceKind(deviceName)}
       title={deviceName}
-      subtitle={m.community_machines_approve_confirm_subtitle({ computer: mainComputerName })}
+      subtitle={renderHighlightedEntity(
+        m.community_machines_approve_confirm_subtitle({ computer: "\u0000" }),
+        mainComputerName,
+      )}
     />
   )
   const retryActionButton = (
@@ -265,7 +257,10 @@ export function DeviceApprovalRequestDialog({
     },
     enter_code: {
       title: m.community_machines_approve_code_title(),
-      description: m.community_machines_approve_code_desc({ computer: mainComputerName }),
+      description: renderHighlightedEntity(
+        m.community_machines_approve_code_desc({ computer: "\u0000" }),
+        mainComputerName,
+      ),
       body: (
         <div className={cn(PANEL_SURFACE, "flex min-w-0 flex-col items-center gap-3 px-2.5 py-4 sm:px-4")}>
           <InputOTP
@@ -354,7 +349,10 @@ export function DeviceApprovalRequestDialog({
     },
     upgrade_needed: {
       title: m.community_machines_approve_upgrade_title(),
-      description: m.community_machines_approve_upgrade_desc({ computer: mainComputerName }),
+      description: renderHighlightedEntity(
+        m.community_machines_approve_upgrade_desc({ computer: "\u0000" }),
+        mainComputerName,
+      ),
       body: (
         <DeviceRow
           className={PANEL_SURFACE}
@@ -378,7 +376,10 @@ export function DeviceApprovalRequestDialog({
   const hasNamedMain = trimmedMain.length > 0
     && trimmedMain !== m.community_machines_device_default_computer()
   const replaceDesc = hasNamedMain
-    ? m.community_machines_trusted_switch_desc({ computer: trimmedMain })
+    ? renderHighlightedEntity(
+      m.community_machines_trusted_switch_desc({ computer: "\u0000" }),
+      trimmedMain,
+    )
     : m.community_machines_approve_replace_desc_generic()
 
   return (
@@ -505,7 +506,10 @@ export function DesktopApprovalPrompt({
         <DialogHeader>
           <DialogTitle>{m.auth_otp_aria()}</DialogTitle>
           <DialogDescription>
-            {m.community_machines_approve_desktop_code_desc({ device: deviceLabel })}
+            {renderHighlightedEntity(
+              m.community_machines_approve_desktop_code_desc({ device: "\u0000" }),
+              deviceLabel,
+            )}
           </DialogDescription>
         </DialogHeader>
         <SecurityCodeBox tone="rounded-2xl bg-muted/50 px-5 py-6" code={code} />

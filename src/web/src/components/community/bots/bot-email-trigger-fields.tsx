@@ -569,7 +569,7 @@ export function BotEmailTriggerFields({
               </div>
             </>
           ) : (
-            <LockNote className="mt-1">{m.security_boundary_local_heading()}</LockNote>
+            <LockNote className="mt-1">{m.community_bots_email_connected_local_note()}</LockNote>
           )}
         </div>
       )}

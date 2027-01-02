@@ -153,8 +153,12 @@ export function buildCommunityChannelRefExtension(opts: {
   // the query the user actually sees — same purpose as the mention
   // extension's `queryRef`.
   queryRef?: { current: string }
+  leadingItems?: {
+    getItems: () => readonly unknown[]
+    onSelect: (item: unknown) => void
+  }
 }) {
-  const { editorRef, canSuggest, candidatesRef, popupRef, onIntentRef, setPopup, queryRef } = opts
+  const { editorRef, canSuggest, candidatesRef, popupRef, onIntentRef, setPopup, queryRef, leadingItems } = opts
   let intentSessionActive = false
 
   return ChannelRefNode.configure({
@@ -220,6 +224,7 @@ export function buildCommunityChannelRefExtension(opts: {
           intentSessionActive = false
         },
         analyticsSurface: "channel_ref",
+        leadingItems,
       }),
     },
   })

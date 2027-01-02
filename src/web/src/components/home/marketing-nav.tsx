@@ -144,7 +144,7 @@ export function MarketingNav({
           </span>
         </ZoneLink>
 
-        <div className="relative flex shrink-0 items-center gap-2 lg:gap-3">
+        <div className="relative flex shrink-0 items-center gap-1.5 sm:gap-2 lg:gap-3">
           {MARKETING_SITE_LINKS.map((link) => {
             const visibility = collapseLinks || link.usesDocumentNavigation ? "hidden lg:block" : "block";
             const className = `${visibility} marketing-site-link ${MARKETING_SITE_LINK_CLASS_NAME}`;
@@ -199,7 +199,7 @@ export function MarketingNav({
               <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
             </svg>
           </a>
-          <div className="flex items-center gap-3 sm:gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <LandingLanguageToggle
               surface="marketing_nav"
               hidden={revealAfterHero && !revealed}

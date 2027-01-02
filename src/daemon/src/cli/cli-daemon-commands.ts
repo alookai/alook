@@ -359,19 +359,32 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
   };
 
   silentCommand(daemon, "pair-bots", "pair this machine's bot signing key via desktop approval")
-    .requiredOption("--ws-url <url>", "user WebSocket URL (e.g. wss://alook.ai/api/ws)")
+    .option("--code <digits>", "6-digit approval code shown on your main computer (uses running daemon)")
+    .option("--ws-url <url>", "user WebSocket URL for standalone pairing (e.g. wss://alook.ai/api/ws)")
     .option("--token <token>", "owner WebSocket auth token (or ALOOK_WS_TOKEN env)")
     .option("--label <label>", "device label shown on desktop approval prompt")
     .option("--id <machineId>", "daemon machine id (omit if only one saved machine exists)")
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
     .action(async function (this: Command) {
       const localOpts = this.opts();
-      const authToken = (localOpts.token as string | undefined)
-        ?? consumeEnvVarCaseInsensitive("ALOOK_WS_TOKEN");
+      const code = localOpts.code as string | undefined;
+      const wsUrl = localOpts.wsUrl as string | undefined;
+      if (!code && !wsUrl) {
+        throw new CliError("pair-bots requires either --code <6-digit> or --ws-url <url>");
+      }
       await runOwnerCliAction(async () => {
-        const { daemonPairBots } = await import("../auth/owner-trust-cli.js");
+        const { daemonPairBots, daemonPairBotsViaLocalBridge } = await import("../auth/owner-trust-cli.js");
+        if (code) {
+          return daemonPairBotsViaLocalBridge({
+            code,
+            id: localOpts.id as string | undefined,
+            baseDir: localOpts.baseDir as string | undefined,
+          });
+        }
+        const authToken = (localOpts.token as string | undefined)
+          ?? consumeEnvVarCaseInsensitive("ALOOK_WS_TOKEN");
         return daemonPairBots({
-          wsUrl: localOpts.wsUrl as string,
+          wsUrl: wsUrl!,
           ...(authToken ? { authToken } : {}),
           label: localOpts.label as string | undefined,
           id: localOpts.id as string | undefined,

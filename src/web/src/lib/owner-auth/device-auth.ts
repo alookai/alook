@@ -1,5 +1,5 @@
 import {
-  OWNER_ALL_DELEGATABLE_SCOPES, OWNER_AUTH_CTRL_DOMAIN,
+  OWNER_ALL_DELEGATABLE_SCOPES, OWNER_AUTH_BOT_ATTEST_DOMAIN, OWNER_AUTH_CTRL_DOMAIN,
   OWNER_AUTH_EPHEMERAL_MAX_TTL_MS, OWNER_AUTH_MSG_DOMAIN, OWNER_AUTH_RENEW_DOMAIN,
   OWNER_ED25519_PUBKEY_RE, OWNER_PAIR_SESSION_TTL_MS, OwnerAuthEnvelopeSchema,
   OwnerDeviceCertSchema, base64UrlToBytes, buildOwnerSigningInput, bytesToBase64Url,
@@ -61,7 +61,7 @@ export const isStoredDeviceCertUnexpired = (
 ): boolean => Boolean(rec?.cert && rec.ownerRootPubKey && rec.cert.expiresAt > nowMs)
 
 type PendingRequest = {
-  kind: "pair" | "renew"; ownerUserId?: string; deviceLabel: string
+  kind: "pair" | "renew" | "bot_attest"; ownerUserId?: string; deviceLabel: string
   devicePubKey: string; deviceKeyId: string; privateKey?: CryptoKey; storageKind?: "idb" | "native"
   requestedScopes: OwnerCertAllowedScopes; pinnedRootPubKey?: string; challengeReceived?: boolean
   sendWs?: (frame: OwnerDeviceWsFrame) => void
@@ -646,6 +646,11 @@ async function handleApproveFrame(frame: ApproveFrame, req: PendingRequest): Pro
   if (!(await verifyOwnerDeviceCert(frame.cert, expectedRoot, { strictExpiry: true }))) {
     return req.reject(new Error("OWNER_CERT_SIG_INVALID"))
   }
+  if (req.kind === "bot_attest") {
+    return req.resolve({
+      cert: frame.cert, ownerRootPubKey: expectedRoot, minRevocationRev: frame.minRevocationRev ?? 0,
+    })
+  }
   const rec = await readStoredDeviceRecord(req.ownerUserId)
   if (!rec || rec.deviceKeyId !== req.deviceKeyId) return req.reject(new Error("Local device identity missing"))
   if (req.kind === "renew" && rec.ownerUserId !== frame.cert.ownerUserId) {
@@ -770,6 +775,43 @@ export async function signEnvelopeWithDeviceCert(input: {
     ...(exp !== undefined ? { exp } : {}), payloadHash, sig,
   })
   return parsed.success ? parsed.data : null
+}
+
+export async function requestSecondaryBotAttestation(opts: {
+  ownerUserId: string; expectedRootPubKey: string; machineId: string; botKeyId: string; botPubKey: string
+  nowMs: number; timeoutMs: number; send: (frame: Record<string, unknown>) => boolean
+}): Promise<{ ok: true; cert: OwnerDeviceCert } | { ok: false; reason: "skip" | "root_mismatch" }> {
+  const epoch = getOwnerAccountEpoch()
+  const rec = await readStoredDeviceRecord(opts.ownerUserId)
+  if (epoch !== getOwnerAccountEpoch()) return { ok: false, reason: "skip" }
+  if (!rec?.cert || !rec.ownerRootPubKey || rec.ownerUserId !== opts.ownerUserId
+    || rec.cert.ownerUserId !== opts.ownerUserId || rec.cert.expiresAt <= opts.nowMs
+    || rec.cert.allowedScopes !== OWNER_ALL_DELEGATABLE_SCOPES) return { ok: false, reason: "skip" }
+  if (rec.ownerRootPubKey !== opts.expectedRootPubKey) return { ok: false, reason: "root_mismatch" }
+  const deviceLabel = rec.cert.deviceLabel
+  const requestId = `batt_${randomBase64Url(12)}`
+  const nonce = randomBase64Url(16)
+  const attestSig = await signWithRecord(rec, buildOwnerSigningInput(OWNER_AUTH_BOT_ATTEST_DOMAIN, {
+    v: 1, ownerUserId: opts.ownerUserId, machineId: opts.machineId, machineBotKeyId: opts.botKeyId,
+    machineBotPubKey: opts.botPubKey, deviceLabel, deviceKeyId: rec.deviceKeyId, iat: opts.nowMs, nonce,
+  }))
+  if (epoch !== getOwnerAccountEpoch()) return { ok: false, reason: "skip" }
+  const cert = await new Promise<OwnerDeviceCert>((resolve, reject) => {
+    registerPending(requestId, opts.timeoutMs, "Secondary desktop bot attestation timed out", {
+      kind: "bot_attest", ownerUserId: opts.ownerUserId, deviceLabel,
+      devicePubKey: opts.botPubKey, deviceKeyId: opts.botKeyId,
+      requestedScopes: ["bot:message"], pinnedRootPubKey: opts.expectedRootPubKey,
+    }, (out) => resolve(out.cert), reject)
+    if (!opts.send({
+      type: "owner_device:request", requestId, kind: "bot_attest", deviceLabel, devicePubKey: rec.devicePubKey,
+      deviceKeyId: rec.deviceKeyId, machineId: opts.machineId, botPubKey: opts.botPubKey,
+      currentCert: rec.cert, attestSig, iat: opts.nowMs, nonce,
+    })) {
+      settlePending(requestId)
+      reject(new Error("WebSocket is not connected"))
+    }
+  })
+  return { ok: true, cert }
 }
 
 export function resetDeviceAuthForTest(): void {

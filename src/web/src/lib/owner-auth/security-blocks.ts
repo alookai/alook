@@ -200,6 +200,18 @@ async function invokeDesktopBridge(
   }
 }
 
+const OWNER_SECURITY_BLOCK_TOAST_DESC_SINGLE: Record<
+  OwnerSecurityBlockCategory,
+  (params: { computer: string }) => string
+> = {
+  message: m.community_machines_security_block_toast_desc_message,
+  bot_settings: m.community_machines_security_block_toast_desc_bot_settings,
+  schedule: m.community_machines_security_block_toast_desc_schedule,
+  trigger: m.community_machines_security_block_toast_desc_trigger,
+  remote_machine: m.community_machines_security_block_toast_desc_remote_machine,
+  security_sync: m.community_machines_security_block_toast_desc_security_sync,
+}
+
 function emitAggregatedToast(item: OwnerSecurityBlockEvent, nowMs: number): void {
   const inWindow = toastWindow !== null && nowMs - toastWindow.startedAtMs <= TOAST_WINDOW_MS
   const count = inWindow ? toastWindow!.count + 1 : 1
@@ -211,9 +223,7 @@ function emitAggregatedToast(item: OwnerSecurityBlockEvent, nowMs: number): void
       ? m.community_machines_security_block_toast_title_one()
       : m.community_machines_security_block_toast_title_many({ count: String(count) }),
     description: count === 1
-      ? m.community_machines_security_block_toast_desc_single({
-          computer: item.machineLabel, kind: OWNER_SECURITY_BLOCK_CATEGORY_LABEL[item.category](),
-        })
+      ? OWNER_SECURITY_BLOCK_TOAST_DESC_SINGLE[item.category]({ computer: item.machineLabel })
       : m.community_machines_security_block_toast_desc_many({ computer: item.machineLabel, count: String(count) }),
     timeout: 8_000,
     actionProps: {

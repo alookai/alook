@@ -45,6 +45,7 @@ import {
   isWebCryptoEd25519Supported,
   maybeSilentRenewCert,
   requestDeviceApproval,
+  requestSecondaryBotAttestation,
   resetDeviceAuthForTest,
   signEnvelopeWithDeviceCert,
 } from "./device-auth"
@@ -869,6 +870,121 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
       vi.unstubAllGlobals()
       if (origStorageDesc) Object.defineProperty(navigator, "storage", origStorageDesc)
       else Reflect.deleteProperty(navigator, "storage")
+    }
+  })
+
+  it("#7 requestSecondaryBotAttestation handles approve, mismatch, skip, and disconnect", async () => {
+    const root = await createOwnerKeyFixture("u_alice")
+    const otherRoot = await createOwnerKeyFixture("u_alice")
+    const botKey = await createOwnerKeyFixture("u_alice")
+    rememberActiveOwnerUserId("u_alice")
+
+    // Unpaired device skips cleanly.
+    const now = Date.now()
+    expect(await requestSecondaryBotAttestation({
+      ownerUserId: "u_alice",
+      expectedRootPubKey: root.pubKey,
+      machineId: "cm_sec_1",
+      botKeyId: botKey.keyId,
+      botPubKey: botKey.pubKey,
+      nowMs: now,
+      timeoutMs: 5_000,
+      send: () => true,
+    })).toEqual({ ok: false, reason: "skip" })
+
+    // Pair device with all_delegatable cert (canonical cert.deviceLabel differs from local rec.deviceLabel).
+    const paired = await runSpake2Pairing(root, { code: "123456", deviceLabel: "Secondary Mac" })
+    const pairedOut = await paired.handle.promise
+
+    // Root pubKey mismatch returns root_mismatch without sending a WS frame.
+    const mismatchSend = vi.fn(() => true)
+    expect(await requestSecondaryBotAttestation({
+      ownerUserId: "u_alice",
+      expectedRootPubKey: otherRoot.pubKey,
+      machineId: "cm_sec_1",
+      botKeyId: botKey.keyId,
+      botPubKey: botKey.pubKey,
+      nowMs: now,
+      timeoutMs: 5_000,
+      send: mismatchSend,
+    })).toEqual({ ok: false, reason: "root_mismatch" })
+    expect(mismatchSend).not.toHaveBeenCalled()
+
+    // Disconnected WS rejects immediately.
+    await expect(requestSecondaryBotAttestation({
+      ownerUserId: "u_alice",
+      expectedRootPubKey: root.pubKey,
+      machineId: "cm_sec_1",
+      botKeyId: botKey.keyId,
+      botPubKey: botKey.pubKey,
+      nowMs: now,
+      timeoutMs: 5_000,
+      send: () => false,
+    })).rejects.toThrow(/WebSocket is not connected/)
+
+    // Happy path: sends bot_attest frame and resolves root-signed bot:message cert on approve.
+    const frames: Record<string, unknown>[] = []
+    const attestPromise = requestSecondaryBotAttestation({
+      ownerUserId: "u_alice",
+      expectedRootPubKey: root.pubKey,
+      machineId: "cm_sec_1",
+      botKeyId: botKey.keyId,
+      botPubKey: botKey.pubKey,
+      nowMs: now,
+      timeoutMs: 5_000,
+      send: (f) => {
+        frames.push(f)
+        return true
+      },
+    })
+    await vi.waitFor(() => expect(frames).toHaveLength(1))
+    const reqFrame = frames[0]!
+    expect(reqFrame.kind).toBe("bot_attest")
+    expect(reqFrame.machineId).toBe("cm_sec_1")
+    expect(reqFrame.deviceLabel).toBe(pairedOut.cert.deviceLabel)
+    expect(reqFrame.deviceLabel).not.toBe("Secondary Mac")
+    expect("botKeyId" in reqFrame).toBe(false)
+    const botCert = await root.issueCert({
+      devicePubKey: botKey.pubKey,
+      deviceKeyId: botKey.keyId,
+      deviceLabel: "Secondary Mac",
+      allowedScopes: ["bot:message"],
+      issuedAt: now,
+      expiresAt: now + OWNER_DEVICE_CERT_MAX_TTL_MS,
+      enrolledAt: now,
+      maxLifetimeExp: now + OWNER_DEVICE_MAX_LIFETIME_MS,
+    })
+    await handleOwnerDeviceWsFrame({
+      type: "owner_device:approve",
+      requestId: String(reqFrame.requestId),
+      ownerRootPubKey: root.pubKey,
+      cert: botCert,
+    })
+    const res = await attestPromise
+    expect(res).toEqual({ ok: true, cert: botCert })
+
+    // R3 P1: Account switch mid-signWithRecord returns { ok: false, reason: "skip" } and NEVER calls opts.send.
+    const origSign = crypto.subtle.sign.bind(crypto.subtle)
+    const signSpy = vi.spyOn(crypto.subtle, "sign").mockImplementationOnce(async (...args) => {
+      const sig = await origSign(...args)
+      clearDesktopOwnerAuthCaches()
+      return sig
+    })
+    const epochSend = vi.fn(() => true)
+    try {
+      expect(await requestSecondaryBotAttestation({
+        ownerUserId: "u_alice",
+        expectedRootPubKey: root.pubKey,
+        machineId: "cm_sec_1",
+        botKeyId: botKey.keyId,
+        botPubKey: botKey.pubKey,
+        nowMs: now,
+        timeoutMs: 5_000,
+        send: epochSend,
+      })).toEqual({ ok: false, reason: "skip" })
+      expect(epochSend).not.toHaveBeenCalled()
+    } finally {
+      signSpy.mockRestore()
     }
   })
 })

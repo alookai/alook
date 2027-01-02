@@ -1,5 +1,8 @@
 import React, { createContext, useContext } from "react"
 import { describe, expect, it, vi } from "vitest"
+import { common_status_unavailable } from "#paraglide/messages/common_status_unavailable"
+import { pricing_action_unavailable } from "#paraglide/messages/pricing_action_unavailable"
+import { setLocale } from "#paraglide/runtime"
 import { fireEvent, render as renderDom } from "@/test/react-dom-harness"
 import type { QuotaLimit } from "@alook/shared"
 import type { MachineBackendQuota } from "@/hooks/community/use-machines"
@@ -580,4 +583,27 @@ it("renders Outdated, No data, and empty history day copy when stale or unrecord
   fireEvent.click(emptyDayBar)
   expect(text(detail)).toContain("No data")
   expect(text(detail)).toContain("No usage recorded for this day")
+})
+
+it("uses common_status_unavailable instead of pricing_action_unavailable for unavailable quota entries", () => {
+  const unavailableClaude: MachineBackendQuota = {
+    scope: { kind: "machine_backend", machineId: "m1", agentBackendId: "claude" },
+    capability: "supported",
+    runtimeState: "healthy",
+    snapshot: { status: "error", code: "unavailable" },
+  }
+  const emptyCodex = quotaEntry([], "available", "codex")
+  setLocale("ko")
+  try {
+    const renderer = render([unavailableClaude, emptyCodex])
+    fireEvent.click(renderer.getByTestId("community-machine-quota-m1"))
+    const detail = renderer.getByTestId("community-machine-quota-detail-m1")
+    const rendered = text(detail)
+    expect(common_status_unavailable()).toBe("확인할 수 없음") // cjk-fixture
+    expect(rendered).toContain(common_status_unavailable())
+    expect(rendered).not.toContain(pricing_action_unavailable())
+    renderer.unmount()
+  } finally {
+    setLocale("en")
+  }
 })

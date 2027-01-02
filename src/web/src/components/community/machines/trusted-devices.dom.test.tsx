@@ -374,9 +374,16 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     expect(view.queryByRole("button", { name: "Switch to this computer" })).toBeNull()
     fireEvent.click(view.getByRole("button", { name: "Lost your main computer?" }))
     expect(view.getByText("Replace your main computer?")).toBeDefined()
-    expect(view.getByText(/Only do this if MacBook Pro is permanently lost or replaced/)).toBeDefined()
+    const replaceDesc = document.querySelector('[data-slot="dialog-description"]')
+    expect(replaceDesc?.textContent).toMatch(/Only do this if MacBook Pro is permanently lost or replaced/)
+    const replaceHighlight = replaceDesc?.querySelector<HTMLElement>("span.font-medium.text-foreground")
+    expect(replaceHighlight?.textContent).toBe("MacBook Pro")
     fireEvent.click(view.getByRole("button", { name: "Back" }))
     expect(view.getByTestId("device-verification-code-input")).toBeDefined()
+    const enterCodeHighlight = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-description"] span.font-medium.text-foreground',
+    )
+    expect(enterCodeHighlight?.textContent).toBe("MacBook Pro")
     fireEvent.click(view.getByRole("button", { name: "Lost your main computer?" }))
     fireEvent.click(view.getByRole("button", { name: "Make this my main computer" }))
     expect(onSwitch).toHaveBeenCalledTimes(1)
@@ -419,6 +426,10 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
         onSignOut={onSignOut}
       />,
     )
+    const upgradeHighlight = document.querySelector<HTMLElement>(
+      '[data-slot="dialog-description"] span.font-medium.text-foreground',
+    )
+    expect(upgradeHighlight?.textContent).toBe("MacBook Pro")
     fireEvent.click(view.getByRole("button", { name: "Update Alook" }))
     expect(onUpdate).toHaveBeenCalledTimes(1)
 
@@ -571,7 +582,11 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
       ...devA, deviceKeyId: "F".repeat(22), deviceLabel: "VPS Bot",
       allowedScopes: ["bot:message"] as ["bot:message"], lastActiveAt: 0,
     }
-    const signed2 = await primaryKey.makeSignedInventory("Main Mac", 2, [devA, devBotOnly])
+    const devRestricted = {
+      ...devA, deviceKeyId: "G".repeat(22), deviceLabel: "Legacy Phone",
+      allowedScopes: ["pii:manage"] as ["pii:manage"], lastActiveAt: 0,
+    }
+    const signed2 = await primaryKey.makeSignedInventory("Main Mac", 2, [devA, devBotOnly, devRestricted])
     mocks.isTauri = false
     mocks.isDesktop = false
     mocks.desktopAvailable = false
@@ -586,9 +601,10 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
       },
     })
     const { view: webProofView } = renderWithQc(<Probe />)
-    await waitFor(() => expect(latest.trustedDevices).toHaveLength(2))
+    await waitFor(() => expect(latest.trustedDevices).toHaveLength(3))
     expect(latest.trustedDevices[0]!.current).toBe(true)
-    expect(latest.trustedDevices[1]!.needsUpdate).toBe(true)
+    expect(latest.trustedDevices[1]!.needsUpdate).toBe(false)
+    expect(latest.trustedDevices[2]!.needsUpdate).toBe(true)
     fireEvent.click(webProofView.getByText("remove"))
     expect(mocks.toastError).toHaveBeenCalled()
     fireEvent.click(webProofView.getByText("retry"))

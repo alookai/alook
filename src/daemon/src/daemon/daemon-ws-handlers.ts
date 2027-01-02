@@ -7,6 +7,7 @@ import {
 } from "@alook/shared";
 import type { MachineAccountsService } from "../accounts/account-service.js";
 import type { DaemonGateway } from "../auth/daemon-gateway.js";
+import type { BotPairCodeResult } from "../auth/owner-bot-cert-renew.js";
 import { createScheduleSeedController } from "../auth/owner-schedule-ledger.js";
 import { applyImDeltaToCeiling, pickImCeilingFields, type ImPolicyDelta } from "../auth/owner-trust-store.js";
 import { classifyImError } from "../telemetry/native-analytics.js";
@@ -210,6 +211,9 @@ export interface RegisterDaemonWsHandlersDeps {
   onActivity?: () => void;
   revocationSyncRetryDelaysMs?: readonly number[];
   revocationRefreshIntervalMs?: number;
+  botCertRenewIntervalMs?: number;
+  hostname?: string;
+  onBotCertInstalled?: () => void;
   computerController?: ComputerProxyController;
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
   botSync: DaemonBotSyncController;
@@ -307,7 +311,11 @@ async function executeLocalTriggersOperation(
 
 export function registerDaemonWsHandlers(
   deps: RegisterDaemonWsHandlersDeps,
-): { onOwnerTrustChanged: () => void; onBotsCacheAdded: () => void } {
+): {
+  onOwnerTrustChanged: () => void;
+  onBotsCacheAdded: () => void;
+  completeRemoteBotPair?: (code: string) => Promise<BotPairCodeResult>;
+} {
   const {
     opts,
     channel,
@@ -409,10 +417,22 @@ export function registerDaemonWsHandlers(
     refreshIntervalMs: deps.revocationRefreshIntervalMs,
     log,
     onOpTelemetry: deps.onOpTelemetry,
+    ...(deps.onBotCertInstalled ? { onMachineAuthRotated: () => deps.onBotCertInstalled?.() } : {}),
   });
   let channelOpen = false;
-  const clearRevocationTimers = () => revocationSync?.clear();
-  const startRevocationSyncAndRefresh = (fromLocalBootstrap = false) => revocationSync?.start(fromLocalBootstrap);
+  const botCertCtrl = deps.ownerIngress?.createBotCertController({
+    sendFrame: (frame) => channel.reportOwnerBotCertFrame(frame), onCertInstalled: () => deps.onBotCertInstalled?.(),
+    isStopping: deps.isStopping, hostname: deps.hostname, refreshIntervalMs: deps.botCertRenewIntervalMs,
+    onOpTelemetry: deps.onOpTelemetry, log,
+  });
+  const clearRevocationTimers = () => {
+    revocationSync?.clear();
+    botCertCtrl?.clear();
+  };
+  const startRevocationSyncAndRefresh = (fromLocalBootstrap = false) => {
+    revocationSync?.start(fromLocalBootstrap);
+    botCertCtrl?.start();
+  };
   deps.stopSignal.addEventListener("abort", clearRevocationTimers, { once: true });
   channel.onClose?.(() => {
     channelOpen = false;
@@ -431,6 +451,9 @@ export function registerDaemonWsHandlers(
 
   channel.setOwnerIngressRejectionHandler?.((cmd, err) => {
     switch (cmd.type) {
+      case "owner:bot_cert_install":
+        botCertCtrl?.handleReject({ type: "owner:bot_cert_reject", requestId: cmd.requestId, reason: "invalid" });
+        return;
       case "local_clones:teardown_remote":
         botSync.revokeRemoteBot?.(cmd.agentId);
         return;
@@ -476,6 +499,18 @@ export function registerDaemonWsHandlers(
   // and AgentRouter; updates never enter agent lifecycle routing.
   channel.onCommand((command) => {
     if (command.type === "owner:revocation_list") return WS_CONTROL_COMMAND_CONSUMED;
+    if (command.type === "owner:bot_cert_challenge") {
+      botCertCtrl?.handleChallenge(command);
+      return WS_CONTROL_COMMAND_CONSUMED;
+    }
+    if (command.type === "owner:bot_cert_install") {
+      void botCertCtrl?.handleInstall(command).catch((e) => log.warn("bot cert install failed", { error: String(e) }));
+      return WS_CONTROL_COMMAND_CONSUMED;
+    }
+    if (command.type === "owner:bot_cert_reject") {
+      botCertCtrl?.handleReject(command);
+      return WS_CONTROL_COMMAND_CONSUMED;
+    }
     if (command.type === "local_clones:teardown_remote") {
       botSync.revokeRemoteBot?.(command.agentId);
       try { resolvePinStore()?.clear(command.agentId); } catch (err) {
@@ -889,5 +924,6 @@ export function registerDaemonWsHandlers(
     onBotsCacheAdded: () => {
       if (!deps.isStopping()) requestAuthoritativeImSync("bot_cache_updated");
     },
+    ...(botCertCtrl ? { completeRemoteBotPair: (code: string) => botCertCtrl.completePairingWithCode(code) } : {}),
   };
 }

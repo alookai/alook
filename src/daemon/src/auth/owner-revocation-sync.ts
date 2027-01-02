@@ -1,4 +1,6 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
+import type * as http from "node:http";
 import * as path from "node:path";
 import type { DaemonImTriggerConfig } from "@alook/shared";
 import { formatHandle } from "@alook/shared/lib/discriminator";
@@ -17,6 +19,7 @@ export interface RevocationSyncControllerOpts {
     warn: (m: string, f?: Record<string, unknown>) => void;
   };
   onOpTelemetry?: (event: DaemonOpEvent) => void;
+  onMachineAuthRotated?: () => void;
 }
 
 export function createOwnerRevocationSyncController(
@@ -64,6 +67,7 @@ export function createOwnerRevocationSyncController(
     const applied = store!.applyRevocationList(revocationList);
     if (applied.ok) {
       opts.log.info("synced owner revocation list on reconnect", { rev: applied.trust.revocationRev });
+      if (applied.machineAuthRotated) opts.onMachineAuthRotated?.();
       return null;
     }
     if (applied.code === "OWNER_REVOCATION_STALE") return null;
@@ -226,6 +230,42 @@ export function buildOwnerTrustSeeds(
     }
   }
   return { seedBotIds, seedBotProfiles, seedImTriggers: listTriggerConfigs() };
+}
+
+export const LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV = "ALOOK_DESKTOP_NATIVE_REBIND_SECRET";
+export const LOCAL_BRIDGE_NATIVE_REBIND_HEADER = "x-alook-native-rebind-secret";
+const MIN_NATIVE_REBIND_SECRET_LEN = 32;
+export const KNOWN_LOCAL_TRUST_PATHS = new Set<string>([
+  "/v1/owner-trust/status", "/v1/owner-trust/bootstrap", "/v1/owner-trust/rebind",
+  "/v1/owner-trust/machine-cert", "/v1/owner-trust/revoke",
+  "/v1/owner-trust/complete-bot-pair",
+]);
+
+export function emitLocalTrustBridgeReject(
+  onTelemetry: ((event: DaemonOpEvent) => void) | undefined, pathname: string, errorCode: string,
+): void {
+  const target = KNOWN_LOCAL_TRUST_PATHS.has(pathname) ? pathname : "unknown_route";
+  try {
+    onTelemetry?.({ kind: "operation", name: "owner_auth.bridge_reject", target, outcome: "error", errorCode });
+  } catch {}
+}
+
+export function timingSafeEqualUtf8(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  return bufA.byteLength === bufB.byteLength && crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function isNativeRebindAuthorized(
+  req: Pick<http.IncomingMessage, "headers">,
+  secretOrEnv: string | Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  const expected = (typeof secretOrEnv === "string" ? secretOrEnv : secretOrEnv[LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV])
+    ?.trim();
+  if (!expected || expected.length < MIN_NATIVE_REBIND_SECRET_LEN) return false;
+  const raw = req.headers[LOCAL_BRIDGE_NATIVE_REBIND_HEADER];
+  const supplied = Array.isArray(raw) ? raw[0] : raw;
+  return typeof supplied === "string" && supplied.length > 0 && timingSafeEqualUtf8(supplied, expected);
 }
 
 export function resolveOwnerHandleForAgent(

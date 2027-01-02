@@ -169,6 +169,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/ui/collapsible.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-alook-skill-page--desktop-skill-tree-markdown",
+        "region": "Collapsible folder branches inside PageBundleFileTree"
+      }
+    ],
+    "reason": "Base UI Collapsible primitive wrapper rendered inside PageBundleFileTree folders across desktop and mobile Skill sheets."
+  },
   "src/web/src/components/ui/dialog.tsx": {
     "kind": "direct",
     "examples": [
@@ -1813,6 +1823,20 @@
       }
     ],
     "reason": "The authored stories mount OwnerMessageBlockedNotice and RecentSecurityBlocksSection across desktop light/dark and mobile viewports."
+  },
+  "src/web/src/components/community/machines/remote-bot-approval-alert.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-remote-bot-approval--desktop-states-light",
+        "region": "In-place MachineCard remote bot approval states (idle, command, errors, and #12 mutual exclusion)"
+      },
+      {
+        "story": "web-business-remote-bot-approval--mobile-states-light",
+        "region": "Mobile 390px in-place command wrapping, wrong-code feedback, and error states"
+      }
+    ],
+    "reason": "The authored stories mount RemoteBotApprovalAlert inside MachineCard across desktop light/dark and mobile 390px viewports."
   },
   "src/web/src/components/community/machines/use-message-list-security-block-alerts.tsx": {
     "kind": "composition",
@@ -7998,6 +8022,24 @@
       }
     ],
     "reason": "The authored story mounts AlookDocReader directly with headings, callouts, code blocks, checklists, and tables."
+  },
+  "src/web/src/components/community/pages/page-bundle-file-tree.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-alook-skill-page--desktop-skill-tree-markdown",
+        "region": "Desktop collapsible file tree rail with SKILL.md active"
+      },
+      {
+        "story": "web-business-alook-skill-page--desktop-skill-tree-code-file",
+        "region": "Supporting code file preview with zero-jump header and bottom actions"
+      },
+      {
+        "story": "web-business-alook-skill-page--mobile-skill-sheet-drawer-open",
+        "region": "Mobile full-screen slide-over file tree drawer"
+      }
+    ],
+    "reason": "Shared file system tree rail, mobile slide-over drawer, and supporting asset viewer composed by AlookDocSheetSurface for multi-file skill bundles."
   },
   "src/web/src/components/community/pages/alook-doc-sheet-body.tsx": {
     "kind": "composition",

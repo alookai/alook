@@ -240,6 +240,102 @@ export const previewNetworkHandlers = [
         canManageShare: !isReadonly,
       })
     }
+    if (id === "storybook-page-skill-release-notes") {
+      const skillMarkdown = [
+        "## Workflow",
+        "",
+        "Run `scripts/collect_prs.py` against the previous release tag, group user-visible changes, "
+          + "and draft plain-language notes.",
+        "",
+        "- Group items into **Highlights**, **Fixes**, and **Upgrade Notes**.",
+        "- Keep each bullet under 18 words with clear user impact.",
+        "- Skip internal refactors unless they change config or CLI flags.",
+        "",
+        "## Output Format",
+        "",
+        "Return a ready-to-post summary and attach the generated Markdown using `assets/release-template.json`.",
+      ].join("\n")
+      const skillAst = {
+        type: "doc",
+        content: [
+          { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Workflow" }] },
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Run " },
+              { type: "text", text: "scripts/collect_prs.py", marks: [{ type: "code" }] },
+              {
+                type: "text",
+                text: " against the previous release tag, group user-visible changes, and draft plain-language notes.",
+              },
+            ],
+          },
+          {
+            type: "bulletList",
+            content: [
+              {
+                type: "listItem",
+                content: [{
+                  type: "paragraph",
+                  content: [
+                    { type: "text", text: "Group items into " },
+                    { type: "text", text: "Highlights", marks: [{ type: "bold" }] },
+                    { type: "text", text: ", " },
+                    { type: "text", text: "Fixes", marks: [{ type: "bold" }] },
+                    { type: "text", text: ", and " },
+                    { type: "text", text: "Upgrade Notes", marks: [{ type: "bold" }] },
+                    { type: "text", text: "." },
+                  ],
+                }],
+              },
+              {
+                type: "listItem",
+                content: [{
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Keep each bullet under 18 words with clear user impact." }],
+                }],
+              },
+              {
+                type: "listItem",
+                content: [{
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Skip internal refactors unless they change config or CLI flags." }],
+                }],
+              },
+            ],
+          },
+          { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Output Format" }] },
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Return a ready-to-post summary and attach the generated Markdown using " },
+              { type: "text", text: "assets/release-template.json", marks: [{ type: "code" }] },
+              { type: "text", text: "." },
+            ],
+          },
+        ],
+      }
+      return communityJson({
+        id,
+        type: "skill",
+        title: "Release Notes Helper",
+        markdown: skillMarkdown,
+        doc: skillAst,
+        headings: [
+          { id: "workflow", level: 2, text: "Workflow" },
+          { id: "output-format", level: 2, text: "Output Format" },
+        ],
+        skillMeta: {
+          name: "release-notes-helper",
+          description:
+            "Drafts crisp weekly release notes from merged PRs, grouping highlights, fixes, and upgrade steps.",
+        },
+        etag: "etag_skill_release_notes_1",
+        updatedAt: "2027-01-01T14:20:00.000Z",
+        canEdit: !isReadonly,
+        canManageShare: !isReadonly,
+      })
+    }
     if (id === "storybook-page-dashboard") {
       const dashboardJson = JSON.stringify({
         description: "Weekly revenue, team retention, and regional pipeline health across core markets.",

@@ -134,4 +134,8 @@ export const webInternalTransport = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  fetchPageAssetRaw: (url: string, opts?: AlookRequestOptions) =>
+    rawTransport.fetchRaw(url, opts),
+  savePageAssetRaw: (url: string, body: FormData, opts?: AlookRequestOptions) =>
+    rawTransport.fetchRaw(url, { ...opts, method: "POST", body }),
 }

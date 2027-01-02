@@ -4774,7 +4774,6 @@
         "MachineConnectTile",
         "MachineHelpGallery",
         "MachineList",
-        "MachineUpdateDialog",
         "MobileSignInDialog"
       ],
       "kind": "composition",
@@ -4809,7 +4808,8 @@
       "source": "src/web/src/components/community/machines/machine-refresh-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "MachineRefreshDialog"
+        "MachineRefreshDialog",
+        "MachineUpdateDialog"
       ],
       "kind": "composition",
       "examples": [
@@ -4946,6 +4946,25 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/machines/remote-bot-approval-alert.tsx",
+      "application": "Web",
+      "candidates": [
+        "RemoteBotApprovalAlert"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-remote-bot-approval--desktop-states-light",
+          "region": "In-place MachineCard remote bot approval states (idle, command, errors, and #12 mutual exclusion)"
+        },
+        {
+          "story": "web-business-remote-bot-approval--mobile-states-light",
+          "region": "Mobile 390px in-place command wrapping, wrong-code feedback, and error states"
+        }
+      ],
+      "reason": "The authored stories mount RemoteBotApprovalAlert inside MachineCard across desktop light/dark and mobile 390px viewports."
     },
     {
       "source": "src/web/src/components/community/machines/remote-ssh-pair-panel-lazy.tsx",
@@ -5294,6 +5313,7 @@
         "ChannelRefRow",
         "CommunityMentionList",
         "MentionRow",
+        "SkillPickerRow",
         "SuggestionPopupShell",
         "SuggestionStatus"
       ],
@@ -5313,6 +5333,7 @@
         "ComposerView",
         "MemesPopoverSkeleton",
         "PendingAttachmentChip",
+        "PendingSkillChip",
         "ReplyPreviewContent"
       ],
       "kind": "composition",
@@ -6364,6 +6385,7 @@
         "OpenArtifactCard",
         "PageFallbackSvg",
         "RuntimeOpenArtifactCard",
+        "SkillCardPreview",
         "SlidesFallbackSvg"
       ],
       "kind": "direct",
@@ -7153,7 +7175,8 @@
       "application": "Web",
       "candidates": [
         "AlookDocReader",
-        "CodeBlockView"
+        "CodeBlockView",
+        "SkillEditorialHeader"
       ],
       "kind": "direct",
       "examples": [
@@ -7264,6 +7287,34 @@
         }
       ],
       "reason": "SlideStage and SlideThumb render inside AlookSlidesSheetSurface across all four authored Slides stories."
+    },
+    {
+      "source": "src/web/src/components/community/pages/page-bundle-file-tree.tsx",
+      "application": "Web",
+      "candidates": [
+        "BundleAssetIcon",
+        "PageBundleAssetViewer",
+        "PageBundleFileTree",
+        "PageBundleFileTreeRail",
+        "PageBundleMobileFileDrawer",
+        "PageBundleNavToggle"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-alook-skill-page--desktop-skill-tree-markdown",
+          "region": "Desktop collapsible file tree rail with SKILL.md active"
+        },
+        {
+          "story": "web-business-alook-skill-page--desktop-skill-tree-code-file",
+          "region": "Supporting code file preview with zero-jump header and bottom actions"
+        },
+        {
+          "story": "web-business-alook-skill-page--mobile-skill-sheet-drawer-open",
+          "region": "Mobile full-screen slide-over file tree drawer"
+        }
+      ],
+      "reason": "Shared file system tree rail, mobile slide-over drawer, and supporting asset viewer composed by AlookDocSheetSurface for multi-file skill bundles."
     },
     {
       "source": "src/web/src/components/community/pages/page-loading-overlay.tsx",
@@ -13263,6 +13314,23 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/ui/collapsible.tsx",
+      "application": "Web",
+      "candidates": [
+        "Collapsible",
+        "CollapsibleContent",
+        "CollapsibleTrigger"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-alook-skill-page--desktop-skill-tree-markdown",
+          "region": "Collapsible folder branches inside PageBundleFileTree"
+        }
+      ],
+      "reason": "Base UI Collapsible primitive wrapper rendered inside PageBundleFileTree folders across desktop and mobile Skill sheets."
+    },
+    {
       "source": "src/web/src/components/ui/confirm-dialog.tsx",
       "application": "Web",
       "candidates": [
@@ -14130,6 +14198,66 @@
       "source": "src/storybook/stories/business/alook-dashboard.stories.tsx"
     },
     {
+      "id": "web-business-alook-skill-page--desktop-card-and-composer",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Desktop Card And Composer",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
+      "id": "web-business-alook-skill-page--desktop-skill-tree-markdown",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Desktop Skill Tree Markdown",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
+      "id": "web-business-alook-skill-page--desktop-skill-tree-code-file",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Desktop Skill Tree Code File",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
+      "id": "web-business-alook-skill-page--desktop-skill-tree-collapsed",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Desktop Skill Tree Collapsed",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
+      "id": "web-business-alook-skill-page--mobile-card-and-composer",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Mobile Card And Composer",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
+      "id": "web-business-alook-skill-page--mobile-skill-sheet-default",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Mobile Skill Sheet Default",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
+      "id": "web-business-alook-skill-page--mobile-skill-sheet-drawer-open",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Mobile Skill Sheet Drawer Open",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
+      "id": "web-business-alook-skill-page--mobile-skill-sheet-code-file",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Mobile Skill Sheet Code File",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
+      "id": "web-business-alook-skill-page--share-popover-default-zero-writers",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Share Popover Default Zero Writers",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
+      "id": "web-business-alook-skill-page--share-popover-owner-with-writers",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Share Popover Owner With Writers",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
       "id": "web-business-product-compositions--channels-messages-and-composer",
       "title": "Web/Business/Product compositions",
       "name": "Channels Messages And Composer",
@@ -14181,6 +14309,12 @@
       "id": "web-business-approvalhiddenchars--hidden-chars-exposed-dark",
       "title": "Web/Business/ApprovalHiddenChars",
       "name": "Hidden Chars Exposed Dark",
+      "source": "src/storybook/stories/business/approval-hidden-chars.stories.tsx"
+    },
+    {
+      "id": "web-business-approvalhiddenchars--email-approval-ko-single-line-labels",
+      "title": "Web/Business/ApprovalHiddenChars",
+      "name": "Email Approval Ko Single Line Labels",
       "source": "src/storybook/stories/business/approval-hidden-chars.stories.tsx"
     },
     {
@@ -16824,6 +16958,30 @@
       "source": "src/storybook/stories/business/reference-links.stories.tsx"
     },
     {
+      "id": "web-business-remote-bot-approval--desktop-states-light",
+      "title": "Web/Business/Remote Bot Approval",
+      "name": "Desktop States Light",
+      "source": "src/storybook/stories/business/remote-bot-approval.stories.tsx"
+    },
+    {
+      "id": "web-business-remote-bot-approval--desktop-states-dark",
+      "title": "Web/Business/Remote Bot Approval",
+      "name": "Desktop States Dark",
+      "source": "src/storybook/stories/business/remote-bot-approval.stories.tsx"
+    },
+    {
+      "id": "web-business-remote-bot-approval--mobile-states-light",
+      "title": "Web/Business/Remote Bot Approval",
+      "name": "Mobile States Light",
+      "source": "src/storybook/stories/business/remote-bot-approval.stories.tsx"
+    },
+    {
+      "id": "web-business-remote-bot-approval--mobile-states-dark",
+      "title": "Web/Business/Remote Bot Approval",
+      "name": "Mobile States Dark",
+      "source": "src/storybook/stories/business/remote-bot-approval.stories.tsx"
+    },
+    {
       "id": "web-business-schedule--week-view",
       "title": "Web/Business/Schedule",
       "name": "Week View",
@@ -17469,6 +17627,12 @@
       "id": "web-business-trusted-devices--trusted-devices-mobile",
       "title": "Web/Business/Trusted Devices",
       "name": "Trusted Devices Mobile",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--trusted-devices-mobile-ja",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Trusted Devices Mobile Ja",
       "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
     },
     {

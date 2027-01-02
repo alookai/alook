@@ -348,6 +348,7 @@ export function ChannelMessageSurfaceShell({
                   onJumpToQuote={controller.jumpToQuote}
                   sendContract="accepted"
                   enableMemes
+                  enableSlashSkills
                   onAcceptSend={controller.acceptMessage}
                   onTyping={controller.handleTyping}
                   placeholder={composerPlaceholder}

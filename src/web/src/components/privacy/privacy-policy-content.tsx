@@ -71,6 +71,7 @@ import { legal_privacy_rights_body } from "#paraglide/messages/legal_privacy_rig
 import { legal_privacy_rights_heading } from "#paraglide/messages/legal_privacy_rights_heading"
 import { legal_privacy_security_body } from "#paraglide/messages/legal_privacy_security_body"
 import { legal_privacy_security_heading } from "#paraglide/messages/legal_privacy_security_heading"
+import { legal_privacy_sentence_end } from "#paraglide/messages/legal_privacy_sentence_end"
 import { legal_privacy_sharing_consent_body } from "#paraglide/messages/legal_privacy_sharing_consent_body"
 import { legal_privacy_sharing_consent_lead } from "#paraglide/messages/legal_privacy_sharing_consent_lead"
 import { legal_privacy_sharing_heading } from "#paraglide/messages/legal_privacy_sharing_heading"
@@ -320,7 +321,7 @@ export function PrivacyPolicyContent({
             <a href="/dpa" className={linkClass}>
               {legal_dpa_footer_label()}
             </a>
-            {"."}
+            {legal_privacy_sentence_end()}
           </p>
         </section>
 
@@ -331,7 +332,7 @@ export function PrivacyPolicyContent({
             <a href="mailto:security@alook.ai" className={linkClass} translate="no">
               security@alook.ai
             </a>
-            {"."}
+            {legal_privacy_sentence_end()}
           </p>
         </section>
 
@@ -348,14 +349,14 @@ export function PrivacyPolicyContent({
               <strong>{legal_privacy_delete_step_1_user_settings()}</strong>
               {legal_privacy_delete_step_1_mid()}
               <strong>{legal_privacy_delete_step_1_my_profile()}</strong>
-              {"."}
+              {legal_privacy_sentence_end()}
             </li>
             <li>
               {legal_privacy_delete_step_2_prefix()}
               <strong>{legal_privacy_delete_step_delete_account()}</strong>
               {legal_privacy_delete_step_2_mid()}
               <strong>{legal_privacy_delete_step_2_send_code()}</strong>
-              {"."}
+              {legal_privacy_sentence_end()}
             </li>
             <li>
               {legal_privacy_delete_step_3_prefix()}
@@ -388,7 +389,7 @@ export function PrivacyPolicyContent({
             >
               support@alook.ai
             </a>
-            {"."}
+            {legal_privacy_sentence_end()}
           </p>
         </section>
 
@@ -416,7 +417,7 @@ export function PrivacyPolicyContent({
             <a href="/dpa" className={linkClass}>
               {legal_dpa_footer_label()}
             </a>
-            {"."}
+            {legal_privacy_sentence_end()}
           </p>
         </section>
       </div>

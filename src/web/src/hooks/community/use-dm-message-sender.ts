@@ -8,6 +8,7 @@ import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurr
 import { useCommunityViewSource } from "./use-community-view-source"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { getConfirmedSentMessage } from "./mutations/messages"
+import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 import { type SendMessageArgs, type SendMessageResult } from "@/lib/community/messages/message-send-input"
 import type { SendAttachment } from "@/lib/community/models/message"
 import {
@@ -38,6 +39,7 @@ export type DmSendReceipt =
 export type AcceptDmMessageArgs = Pick<SendMessageArgs, "assertActive" | "content" | "replyTo" | "mentionType" | "author" | "nonce" | "analyticsOperation"> & {
   dmId: string
   attachments?: SendAttachment[]
+  page?: AlookPageEmbed
 }
 
 export function useDmMessageSender() {
@@ -72,6 +74,7 @@ export function useDmMessageSender() {
         markOutboxPostFailedIfLive(communityRuntime, scope, nonce)
         throw error
       }
+      const attachedPage = payload.message.pages?.[0]
       let result: SendMessageResult
       try {
         result = await sendDmMessageAsync({
@@ -81,6 +84,7 @@ export function useDmMessageSender() {
           ...(payload.message.replyTo?.seq != null ? { replyToSeq: payload.message.replyTo.seq } : {}),
           mentionType: payload.mentionType,
           attachments: uploadedAttachments,
+          ...(attachedPage ? { page: { id: attachedPage.id } } : {}),
           nonce,
           assertActive,
           assertCommand,
