@@ -36,6 +36,7 @@ import {
   sanitizeEmailTransportError,
 } from "./email-protocol.js";
 import { EmailStore, type StoredEmailCredentials, type StoredEmailReplyRef } from "./email-store.js";
+import { GmailPollCircuitState } from "./gmail-poll-policy.js";
 import {
   GmailRestClient,
   GmailTokenExpiredError,
@@ -58,7 +59,6 @@ import {
   type SmtpTransportOverride,
 } from "./smtp-client.js";
 
-const DEFAULT_POLL_INTERVAL_MS = 30_000;
 const EMAIL_CONNECT_VERIFY_TIMEOUT_MS = 9_000;
 const LIST_SCAN_WINDOW_UIDS = 200;
 const MAX_SCAN_WINDOWS = 15;
@@ -83,6 +83,9 @@ export interface GmailConnectorOpts {
   gmailApiBaseUrl?: string;
   gmailProxyHttpOpts?: GmailProxyHttpOptions;
   pollIntervalMs?: number;
+  maxPollBackoffMs?: number;
+  pollCircuitBreakerThreshold?: number;
+  random?: () => number;
   imapTestTransport?: ImapTransportOverride;
   smtpTestTransport?: SmtpTransportOverride;
   disableBackgroundLoop?: boolean;
@@ -113,10 +116,13 @@ export class GmailConnector {
   private config: DaemonImTriggerConfig;
   private stopped = false;
   private stopAbort = new AbortController();
+  private pollAbort = new AbortController();
+  private pollEpoch = 0;
+  private pendingImmediatePoll = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private polling = false;
   private lastError: string | null = null;
-  private tokenExpired = false;
+  private readonly pollState = new GmailPollCircuitState();
   private restClientCache: { refreshToken: string; client: GmailRestClient } | null = null;
   private readonly deliveredOAuthIds = new Set<string>();
 
@@ -139,7 +145,9 @@ export class GmailConnector {
     const creds = this.store.loadCredentials();
     const status = !this.config.enabled
       ? "paused"
-      : !creds ? "setup_required" : this.tokenExpired ? "session_expired" : this.lastError ? "error" : "connected";
+      : !creds ? "setup_required"
+      : this.pollState.tokenExpired ? "session_expired"
+      : (this.pollState.circuitOpen || this.lastError) ? "error" : "connected";
     return {
       triggerId: this.config.triggerId, name: this.config.name, provider: "gmail",
       accountEmail: creds?.accountEmail ?? this.config.accountEmail ?? null,
@@ -151,12 +159,30 @@ export class GmailConnector {
 
   updateConfig(next: DaemonImTriggerConfig): void {
     const wasEnabled = this.config.enabled;
+    const prevFolder = this.folderOrLabel;
+    const prevScope = this.readScope;
+    const prevAccount = this.config.accountEmail ?? null;
     this.config = { ...next };
     if (!this.isFolderScope()) {
       this.store.pruneReplyRefs((entry) => isEmailSenderAllowed(entry.fromAddress, this.config.allowedSenders));
     }
-    if (!next.enabled && wasEnabled) this.clearTimer();
-    else if (next.enabled && !this.stopped && !this.timer) this.scheduleNextPoll();
+    const folderChanged = prevFolder !== this.folderOrLabel;
+    const scopeChanged = prevScope !== this.readScope;
+    const accountChanged = prevAccount !== (next.accountEmail ?? null);
+    const reenabled = !wasEnabled && next.enabled;
+    if (folderChanged) this.restClientCache?.client.clearLabelCache();
+    if (!next.enabled) {
+      if (wasEnabled) this.advancePollEpoch(false);
+      return;
+    }
+    if ((reenabled || folderChanged || scopeChanged || accountChanged) && !this.stopped) {
+      if (this.pollState.resetForConfigChange()) {
+        this.lastError = null;
+        this.advancePollEpoch(true);
+      }
+      return;
+    }
+    if (!this.stopped && !this.timer && !this.polling) this.scheduleNextPoll();
   }
 
   canAutoSendTo(recipients: readonly string[]): boolean {
@@ -170,16 +196,24 @@ export class GmailConnector {
   start(): void {
     this.stopped = false;
     if (this.stopAbort.signal.aborted) this.stopAbort = new AbortController();
-    if (this.config.enabled && !this.opts.disableBackgroundLoop && this.store.loadCredentials()) this.scheduleNextPoll(0);
+    if (this.pollAbort.signal.aborted) this.pollAbort = new AbortController();
+    this.scheduleNextPoll(0);
   }
 
   stop(clearState = false): void {
     this.stopped = true;
+    this.pendingImmediatePoll = false;
+    this.pollEpoch += 1;
+    this.pollAbort.abort();
     this.stopAbort.abort();
     this.clearTimer();
+    this.pollState.resetForStop(clearState);
     this.restClientCache = null;
     this.deliveredOAuthIds.clear();
-    if (clearState) this.store.clearAll();
+    if (clearState) {
+      this.lastError = null;
+      this.store.clearAll();
+    }
   }
 
   private clearTimer(): void {
@@ -188,13 +222,45 @@ export class GmailConnector {
     this.timer = null;
   }
 
-  private scheduleNextPoll(delayMs = this.opts.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS): void {
-    if (this.stopped || !this.config.enabled || this.opts.disableBackgroundLoop) return;
+  private advancePollEpoch(triggerImmediate: boolean): void {
+    this.pollEpoch += 1;
+    this.pollAbort.abort();
+    this.pollAbort = new AbortController();
     this.clearTimer();
+    if (!triggerImmediate) {
+      this.pendingImmediatePoll = false;
+      return;
+    }
+    if (this.polling) {
+      this.pendingImmediatePoll = true;
+      return;
+    }
+    this.scheduleNextPoll(0);
+  }
+
+  private scheduleNextPoll(delayMs?: number): void {
+    if (
+      this.stopped
+      || !this.config.enabled
+      || this.opts.disableBackgroundLoop
+      || this.pollState.isBlocked()
+      || !this.store.loadCredentials()
+    ) {
+      this.clearTimer();
+      return;
+    }
+    this.clearTimer();
+    const effectiveDelay = this.pollState.resolveDelayMs(this.opts.pollIntervalMs, delayMs);
+    const scheduledEpoch = this.pollEpoch;
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.pollOnce().catch(() => undefined).finally(() => this.scheduleNextPoll());
-    }, clampTimeoutMs(delayMs));
+      if (scheduledEpoch !== this.pollEpoch) return;
+      void this.pollOnce()
+        .catch(() => undefined)
+        .finally(() => {
+          if (scheduledEpoch === this.pollEpoch) this.scheduleNextPoll();
+        });
+    }, clampTimeoutMs(effectiveDelay));
     this.timer.unref?.();
   }
 
@@ -202,15 +268,22 @@ export class GmailConnector {
     return !this.stopped && this.config.enabled && (opts?.isWriteAlive ? opts.isWriteAlive() : true);
   }
 
-  private transportOpts(opts?: { isWriteAlive?: () => boolean; timeoutMs?: number }) {
+  private transportOpts(opts?: { isWriteAlive?: () => boolean; timeoutMs?: number; signal?: AbortSignal }) {
+    const signal = opts?.signal
+      ? AbortSignal.any([this.stopAbort.signal, opts.signal])
+      : this.stopAbort.signal;
     return {
-      signal: this.stopAbort.signal,
+      signal,
       ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
       ...(opts?.isWriteAlive ? { isWriteAlive: opts.isWriteAlive } : {}),
     };
   }
 
-  private imapClient(opts?: { isWriteAlive?: () => boolean; timeoutMs?: number }): GmailImapClient {
+  private imapClient(opts?: {
+    isWriteAlive?: () => boolean;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }): GmailImapClient {
     return new GmailImapClient({
       ...this.transportOpts(opts),
       ...(this.opts.imapTestTransport ? { testTransport: this.opts.imapTestTransport } : {}),
@@ -248,16 +321,44 @@ export class GmailConnector {
     return client;
   }
 
-  private handleTokenExpired(err: GmailTokenExpiredError, target: "connect" | "poll" | "send" = "poll"): void {
-    this.tokenExpired = true;
-    this.lastError = err.message;
-    this.clearTimer();
-    this.recordError(target, err, "http");
+  private emitStatus(status: "connected" | "session_expired" | "error", error: string | null): void {
+    if (this.stopped) return;
     this.opts.onStatus?.({
-      type: "im_status", botId: this.config.botId, triggerId: this.config.triggerId,
-      provider: "gmail", status: "session_expired",
-      botAccountLabel: this.getAccountEmail(), error: err.message,
+      type: "im_status",
+      botId: this.config.botId,
+      triggerId: this.config.triggerId,
+      provider: "gmail",
+      status,
+      botAccountLabel: this.getAccountEmail(),
+      error,
     });
+  }
+
+  private handleTokenExpired(
+    err: GmailTokenExpiredError,
+    target: "connect" | "poll" | "send" = "poll",
+  ): void {
+    const safeError = this.pollState.markTokenExpired();
+    this.lastError = safeError;
+    this.advancePollEpoch(false);
+    this.recordError(target, err, "http");
+    this.emitStatus("session_expired", safeError);
+  }
+
+  private handlePollSuccess(): void {
+    if (this.pollState.isBlocked()) return;
+    this.lastError = null;
+    if (!this.pollState.markSuccess().emitRecovered) return;
+    this.emitStatus("connected", null);
+    try {
+      this.opts.onOpTelemetry?.({
+        kind: "operation",
+        name: "daemon.im",
+        surface: "gmail",
+        target: "poll_recovered",
+        outcome: "ok",
+      });
+    } catch {}
   }
 
   private async withImapSession<T>(
@@ -265,7 +366,7 @@ export class GmailConnector {
       client: GmailImapClient, info: ImapSelectInfo,
       creds: Extract<StoredEmailCredentials, { authType: "app_password" }>,
     ) => Promise<T>,
-    opts?: { isWriteAlive?: () => boolean },
+    opts?: { isWriteAlive?: () => boolean; signal?: AbortSignal },
   ): Promise<T> {
     const creds = this.store.loadCredentials();
     if (!creds) throw new Error("Gmail account is not connected");
@@ -310,10 +411,10 @@ export class GmailConnector {
   }
 
   private finishConnect(email: string): { ok: true; accountEmail: string } {
-    this.tokenExpired = false;
+    this.pollState.resetForConnect();
     this.config = { ...this.config, accountEmail: email };
     this.lastError = null;
-    if (this.config.enabled && !this.opts.disableBackgroundLoop) this.scheduleNextPoll(0);
+    this.advancePollEpoch(this.config.enabled && !this.opts.disableBackgroundLoop);
     return { ok: true, accountEmail: email };
   }
 
@@ -529,25 +630,25 @@ export class GmailConnector {
 
   private async pollOnceOAuth(
     creds: Extract<StoredEmailCredentials, { authType: "oauth" }>,
+    pollSignal: AbortSignal,
   ): Promise<{ reanchored: boolean; delivered: number; blocked: number }> {
     const client = this.restClient(creds.refreshToken);
-    const labelId = await client.resolveLabelId(this.folderOrLabel);
+    const labelId = await client.resolveLabelId(this.folderOrLabel, pollSignal);
     const cursor = this.store.loadHistoryCursor();
-    const hist = cursor ? await client.listHistoryAdded(cursor.historyId, labelId) : null;
+    const hist = cursor ? await client.listHistoryAdded(cursor.historyId, labelId, pollSignal) : null;
     if (!hist || hist.expired) {
-      const profile = await client.getProfile();
-      if (!this.stopped) this.store.saveHistoryCursor(profile.historyId);
+      const profile = await client.getProfile(pollSignal);
+      if (!this.stopped && !pollSignal.aborted) this.store.saveHistoryCursor(profile.historyId);
       this.deliveredOAuthIds.clear();
-      this.lastError = null;
       return { reanchored: true, delivered: 0, blocked: 0 };
     }
     let delivered = 0;
     let blocked = 0;
     for (const msgId of hist.messageIds) {
-      if (this.stopped) break;
+      if (this.stopped || pollSignal.aborted) break;
       if (this.deliveredOAuthIds.has(msgId)) continue;
-      const meta = await this.fetchRestOrSkipOversized(() => client.getMessageMetadata(msgId));
-      if (!meta || this.stopped) continue;
+      const meta = await this.fetchRestOrSkipOversized(() => client.getMessageMetadata(msgId, pollSignal));
+      if (!meta || this.stopped || pollSignal.aborted) continue;
       const deliveryId = `gmail:${msgId}`;
       const cls = this.classifyInboundHeaders(meta.rawHeaders, creds.accountEmail, meta.sizeEstimate);
       if (cls.kind === "skip") continue;
@@ -557,8 +658,8 @@ export class GmailConnector {
         blocked += 1;
         continue;
       }
-      const full = await this.fetchRestOrSkipOversized(() => client.getMessageRaw(msgId));
-      if (!full || this.stopped) continue;
+      const full = await this.fetchRestOrSkipOversized(() => client.getMessageRaw(msgId, pollSignal));
+      if (!full || this.stopped || pollSignal.aborted) continue;
       const checked = this.verifySenderAndParseRaw(full.raw, creds.accountEmail);
       if (!checked.ok) {
         if (checked.kind === "blocked" && checked.parsed) {
@@ -573,68 +674,100 @@ export class GmailConnector {
       this.markOAuthProcessed(msgId);
       delivered += 1;
     }
-    if (!this.stopped) {
+    if (!this.stopped && !pollSignal.aborted) {
       this.store.saveHistoryCursor(hist.historyId);
       this.deliveredOAuthIds.clear();
     }
-    this.lastError = null;
     return { reanchored: false, delivered, blocked };
   }
 
   async pollOnce(): Promise<{ reanchored: boolean; delivered: number; blocked: number }> {
     const creds = this.store.loadCredentials();
-    if (this.polling || this.stopped || this.tokenExpired || !this.config.enabled || !creds) return EMPTY_POLL;
+    if (this.polling || this.stopped || this.pollState.isBlocked() || !this.config.enabled || !creds) {
+      return EMPTY_POLL;
+    }
     if (this.opts.canDeliverInbound && !this.opts.canDeliverInbound()) return EMPTY_POLL;
     this.polling = true;
+    const epoch = this.pollEpoch;
+    const pollSignal = this.pollAbort.signal;
     const protocol = creds.authType === "oauth" ? "http" : "imap";
     try {
-      if (creds.authType === "oauth") {
-        try {
-          return await this.pollOnceOAuth(creds);
-        } catch (err) {
-          if (err instanceof GmailTokenExpiredError) {
-            this.handleTokenExpired(err);
-            return EMPTY_POLL;
-          }
-          throw err;
-        }
-      }
-      return await this.withImapSession(async (client, info) => {
-        const ownEmail = this.getAccountEmail();
-        const res = await runImapPollSession<ParsedEmailHeaders, GmailInboundEvent>({
-          client, info, cursor: this.store.loadCursor(),
-          saveCursor: (c) => this.store.saveCursor(c),
-          windowUids: LIST_SCAN_WINDOW_UIDS, maxWindows: MAX_SCAN_WINDOWS,
-          batchMaxCount: IMAP_BODY_BATCH_MAX_COUNT, batchMaxBytes: IMAP_BODY_BATCH_MAX_BYTES,
-          isStopped: () => this.stopped,
-          classifyHeader: (hdr) => this.classifyInboundHeaders(hdr.rawHeaders, ownEmail, hdr.size),
-          prepareMessage: (fetched, threadId) => {
-            const checked = this.verifySenderAndParseRaw(fetched.raw, ownEmail);
-            if (!checked.ok) {
-              return checked.kind === "blocked" && checked.parsed
-                ? { kind: "blocked", value: checked.parsed }
-                : { kind: "skip" };
-            }
-            const ref = this.upsertReplyRef(
-              checked.parsed, fetched.uid, info.uidValidity, fetched.threadId ?? threadId, true,
-            );
-            const deliveryId = `imap:${info.uidValidity}:${fetched.uid}`;
-            return { kind: "ready", value: this.buildWakeupEvent(checked.parsed, ref, deliveryId) };
-          },
-          flushReplyRefs: () => this.store.flushReplyRefs(),
-          onBlocked: async (parsed, uid) => { await this.emitBlocked(parsed, `imap:${info.uidValidity}:${uid}`); },
-          onReady: async (ev) => { await this.opts.onInboundEmail(ev); },
-          advanceCursor: (uid) => this.advanceCursor(info.uidValidity, uid),
-        });
-        this.lastError = null;
-        return res;
-      });
+      const result = creds.authType === "oauth"
+        ? await this.pollOnceOAuth(creds, pollSignal)
+        : await this.withImapSession(async (client, info) => {
+          const ownEmail = this.getAccountEmail();
+          return await runImapPollSession<ParsedEmailHeaders, GmailInboundEvent>({
+            client, info, cursor: this.store.loadCursor(),
+            saveCursor: (c) => this.store.saveCursor(c),
+            windowUids: LIST_SCAN_WINDOW_UIDS, maxWindows: MAX_SCAN_WINDOWS,
+            batchMaxCount: IMAP_BODY_BATCH_MAX_COUNT, batchMaxBytes: IMAP_BODY_BATCH_MAX_BYTES,
+            isStopped: () => this.stopped || pollSignal.aborted,
+            classifyHeader: (hdr) => this.classifyInboundHeaders(hdr.rawHeaders, ownEmail, hdr.size),
+            prepareMessage: (fetched, threadId) => {
+              const checked = this.verifySenderAndParseRaw(fetched.raw, ownEmail);
+              if (!checked.ok) {
+                return checked.kind === "blocked" && checked.parsed
+                  ? { kind: "blocked", value: checked.parsed }
+                  : { kind: "skip" };
+              }
+              const ref = this.upsertReplyRef(
+                checked.parsed, fetched.uid, info.uidValidity, fetched.threadId ?? threadId, true,
+              );
+              const deliveryId = `imap:${info.uidValidity}:${fetched.uid}`;
+              return { kind: "ready", value: this.buildWakeupEvent(checked.parsed, ref, deliveryId) };
+            },
+            flushReplyRefs: () => this.store.flushReplyRefs(),
+            onBlocked: async (parsed, uid) => {
+              await this.emitBlocked(parsed, `imap:${info.uidValidity}:${uid}`);
+            },
+            onReady: async (ev) => { await this.opts.onInboundEmail(ev); },
+            advanceCursor: (uid) => this.advanceCursor(info.uidValidity, uid),
+          });
+        }, { signal: pollSignal });
+      if (epoch === this.pollEpoch && !this.stopped) this.handlePollSuccess();
+      return result;
     } catch (err) {
-      this.lastError = sanitizeEmailTransportError(err, "Email operation failed", creds.authType);
+      if (
+        this.stopped
+        || epoch !== this.pollEpoch
+        || (err as { code?: unknown } | null)?.code === "email_fenced"
+      ) {
+        return EMPTY_POLL;
+      }
+      if (err instanceof GmailTokenExpiredError) {
+        this.handleTokenExpired(err, "poll");
+        return EMPTY_POLL;
+      }
+      const outcome = this.pollState.markFailure(err, creds.authType, {
+        ...(this.opts.pollIntervalMs !== undefined ? { baseIntervalMs: this.opts.pollIntervalMs } : {}),
+        ...(this.opts.maxPollBackoffMs !== undefined ? { maxBackoffMs: this.opts.maxPollBackoffMs } : {}),
+        ...(this.opts.pollCircuitBreakerThreshold !== undefined
+          ? { circuitBreakerThreshold: this.opts.pollCircuitBreakerThreshold }
+          : {}),
+        ...(this.opts.random ? { random: this.opts.random } : {}),
+      });
+      if (outcome.kind === "permanent") {
+        this.lastError = outcome.statusMessage;
+        this.clearTimer();
+        this.emitStatus("error", outcome.statusMessage);
+        emitOpError(this.opts.onOpTelemetry, "daemon.im", "gmail", "poll", outcome.telemetryCode, "error");
+        throw err;
+      }
+      this.lastError = outcome.kind === "circuit_opened"
+        ? outcome.statusMessage
+        : sanitizeEmailTransportError(err, "Email operation failed", creds.authType);
       this.recordError("poll", err, protocol);
+      if (outcome.kind === "circuit_opened") {
+        this.clearTimer();
+        this.emitStatus("error", outcome.statusMessage);
+      }
       throw err;
     } finally {
       this.polling = false;
+      if (this.pendingImmediatePoll) {
+        this.pendingImmediatePoll = false;
+        this.scheduleNextPoll(0);
+      }
     }
   }
 

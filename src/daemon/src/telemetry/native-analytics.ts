@@ -52,7 +52,7 @@ export type WsSocketErrorCode =
 export type WsUpgradeErrorCode = "http_401" | "http_403" | "http_429" | "http_5xx" | "http_other";
 export type ImErrorCode =
   | "auth_failed" | "tls_error" | "network_error" | "proxy_error" | "rate_limited"
-  | "smtp_rejected" | "imap_error" | "http_4xx" | "http_5xx" | "api_error";
+  | "label_not_found" | "smtp_rejected" | "imap_error" | "http_4xx" | "http_5xx" | "api_error";
 
 interface PendingCrashMarker {
   schemaVersion: 1;
@@ -324,13 +324,15 @@ export function classifyImError(
   error: unknown,
   opts?: { httpStatus?: number; protocol?: "imap" | "smtp" | "http" },
 ): { outcome: "error" | "timeout"; errorCode: ImErrorCode } {
+  const { code, upper, name, lower } = extractErrorFields(error);
+  if (code === "rate_limited") return { outcome: "error", errorCode: "rate_limited" };
+  if (code === "label_not_found") return { outcome: "error", errorCode: "label_not_found" };
   const s = opts?.httpStatus;
   if (typeof s === "number" && s >= 400) {
     const errorCode: ImErrorCode = s === 401 || s === 403
       ? "auth_failed" : s === 429 ? "rate_limited" : s >= 500 ? "http_5xx" : "http_4xx";
     return { outcome: "error", errorCode };
   }
-  const { code, upper, name, lower } = extractErrorFields(error);
   if (code === "invalid_credentials" || code === "session_expired" || code === "token_expired") {
     return { outcome: "error", errorCode: "auth_failed" };
   }

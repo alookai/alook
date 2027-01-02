@@ -21,6 +21,7 @@ import {
 } from "../im/email/__tests__/mock-gmail-tls.js";
 import { GmailImapClient } from "../im/email/imap-client.js";
 import { GmailSmtpClient } from "../im/email/smtp-client.js";
+import { GmailTokenExpiredError } from "../im/email/gmail-rest-client.js";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { DaemonImDeliveryReport } from "../server/contract.js";
 import { PiiError } from "../pii/evaluator.js";
@@ -1528,6 +1529,24 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       const sendTelemetry = telemetry.filter((e) => e.name === "daemon.im" && e.target === "send");
       expect(sendTelemetry).toHaveLength(1);
       expect(sendTelemetry[0]).toMatchObject({ errorCode: "http_5xx" });
+
+      // GET /messages hitting GmailTokenExpiredError emits daemon.im poll auth_failed ONCE (no double-count)
+      telemetry.length = 0;
+      const listExpSpy = vi.spyOn(connector, "listMessages").mockImplementationOnce(async () => {
+        const expErr = new GmailTokenExpiredError();
+        // Simulate runRestRead -> handleTokenExpired already recording daemon.im before rethrowing.
+        telemetry.push({
+          name: "daemon.im", surface: "gmail", target: "poll", errorCode: "auth_failed",
+        });
+        throw expErr;
+      });
+      const listExpRes = await call("GET", LOCAL_MAIL_PROXY_ROUTES.messages);
+      expect(listExpRes.status).toBe(502);
+      const pollAuthEvents = telemetry.filter(
+        (e) => e.name === "daemon.im" && e.target === "poll" && e.errorCode === "auth_failed",
+      );
+      expect(pollAuthEvents).toHaveLength(1);
+      listExpSpy.mockRestore();
     } finally {
       vi.restoreAllMocks();
       manager.stopAll();

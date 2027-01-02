@@ -89,11 +89,16 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
           return { ok: true, accessToken: body.accessToken, expiresAtMs: body.expiresAtMs };
         }
         const expired = body?.code === "token_expired";
+        const bodyCode = !expired && typeof body?.code === "string" && body.code
+          ? body.code
+          : undefined;
         const errText = typeof body?.error === "string" && body.error ? body.error : undefined;
         return {
           ok: false, code: expired ? "token_expired" : "connection_failed",
           error: errText ?? (expired ? "Gmail sign-in expired." : `Token refresh failed (HTTP ${res.status})`),
           httpStatus: res.status,
+          ...(bodyCode ? { errorCode: bodyCode } : {}),
+          ...(res.retryAfterMs !== undefined ? { retryAfterMs: res.retryAfterMs } : {}),
         };
       } catch (err) {
         const rawCode = (err as { code?: unknown } | null)?.code;

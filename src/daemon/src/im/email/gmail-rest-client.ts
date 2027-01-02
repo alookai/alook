@@ -1,6 +1,7 @@
 import http from "node:http";
 import type net from "node:net";
 import { createEmailFencedError } from "./email-protocol.js";
+import { isTransientGmail403, parseRetryAfterMs } from "./gmail-poll-policy.js";
 import { IMAP_MAX_LITERAL_BYTES } from "./imap-client.js";
 import { connectTlsWithSystemProxy, type ConnectTlsOptions } from "./proxy-tunnel.js";
 
@@ -21,6 +22,7 @@ type GmailTokenRefreshResult =
       error: string;
       httpStatus?: number;
       errorCode?: string;
+      retryAfterMs?: number;
     };
 export type GmailTokenRefreshFn = (input: GmailTokenRefreshInput) => Promise<GmailTokenRefreshResult>;
 
@@ -49,7 +51,7 @@ interface GmailApiMsg {
 }
 interface RequestJsonInit {
   method?: "GET" | "POST"; body?: unknown; maxBytes: number;
-  isWriteAlive?: () => boolean; allowNotFound?: boolean;
+  isWriteAlive?: () => boolean; allowNotFound?: boolean; signal?: AbortSignal;
 }
 
 const encodeRaw = (input: Buffer | string) =>
@@ -59,7 +61,7 @@ const isValidGmailMessageId = (id: string) => /^[A-Za-z0-9_-]{1,128}$/.test(id);
 export async function requestWithSystemProxy(opts: {
   url: string; method?: "GET" | "POST"; headers?: Record<string, string>;
   body?: string | Buffer; maxBytes: number; timeoutMs: number;
-} & GmailProxyHttpOptions): Promise<{ status: number; body: Buffer }> {
+} & GmailProxyHttpOptions): Promise<{ status: number; body: Buffer; retryAfterMs?: number }> {
   const target = new URL(opts.url);
   const timeoutSig = AbortSignal.timeout(opts.timeoutMs);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSig]) : timeoutSig;
@@ -95,9 +97,9 @@ export async function requestWithSystemProxy(opts: {
     throw err;
   }
 
-  return await new Promise<{ status: number; body: Buffer }>((resolve, reject) => {
+  return await new Promise<{ status: number; body: Buffer; retryAfterMs?: number }>((resolve, reject) => {
     let settled = false;
-    const done = (err?: Error, val?: { status: number; body: Buffer }) => {
+    const done = (err?: Error, val?: { status: number; body: Buffer; retryAfterMs?: number }) => {
       if (settled) return;
       settled = true;
       signal.removeEventListener("abort", onAbort);
@@ -111,6 +113,7 @@ export async function requestWithSystemProxy(opts: {
     signal.addEventListener("abort", onAbort, { once: true });
     clientReq.once("response", (res) => {
       const status = res.statusCode ?? 0;
+      const retryAfterMs = parseRetryAfterMs(res.headers["retry-after"]);
       if (status >= 300 && status < 400) {
         res.destroy();
         clientReq.destroy();
@@ -128,7 +131,11 @@ export async function requestWithSystemProxy(opts: {
         if ((total += buf.length) > opts.maxBytes) return failCap();
         chunks.push(buf);
       });
-      res.once("end", () => done(undefined, { status, body: Buffer.concat(chunks, total) }));
+      res.once("end", () => done(undefined, {
+        status,
+        body: Buffer.concat(chunks, total),
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      }));
       res.once("close", () => {
         if (!res.complete) done(new Error("Response truncated"));
       });
@@ -152,12 +159,18 @@ export class GmailRestClient {
     this.expiresAtMs = opts.initialExpiresAtMs ?? 0;
   }
 
-  private assertAlive(isWriteAlive?: () => boolean): void {
-    if (this.opts.signal?.aborted || (isWriteAlive && !isWriteAlive())) throw createEmailFencedError();
+  clearLabelCache(): void {
+    this.labelCache.clear();
   }
 
-  private async getAccessToken(forceRefresh = false): Promise<string> {
-    this.assertAlive();
+  private assertAlive(isWriteAlive?: () => boolean, reqSignal?: AbortSignal): void {
+    if (this.opts.signal?.aborted || reqSignal?.aborted || (isWriteAlive && !isWriteAlive())) {
+      throw createEmailFencedError();
+    }
+  }
+
+  private async getAccessToken(forceRefresh = false, reqSignal?: AbortSignal): Promise<string> {
+    this.assertAlive(undefined, reqSignal);
     if (!forceRefresh && this.accessToken && this.expiresAtMs > Date.now() + 60_000) return this.accessToken;
     if (this.inFlightRefresh) return this.inFlightRefresh;
     const task = (async () => {
@@ -166,13 +179,17 @@ export class GmailRestClient {
       if (!res.ok) {
         this.accessToken = null;
         this.expiresAtMs = 0;
-        if (res.code === "token_expired") throw new GmailTokenExpiredError(res.error);
+        if (res.code === "token_expired" || res.errorCode === "invalid_grant") {
+          throw new GmailTokenExpiredError(res.error);
+        }
         const err = new Error(res.error || "Failed to refresh Gmail access token") as Error & {
           status?: number;
           code?: string;
+          retryAfterMs?: number;
         };
         if (res.httpStatus !== undefined) err.status = res.httpStatus;
         if (res.errorCode) err.code = res.errorCode;
+        if (res.retryAfterMs !== undefined) err.retryAfterMs = res.retryAfterMs;
         throw err;
       }
       this.accessToken = res.accessToken;
@@ -187,17 +204,20 @@ export class GmailRestClient {
   }
 
   private async requestJson<T>(apiPath: string, init: RequestJsonInit): Promise<{ status: number; data: T | null }> {
-    const { signal, env, platform, detectProxy, ca, proxyCa, rejectUnauthorized } = this.opts;
+    const { signal: baseSignal, env, platform, detectProxy, ca, proxyCa, rejectUnauthorized } = this.opts;
+    const reqSignal = baseSignal && init.signal
+      ? AbortSignal.any([baseSignal, init.signal])
+      : (init.signal ?? baseSignal);
     const run = async (forceRefresh: boolean) => {
-      this.assertAlive(init.isWriteAlive);
-      const usedToken = await this.getAccessToken(forceRefresh);
-      this.assertAlive(init.isWriteAlive);
+      this.assertAlive(init.isWriteAlive, init.signal);
+      const usedToken = await this.getAccessToken(forceRefresh, init.signal);
+      this.assertAlive(init.isWriteAlive, init.signal);
       const body = init.body !== undefined ? JSON.stringify(init.body) : undefined;
       const res = await requestWithSystemProxy({
         url: `${this.baseUrl}/gmail/v1/users/me${apiPath}`, method: init.method ?? "GET",
         headers: { Authorization: `Bearer ${usedToken}`, ...(body ? { "Content-Type": "application/json" } : {}) },
         ...(body !== undefined ? { body } : {}), maxBytes: init.maxBytes, timeoutMs: 20_000,
-        signal, env, platform, detectProxy, ca, proxyCa, rejectUnauthorized,
+        signal: reqSignal, env, platform, detectProxy, ca, proxyCa, rejectUnauthorized,
       });
       return { res, usedToken };
     };
@@ -217,28 +237,48 @@ export class GmailRestClient {
       try { parsed = JSON.parse(res.body.toString("utf8")); } catch { parsed = null; }
     }
     if (res.status < 200 || res.status >= 300) {
-      const msg = (parsed as { error?: { message?: string } } | null)?.error?.message;
-      throw Object.assign(new Error(msg || `Gmail API HTTP ${res.status}`), { status: res.status });
+      const errObj = (parsed as {
+        error?: {
+          message?: string;
+          status?: string;
+          errors?: Array<{ reason?: string; domain?: string; message?: string }>;
+        };
+      } | null)?.error;
+      const msg = errObj?.message;
+      const apiReason = errObj?.errors?.[0]?.reason;
+      const apiDomain = errObj?.errors?.[0]?.domain;
+      const apiStatus = errObj?.status;
+      const rateLimit403 = res.status === 403 && isTransientGmail403({
+        apiReason, apiDomain, message: msg,
+      });
+      throw Object.assign(new Error(msg || `Gmail API HTTP ${res.status}`), {
+        status: res.status,
+        ...(rateLimit403 ? { code: "rate_limited" } : {}),
+        ...(apiReason ? { apiReason } : {}),
+        ...(apiDomain ? { apiDomain } : {}),
+        ...(apiStatus ? { apiStatus } : {}),
+        ...(res.retryAfterMs !== undefined ? { retryAfterMs: res.retryAfterMs } : {}),
+      });
     }
     return { status: res.status, data: parsed as T | null };
   }
 
-  async getProfile(): Promise<{ emailAddress: string; historyId: string }> {
+  async getProfile(signal?: AbortSignal): Promise<{ emailAddress: string; historyId: string }> {
     const { data } = await this.requestJson<{ emailAddress?: string; historyId?: string }>(
-      "/profile", { maxBytes: SMALL_MAX },
+      "/profile", { maxBytes: SMALL_MAX, ...(signal ? { signal } : {}) },
     );
     if (!data?.emailAddress || !data.historyId) throw new Error("Invalid Gmail profile response");
     return { emailAddress: data.emailAddress.trim().toLowerCase(), historyId: String(data.historyId) };
   }
 
-  async resolveLabelId(folderOrLabel: string): Promise<string> {
+  async resolveLabelId(folderOrLabel: string, signal?: AbortSignal): Promise<string> {
     const trimmed = folderOrLabel.trim();
     if (!trimmed || trimmed.toUpperCase() === "INBOX") return "INBOX";
     const key = trimmed.toLowerCase();
     const cached = this.labelCache.get(key);
     if (cached) return cached;
     const { data } = await this.requestJson<{ labels?: Array<{ id?: string; name?: string }> }>(
-      "/labels", { maxBytes: MEDIUM_MAX },
+      "/labels", { maxBytes: MEDIUM_MAX, ...(signal ? { signal } : {}) },
     );
     this.labelCache.clear();
     for (const l of data?.labels ?? []) {
@@ -247,11 +287,16 @@ export class GmailRestClient {
       this.labelCache.set(l.id.toLowerCase(), l.id);
     }
     const found = this.labelCache.get(key);
-    if (!found) throw new Error(`Gmail label not found: ${trimmed}`);
+    if (!found) {
+      throw Object.assign(
+        new Error("Gmail label not found."),
+        { code: "label_not_found" as const },
+      );
+    }
     return found;
   }
 
-  async listHistoryAdded(startHistoryId: string, labelId: string) {
+  async listHistoryAdded(startHistoryId: string, labelId: string, signal?: AbortSignal) {
     const seen = new Set<string>();
     const messageIds: string[] = [];
     let latestHistoryId = startHistoryId;
@@ -264,7 +309,7 @@ export class GmailRestClient {
       const { status, data } = await this.requestJson<{
         historyId?: string; nextPageToken?: string;
         history?: Array<{ messagesAdded?: Array<{ message?: { id?: string } }> }>;
-      }>(`/history?${params}`, { maxBytes: MEDIUM_MAX, allowNotFound: true });
+      }>(`/history?${params}`, { maxBytes: MEDIUM_MAX, allowNotFound: true, ...(signal ? { signal } : {}) });
       if (status === 404) return { expired: true as const };
       if (data?.historyId) latestHistoryId = String(data.historyId);
       for (const entry of data?.history ?? []) {
@@ -299,18 +344,21 @@ export class GmailRestClient {
     return { messageIds, ...(data?.nextPageToken ? { nextPageToken: data.nextPageToken } : {}) };
   }
 
-  private async fetchMessage(id: string, params: string, maxBytes: number): Promise<GmailApiMsg | null> {
+  private async fetchMessage(
+    id: string, params: string, maxBytes: number, signal?: AbortSignal,
+  ): Promise<GmailApiMsg | null> {
     if (!isValidGmailMessageId(id)) return null;
     const { status, data } = await this.requestJson<GmailApiMsg>(
-      `/messages/${encodeURIComponent(id)}?${params}`, { maxBytes, allowNotFound: true },
+      `/messages/${encodeURIComponent(id)}?${params}`,
+      { maxBytes, allowNotFound: true, ...(signal ? { signal } : {}) },
     );
     return status === 404 || !data?.id ? null : data;
   }
 
-  async getMessageMetadata(id: string): Promise<GmailRestMetadata | null> {
+  async getMessageMetadata(id: string, signal?: AbortSignal): Promise<GmailRestMetadata | null> {
     const params = new URLSearchParams({ format: "metadata" });
     for (const h of METADATA_HEADERS) params.append("metadataHeaders", h);
-    const data = await this.fetchMessage(id, params.toString(), MEDIUM_MAX);
+    const data = await this.fetchMessage(id, params.toString(), MEDIUM_MAX, signal);
     if (!data?.id) return null;
     const lines = (data.payload?.headers ?? [])
       .filter((h): h is { name: string; value: string } => typeof h.name === "string" && typeof h.value === "string")
@@ -322,8 +370,8 @@ export class GmailRestClient {
     };
   }
 
-  async getMessageRaw(id: string): Promise<GmailRestRawMessage | null> {
-    const data = await this.fetchMessage(id, "format=raw", RAW_MAX);
+  async getMessageRaw(id: string, signal?: AbortSignal): Promise<GmailRestRawMessage | null> {
+    const data = await this.fetchMessage(id, "format=raw", RAW_MAX, signal);
     if (!data?.id || typeof data.raw !== "string") return null;
     return {
       id: data.id, threadId: data.threadId ?? data.id, labelIds: data.labelIds ?? [],
