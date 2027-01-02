@@ -162,11 +162,13 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onPause() {
+        WebViewCookieFlusher.flush(mainWebView != null)
         StartupLog.foregroundChanged(false)
         super.onPause()
     }
 
     override fun onStop() {
+        WebViewCookieFlusher.flush(mainWebView != null)
         AlookCrashTelemetry.flushRustQueues()
         super.onStop()
     }
