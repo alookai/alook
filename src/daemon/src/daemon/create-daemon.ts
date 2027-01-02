@@ -52,7 +52,7 @@ import {
 import { createDaemonBotSync, type DaemonBotSyncController } from "./daemon-bot-sync.js";
 import {
   createDaemonFollowSync,
-  createDaemonLivenessReminder,
+  createDaemonReminders,
   createDaemonManagerOptions,
   createDaemonRouter,
   createDaemonWakeCooldown,
@@ -464,7 +464,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const daemonSessionFactory: SessionFactory = opts.sessionFactory ?? createBuiltinDaemonSessionFactory(onRuntimeRawLine, (agentId, text) => {
     log.warn("runtime stderr", { agentId, message: scrubAgentDriverDiagnosticText(text).slice(0, 1_024) });
   }, resolveAccountEnv);
-  const livenessReminder = createDaemonLivenessReminder({
+  const { livenessReminder, replyDelayReminder, clearReminders, stopReminders } = createDaemonReminders({
     botSync,
     telemetry,
     getManager: () => managerRef,
@@ -472,6 +472,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
     wakeCooldown,
     runningLivenessClock: opts.runningLivenessClock,
+    replyDelayReminderClock: opts.replyDelayReminderClock,
     log,
   });
 
@@ -607,6 +608,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       : {}),
     timeline,
     memoryTurnTracker,
+    replyDelayReminder,
     workdirFor,
     log,
     hasBot: botSync.hasBot,
@@ -673,6 +675,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       computerController,
       emitBotAuditEvent,
       onOutboundMessageSent: (agentId) => livenessReminder.observeOutboundMessage(agentId),
+      replyDelayReminder,
       onOpTelemetry: telemetry.recordOpTelemetry,
     }),
   );
@@ -730,6 +733,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getEnrolledKey: botSync.getEnrolledKey,
     getChannel: () => channelRef,
     getFollowWatchdog: () => followSync.getWatchdog(),
+    replyDelayReminder,
     listExcludeChannelIds: (agentId) => localClones.runtime.listActiveOwnerDmChannelIds(agentId),
     ownerIngress: localServices.ownerIngress,
     resolveOwnerHandle,
@@ -825,7 +829,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     memoryReminder.clearAgent(agentId);
     telemetry.clearAgent(agentId);
     managerRef?.clearEffectiveActivity(agentId);
-    livenessReminder.clearAgent(agentId);
+    clearReminders(agentId);
     followSync.clearAgent(agentId);
     wakeCooldown.clearAgent(agentId, { dropDeferred: true });
   };
@@ -861,7 +865,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       void localTriggers.stopForAgent(agentId);
       memoryTurnTracker.fenceReminder(agentId);
       memoryReminder.cancelPending(agentId);
+      replyDelayReminder.clearAgent(agentId);
     },
+    onBotReset: (agentId) => replyDelayReminder.clearAgent(agentId),
     onBotRemoved: cleanupBotRemovedState,
     onBotAdded: () => followSync.requestSync("bot:added"),
     onChannelClose: () => followSync.pause(),
@@ -950,7 +956,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       localClones.runtime.beginShutdown();
       selfSleepScheduler?.stop();
       followSync.stop();
-      livenessReminder.stop();
+      stopReminders();
       memoryReminder.stop();
       wakeCooldown.dispose();
       telemetry.stopAllActivityReasserts();

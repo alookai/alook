@@ -85,6 +85,7 @@ import type { Cursor, DaemonImTriggerConfig, InboxPullResponse, Message } from "
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
+import { extractReplyToSenders, replyToSenderKey, type ReplyDelayReminder } from "./reply-delay-reminder.js";
 import type { BotWriteFence } from "./daemon-bot-sync.js";
 import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import type { EmitBotAuditEventFn } from "./daemon-types.js";
@@ -129,6 +130,7 @@ export interface DaemonLocalServicesDeps {
   };
   timeline: ReturnType<typeof createTimelineRecorder>;
   memoryTurnTracker?: MemoryTurnTracker;
+  replyDelayReminder?: Pick<ReplyDelayReminder, "clearAgent">;
   workdirFor: (agentId: string) => string;
   log: Logger;
   hasBot: (agentId: string) => boolean;
@@ -193,6 +195,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
           ...(entry.reset
             ? {
                 resetSession: async () => {
+                  deps.replyDelayReminder?.clearAgent(agentId);
                   await deps.memoryTurnTracker?.finishTurn(agentId, {
                     ...manager.auditContext(agentId),
                     sessionClosing: true,
@@ -248,6 +251,7 @@ export interface DaemonCredentialProxyCallbacksDeps {
   computerController?: ComputerProxyController;
   emitBotAuditEvent: EmitBotAuditEventFn;
   onOutboundMessageSent?: (agentId: string) => void;
+  replyDelayReminder?: Pick<ReplyDelayReminder, "observeMessages" | "observeChannelReply">;
   onOpTelemetry?: CredentialProxyOptions["onOpTelemetry"];
 }
 
@@ -261,18 +265,30 @@ export function createDaemonCredentialProxyOptions(
     ...(deps.resolveBotHandle ? { resolveBotHandle: deps.resolveBotHandle } : {}),
     ...(deps.computerController ? { computerController: deps.computerController } : {}),
     ...(deps.onOutboundMessageSent ? { onOutboundMessageSent: deps.onOutboundMessageSent } : {}),
+    ...(deps.replyDelayReminder
+      ? {
+          onChannelResponded: (agentId, target) =>
+            deps.replyDelayReminder!.observeChannelReply(agentId, target),
+        }
+      : {}),
     ...(deps.onOpTelemetry ? { onOpTelemetry: deps.onOpTelemetry } : {}),
     onInboxPullStart: (agentId) => ({
       owner: deps.getManager()?.timelineTurnOwner(agentId) ?? null,
       pullToken: deps.getChannel()?.beginInboxPull(agentId) ?? null,
     }),
-    onInboxPullResponse: (agentId, messages, observationToken) => {
+    onInboxPullResponse: (agentId, messages, observationToken, replyToSenders) => {
       const token = observationToken && typeof observationToken === "object"
         ? observationToken as {
             owner?: ReturnType<AgentProcessManager["timelineTurnOwner"]>;
           }
         : null;
       deps.timeline.recordInboxPull(agentId, token?.owner ?? null, messages);
+      deps.replyDelayReminder?.observeMessages(
+        agentId,
+        messages,
+        deps.resolveBotHandle?.(agentId),
+        replyToSenders,
+      );
     },
     onInboxPullSettled: (agentId, observationToken, { hasMore, emptyPull, drained }) => {
       const pullToken = observationToken && typeof observationToken === "object"
@@ -317,6 +333,7 @@ export interface DaemonUnreadDeliveryDeps {
   getEnrolledKey: (agentId: string) => string | undefined;
   getChannel: () => WsControlChannel | null;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
+  replyDelayReminder?: Pick<ReplyDelayReminder, "observeMessages">;
   listExcludeChannelIds?: (agentId: string) => string[];
   ownerIngress?: DaemonGateway;
   resolveOwnerHandle?: (agentId: string) => string | undefined;
@@ -324,7 +341,12 @@ export interface DaemonUnreadDeliveryDeps {
 }
 
 interface AckCursorEntry { channel: string; channelId: string; seq: number }
-interface StashedServerAckedBatch { messages: Message[]; ackCursors: AckCursorEntry[]; ackApplied: Cursor[] }
+interface StashedServerAckedBatch {
+  messages: Message[];
+  ackCursors: AckCursorEntry[];
+  ackApplied: Cursor[];
+  replyToSenders?: Map<string, string>;
+}
 
 const MAX_STASHED_SERVER_ACKED_MESSAGES = 64;
 
@@ -410,15 +432,31 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
     messages: readonly Message[],
     ackCursors: readonly AckCursorEntry[],
     ackApplied: readonly Cursor[],
+    replyToSenders?: ReadonlyMap<string, string>,
   ): void => {
     const prev = unacceptedServerAckedByAgent.get(agentId);
     const combined = dedupeMessages(prev?.messages ?? [], messages);
+    const kept = combined.length > MAX_STASHED_SERVER_ACKED_MESSAGES
+      ? combined.slice(-MAX_STASHED_SERVER_ACKED_MESSAGES)
+      : combined;
+    let boundedSenders: Map<string, string> | undefined;
+    if (prev?.replyToSenders || replyToSenders) {
+      for (const msg of kept) {
+        const seq = typeof msg.seq === "string" ? parsePositiveSeq(msg.seq.trim()) : null;
+        const replySeq = typeof msg.content?.replyTo?.seq === "string"
+          ? parsePositiveSeq(msg.content.replyTo.seq.trim())
+          : null;
+        if (seq === null || replySeq === null) continue;
+        const key = replyToSenderKey(msg.channel, seq, replySeq);
+        const sender = replyToSenders?.get(key) ?? prev?.replyToSenders?.get(key);
+        if (sender) (boundedSenders ??= new Map()).set(key, sender);
+      }
+    }
     unacceptedServerAckedByAgent.set(agentId, {
-      messages: combined.length > MAX_STASHED_SERVER_ACKED_MESSAGES
-        ? combined.slice(-MAX_STASHED_SERVER_ACKED_MESSAGES)
-        : combined,
+      messages: kept,
       ackCursors: mergeAckCursorLists(prev?.ackCursors ?? [], ackCursors),
       ackApplied: mergeCursorsMaxSeq(prev?.ackApplied ?? [], ackApplied),
+      ...(boundedSenders ? { replyToSenders: boundedSenders } : {}),
     });
   };
 
@@ -575,8 +613,10 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
       const hasStashedBeforePull = (unacceptedServerAckedByAgent.get(agentId)?.messages.length ?? 0) > 0;
       const requestAutoAck = autoAck && !hasStashedBeforePull;
       const pull = await pullAgentInboxForDelivery(agentId, requestAutoAck);
+      let preVerifyReplySenders: Map<string, string> | undefined;
       if (pull && deps.ownerIngress) {
         const rawMessages = pull.messages;
+        preVerifyReplySenders = extractReplyToSenders(rawMessages);
         pull.messages = deps.ownerIngress.verifyInboxMessages(rawMessages, {
           actorKey: agentId,
           botSelfUserId: agentId,
@@ -607,11 +647,20 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
           return lookupMaxSeq(appliedIdx, k, idByChannel.get(k)) >= seq;
         });
         if (newlyAcked.length > 0) {
-          stashServerAcked(agentId, newlyAcked, effectivePull.ackCursors ?? [], newlyAckedCursors);
+          stashServerAcked(
+            agentId,
+            newlyAcked,
+            effectivePull.ackCursors ?? [],
+            newlyAckedCursors,
+            preVerifyReplySenders,
+          );
         }
       }
 
       const activeStash = unacceptedServerAckedByAgent.get(agentId);
+      const replyToSenders = activeStash?.replyToSenders || preVerifyReplySenders
+        ? new Map([...(activeStash?.replyToSenders ?? []), ...(preVerifyReplySenders ?? [])])
+        : undefined;
       const stashedKeySet = new Set((activeStash?.messages ?? []).map(messageDedupeKey));
       const mergedMessages = dedupeMessages(activeStash?.messages ?? [], effectivePull.messages);
       const mergedAckCursors = mergeAckCursorLists(activeStash?.ackCursors ?? [], effectivePull.ackCursors ?? []);
@@ -690,6 +739,12 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
           for (const cursor of freshWatchdogCursors) {
             followWatchdog?.observeIncomingChannelMessage(agentId, cursor.channel, cursor.channelId);
           }
+          deps.replyDelayReminder?.observeMessages(
+            agentId,
+            formatted.inlinedMessages,
+            deps.resolveBotHandle?.(agentId),
+            replyToSenders,
+          );
           if (formatted.ackBeaconId && formatted.unackedCursors.length > 0) {
             deps.inboxAckBeacons.commitAccepted(agentId, formatted.ackBeaconId, formatted.unackedCursors);
           }
@@ -706,7 +761,7 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
           // Re-stash server-acked messages even if an epoch bump raced this retryable return,
           // as long as the daemon is not stopping and the bot has not been removed.
           if (retryable && deliveredServerAcked.length > 0 && !deps.isStopping() && deps.getEnrolledKey(agentId)) {
-            stashServerAcked(agentId, deliveredServerAcked, mergedAckCursors, alreadyAckedCursors);
+            stashServerAcked(agentId, deliveredServerAcked, mergedAckCursors, alreadyAckedCursors, replyToSenders);
           }
           if (!isCurrentEpoch()) return;
           if (formatted.ackBeaconId) deps.inboxAckBeacons.rollbackBeacon(agentId, formatted.ackBeaconId);

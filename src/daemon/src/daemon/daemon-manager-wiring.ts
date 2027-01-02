@@ -41,6 +41,7 @@ import type { DiagnosticFsmTrace } from "./daemon-raw-trace.js";
 import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import type { DaemonTelemetryController } from "./daemon-telemetry.js";
 import { RunningLivenessReminder } from "./running-liveness-reminder.js";
+import { ReplyDelayReminder } from "./reply-delay-reminder.js";
 import {
   isCustomEndpointConfig,
   WakeCooldownController,
@@ -467,7 +468,7 @@ export function createDaemonRouter(args: {
   });
 }
 
-export function createDaemonLivenessReminder(args: {
+export function createDaemonReminders(args: {
   botSync: Pick<DaemonBotSyncController, "hasBot">;
   telemetry: Pick<DaemonTelemetryController, "recordOpTelemetry">;
   getManager: () => AgentProcessManager | null;
@@ -475,31 +476,58 @@ export function createDaemonLivenessReminder(args: {
   deliverLocalMessage: (agentId: string, message: AgentMsg) => Promise<boolean>;
   wakeCooldown: WakeCooldownController;
   runningLivenessClock?: CreateDaemonOptions["runningLivenessClock"];
+  replyDelayReminderClock?: CreateDaemonOptions["replyDelayReminderClock"];
   log: Logger;
-}): RunningLivenessReminder {
-  return new RunningLivenessReminder({
-    getActivity: (agentId) => {
-      const manager = args.getManager();
-      const agentState = manager?.snapshot().agents[agentId];
-      return {
-        parentRunning: Boolean(agentState && !agentState.resetting && manager?.agentActivity(agentId) === "running"),
-        hasWorkingClones: args.getLocalClones()?.hasWorkingClones(agentId) ?? false,
-      };
-    },
+}) {
+  const isParentRunning = (agentId: string) => {
+    const manager = args.getManager();
+    const agentState = manager?.snapshot().agents[agentId];
+    return Boolean(agentState && !agentState.resetting && manager?.agentActivity(agentId) === "running");
+  };
+  const deliverEphemeral = (agentId: string, message: { id: string; text: string }, delivery?: "next_turn") => {
+    const manager = args.getManager();
+    if (!args.botSync.hasBot(agentId) || manager?.snapshot().agents[agentId]?.resetting) return false;
+    const msg: AgentMsg = { ...message, ephemeral: true, ...(delivery ? { delivery } : {}) };
+    return hasLiveOrStartingSession(manager, agentId)
+      ? deliverToRegisteredAgent(manager!, agentId, msg)
+      : args.deliverLocalMessage(agentId, msg);
+  };
+  const onLog = (level: "info" | "warn", msg: string, fields?: Record<string, unknown>) => args.log[level](msg, fields);
+  const telemetryFor = (name: string) => (
+    event: Omit<import("../telemetry/op-telemetry-buffer.js").DaemonOpEvent, "kind" | "name">,
+  ) => args.telemetry.recordOpTelemetry({ kind: "operation", name, ...event });
+
+  const livenessReminder = new RunningLivenessReminder({
+    getActivity: (agentId) => ({
+      parentRunning: isParentRunning(agentId),
+      hasWorkingClones: args.getLocalClones()?.hasWorkingClones(agentId) ?? false,
+    }),
     canDeliver: (agentId) => args.wakeCooldown.canRunBackgroundWake(agentId, "liveness_reminder"),
-    deliver: (agentId, message) => {
-      if (!args.botSync.hasBot(agentId)) return false;
-      const ephemeralMsg = { ...message, ephemeral: true, delivery: "next_turn" as const };
-      const manager = args.getManager();
-      return hasLiveOrStartingSession(manager, agentId)
-        ? deliverToRegisteredAgent(manager!, agentId, ephemeralMsg)
-        : args.deliverLocalMessage(agentId, ephemeralMsg);
-    },
-    onTelemetry: (event) =>
-      args.telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.liveness_reminder", ...event }),
-    onLog: (level, msg, fields) => args.log[level](msg, fields),
+    deliver: (agentId, message) => deliverEphemeral(agentId, message, "next_turn"),
+    onTelemetry: telemetryFor("daemon.liveness_reminder"),
+    onLog,
     ...args.runningLivenessClock,
   });
+  const replyDelayReminder = new ReplyDelayReminder({
+    isParentRunning,
+    canDeliver: (agentId) => args.wakeCooldown.canRunBackgroundWake(agentId, "reply_delay_reminder"),
+    deliver: (agentId, message) => deliverEphemeral(agentId, message),
+    onTelemetry: telemetryFor("daemon.reply_delay_reminder"),
+    onLog,
+    ...args.replyDelayReminderClock,
+  });
+  return {
+    livenessReminder,
+    replyDelayReminder,
+    clearReminders: (agentId: string) => {
+      livenessReminder.clearAgent(agentId);
+      replyDelayReminder.clearAgent(agentId);
+    },
+    stopReminders: () => {
+      livenessReminder.stop();
+      replyDelayReminder.stop();
+    },
+  };
 }
 
 export function createDaemonWakeCooldown(args: {

@@ -27,6 +27,7 @@ import type { ChannelFollowWatchdogOptions } from "./channel-follow-watchdog.js"
 import type { DaemonSelfSleepClock } from "./daemon-self-sleep.js";
 import type { DiagnosticFailureReport } from "./diagnostics-command.js";
 import type { RunningLivenessReminderOptions } from "./running-liveness-reminder.js";
+import type { ReplyDelayReminderOptions } from "./reply-delay-reminder.js";
 import type { MemoryReminderOptions } from "../memory/size-reminder.js";
 import type { RuntimeReprobeOptions, RuntimeSelfHealOptions } from "./runtime-self-heal.js";
 import type { OwnerAuthEnvelope } from "@alook/shared/owner-auth";
@@ -207,6 +208,8 @@ export interface CreateDaemonOptions {
   channelFollowClock?: Pick<ChannelFollowWatchdogOptions, "now" | "setTimer" | "clearTimer" | "scheduleMs" | "maxConsecutiveErrors">;
   /** Injectable running liveness reminder clock; tests only, defaults to Node timers. */
   runningLivenessClock?: Pick<RunningLivenessReminderOptions, "now" | "setTimer" | "clearTimer" | "intervalMs" | "maxConsecutiveErrors">;
+  /** Injectable reply-delay reminder clock; tests only, defaults to Node timers. */
+  replyDelayReminderClock?: Pick<ReplyDelayReminderOptions, "now" | "setTimer" | "clearTimer" | "delayMs">;
   /** Injectable memory reminder thresholds; tests only. */
   memorySizeReminderClock?: Pick<
     MemoryReminderOptions,

@@ -231,6 +231,7 @@ export interface RegisterDaemonWsHandlersDeps {
   getManager?: () => AgentProcessManager | null;
   getLocalClones?: () => DaemonLocalClonesRuntime | null;
   onBotStopped?: (agentId: string) => void;
+  onBotReset?: (agentId: string) => void;
   onBotRemoved?: (agentId: string, reason?: "deleted") => void;
   onBotAdded?: (agentId: string) => void;
   onChannelClose?: () => void;
@@ -816,6 +817,7 @@ export function registerDaemonWsHandlers(
       for (const reset of cmd.resets) {
         botSync.clearBotStopped?.(reset.agentId);
         inboxAckBeacons.clearAgent(reset.agentId);
+        deps.onBotReset?.(reset.agentId);
         void deps.getLocalClones?.()?.onBotCommand(reset.agentId, "model_switch");
       }
       return;
@@ -823,6 +825,7 @@ export function registerDaemonWsHandlers(
     if (cmd.type === "agent:reset") {
       botSync.clearBotStopped?.(cmd.agentId);
       inboxAckBeacons.clearAgent(cmd.agentId);
+      deps.onBotReset?.(cmd.agentId);
       recovery.bumpServerWakeEpoch(cmd.agentId);
       const current = deps.getManager?.()?.agentRuntimeConfig(cmd.agentId);
       if (isRuntimeConfigChange(current, cmd.config)) {

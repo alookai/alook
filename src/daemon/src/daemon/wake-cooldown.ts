@@ -92,6 +92,7 @@ export type BackgroundWakeSource =
   | "maintain_idle_memory"
   | "memory_reminder"
   | "liveness_reminder"
+  | "reply_delay_reminder"
   | "gmail_inbound";
 
 export type WakeCooldownSuppressionSource =

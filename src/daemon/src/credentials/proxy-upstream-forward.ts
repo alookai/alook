@@ -81,6 +81,7 @@ export interface ForwardProxyRequestParams {
   ownerIngress?: DaemonGateway;
   botSelfHandle?: string;
   fallbackOwnerHandle?: string;
+  onSendBlocked?: () => void;
   onChannelRenamed?: (
     agentId: string,
     channelId: string,
@@ -250,6 +251,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     ownerIngress,
     botSelfHandle,
     fallbackOwnerHandle,
+    onSendBlocked,
     onChannelRenamed,
     appendLocalInboxPull,
   } = params;
@@ -307,9 +309,12 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       }
     });
   }
-  if (isCommunitySend && hasProxyOpTelemetry(res)) {
+  if (isCommunitySend && (hasProxyOpTelemetry(res) || onSendBlocked)) {
     responseTransforms.push((ctx) => {
-      if (ctx.body.state === "blocked") tagProxyOpErrorCode(res, "channel_not_aligned");
+      if (ctx.body.state === "blocked") {
+        onSendBlocked?.();
+        if (hasProxyOpTelemetry(res)) tagProxyOpErrorCode(res, "channel_not_aligned");
+      }
     });
   }
   if (declaredResponseTransforms.includes("ingestLocalWakes") && selfMachineId && wakeIngress) {

@@ -8,6 +8,7 @@ import {
   parseForwardTargetRef,
 } from "@alook/shared";
 import { createMachineRoutes } from "../daemon/local-machine-service.js";
+import type { ChannelReplyTarget } from "../daemon/reply-delay-reminder.js";
 import { createMemoryRoute } from "../memory/proxy.js";
 import { PiiError } from "../pii/evaluator.js";
 import { createBotPiiErrorReporter, createPiiRoute, handlePiiFailure, writePiiError } from "../pii/proxy.js";
@@ -24,6 +25,7 @@ import {
   type VoucherCheck,
   type VoucherRegistration,
 } from "./credential-broker.js";
+import { parsePositiveSeq } from "./inbox-ack-beacon-store.js";
 import { LocalCapabilityHost } from "./local-capability-host.js";
 import { prepareRequestBodyAndAckState } from "./proxy-ack-rewrite.js";
 import {
@@ -123,6 +125,21 @@ const REF_GATE_META = {
     label: "forwarded message",
   },
 } as const;
+
+function extractEmojiReplyTarget(filteredBody: Buffer | undefined): ChannelReplyTarget | undefined {
+  if (!filteredBody?.byteLength) return undefined;
+  try {
+    const parsed = JSON.parse(new TextDecoder("utf-8").decode(filteredBody)) as Record<string, unknown>;
+    const prop = parsed?.property as Record<string, unknown> | null | undefined;
+    const channel = typeof parsed.channel === "string" ? parsed.channel.trim() : "";
+    if (!prop || Array.isArray(prop) || prop.type !== "emoji" || !channel) return undefined;
+    const rawSeq = typeof parsed.seq === "number" || typeof parsed.seq === "string" ? String(parsed.seq) : "";
+    const seq = parsePositiveSeq(rawSeq) ?? undefined;
+    return { channel, ...(seq !== undefined ? { seq } : {}), kind: "emoji" };
+  } catch {
+    return undefined;
+  }
+}
 
 export async function startCredentialProxy(
   broker: CredentialBroker,
@@ -577,6 +594,23 @@ export async function startCredentialProxy(
         }
       }
       if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
+      const replyTarget: ChannelReplyTarget | undefined = !reg.clone && options.onChannelResponded
+        ? isOutboundCommunitySend && sendTarget?.channel
+          ? { channel: sendTarget.channel, kind: "send" }
+          : matched.spec.id === "messages.properties" && method === "PUT"
+            ? extractEmojiReplyTarget(filteredBody)
+            : undefined
+        : undefined;
+      let sendBlocked = false;
+      if (replyTarget) {
+        res.once("finish", () => {
+          if (!sendBlocked && !res.destroyed && res.statusCode >= 200 && res.statusCode < 300) {
+            try {
+              options.onChannelResponded?.(reg.agentId, replyTarget);
+            } catch {}
+          }
+        });
+      }
 
       const botSelfHandle = options.resolveBotHandle?.(reg.agentId);
       const isBotForward = matched.spec.id === "messages.forward";
@@ -603,6 +637,7 @@ export async function startCredentialProxy(
         pendingPullObservations, reportInboxPullObservationError,
         ownerIngress: localServices?.ownerIngress, botSelfHandle,
         fallbackOwnerHandle: options.resolveOwnerHandle?.(reg.agentId),
+        ...(replyTarget?.kind === "send" ? { onSendBlocked: () => { sendBlocked = true; } } : {}),
         ...(clonesService
           ? {
               onChannelRenamed: (

@@ -1,4 +1,5 @@
 import type { ChannelFollowMutation } from "../daemon/channel-follow-watchdog.js";
+import type { ChannelReplyTarget } from "../daemon/reply-delay-reminder.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { LocalCommitResult } from "../memory/proxy.js";
@@ -37,6 +38,7 @@ export interface CredentialProxyOptions {
     agentId: string,
     messages: Message[],
     observationToken?: unknown,
+    replyToSenders?: ReadonlyMap<string, string>,
   ) => void;
   onInboxPullSettled?: (
     agentId: string,
@@ -52,6 +54,7 @@ export interface CredentialProxyOptions {
     operation?: string | null,
   ) => void;
   onOutboundMessageSent?: (agentId: string) => void;
+  onChannelResponded?: (agentId: string, target: ChannelReplyTarget) => void;
   onChannelFollowMutation?: (input: ChannelFollowMutation) => void;
   onLocalExternalSend?: (
     input: {
