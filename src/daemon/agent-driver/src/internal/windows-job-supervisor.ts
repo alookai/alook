@@ -142,6 +142,7 @@ const run = (stdin) => {
       windowsHide: true,
     });
   } catch (e) {
+    if (stdin !== 'ignore') stdin.destroy();
     reportSpawnError(e);
     return;
   }
@@ -149,7 +150,10 @@ const run = (stdin) => {
     mark('target-spawn', c.pid);
     if (stdin !== 'ignore') stdin.unref();
   });
-  c.once('error', reportSpawnError);
+  c.once('error', (e) => {
+    if (stdin !== 'ignore') stdin.destroy();
+    reportSpawnError(e);
+  });
   c.once('exit', (code, signal) => {
     process.exitCode = signal ? 1 : (code ?? 1);
   });

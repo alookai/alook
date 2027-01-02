@@ -1,6 +1,9 @@
 
+import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "events";
 import { Utf8LineFramer } from "../internal/utf8-lines.js";
+import { stopSpawnedProcess } from "../internal/stop-process.js";
+import { createStreamFlushGate, isChildProcessInstance } from "../internal/utils.js";
 import type {
   BackendConfig,
   AdapterLaunchContext,
@@ -27,13 +30,13 @@ import {
   formatSpawnFailureMessage,
   getSpawnFailureDetails,
   isDefinitiveSpawnErrno,
-  killProcessTree,
-  SESSION_STOP_GRACE_MS,
   toSpawnFailureJsonDetails,
   type SpawnFailureDetails,
 } from "../internal/kill-tree.js";
 
 const DEFAULT_PROMPT_ADMISSION_TIMEOUT_MS = 60_000;
+const DEFAULT_MAX_STDOUT_LINE_BYTES = 16 * 1024 * 1024;
+const PRE_START_STDERR_FLUSH_WAIT_MS = 50;
 
 interface ProcessLaneOptions {
   /** Observability-only tap for each complete non-empty stdout line, before parsing. */
@@ -42,6 +45,8 @@ interface ProcessLaneOptions {
   stopAfterTurn?: boolean;
   /** Maximum time to wait for a vendor/transport-owned turn receipt. */
   promptAdmissionTimeoutMs?: number;
+  /** Maximum buffered bytes allowed for a single stdout line before failing closed. */
+  maxStdoutLineBytes?: number;
 }
 
 interface PendingInterrupt {
@@ -78,7 +83,10 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
   private stopPromise?: Promise<void>;
   private pendingInterrupt?: PendingInterrupt;
   private spawnFailureDetails?: SpawnFailureDetails;
+  private processError?: unknown;
   private initialStartComplete = false;
+  private suppressExit = false;
+  private exitEmitted = false;
   private pendingPromptAdmission?: {
     resolve(admission: LaneAdmission): void;
     timer?: ReturnType<typeof setTimeout>;
@@ -145,25 +153,7 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
         return { ok: false, reason: "closed", error: "runtime lane stopped during spawn" };
       }
       this.settlePendingInterrupt(false);
-      const details = getSpawnFailureDetails(error)
-        ?? this.spawnFailureDetails
-        ?? classifySpawnErrorIfErrno(
-          error,
-          this.ctx.workingDirectory,
-          process.platform === "win32" ? "supervisor_powershell" : "target_binary",
-        );
-      const spawnMeta = details
-        ? {
-            details: toSpawnFailureJsonDetails(details),
-            retryable: !isDefinitiveSpawnErrno(details.errno),
-          }
-        : {};
-      this.settlePendingPrompt({
-        ok: false,
-        reason: "runtime_error",
-        error: details ? formatSpawnFailureMessage(details) : String(error),
-        ...spawnMeta,
-      });
+      this.settlePendingPrompt(this.buildSpawnFailureAdmission(error));
       throw error;
     } finally {
       if (spawnPromise && this.spawnPromise === spawnPromise) this.spawnPromise = undefined;
@@ -173,6 +163,17 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
       await this.stop({ reason: this.requestedStopReason, forceAfterMs: 0 }).catch(() => {});
       return { ok: false, reason: "closed", error: "runtime lane stopped during spawn" };
     }
+    if (isChildProcessInstance(proc) && proc.pid === undefined && !this.closed) {
+      const spawnFailure = await this.waitForProcessSpawn(proc);
+      if (spawnFailure) {
+        this.suppressExit = true;
+        this.settlePendingInterrupt(false);
+        this.settlePendingPrompt(spawnFailure);
+        await this.stop({ reason: this.requestedStopReason ?? "failed_start", forceAfterMs: 0 })
+          .catch(() => {});
+        return pendingAuthority ?? spawnFailure;
+      }
+    }
     this.dispatchPendingInterrupt(proc);
     this.armPendingPromptTimeout();
     if (this.driver.execution.lifetime === "session" && !this.writableStdin(proc)) {
@@ -181,11 +182,7 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
       return pendingAuthority ?? rejection;
     }
     const fallbackReceipt = `${this.driver.id}:process:${proc.pid ?? this.ctx.launchId}`;
-    const admissionPromise = pendingAuthority ?? this.admitPrompt(input.terminalOwner, fallbackReceipt);
-    return admissionPromise.then((admission) => {
-      if (admission.ok) this.initialStartComplete = true;
-      return admission;
-    });
+    return pendingAuthority ?? this.admitPrompt(input.terminalOwner, fallbackReceipt);
   }
 
   async send(input: LaneSendInput): Promise<LaneAdmission> {
@@ -212,7 +209,12 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
       }
       return admission;
     }
-    stdin.write(encoded + "\n");
+    try {
+      stdin.write(encoded + "\n");
+    } catch (error) {
+      this.failFatalTransport(error, false);
+      throw error;
+    }
     const receipt = input.terminalOwner ?? `${this.driver.id}:send:${++this.admissionSequence}`;
     return {
       ok: true,
@@ -224,10 +226,12 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
   private admitPrompt(terminalOwner: string | undefined, fallbackReceipt: string): Promise<LaneAdmission> {
     if (terminalOwner) {
       this.activeTerminalReceipt = terminalOwner;
+      this.initialStartComplete = true;
       return Promise.resolve({ ok: true, acceptedAs: "prompt", receipt: terminalOwner });
     }
     if (!this.requiresAuthoritativeOwner()) {
       this.activeTerminalReceipt = fallbackReceipt;
+      this.initialStartComplete = true;
       return Promise.resolve({ ok: true, acceptedAs: "prompt", receipt: fallbackReceipt });
     }
     return new Promise<LaneAdmission>((resolve) => {
@@ -274,7 +278,10 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
     if (!pending) return;
     this.pendingPromptAdmission = undefined;
     if (pending.timer) clearTimeout(pending.timer);
-    if (admission.ok) this.activeTerminalReceipt = admission.receipt;
+    if (admission.ok) {
+      this.activeTerminalReceipt = admission.receipt;
+      this.initialStartComplete = true;
+    }
     pending.resolve(admission);
   }
 
@@ -292,18 +299,17 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
     await this.spawnPromise?.catch(() => undefined);
     const proc = this.process;
     if (!proc) return;
-    const pid = proc.pid;
-    if (pid) {
-      await killProcessTree(pid, { graceMs: opts?.forceAfterMs ?? SESSION_STOP_GRACE_MS });
-    } else if (!this.closed) {
-      proc.kill(opts?.signal ?? "SIGTERM");
-    }
+    await stopSpawnedProcess(proc, {
+      graceMs: opts?.forceAfterMs,
+      signal: opts?.signal,
+      closed: this.closed,
+    });
   }
 
   async interrupt(input: LaneInterruptInput): Promise<boolean> {
     const proc = this.process;
     if (!proc) {
-      if (!this.started) return false;
+      if (!this.started || this.requestedStopReason || !this.spawnPromise) return false;
       if (this.pendingInterrupt) return this.pendingInterrupt.promise;
       let resolve!: (accepted: boolean) => void;
       let reject!: (error: unknown) => void;
@@ -336,92 +342,243 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
     return this.driver.updateSettings?.(input) ?? Promise.resolve({ status: "unsupported" });
   }
 
-  private attachProcess(proc: SpawnedProcessHandle): void {
-    const stdout = new Utf8LineFramer();
-    proc.stdout?.on("data", (chunk) => {
-      this.events.emit("stdout", chunk.toString());
-      const lines = stdout.write(chunk);
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        try {
-          this.opts.onRawStdoutLine?.(line);
-        } catch {
-          /* an observability tap cannot alter runtime parsing */
+  private extractSpawnFailureDetails(err: unknown): SpawnFailureDetails | undefined {
+    const details = getSpawnFailureDetails(err)
+      ?? this.spawnFailureDetails
+      ?? classifySpawnErrorIfErrno(
+        err,
+        this.ctx.workingDirectory,
+        process.platform === "win32" ? "supervisor_powershell" : "target_binary",
+      );
+    if (details) this.spawnFailureDetails ??= details;
+    return details;
+  }
+
+  private buildSpawnFailureAdmission(err: unknown, details?: SpawnFailureDetails): LaneAdmission {
+    const resolved = details ?? this.extractSpawnFailureDetails(err);
+    const spawnMeta = resolved
+      ? {
+          details: toSpawnFailureJsonDetails(resolved),
+          retryable: !isDefinitiveSpawnErrno(resolved.errno),
         }
-        for (const event of this.driver.normalizeLine(line)) {
-          if (event.kind === "turn_owner" && event.receipt.trim()) {
-            this.settlePendingPrompt({ ok: true, acceptedAs: "prompt", receipt: event.receipt });
-          } else if (event.kind === "error" && event.scope !== "input" && event.scope !== "operation" && event.scope !== "diagnostic" && this.pendingPromptAdmission) {
-            this.settlePendingPrompt({ ok: false, reason: event.code === "reset_required" ? "reset_required" : "runtime_error", error: event.message });
-          }
-          const ownedEvent = event.kind === "turn_end" && !event.turnOwner && this.activeTerminalReceipt
-            ? { ...event, turnOwner: this.activeTerminalReceipt }
-            : event;
-          this.events.emit("runtime_event", ownedEvent);
-          const ownsTerminal = ownedEvent.kind === "turn_end"
-            && Boolean(this.activeTerminalReceipt)
-            && ownedEvent.turnOwner === this.activeTerminalReceipt;
-          if (ownsTerminal) this.activeTerminalReceipt = undefined;
-          if (ownsTerminal && this.opts.stopAfterTurn) {
-            void this.stop({ reason: "turn_complete", forceAfterMs: 2_000 });
-          }
+      : {};
+    return {
+      ok: false,
+      reason: "runtime_error",
+      error: resolved ? formatSpawnFailureMessage(resolved) : String(err),
+      ...spawnMeta,
+    };
+  }
+
+  private waitForProcessSpawn(proc: ChildProcess): Promise<LaneAdmission | null> {
+    if (this.processError !== undefined) {
+      return Promise.resolve(this.buildSpawnFailureAdmission(this.processError));
+    }
+    return new Promise<LaneAdmission | null>((resolve) => {
+      let settled = false;
+      const cleanup = () => {
+        proc.off("spawn", onSpawn);
+        proc.off("error", onError);
+        proc.off("close", onClose);
+        this.spawnAbort.signal.removeEventListener("abort", onAbort);
+      };
+      const finish = (result: LaneAdmission | null) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(result);
+      };
+      const onSpawn = () => finish(null);
+      const onAbort = () => finish({
+        ok: false,
+        reason: "closed",
+        error: "runtime lane stopped during spawn",
+      });
+      const onError = (err: unknown) => finish(this.buildSpawnFailureAdmission(err));
+      const onClose = () => {
+        const details = this.spawnFailureDetails;
+        finish(details
+          ? this.buildSpawnFailureAdmission(undefined, details)
+          : { ok: false, reason: "closed", error: "runtime exited before spawn completed" });
+      };
+      proc.once("spawn", onSpawn);
+      proc.once("error", onError);
+      proc.once("close", onClose);
+      this.spawnAbort.signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  private emitExitOnce(
+    code: number | null,
+    signal: string | null,
+    reason: "requested" | "runtime_exit",
+  ): void {
+    if (this.exitEmitted || this.suppressExit) return;
+    this.exitEmitted = true;
+    this.events.emit("exit", { code, signal, reason });
+  }
+
+  private failFatalTransport(error: unknown, emitError = true): void {
+    const normalized = error instanceof Error ? error : new Error(String(error));
+    const hadPendingAdmission = Boolean(this.pendingPromptAdmission);
+    this.activeTerminalReceipt = undefined;
+    this.settlePendingInterrupt(false);
+    this.settlePendingPrompt({ ok: false, reason: "runtime_error", error: normalized.message });
+    if (emitError && this.events.listenerCount("error") > 0) {
+      this.events.emit("error", normalized);
+    }
+    this.stopPromise ??= this.stopProcess({ reason: "runtime_error", forceAfterMs: 0 });
+    void this.stopPromise.catch(() => {});
+    if (!this.initialStartComplete && hadPendingAdmission) {
+      this.suppressExit = true;
+    } else if (!this.requestedStopReason) {
+      this.emitExitOnce(null, null, "runtime_exit");
+    }
+  }
+
+  private attachProcess(proc: SpawnedProcessHandle): void {
+    const stdout = new Utf8LineFramer(
+      this.opts.maxStdoutLineBytes ?? DEFAULT_MAX_STDOUT_LINE_BYTES,
+    );
+    let stdoutFailed = false;
+    const stdoutGate = createStreamFlushGate(!proc.stdout);
+    const stderrGate = createStreamFlushGate(!proc.stderr);
+    const processStdoutLine = (line: string): void => {
+      if (!line.trim()) return;
+      try {
+        this.opts.onRawStdoutLine?.(line);
+      } catch {
+        /* an observability tap cannot alter runtime parsing */
+      }
+      for (const event of this.driver.normalizeLine(line)) {
+        if (event.kind === "turn_owner" && event.receipt.trim()) {
+          this.settlePendingPrompt({ ok: true, acceptedAs: "prompt", receipt: event.receipt });
+        } else if (
+          event.kind === "error"
+          && event.scope !== "input"
+          && event.scope !== "operation"
+          && event.scope !== "diagnostic"
+          && this.pendingPromptAdmission
+        ) {
+          this.settlePendingPrompt({
+            ok: false,
+            reason: event.code === "reset_required" ? "reset_required" : "runtime_error",
+            error: event.message,
+          });
+        }
+        const ownedEvent = event.kind === "turn_end" && !event.turnOwner && this.activeTerminalReceipt
+          ? { ...event, turnOwner: this.activeTerminalReceipt }
+          : event;
+        this.events.emit("runtime_event", ownedEvent);
+        const ownsTerminal = ownedEvent.kind === "turn_end"
+          && Boolean(this.activeTerminalReceipt)
+          && ownedEvent.turnOwner === this.activeTerminalReceipt;
+        if (ownsTerminal) this.activeTerminalReceipt = undefined;
+        if (ownsTerminal && this.opts.stopAfterTurn) {
+          void this.stop({ reason: "turn_complete", forceAfterMs: 2_000 }).catch(() => {});
         }
       }
+    };
+    proc.stdout?.on("data", (chunk) => {
+      if (stdoutFailed || this.exitEmitted || this.suppressExit) return;
+      this.events.emit("stdout", chunk.toString());
+      let lines: string[];
+      try {
+        lines = stdout.write(chunk);
+      } catch (error) {
+        stdoutFailed = true;
+        stdoutGate.markEnded();
+        this.failFatalTransport(error);
+        return;
+      }
+      for (const line of lines) {
+        if (stdoutFailed || this.exitEmitted || this.suppressExit) return;
+        processStdoutLine(line);
+      }
     });
+    proc.stdout?.on("end", () => {
+      if (!stdoutFailed && !this.exitEmitted && !this.suppressExit) {
+        for (const line of stdout.end()) {
+          if (stdoutFailed || this.exitEmitted || this.suppressExit) break;
+          processStdoutLine(line);
+        }
+      }
+      stdoutGate.markEnded();
+    });
+    (proc.stdout as { on?: (event: string, listener: () => void) => unknown } | null | undefined)?.on?.(
+      "close",
+      () => stdoutGate.markEnded(),
+    );
     attachWindowsRunnerStderrConsumer(proc.stderr, {
       onSpawnError: (details) => {
         this.spawnFailureDetails ??= details;
+        stderrGate.markEnded();
       },
       onVisibleText: (visible) => {
         this.events.emit("stderr", visible);
       },
     });
+    if (proc.stderr) {
+      const markStderrEnded = () => stderrGate.markEnded();
+      proc.stderr.on("end", markStderrEnded);
+      (proc.stderr as { on?: (event: string, listener: () => void) => unknown }).on?.(
+        "close",
+        markStderrEnded,
+      );
+    }
     proc.stdin?.on?.("error", (err) => {
       if (this.closed) return;
       const normalized = err instanceof Error ? err : new Error(String(err));
+      const hadPendingAdmission = Boolean(this.pendingPromptAdmission);
       this.settlePendingPrompt({ ok: false, reason: "runtime_error", error: normalized.message });
       if (this.requestedStopReason || this.stopPromise) return;
+      if (!hadPendingAdmission && this.initialStartComplete) {
+        this.failFatalTransport(normalized);
+        return;
+      }
       if (this.events.listenerCount("error") > 0) this.events.emit("error", normalized);
     });
     proc.on("error", (err) => {
-      const details = getSpawnFailureDetails(err)
-        ?? this.spawnFailureDetails
-        ?? classifySpawnErrorIfErrno(
-          err,
-          this.ctx.workingDirectory,
-          process.platform === "win32" ? "supervisor_powershell" : "target_binary",
-        );
-      if (details) this.spawnFailureDetails ??= details;
-      const spawnMeta = details
-        ? {
-            details: toSpawnFailureJsonDetails(details),
-            retryable: !isDefinitiveSpawnErrno(details.errno),
-          }
-        : {};
-      this.settlePendingPrompt({
-        ok: false,
-        reason: "runtime_error",
-        error: details ? formatSpawnFailureMessage(details) : String(err),
-        ...spawnMeta,
-      });
-      this.events.emit("error", err);
+      this.processError ??= err;
+      const admission = this.buildSpawnFailureAdmission(err);
+      const hadPendingAdmission = Boolean(this.pendingPromptAdmission);
+      this.settlePendingPrompt(admission);
+      if (this.events.listenerCount("error") > 0) this.events.emit("error", err);
+      if (!hadPendingAdmission && this.initialStartComplete && !this.requestedStopReason) {
+        this.failFatalTransport(err, false);
+      }
     });
     proc.on("exit", (code, signal) => {
-      const details = this.spawnFailureDetails;
       const hadPendingAdmission = Boolean(this.pendingPromptAdmission);
-      if (details) {
-        this.settlePendingPrompt({
-          ok: false,
-          reason: "runtime_error",
-          error: formatSpawnFailureMessage(details),
-          details: toSpawnFailureJsonDetails(details),
-          retryable: !isDefinitiveSpawnErrno(details.errno),
-        });
+      const settleExit = () => {
+        const details = this.spawnFailureDetails;
+        if (details) {
+          this.settlePendingPrompt(this.buildSpawnFailureAdmission(undefined, details));
+        } else {
+          this.settlePendingPrompt({
+            ok: false,
+            reason: "closed",
+            error: "runtime exited before command admission",
+          });
+        }
         if (!this.initialStartComplete && hadPendingAdmission) return;
-      } else {
-        this.settlePendingPrompt({ ok: false, reason: "closed", error: "runtime exited before command admission" });
+        this.emitExitOnce(code, signal, this.requestedStopReason ? "requested" : "runtime_exit");
+      };
+      const needStderr = !this.initialStartComplete
+        && hadPendingAdmission
+        && !this.spawnFailureDetails
+        && !stderrGate.ended;
+      const needStdout = !stdoutFailed
+        && !stdoutGate.ended
+        && (isChildProcessInstance(proc) || stdout.pendingByteLength > 0);
+      if (needStdout || needStderr) {
+        const waits: Array<Promise<void>> = [];
+        if (needStdout) waits.push(stdoutGate.wait(PRE_START_STDERR_FLUSH_WAIT_MS));
+        if (needStderr) waits.push(stderrGate.wait(PRE_START_STDERR_FLUSH_WAIT_MS));
+        void Promise.all(waits).then(settleExit);
+        return;
       }
-      this.events.emit("exit", { code, signal, reason: this.requestedStopReason ? "requested" : "runtime_exit" });
+      settleExit();
     });
   }
 }

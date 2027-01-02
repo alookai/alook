@@ -6,7 +6,10 @@ import type {
   SpawnedProcess,
   SpawnedProcessHandle,
 } from "../../internal/adapter.js";
-import { killProcessTree, SESSION_STOP_GRACE_MS } from "../../internal/kill-tree.js";
+import { classifySpawnErrorIfErrno } from "../../internal/kill-tree.js";
+import { stopSpawnedProcess } from "../../internal/stop-process.js";
+import { Utf8LineFramer } from "../../internal/utf8-lines.js";
+import { isChildProcessInstance } from "../../internal/utils.js";
 import {
   allocateLoopbackPort,
   HOST,
@@ -17,8 +20,9 @@ import {
   type ServiceIdentity,
 } from "./service-protocol.js";
 
+const MAX_OPENCODE_STDOUT_LINE_BYTES = 8 * 1024 * 1024;
+
 export interface ServiceProcessState {
-  stdoutBuffer: string;
   stderrBuffer: string;
   serviceGeneration: number;
   serviceActivated: boolean;
@@ -31,7 +35,6 @@ export interface ServiceProcessState {
 
 export function createServiceProcessState(): ServiceProcessState {
   return {
-    stdoutBuffer: "",
     stderrBuffer: "",
     serviceGeneration: 0,
     serviceActivated: false,
@@ -77,13 +80,11 @@ function stopProcessOnce(
 ): Promise<void> {
   const existing = state.processStopPromises.get(proc);
   if (existing) return existing;
-  const stopping = (async () => {
-    if (proc.pid) {
-      await killProcessTree(proc.pid, { graceMs: input.forceAfterMs ?? SESSION_STOP_GRACE_MS });
-    } else if (!isProcessClosed(proc)) {
-      proc.kill(input.signal ?? "SIGTERM");
-    }
-  })();
+  const stopping = stopSpawnedProcess(proc, {
+    graceMs: input.forceAfterMs,
+    signal: input.signal,
+    closed: isProcessClosed(proc),
+  });
   state.processStopPromises.set(proc, stopping);
   return stopping;
 }
@@ -149,7 +150,7 @@ function handleActiveProcessError(
   host.processState.terminalProcessGeneration = generation;
   const error = value instanceof Error ? value : new Error("OpenCode service process failed");
   host.abortRuntime(error);
-  void host.stop({ reason: "runtime_error", forceAfterMs: 0 });
+  void host.stop({ reason: "runtime_error", forceAfterMs: 0 }).catch(() => {});
   host.events.emit("error", error);
   host.events.emit("exit", {
     code: null,
@@ -164,12 +165,9 @@ function attachProcessListeners(
   generation: number,
 ): void {
   const state = host.processState;
-  proc.stdout?.on("data", (chunk) => {
-    if (host.getIdentity()?.generation !== generation) return;
-    const text = chunk.toString();
-    state.stdoutBuffer += text;
-    const lines = state.stdoutBuffer.split("\n");
-    state.stdoutBuffer = lines.pop() ?? "";
+  const stdout = new Utf8LineFramer(MAX_OPENCODE_STDOUT_LINE_BYTES);
+  let discardingOverflowLine = false;
+  const emitStdoutLines = (lines: readonly string[]): void => {
     for (const line of lines) {
       if (!line.trim()) continue;
       try {
@@ -178,6 +176,29 @@ function attachProcessListeners(
         // Observability must not affect the service protocol.
       }
     }
+  };
+  proc.stdout?.on("data", (chunk) => {
+    if (host.getIdentity()?.generation !== generation) return;
+    let remaining = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    while (remaining.byteLength > 0) {
+      if (discardingOverflowLine) {
+        const newline = remaining.indexOf(0x0a);
+        if (newline === -1) return;
+        discardingOverflowLine = false;
+        remaining = remaining.subarray(newline + 1);
+        continue;
+      }
+      try {
+        emitStdoutLines(stdout.write(remaining));
+        return;
+      } catch {
+        discardingOverflowLine = true;
+      }
+    }
+  });
+  proc.stdout?.on("end", () => {
+    if (host.getIdentity()?.generation !== generation || discardingOverflowLine) return;
+    emitStdoutLines(stdout.end());
   });
   proc.stderr?.on("data", (chunk) => {
     if (host.getIdentity()?.generation !== generation) return;
@@ -214,13 +235,44 @@ export async function startServiceProcess(host: ServiceProcessHost): Promise<voi
       const spawnPromise = host.factory.spawnService(host.ctx, port, host.password);
       state.spawnPromise = spawnPromise;
       const spawned = await spawnPromise;
-      const pid = spawned.process.pid;
-      if (!Number.isInteger(pid) || Number(pid) < 1) {
+      const proc = spawned.process;
+      const pid = proc.pid;
+      if (!Number.isInteger(pid) || Number(pid) <= 1) {
+        let spawnError: unknown;
+        proc.on("error", (err) => {
+          spawnError ??= err;
+        });
+        if (isChildProcessInstance(proc)) {
+          await new Promise<void>((resolve) => {
+            if (spawnError !== undefined) {
+              resolve();
+              return;
+            }
+            const onError = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+            const timer = setTimeout(() => {
+              proc.off("error", onError);
+              resolve();
+            }, 100);
+            timer.unref?.();
+            proc.once("error", onError);
+          });
+        }
+        if (spawnError !== undefined) {
+          classifySpawnErrorIfErrno(
+            spawnError,
+            host.ctx.workingDirectory,
+            process.platform === "win32" ? "supervisor_powershell" : "target_binary",
+          );
+          throw spawnError;
+        }
         throw new Error("OpenCode service did not expose a process id");
       }
-      host.setProcess(spawned.process);
-      host.setIdentity({ generation, process: spawned.process, pid: Number(pid) });
-      attachProcessListeners(host, spawned.process, generation);
+      host.setProcess(proc);
+      host.setIdentity({ generation, process: proc, pid: Number(pid) });
+      attachProcessListeners(host, proc, generation);
       host.assertRunning();
       await host.waitForCompatibility(generation);
       host.assertRunning();
@@ -246,7 +298,7 @@ function failPidIdentity(host: ServiceProcessHost): void {
     signal: null,
     reason: "runtime_exit",
   } satisfies RuntimeLaneEventMap["exit"]);
-  void host.stop({ reason: "service_identity_changed", forceAfterMs: 0 });
+  void host.stop({ reason: "service_identity_changed", forceAfterMs: 0 }).catch(() => {});
 }
 
 export function checkIdentityMatches(host: ServiceProcessHost): boolean {

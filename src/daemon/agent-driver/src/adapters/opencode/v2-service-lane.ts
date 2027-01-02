@@ -384,7 +384,7 @@ export class OpenCodeV2ServiceLane extends OpenCodeServiceLane {
       await this.requestNoContent(`/api/session/${encodeURIComponent(this.sessionId!)}/interrupt?resume=false`, "POST", undefined, "session interrupt");
       return true;
     } catch (error) {
-      if (!this.stopping) void this.stop({ reason: "interrupt_timeout", forceAfterMs: 0 });
+      if (!this.stopping) void this.stop({ reason: "interrupt_timeout", forceAfterMs: 0 }).catch(() => {});
       throw error;
     } finally { root.pending -= 1; this.schedule(); }
   }

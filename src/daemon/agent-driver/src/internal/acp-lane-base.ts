@@ -16,7 +16,13 @@ import type {
   SpawnedProcess,
   SpawnedProcessHandle,
 } from "./adapter.js";
-import { buildAcpInteractivePermissionRequest, type AcpToolCallTracker } from "./acp-lane-helpers.js";
+import {
+  buildAcpInteractivePermissionRequest,
+  classifyAcpPromptChunkOrPlan,
+  formatAcpRpcErrorMessage,
+  resolveAcpPermissionOutcome,
+  type AcpToolCallTracker,
+} from "./acp-lane-helpers.js";
 import { combineAbortSignals } from "./cli-transport.js";
 import {
   attachWindowsRunnerStderrConsumer,
@@ -24,18 +30,20 @@ import {
   formatSpawnFailureMessage,
   getSpawnFailureDetails,
   isDefinitiveSpawnErrno,
-  killProcessTree,
   SESSION_STOP_GRACE_MS,
   supervisedProcessTimeoutMs,
   toSpawnFailureJsonDetails,
   type SpawnFailureDetails,
 } from "./kill-tree.js";
 import { acpModelObservation } from "./model-observation.js";
+import { stopSpawnedProcess } from "./stop-process.js";
 import { Utf8LineFramer } from "./utf8-lines.js";
-import { asRecord } from "./utils.js";
+import { asRecord, createStreamFlushGate, isChildProcessInstance } from "./utils.js";
 
 const ACP_PROTOCOL_VERSION = 1;
 const ACP_HANDSHAKE_TIMEOUT_MS = 15_000;
+const ACP_MAX_STDOUT_LINE_BYTES = 8 * 1024 * 1024;
+const ACP_STDOUT_FLUSH_WAIT_MS = 50;
 const SESSION_CLOSE_TIMEOUT_MS = 1_000;
 const TRANSIENT_START_CLOSE_BUDGET_MS = 250;
 export const ACP_PROMPT_STOP_REASONS = new Set([
@@ -84,6 +92,7 @@ export interface AcpProcessFactory<TSpawned extends SpawnedProcess = SpawnedProc
 export interface AcpLaneBaseOptions {
   readonly onRawStdoutLine?: (line: string) => void;
   readonly handshakeTimeoutMs?: number;
+  readonly maxStdoutLineBytes?: number;
 }
 
 interface AcpLaneConfig {
@@ -273,7 +282,11 @@ export abstract class AcpLaneBase<
     if (!this.ready || !this.sessionId || this.currentPromptRequestId === null || this.isClosed()) return false;
     if (this.hasPendingPrompt()) this.interruptedActiveTurn = true;
     this.cancelPendingPermissions(true);
-    this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
+    try {
+      this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
+    } catch (error) {
+      throw this.failActiveWriteError(error);
+    }
     return true;
   }
 
@@ -281,18 +294,7 @@ export abstract class AcpLaneBase<
     const pending = this.pendingPermissions.get(input.requestId);
     if (!pending || !this.ready || this.isClosed()) return false;
     this.pendingPermissions.delete(input.requestId);
-    const matched = input.optionId
-      ? pending.options.find((opt) => opt.id === input.optionId)
-      : input.approved === true
-        ? (pending.options.find((opt) => opt.kind === "allow_once")
-          ?? pending.options.find((opt) => opt.kind === "allow_always"))
-        : input.approved === false
-          ? (pending.options.find((opt) => opt.kind === "reject_once")
-            ?? pending.options.find((opt) => opt.kind === "reject_always"))
-          : undefined;
-    const outcome = matched
-      ? { outcome: "selected", optionId: matched.rawOptionId }
-      : { outcome: "cancelled" };
+    const outcome = resolveAcpPermissionOutcome(pending.options, input);
     try {
       this.write({ jsonrpc: "2.0", id: pending.rpcId, result: { outcome } });
     } catch {
@@ -375,7 +377,11 @@ export abstract class AcpLaneBase<
     await this.spawnPromise?.catch(() => undefined);
     const proc = this.process;
     if (!proc) return;
-    await this.killSpawnedProcess(proc, input.forceAfterMs ?? SESSION_STOP_GRACE_MS, input.signal);
+    await stopSpawnedProcess(proc, {
+      graceMs: input.forceAfterMs ?? SESSION_STOP_GRACE_MS,
+      signal: input.signal,
+      closed: this.isClosed(),
+    });
   }
 
   protected async closeSessionOnStop(input: LaneStopInput, canClose: boolean): Promise<void> {
@@ -390,7 +396,7 @@ export abstract class AcpLaneBase<
         .catch(() => undefined);
     }
     this.rejectAllPending(new Error(`${this.config.label} lane stopped`));
-    await this.killSpawnedProcess(proc, graceMs, input.signal);
+    await stopSpawnedProcess(proc, { graceMs, signal: input.signal, closed: this.isClosed() });
   }
 
   protected admitSessionPrompt(options: {
@@ -435,21 +441,10 @@ export abstract class AcpLaneBase<
         this.currentPromptRequestId = previousPromptRequestId;
         this.terminalOwner = previousTerminalOwner;
       }
+      if (delivery === "steer") throw this.failActiveWriteError(error);
       throw error;
     }
     return { ok: true, acceptedAs: delivery, receipt };
-  }
-
-  protected async killSpawnedProcess(
-    proc: SpawnedProcessHandle,
-    graceMs: number,
-    signal?: LaneStopInput["signal"],
-  ): Promise<void> {
-    if (proc.pid) {
-      await killProcessTree(proc.pid, { graceMs });
-    } else if (!this.isClosed()) {
-      proc.kill(signal ?? "SIGTERM");
-    }
   }
 
   protected async initializeAcp(clientInfo: JsonRecord): Promise<JsonRecord> {
@@ -610,9 +605,15 @@ export abstract class AcpLaneBase<
   }
 
   protected protocolFailure(message: string): void {
+    if (this.processTerminal) return;
     const error = new Error(message);
     this.rejectAllPending(error);
-    this.events.emit("error", error);
+    if (this.processActivated && !this.requestedStopReason) {
+      this.failActiveProcess(error, true);
+      return;
+    }
+    this.processTerminal = true;
+    if (this.events.listenerCount("error") > 0) this.events.emit("error", error);
     void this.stop({ reason: "protocol_error", forceAfterMs: 0 }).catch(() => {});
   }
 
@@ -630,98 +631,123 @@ export abstract class AcpLaneBase<
     return this.process ? this.process.exitCode !== null || this.process.signalCode !== null : false;
   }
 
-  private rpcErrorMessage(error: unknown): string {
-    const payload = asRecord(error);
-    const message = typeof payload?.message === "string" && payload.message.trim()
-      ? payload.message
-      : `${this.config.label} request failed`;
-    if (!this.config.includeRpcErrorDataDetail) return message;
-    const data = asRecord(payload?.data);
-    const detail = typeof data?.message === "string" && data.message.trim() ? data.message : undefined;
-    return detail ? `${message}: ${detail}` : message;
+  protected failActiveWriteError(error: unknown): Error {
+    const normalized = error instanceof Error ? error : new Error(String(error));
+    const stdin = this.process?.stdin;
+    const code = (error as { code?: unknown } | null)?.code;
+    const broken = !stdin || stdin.destroyed || stdin.writableEnded || stdin.writable === false
+      || code === "EPIPE" || code === "ERR_STREAM_DESTROYED" || code === "ERR_STREAM_WRITE_AFTER_END";
+    if (broken && this.processActivated && !this.requestedStopReason && !this.processTerminal) {
+      this.failActiveProcess(normalized, true);
+    }
+    return normalized;
+  }
+
+  protected failActiveProcess(error: Error, requireErrorListener: boolean): void {
+    if (this.processTerminal) return;
+    this.processTerminal = true;
+    this.clearActiveTurnState();
+    this.cancelPendingPermissions(false);
+    this.onProcessTerminalCleanup(error);
+    this.rejectAllPending(error);
+    this.stopPromise ??= this.stopPhysicalOnce({ reason: "runtime_error", forceAfterMs: 0 });
+    void this.stopPromise.catch(() => {});
+    if (!requireErrorListener || this.events.listenerCount("error") > 0) this.events.emit("error", error);
+    if (this.suppressExit) return;
+    this.events.emit("exit", { code: null, signal: null, reason: "runtime_exit" });
+  }
+
+  private processStdoutLine(line: string): void {
+    if (!line.trim()) return;
+    try { this.options.onRawStdoutLine?.(line); } catch { /* observability cannot alter protocol */ }
+    let message: unknown;
+    try { message = JSON.parse(line); } catch {
+      this.protocolFailure(`${this.config.label} emitted malformed JSON`);
+      return;
+    }
+    try { this.handleMessage(message); } catch {
+      this.protocolFailure(`${this.config.label} could not answer a client-side protocol request`);
+    }
   }
 
   private attachProcess(proc: SpawnedProcessHandle): void {
-    const stdout = new Utf8LineFramer();
-    proc.stdout?.on("data", (chunk) => {
-      const lines = stdout.write(chunk);
+    const stdout = new Utf8LineFramer(this.options.maxStdoutLineBytes ?? ACP_MAX_STDOUT_LINE_BYTES);
+    let stdoutFailed = false;
+    const stdoutGate = createStreamFlushGate(!proc.stdout);
+    const drainStdoutLines = (lines: readonly string[]): void => {
       for (const line of lines) {
-        if (!line.trim()) continue;
-        try {
-          this.options.onRawStdoutLine?.(line);
-        } catch {
-          // Observability must not affect protocol handling.
-        }
-        let message: unknown;
-        try {
-          message = JSON.parse(line);
-        } catch {
-          this.protocolFailure(`${this.config.label} emitted malformed JSON`);
-          continue;
-        }
-        try {
-          this.handleMessage(message);
-        } catch {
-          this.protocolFailure(`${this.config.label} could not answer a client-side protocol request`);
+        if (stdoutFailed || this.processTerminal || this.process !== proc) return;
+        this.processStdoutLine(line);
+        if (this.processTerminal || this.requestedStopReason) {
+          stdoutFailed = true;
+          stdoutGate.markEnded();
+          return;
         }
       }
+    };
+    proc.stdout?.on("data", (chunk) => {
+      if (stdoutFailed || this.processTerminal || this.process !== proc) return;
+      try {
+        drainStdoutLines(stdout.write(chunk));
+      } catch {
+        stdoutFailed = true;
+        stdoutGate.markEnded();
+        this.protocolFailure(`${this.config.label} stdout line exceeded its byte limit`);
+      }
     });
+    proc.stdout?.on("end", () => {
+      if (!stdoutFailed && !this.processTerminal && this.process === proc) drainStdoutLines(stdout.end());
+      stdoutGate.markEnded();
+    });
+    (proc.stdout as { on?: (event: string, listener: () => void) => unknown } | null | undefined)?.on?.(
+      "close",
+      () => stdoutGate.markEnded(),
+    );
     attachWindowsRunnerStderrConsumer(proc.stderr, {
-      onSpawnError: (details) => {
-        this.spawnFailureDetails ??= details;
-      },
-      onVisibleText: (visible) => {
-        this.events.emit("stderr", visible);
-      },
+      onSpawnError: (details) => { this.spawnFailureDetails ??= details; },
+      onVisibleText: (visible) => { this.events.emit("stderr", visible); },
     });
-    proc.stdin?.on?.("error", (error) => {
+    const onTransportError = (error: unknown, isStdin: boolean) => {
       if (this.process !== proc || this.processTerminal) return;
       const normalized = error instanceof Error ? error : new Error(String(error));
       this.rejectAllPending(normalized);
       if (!this.processActivated) {
         this.processStartError ??= normalized;
+        if (!isStdin) this.events.emit("error", normalized);
         return;
       }
-      if (this.requestedStopReason) return;
-      if (this.events.listenerCount("error") > 0) this.events.emit("error", normalized);
-    });
-    proc.on("error", (error) => {
-      if (this.process !== proc || this.processTerminal) return;
-      const normalized = error instanceof Error ? error : new Error(String(error));
-      this.rejectAllPending(normalized);
-      if (!this.processActivated || this.requestedStopReason) {
-        if (!this.processActivated) this.processStartError ??= normalized;
-        this.events.emit("error", normalized);
+      if (this.requestedStopReason) {
+        if (!isStdin) this.events.emit("error", normalized);
         return;
       }
-      this.processTerminal = true;
-      this.clearActiveTurnState();
-      this.cancelPendingPermissions(false);
-      this.onProcessTerminalCleanup(normalized);
-      this.stopPromise ??= this.stopPhysicalOnce({ reason: "runtime_error", forceAfterMs: 0 });
-      void this.stopPromise.catch(() => {});
-      this.events.emit("error", normalized);
-      if (this.suppressExit) return;
-      this.events.emit("exit", {
-        code: null,
-        signal: null,
-        reason: "runtime_exit",
-      });
-    });
+      this.failActiveProcess(normalized, isStdin);
+    };
+    proc.stdin?.on?.("error", (error) => onTransportError(error, true));
+    proc.on("error", (error) => onTransportError(error, false));
     proc.on("exit", (code, signal) => {
-      if (this.processTerminal || this.process !== proc) return;
-      this.processTerminal = true;
-      this.clearActiveTurnState();
-      const exitError = new Error(`${this.config.label} process exited`);
-      this.cancelPendingPermissions(false);
-      this.onProcessTerminalCleanup(exitError);
-      this.rejectAllPending(exitError);
-      if (this.suppressExit || !this.processActivated) return;
-      this.events.emit("exit", {
-        code,
-        signal,
-        reason: this.requestedStopReason ? "requested" : "runtime_exit",
-      });
+      const settleExit = () => {
+        if (this.processTerminal || this.process !== proc) return;
+        this.processTerminal = true;
+        this.clearActiveTurnState();
+        const exitError = new Error(`${this.config.label} process exited`);
+        this.cancelPendingPermissions(false);
+        this.onProcessTerminalCleanup(exitError);
+        this.rejectAllPending(exitError);
+        if (this.suppressExit || !this.processActivated) return;
+        this.events.emit("exit", {
+          code,
+          signal,
+          reason: this.requestedStopReason ? "requested" : "runtime_exit",
+        });
+      };
+      const needStdout = !stdoutFailed
+        && !stdoutGate.ended
+        && (isChildProcessInstance(proc) || stdout.pendingByteLength > 0);
+      if (needStdout && !this.processTerminal && this.process === proc) {
+        void stdoutGate.wait(ACP_STDOUT_FLUSH_WAIT_MS).then(settleExit);
+        return;
+      }
+      settleExit();
     });
   }
 
@@ -751,7 +777,8 @@ export abstract class AcpLaneBase<
     const rpcCode = typeof payload?.code === "number" && Number.isSafeInteger(payload.code)
       ? payload.code
       : undefined;
-    return { error: new AcpRpcError(method, rpcCode, this.rpcErrorMessage(errorPayload)), rpcCode };
+    const msg = formatAcpRpcErrorMessage(errorPayload, this.config.label, this.config.includeRpcErrorDataDetail);
+    return { error: new AcpRpcError(method, rpcCode, msg), rpcCode };
   }
 
   private handleResponse(id: JsonRpcId, message: JsonRecord): void {
@@ -806,27 +833,10 @@ export abstract class AcpLaneBase<
   }
 
   protected emitCommonPromptChunkOrPlan(update: JsonRecord): boolean {
-    const updateType = update.sessionUpdate;
-    if (updateType === "agent_message_chunk" || updateType === "agent_thought_chunk") {
-      const content = asRecord(update.content);
-      if (content?.type === "text" && typeof content.text === "string") {
-        this.emitRuntimeEvent({
-          kind: updateType === "agent_message_chunk" ? "assistant_message_delta" : "assistant_reasoning_delta",
-          text: content.text,
-        });
-      }
-      return true;
-    }
-    if (updateType === "user_message_chunk") return true;
-    if (updateType === "plan") {
-      this.emitRuntimeEvent({
-        kind: "internal_progress",
-        source: this.config.source,
-        itemType: "plan",
-      });
-      return true;
-    }
-    return false;
+    const classified = classifyAcpPromptChunkOrPlan(update, this.config.source);
+    if (!classified.handled) return false;
+    if (classified.event) this.emitRuntimeEvent(classified.event);
+    return true;
   }
 
   protected parsePromptStopReason(prompt: TPrompt, value: unknown): { result: JsonRecord; stopReason: string } | null {
@@ -930,25 +940,23 @@ export abstract class AcpLaneBase<
     const options = Array.isArray(payload?.options)
       ? payload.options.map(asRecord).filter(Boolean) as JsonRecord[]
       : [];
+    const cancelPermission = (scope: string): void => {
+      this.write({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } });
+      this.diagnostic("error", `${this.config.label} permission request was not allowed for the ${scope}`);
+    };
+    const isActive = this.ready && !this.requestedStopReason && !this.processTerminal && sameSession;
     if (this.ctx.interactivePermissions === true) {
       const validOptions = options
-        .filter((option) => typeof option.optionId === "string" && option.optionId.trim().length > 0)
+        .filter((opt) => typeof opt.optionId === "string" && opt.optionId.trim().length > 0)
         .slice(0, 8);
-      const allowed = this.ready
-        && !this.requestedStopReason
-        && !this.processTerminal
-        && this.currentPromptRequestId !== null
-        && this.hasPendingPrompt()
-        && !this.interruptedActiveTurn
-        && sameSession
-        && validOptions.length > 0;
-      if (!allowed) {
-        this.write({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } });
-        this.diagnostic("error", `${this.config.label} permission request was not allowed for the active prompt`);
+      if (
+        !isActive || this.currentPromptRequestId === null || !this.hasPendingPrompt()
+        || this.interruptedActiveTurn || validOptions.length === 0
+      ) {
+        cancelPermission("active prompt");
         return;
       }
-      const trimmedRpcId = String(id).trim();
-      const baseId = `acp:${trimmedRpcId || ++this.permissionSeq}`.slice(0, 112).trim();
+      const baseId = `acp:${String(id).trim() || ++this.permissionSeq}`.slice(0, 112).trim();
       const requestId = (this.pendingPermissions.has(baseId)
         ? `${baseId}:${++this.permissionSeq}`
         : baseId).slice(0, 128).trim();
@@ -957,27 +965,19 @@ export abstract class AcpLaneBase<
       this.emitRuntimeEvent({ kind: "input_requested", request });
       return;
     }
-    const allowOnce = options.find((option) => (
-      option.kind === "allow_once"
-      && typeof option.optionId === "string"
-      && option.optionId.trim().length > 0
+    const allowOnce = options.find((opt) => (
+      opt.kind === "allow_once" && typeof opt.optionId === "string" && opt.optionId.trim().length > 0
     ));
     const allowed = this.config.permissionMode === "active_session"
-      ? this.ready && !this.requestedStopReason && !this.processTerminal && sameSession && Boolean(allowOnce)
+      ? isActive && Boolean(allowOnce)
       : this.ready && this.currentPromptRequestId !== null && sameSession && Boolean(allowOnce);
     if (!allowed || !allowOnce) {
-      this.write({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } });
-      const scope = this.config.permissionMode === "active_session" ? "active session" : "active prompt";
-      this.diagnostic("error", `${this.config.label} permission request was not allowed for the ${scope}`);
+      cancelPermission(this.config.permissionMode === "active_session" ? "active session" : "active prompt");
       return;
     }
     if (this.config.permissionMode === "active_session" && this.currentPromptRequestId === null) {
       this.onBackgroundPermissionAllowed?.();
     }
-    this.write({
-      jsonrpc: "2.0",
-      id,
-      result: { outcome: { outcome: "selected", optionId: allowOnce.optionId } },
-    });
+    this.write({ jsonrpc: "2.0", id, result: { outcome: { outcome: "selected", optionId: allowOnce.optionId } } });
   }
 }

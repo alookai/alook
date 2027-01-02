@@ -283,19 +283,31 @@ export class OpenCodeServiceLane implements RuntimeLane {
 
   protected protocolFailure(message: string, _cause?: unknown): void {
     if (this.stopping) return;
-    void this.stop({ reason: "protocol_error", forceAfterMs: 0 });
+    void this.stop({ reason: "protocol_error", forceAfterMs: 0 }).catch(() => {});
     this.events.emit("error", new Error(message));
   }
 
   protected identityMatches(): boolean { return checkIdentityMatches(this.bridge); }
   protected isIdentity(identity: ServiceIdentity): boolean { return this.identity === identity && this.identityMatches(); }
 
+  private streamReadyTimeoutMs(): number {
+    if (this.options.streamReadyTimeoutMs !== undefined) return this.options.streamReadyTimeoutMs;
+    const reqMs = this.options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+    const reconnectMs = this.options.reconnectDelayMs ?? RECONNECT_DELAY_MS;
+    return reqMs * 2 + reconnectMs * 2;
+  }
+
   protected waitForLiveStream(): Promise<void> {
-    return waitForLiveStreamReady(this.streamState, () => this.stopping);
+    return waitForLiveStreamReady(this.streamState, () => this.stopping, this.streamReadyTimeoutMs());
   }
 
   private waitForStreams(): Promise<void> {
-    return waitForAllStreamsReady(this.streamState, () => this.stopping, () => this.durableGap);
+    return waitForAllStreamsReady(
+      this.streamState,
+      () => this.stopping,
+      () => this.durableGap,
+      this.streamReadyTimeoutMs(),
+    );
   }
 
   private abortRuntime(error: Error): void {

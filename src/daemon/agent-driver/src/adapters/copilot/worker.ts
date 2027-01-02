@@ -13,12 +13,98 @@ export async function copilotWorker(init: SdkWorkerInit, emit: (event: SdkWorker
   });
   let session: any;
   let closed = false;
+  let connectionFailed = false;
+  let livenessTimer: ReturnType<typeof setInterval> | undefined;
+  const cleanups: Array<() => void> = [];
   type Root = { owner: string; inFlight: number; pending: Set<string>; observed: Set<string>; inputs: Map<string, NonNullable<LaneSendInput["inputs"]>>; refusals: Map<string, { message: string; evidence: "explicitly_rejected" | "unknown" }>; rootInputId?: string; idle: boolean; failed: boolean; aborted: boolean };
   let active: Root | undefined;
   const tools = new Map<string, string>();
+  const clearMonitor = () => {
+    if (livenessTimer) {
+      clearInterval(livenessTimer);
+      livenessTimer = undefined;
+    }
+    for (const cleanup of cleanups.splice(0)) {
+      try {
+        cleanup();
+      } catch {
+        // Best-effort monitor teardown must never block session/client cleanup.
+      }
+    }
+  };
+  const reportConnectionClosed = (detail?: unknown) => {
+    if (closed || connectionFailed) return;
+    connectionFailed = true;
+    clearMonitor();
+    const message = detail instanceof Error
+      ? detail.message
+      : typeof detail === "string" && detail.trim()
+        ? detail
+        : "Copilot client connection closed unexpectedly";
+    emit({ kind: "worker_error", code: "copilot_connection_closed", message });
+  };
+  const addCleanup = (sub: unknown, fallback?: () => void) => {
+    if (typeof sub === "function") cleanups.push(sub as () => void);
+    else if (
+      sub !== client
+      && sub !== client.connection
+      && typeof (sub as { dispose?: () => void } | null)?.dispose === "function"
+    ) {
+      cleanups.push(() => (sub as { dispose: () => void }).dispose());
+    } else if (fallback) {
+      cleanups.push(fallback);
+    }
+  };
+  const monitorConnection = () => {
+    const conn = client.connection;
+    if (typeof conn?.onClose === "function") {
+      addCleanup(conn.onClose(() => reportConnectionClosed()));
+    }
+    if (typeof conn?.onError === "function") {
+      addCleanup(conn.onError((arg: unknown) => reportConnectionClosed(Array.isArray(arg) ? arg[0] : arg)));
+    }
+    if (typeof client.on === "function" && client.on.length >= 2) {
+      const onClosed = (arg?: unknown) => reportConnectionClosed(arg);
+      const onState = (state: unknown) => {
+        if (state === "disconnected" || state === "error") {
+          reportConnectionClosed(`Copilot client entered ${state} state`);
+        }
+      };
+      for (const [ev, fn] of [
+        ["close", onClosed],
+        ["disconnect", onClosed],
+        ["error", onClosed],
+        ["stateChange", onState],
+      ] as const) {
+        try {
+          addCleanup(
+            client.on(ev, fn),
+            typeof client.off === "function" ? () => client.off(ev, fn) : undefined,
+          );
+        } catch {
+          // Ignore unrecognized speculative event names; fall back to connection/getState().
+        }
+      }
+    }
+    if (typeof client.getState === "function") {
+      livenessTimer = setInterval(() => {
+        let state: unknown;
+        try {
+          state = client.getState();
+        } catch {
+          return;
+        }
+        if (state === "disconnected" || state === "error") {
+          reportConnectionClosed(`Copilot client entered ${state} state`);
+        }
+      }, 250);
+      livenessTimer.unref?.();
+    }
+  };
   const close = async () => {
     if (closed) return;
     closed = true;
+    clearMonitor();
     try { if (active && session) await session.abort(); }
     finally { try { await session?.disconnect(); } finally { await client.stop(); } }
   };
@@ -47,6 +133,7 @@ export async function copilotWorker(init: SdkWorkerInit, emit: (event: SdkWorker
       throw Object.assign(new Error("Copilot did not restore the requested session"), { code: "reset_required" });
     }
     if (typeof session.send !== "function" || typeof session.on !== "function") throw new Error("Copilot SDK lacks persistent input observations");
+    monitorConnection();
   } catch (error) {
     await close();
     if (init.sessionId && /(?:session|conversation|history).*(?:not found|missing|unknown)|(?:not found|missing|unknown).*(?:session|conversation|history)/i.test(String(error))) {

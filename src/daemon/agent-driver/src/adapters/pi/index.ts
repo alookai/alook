@@ -327,6 +327,7 @@ export class PiDriver implements BackendAdapter {
     this.sessionId = sessionId;
 
     const state = { sawTextDelta: false };
+    let unsubscribe: (() => void) | undefined;
     const handle: VendorSessionHandle = {
       // A root turn is owned by this exact prompt promise. Never downgrade it
       // to followUp/steer, whose completion belongs to a different invocation.
@@ -335,13 +336,24 @@ export class PiDriver implements BackendAdapter {
       prompt: (t: string) => session.prompt(t),
       steer: (t: string) => session.steer(t),
       abort: () => session.abort(),
-      dispose: () => session.dispose(),
+      dispose: () => {
+        const unsub = unsubscribe;
+        unsubscribe = undefined;
+        try {
+          unsub?.();
+        } finally {
+          session.dispose();
+        }
+      },
       get isStreaming() {
         return session.isStreaming;
       },
     };
-    const runtimeSession = new SdkLane(handle, this.sessionId!, { terminalOnPromptSettled: true, acquisition: { status: ctx.config.sessionId ? "resumed" : "created", evidence: "native_api" } });
-    session.subscribe((event: unknown) => {
+    const runtimeSession = new SdkLane(handle, this.sessionId!, {
+      terminalOnPromptSettled: true,
+      acquisition: { status: ctx.config.sessionId ? "resumed" : "created", evidence: "native_api" },
+    });
+    unsubscribe = session.subscribe((event: unknown) => {
       runtimeSession.emitEvents(mapPiSdkEvent(event, this.sessionId!, state));
     });
 

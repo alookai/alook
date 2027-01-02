@@ -445,11 +445,22 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
     });
     this.proc = proc;
     this.pendingInterruptRequestIds.clear();
-    proc.once("exit", () => {
+    const settleProcessEnd = (code: string, message: string): void => {
+      if (this.proc !== proc) return;
+      this.proc = null;
       this.pendingInterruptRequestIds.clear();
-      this.failPendingSettingsUpdates(
+      this.failPendingSettingsUpdates(code, message);
+    };
+    proc.once("exit", () => {
+      settleProcessEnd(
         "settings_process_exited",
         "Codex exited before acknowledging the settings update",
+      );
+    });
+    proc.once("error", (err) => {
+      settleProcessEnd(
+        "settings_process_error",
+        `Codex process errored before acknowledging the settings update: ${String(err)}`,
       );
     });
     // Hold the initial user message until the thread id is adopted; `normalizeLine`
