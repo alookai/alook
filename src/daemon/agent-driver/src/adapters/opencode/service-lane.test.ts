@@ -1877,4 +1877,80 @@ describe("OpenCodeServiceLane authenticated persistent protocol", () => {
     });
     await lane.stop({ reason: "test", forceAfterMs: 0 });
   });
+
+  it("applies exponential backoff with DI options and aborts a 10s backoff sleep immediately on stop", async () => {
+    let nowMs = 1_000;
+    const factory = new FakeOpenCodeFactory();
+    const lane = makeConfiguredLane(
+      factory,
+      { model: { kind: "default" } },
+      {
+        reconnectDelayMs: 5,
+        reconnectMaxDelayMs: 10_000,
+        reconnectResetAfterMs: 10_000,
+        now: () => nowMs,
+        random: () => 1,
+      },
+    );
+    const { runtime } = collectEvents(lane);
+    await lane.start({ text: "root", terminalOwner: "msg_root" });
+    const waitForStreams = () =>
+      (lane as unknown as { waitForStreams(): Promise<void> }).waitForStreams();
+    await waitForStreams();
+    const service = factory.service!;
+    killers.set(service.process.pid, () => service.close());
+
+    service.failDurableConnections = 2;
+    service.disconnectDurable();
+    await vi.waitFor(() => expect(service.durableConnectionAttempts).toBe(4));
+    await waitForStreams();
+
+    const durableDiags = runtime
+      .filter((event): event is Extract<AdapterEvent, { kind: "runtime_diagnostic" }> =>
+        event.kind === "runtime_diagnostic" && event.message.includes("durable event stream"))
+      .map((event) => event.message);
+    expect(durableDiags).toEqual([
+      expect.stringContaining("(attempt=1, backoffMs=5)"),
+      expect.stringContaining("(attempt=2, backoffMs=10)"),
+      expect.stringContaining("(attempt=3, backoffMs=20)"),
+    ]);
+
+    nowMs += 10_000;
+    service.disconnectDurable();
+    await vi.waitFor(() => expect(service.durableConnectionAttempts).toBe(5));
+    const resetDiag = runtime
+      .filter((event): event is Extract<AdapterEvent, { kind: "runtime_diagnostic" }> =>
+        event.kind === "runtime_diagnostic" && event.message.includes("durable event stream"))
+      .at(-1)?.message;
+    expect(resetDiag).toContain("(attempt=1, backoffMs=5)");
+
+    const slowFactory = new FakeOpenCodeFactory();
+    const slowLane = makeConfiguredLane(
+      slowFactory,
+      { model: { kind: "default" } },
+      {
+        reconnectDelayMs: 10_000,
+        reconnectMaxDelayMs: 10_000,
+        now: () => 0,
+        random: () => 1,
+      },
+    );
+    const slowEvents = collectEvents(slowLane);
+    await slowLane.start({ text: "root", terminalOwner: "msg_slow" });
+    const slowService = slowFactory.service!;
+    killers.set(slowService.process.pid, () => slowService.close());
+    slowService.disconnectLive();
+    await vi.waitFor(() =>
+      expect(slowEvents.runtime.filter((event) => event.kind === "runtime_metric")).toHaveLength(1));
+
+    await slowLane.stop({ reason: "test", forceAfterMs: 0 });
+    const tasks = slowLane as unknown as {
+      liveTask?: Promise<void>;
+      streamState: { durableTask?: Promise<void> };
+    };
+    await Promise.all([tasks.liveTask, tasks.streamState.durableTask]);
+    expect(slowService.liveConnectionAttempts).toBe(1);
+    expect(slowEvents.runtime.filter((event) => event.kind === "runtime_metric")).toHaveLength(1);
+    await lane.stop({ reason: "test", forceAfterMs: 0 });
+  });
 });
