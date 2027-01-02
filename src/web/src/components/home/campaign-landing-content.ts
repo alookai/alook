@@ -1,5 +1,6 @@
 import * as m from "#paraglide/messages"
 import { LANDING_HERO, type LandingValue } from "./landing-content"
+import type { LandingHeroCtaOverrides } from "./landing-page"
 import {
   MULTIPLAYER_AI_HERO,
   MULTIPLAYER_AI_META_DESCRIPTION,
@@ -28,7 +29,7 @@ type CampaignLandingContent = {
     loggedOutCta: string
     loggedInCta: string
     trustPoints: readonly string[]
-  }
+  } & LandingHeroCtaOverrides
   demoHeading: {
     lead: string
     accent: string

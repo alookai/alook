@@ -890,6 +890,7 @@ test(
   await page.emulateMedia({ reducedMotion: "reduce" })
 
   const heroCampaignRoutes = [
+    "/multiplayer-ai",
     "/chatgpt-group-chat",
     "/discord-alternative",
     "/ai-team-chat",
@@ -954,7 +955,13 @@ test(
         paperTop: paperB?.top ?? null,
         machineBottom: machineB?.bottom ?? null,
         badgeTop: badgeB?.top ?? null,
-        ctaBoxes: ctaBoxes.map((r) => ({ left: r.left, right: r.right })),
+        ctaBoxes: ctaBoxes.map((r) => ({
+          left: r.left,
+          right: r.right,
+          top: r.top,
+          bottom: r.bottom,
+          height: r.height,
+        })),
       }
     })
 
@@ -970,6 +977,16 @@ test(
     for (const cta of geom.ctaBoxes) {
       expect(cta.left, `${tag} CTA inside left edge`).toBeGreaterThanOrEqual(0)
       expect(cta.right, `${tag} CTA inside right edge`).toBeLessThanOrEqual(geom.vw + 1)
+      expect(cta.height, `${tag} CTA >= 44px touch height`).toBeGreaterThanOrEqual(44)
+    }
+    for (let i = 0; i < geom.ctaBoxes.length; i += 1) {
+      for (let j = i + 1; j < geom.ctaBoxes.length; j += 1) {
+        const a = geom.ctaBoxes[i]!
+        const b = geom.ctaBoxes[j]!
+        const overlaps = a.left < b.right - 1 && a.right > b.left + 1
+          && a.top < b.bottom - 1 && a.bottom > b.top + 1
+        expect(overlaps, `${tag} hero CTAs do not overlap`).toBe(false)
+      }
     }
   })
 

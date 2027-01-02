@@ -13,6 +13,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { TypewriterVisual } from "@/components/brand/typewriter-visual";
 import { trackLandingCtaClicked } from "@/lib/analytics";
+import type { DesktopDownloadSurface, LandingCtaName } from "@/lib/product-analytics-contract";
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 import { HeroDownloadCta } from "./hero-download-cta";
 import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo";
@@ -41,7 +42,12 @@ export function HeroSection({
   showCommunityLinks = true,
   primaryCtaMode = "app",
   primaryCtaLabel,
+  desktopDownloadSurface = "hero",
+  desktopDownloadRef,
   webCtaLabel,
+  webCtaHref = "/sign-in",
+  webCtaName = "get_started",
+  wrapCtaRow = false,
   secondaryCta,
   desktopBenefitNote,
   desktopBenefitBadgeClassName,
@@ -68,7 +74,12 @@ export function HeroSection({
   showCommunityLinks?: boolean;
   primaryCtaMode?: "app" | "download";
   primaryCtaLabel?: string;
+  desktopDownloadSurface?: DesktopDownloadSurface;
+  desktopDownloadRef?: string;
   webCtaLabel?: string;
+  webCtaHref?: string;
+  webCtaName?: LandingCtaName;
+  wrapCtaRow?: boolean;
   secondaryCta?: HeroSecondaryCta | null;
   desktopBenefitNote?: ReactNode;
   desktopBenefitBadgeClassName?: string;
@@ -157,9 +168,9 @@ export function HeroSection({
     </a>
   ) : (
     <DocumentNavigationLink
-      href="/sign-in"
+      href={webCtaHref}
       {...(primaryCtaMode === "app" ? primaryHoverHandlers : undefined)}
-      onClick={event => trackLandingCtaClicked({ cta_name: "get_started" }, event)}
+      onClick={event => trackLandingCtaClicked({ cta_name: webCtaName }, event)}
       data-variant={appEntranceVariant}
       data-testid={primaryCtaMode === "download" ? "hero-web-cta" : undefined}
       className={appEntranceClassName}
@@ -312,8 +323,13 @@ export function HeroSection({
         {/* CTA */}
         <div className="hero-ctas mt-8 shrink-0 flex flex-wrap items-center justify-center gap-3">
           {primaryCtaMode === "download" ? (
-            <div className="hero-cta-row flex items-center justify-center gap-2 sm:gap-3">
+            <div
+              className="hero-cta-row flex items-center justify-center gap-2 sm:gap-3"
+              data-wrap-cta={!isLoggedIn && wrapCtaRow ? "true" : undefined}
+            >
               <HeroDownloadCta
+                surface={desktopDownloadSurface}
+                downloadRef={desktopDownloadRef}
                 fallbackLabel={primaryCtaLabel ?? m.home_hero_download_cta()}
                 highlight={highlightPrimaryCta}
                 benefitBadge={desktopBenefitNote}

@@ -29,14 +29,18 @@ export function assertSublineWithinWordLimit(subline: string, maxWords = 20) {
   expect(words.length).toBeLessThanOrEqual(maxWords)
 }
 
-export function assertStandardHeroLinks(hero: Element, isLoggedIn: boolean) {
+export function assertStandardHeroLinks(
+  hero: Element,
+  isLoggedIn: boolean,
+  overrides?: { downloadHref?: string; webHref?: string; webLabel?: string },
+) {
   const downloadCta = hero.querySelector('a[data-testid="hero-download-cta"]')
-  expect(downloadCta?.getAttribute("href")).toBe("/download")
+  expect(downloadCta?.getAttribute("href")).toBe(overrides?.downloadHref ?? "/download")
   expect(downloadCta?.textContent).toContain("Download Desktop")
 
   const webCta = hero.querySelector('a[data-testid="hero-web-cta"]')
-  expect(webCta?.getAttribute("href")).toBe(isLoggedIn ? "/c/me" : "/sign-in")
-  expect(webCta?.textContent).toContain(isLoggedIn ? "Open Web App" : "Use Web")
+  expect(webCta?.getAttribute("href")).toBe(isLoggedIn ? "/c/me" : (overrides?.webHref ?? "/sign-in"))
+  expect(webCta?.textContent).toContain(isLoggedIn ? "Open Web App" : (overrides?.webLabel ?? "Use Web"))
 
   const openSourceLink = hero.querySelector('a[data-testid="hero-open-source-link"]')
   expect(openSourceLink?.getAttribute("href")).toBe("https://github.com/alookai/alook")

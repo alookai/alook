@@ -494,4 +494,55 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     rerender(<InstallerSizeBadge sizeLabel="~10 MB" testId="custom-size" />)
     expect(screen.getByTestId("custom-size")).toHaveTextContent("~10 MB")
   })
+
+  it("appends ?ref before hash on /download fallback links without mutating direct installer URLs", () => {
+    mocks.downloadEnvironment = { platform: "macos", architecture: "arm64" }
+    mocks.catalogInstallers = []
+
+    const { rerender } = render(
+      <div onClick={(event) => event.preventDefault()}>
+        <HeroDownloadCta
+          surface="multiplayer_ai_host"
+          downloadRef="multiplayer_ai_host"
+          testId="ref-download-cta"
+        />
+      </div>,
+    )
+
+    const cta = screen.getByTestId("ref-download-cta")
+    expect(cta).toHaveAttribute("href", "/download?ref=multiplayer_ai_host#macos")
+    fireEvent.click(cta)
+    expect(mocks.trackDesktopDownloadClicked).toHaveBeenCalledWith({
+      surface: "multiplayer_ai_host",
+      platform: "macos",
+      delivery: "download_page",
+    })
+
+    const directUrl = "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_aarch64.dmg"
+    mocks.catalogInstallers = [{ id: "mac-arm", version: "0.2.0", url: directUrl, bytes: 10_000_000 }]
+    fireEvent.pointerEnter(cta)
+    rerender(
+      <div onClick={(event) => event.preventDefault()}>
+        <HeroDownloadCta
+          surface="multiplayer_ai_host"
+          downloadRef="multiplayer_ai_host"
+          testId="ref-download-cta"
+        />
+      </div>,
+    )
+    expect(cta).toHaveAttribute("href", directUrl)
+
+    mocks.downloadEnvironment = { platform: "unknown", architecture: "unknown" }
+    mocks.catalogInstallers = []
+    rerender(
+      <div onClick={(event) => event.preventDefault()}>
+        <HeroDownloadCta
+          surface="multiplayer_ai_host"
+          downloadRef="multiplayer_ai_host"
+          testId="ref-download-cta"
+        />
+      </div>,
+    )
+    expect(cta).toHaveAttribute("href", "/download?ref=multiplayer_ai_host")
+  })
 })

@@ -200,11 +200,59 @@ describe("analytics utility", () => {
     it("forwards desktop download and web prompt events via captureProductAnalytics", () => {
       const guard = vi.fn()
       trackDesktopDownloadClicked({ surface: "hero", platform: "macos", delivery: "direct_installer" }, guard)
+      trackDesktopDownloadClicked(
+        { surface: "multiplayer_ai_host", platform: "macos", delivery: "download_page" },
+        guard,
+      )
       trackWebDesktopPromptAction({ action: "switched_to_pair", variant: "mobile_welcome", platform: "ios" }, guard)
       expect(mocks.product.mock.calls).toEqual([
         [{ event: "desktop_download_clicked", surface: "hero", platform: "macos", delivery: "direct_installer" }, guard],
+        [
+          {
+            event: "desktop_download_clicked",
+            surface: "multiplayer_ai_host",
+            platform: "macos",
+            delivery: "download_page",
+          },
+          guard,
+        ],
         [{ event: "web_desktop_prompt_action", action: "switched_to_pair", variant: "mobile_welcome", platform: "ios" }, guard],
       ])
+    })
+
+    it("hands off unmodified /sign-in?ref=multiplayer_ai_web click and fires immediately on modifier clicks", () => {
+      const store = new Map<string, string>()
+      const sessionStorage = {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v) },
+        removeItem: (k: string) => { store.delete(k) },
+      }
+      vi.stubGlobal("window", { location: new URL("https://alook.ai/multiplayer-ai"), sessionStorage })
+      const makeAnchor = () => ({
+        href: "https://alook.ai/sign-in?ref=multiplayer_ai_web",
+        target: "",
+        hasAttribute: () => false,
+      })
+
+      trackLandingCtaClicked({ cta_name: "multiplayer_ai_web" }, {
+        defaultPrevented: false, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
+        currentTarget: makeAnchor(),
+      } as never)
+      expect(mocks.product).not.toHaveBeenCalled()
+      expect(store.get("alook:landing-sign-in-cta")).toContain('"multiplayer_ai_web"')
+
+      for (const mod of [{ metaKey: true }, { ctrlKey: true }, { button: 1 }]) {
+        mocks.product.mockClear()
+        trackLandingCtaClicked({ cta_name: "multiplayer_ai_web" }, {
+          defaultPrevented: false, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
+          ...mod,
+          currentTarget: makeAnchor(),
+        } as never)
+        expect(mocks.product).toHaveBeenCalledWith({
+          event: "landing_cta_clicked",
+          ctaName: "multiplayer_ai_web",
+        })
+      }
     })
   })
 

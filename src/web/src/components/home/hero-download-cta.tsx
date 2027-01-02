@@ -176,9 +176,17 @@ export function resolveHeroDownloadAction(
   }
 }
 
+function withDownloadRef(href: string, downloadRef?: string): string {
+  if (!downloadRef || !href.startsWith("/download")) return href
+  const [base, hash] = href.split("#")
+  const sep = base.includes("?") ? "&" : "?"
+  return `${base}${sep}ref=${encodeURIComponent(downloadRef)}${hash ? `#${hash}` : ""}`
+}
+
 export function HeroDownloadCta({
   fallbackLabel = home_hero_download_cta(),
   surface = "hero",
+  downloadRef,
   size,
   testId = "hero-download-cta",
   benefitBadge,
@@ -192,6 +200,7 @@ export function HeroDownloadCta({
 }: {
   fallbackLabel?: string
   surface?: DesktopDownloadSurface
+  downloadRef?: string
   size?: "default" | "sm" | "lg"
   testId?: string
   benefitBadge?: ReactNode
@@ -207,7 +216,9 @@ export function HeroDownloadCta({
   const environment = useDownloadEnvironment()
   const [catalogRequested, setCatalogRequested] = useState(false)
   const { catalog } = useDownloadCatalog(catalogRequested && needsDirectInstallerCatalog(environment))
-  const { label, href, sizeLabel, iconPlatform } = resolveHeroDownloadAction(environment, catalog.installers, fallbackLabel)
+  const action = resolveHeroDownloadAction(environment, catalog.installers, fallbackLabel)
+  const { label, sizeLabel, iconPlatform } = action
+  const href = withDownloadRef(action.href, downloadRef)
   const variant = highlight ? "default" : "secondary"
   const requestCatalog = () => {
     if (!catalogRequested && needsDirectInstallerCatalog(environment)) {
