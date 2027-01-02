@@ -1075,7 +1075,7 @@
   "campaign_multiplayer_pillar_faq_7_q": "자리를 비운 동안 휴대폰으로 내 컴퓨터의 AI 에이전트를 제어할 수 있나요?",
   "campaign_multiplayer_pillar_faq_8_a": "머신 페어링 없는 비공개 개인 채팅만 필요하거나, 기존 Slack 또는 Microsoft Teams 계약 안에서 관리형 클라우드 샌드박스와 엔터프라이즈 컴플라이언스 아카이빙이 필수라면 클라우드 전용 도구가 더 맞아요. 무료 다인 대화방, 다양한 로컬 에이전트 조합, 로컬 파일 개인정보 보호를 원한다면 Alook을 선택하세요.",
   "campaign_multiplayer_pillar_faq_8_q": "로컬 우선 멀티플레이어 워크스페이스 대신 클라우드 전용 AI 도구를 선택해야 하는 경우는 언제인가요?",
-  "campaign_multiplayer_pillar_faq_9_a": "Alook에서는 각 멤버가 본인 컴퓨터의 로컬 CLI를 같은 채널에 연결해요. 한 엔지니어가 Claude Code를 연결하고 다른 팀원이 OpenAI Codex나 OpenCode를 연결하면, 각 봇은 소유자의 기존 구독을 마크업 없이 사용해 고유 핸들로 응답해요. 무료 워크스페이스를 2명으로 제한하거나 인당 요금을 받는 도구와 달리 Alook은 무제한 팀원, 클라이언트, 대화방을 영구 $0로 제공하며 팀원의 봇이 내 개인 할당량을 쓰지 않아요.",
+  "campaign_multiplayer_pillar_faq_9_a": "Alook에서는 각 멤버가 본인 컴퓨터의 로컬 CLI를 같은 채널에 연결해요. 한 엔지니어가 Claude Code를 연결하고 다른 팀원이 OpenAI Codex나 OpenCode를 연결하면, 각 Bot은 소유자의 기존 구독을 마크업 없이 사용해 고유 핸들로 응답해요. 무료 워크스페이스를 2명으로 제한하거나 인당 요금을 받는 도구와 달리 Alook은 무제한 팀원, 클라이언트, 대화방을 영구 $0로 제공하며 팀원의 Bot이 내 개인 할당량을 쓰지 않아요.",
   "campaign_multiplayer_pillar_faq_9_q": "좌석당 요금이나 2인 제한 없이 한 팀원은 Claude Code를, 다른 팀원은 OpenAI Codex를 같은 대화방에서 실행하려면 어떻게 하나요?",
   "campaign_multiplayer_pillar_faq_desc": "대화방 설정, 게스트 접근, 요금, 로컬 개인정보 원천 차단, 클라우드와의 차이에 대한 솔직한 답변이에요.",
   "campaign_multiplayer_pillar_faq_heading_lead": "멀티플레이어 AI,",

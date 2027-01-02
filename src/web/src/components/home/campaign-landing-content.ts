@@ -1,6 +1,6 @@
 import * as m from "#paraglide/messages"
-import type { DesktopDownloadSurface } from "@/lib/product-analytics-contract"
 import { LANDING_HERO, type LandingValue } from "./landing-content"
+import type { LandingHeroCtaOverrides } from "./landing-page"
 import {
   MULTIPLAYER_AI_HERO,
   MULTIPLAYER_AI_META_DESCRIPTION,
@@ -29,14 +29,7 @@ type CampaignLandingContent = {
     loggedOutCta: string
     loggedInCta: string
     trustPoints: readonly string[]
-    desktopBenefitNote?: string
-    desktopDownloadSurface?: DesktopDownloadSurface
-    desktopDownloadRef?: string
-    webCtaLabel?: string
-    webCtaHref?: string
-    webCtaName?: string
-    expectationNote?: string
-  }
+  } & LandingHeroCtaOverrides
   demoHeading: {
     lead: string
     accent: string

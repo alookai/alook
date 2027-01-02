@@ -1642,6 +1642,11 @@ main.page > .footer {
     max-width: 100%;
   }
 
+  .page :global(.hero-section .hero-cta-row[data-wrap-cta="true"]) {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
   .page :global(.hero-section [data-testid="hero-download-cta"]) {
     padding-inline: 14px;
   }

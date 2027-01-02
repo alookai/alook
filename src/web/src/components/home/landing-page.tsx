@@ -35,7 +35,7 @@ import { LandingClosingCollage } from "./landing-closing-collage"
 import { LandingReleaseSection } from "./landing-release-section"
 import styles from "./landing-page.module.css"
 import { trackLandingCtaClicked } from "@/lib/analytics"
-import type { DesktopDownloadSurface } from "@/lib/product-analytics-contract"
+import type { DesktopDownloadSurface, LandingCtaName } from "@/lib/product-analytics-contract"
 import { publicTid } from "@/lib/public-testids"
 import { useLandingScrollSnap } from "./use-landing-scroll-snap"
 
@@ -52,6 +52,17 @@ export type LandingPageFaq = {
   description: string
 }
 
+export type LandingHeroCtaOverrides = {
+  desktopBenefitNote?: string
+  desktopDownloadSurface?: DesktopDownloadSurface
+  desktopDownloadRef?: string
+  webCtaLabel?: string
+  webCtaHref?: string
+  webCtaName?: LandingCtaName
+  wrapCtaRow?: boolean
+  expectationNote?: string
+}
+
 type LandingPageShellProps = {
   isLoggedIn: boolean
   releasePreview?: LandingReleasePreview
@@ -61,14 +72,7 @@ type LandingPageShellProps = {
     loggedOutCta: string
     loggedInCta: string
     trustPoints?: readonly string[]
-    desktopBenefitNote?: string
-    desktopDownloadSurface?: DesktopDownloadSurface
-    desktopDownloadRef?: string
-    webCtaLabel?: string
-    webCtaHref?: string
-    webCtaName?: string
-    expectationNote?: string
-  }
+  } & LandingHeroCtaOverrides
   primaryCtaMode?: "app" | "download"
   showOpenSourceTrustLink?: boolean
   demoHeading?: ReactNode
@@ -196,6 +200,7 @@ export function LandingPageShell({
         webCtaLabel={isLoggedIn ? LANDING_HERO.webCtaLoggedIn : (hero?.webCtaLabel ?? LANDING_HERO.webCtaLoggedOut)}
         webCtaHref={hero?.webCtaHref}
         webCtaName={hero?.webCtaName}
+        wrapCtaRow={hero?.wrapCtaRow}
         secondaryCta={null}
         ctaFootnote={heroTrustPoints && heroTrustPoints.length > 0 ? (
           <>
@@ -246,7 +251,7 @@ export function LandingPageShell({
               )}
             </ul>
             {hero?.expectationNote ? (
-              <p className="mt-2 max-w-lg text-xs leading-relaxed text-(--landing-text-muted)">
+              <p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-(--landing-text-muted) lg:mx-0">
                 {hero.expectationNote}
               </p>
             ) : null}
@@ -361,7 +366,7 @@ export function LandingPageShell({
             <DocumentNavigationLink
               href={hero?.webCtaHref ?? "/sign-in"}
               data-variant="link"
-              className="relative z-2 mt-1 inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-sm font-medium text-(--landing-text-muted) underline-offset-4 transition-colors duration-150 hover:text-(--landing-text) hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+              className="relative z-2 mt-1 inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-medium text-(--landing-text-muted) underline-offset-4 transition-colors duration-150 hover:text-(--landing-text) hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
               data-testid="landing-closing-open"
               onClick={event => trackLandingCtaClicked({ cta_name: hero?.webCtaName ?? "closing_get_started" }, event)}
             >

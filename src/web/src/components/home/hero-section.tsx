@@ -13,7 +13,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { TypewriterVisual } from "@/components/brand/typewriter-visual";
 import { trackLandingCtaClicked } from "@/lib/analytics";
-import type { DesktopDownloadSurface } from "@/lib/product-analytics-contract";
+import type { DesktopDownloadSurface, LandingCtaName } from "@/lib/product-analytics-contract";
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 import { HeroDownloadCta } from "./hero-download-cta";
 import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo";
@@ -47,6 +47,7 @@ export function HeroSection({
   webCtaLabel,
   webCtaHref = "/sign-in",
   webCtaName = "get_started",
+  wrapCtaRow = false,
   secondaryCta,
   desktopBenefitNote,
   desktopBenefitBadgeClassName,
@@ -77,7 +78,8 @@ export function HeroSection({
   desktopDownloadRef?: string;
   webCtaLabel?: string;
   webCtaHref?: string;
-  webCtaName?: string;
+  webCtaName?: LandingCtaName;
+  wrapCtaRow?: boolean;
   secondaryCta?: HeroSecondaryCta | null;
   desktopBenefitNote?: ReactNode;
   desktopBenefitBadgeClassName?: string;
@@ -323,7 +325,7 @@ export function HeroSection({
           {primaryCtaMode === "download" ? (
             <div
               className="hero-cta-row flex items-center justify-center gap-2 sm:gap-3"
-              style={webCtaHref !== "/sign-in" ? { flexWrap: "wrap" } : undefined}
+              data-wrap-cta={!isLoggedIn && wrapCtaRow ? "true" : undefined}
             >
               <HeroDownloadCta
                 surface={desktopDownloadSurface}

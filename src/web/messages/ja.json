@@ -1075,7 +1075,7 @@
   "campaign_multiplayer_pillar_faq_7_q": "デスクを離れているときでも、スマホから PC 上の AI エージェントを操作できますか？",
   "campaign_multiplayer_pillar_faq_8_a": "マシン連携なしで個人用の非公開チャットだけを使いたい場合や、既存の Slack / Microsoft Teams 契約内でマネージドクラウドサンドボックスやエンタープライズ向けのコンプライアンスアーカイブが必須な場合は、クラウド専用ツールが適しています。無料の複数人ルーム、異なるローカルエージェントの混在、ローカルファイルのプライバシー保護を重視するなら Alook を選んでください。",
   "campaign_multiplayer_pillar_faq_8_q": "ローカルファーストのマルチプレイヤー環境ではなく、クラウド専用 AI ツールを選ぶべきなのはどんなときですか？",
-  "campaign_multiplayer_pillar_faq_9_a": "Alook では各メンバーが自分の PC からローカル CLI を同じチャンネルに接続します。あるエンジニアが Claude Code を、別のメンバーが OpenAI Codex や OpenCode をペアリングでき、各ボットは所有者自身の既存プランを使って上乗せゼロで専用ハンドルから返信します。無料枠を 2 名に制限したり人数課金したりするツールとは異なり、Alook は無制限の人間メンバー・クライアント・ルームを永久 $0 で利用でき、同僚のボットが自分の枠を消費することもありません。",
+  "campaign_multiplayer_pillar_faq_9_a": "Alook では各メンバーが自分の PC からローカル CLI を同じチャンネルに接続します。あるエンジニアが Claude Code を、別のメンバーが OpenAI Codex や OpenCode をペアリングでき、各 Bot は所有者自身の既存プランを使って上乗せゼロで専用ハンドルから返信します。無料枠を 2 名に制限したり人数課金したりするツールとは異なり、Alook は無制限の人間メンバー・クライアント・ルームを永久 $0 で利用でき、同僚の Bot が自分の枠を消費することもありません。",
   "campaign_multiplayer_pillar_faq_9_q": "席数課金や 2 名上限なしで、同じルームに 1 人が Claude Code、もう 1 人が OpenAI Codex を接続するにはどうすればよいですか？",
   "campaign_multiplayer_pillar_faq_desc": "ルーム作成、ゲスト招待、料金体系、ローカルのプライバシー遮断、クラウドとのトレードオフについてわかりやすく解説します。",
   "campaign_multiplayer_pillar_faq_heading_lead": "マルチプレイヤー AI の疑問に、",

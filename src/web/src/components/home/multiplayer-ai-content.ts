@@ -19,6 +19,7 @@ export const MULTIPLAYER_AI_HERO = {
   webCtaLabel: m.campaign_multiplayer_web_cta(),
   webCtaHref: "/sign-in?ref=multiplayer_ai_web",
   webCtaName: "multiplayer_ai_web",
+  wrapCtaRow: true,
   expectationNote: m.campaign_multiplayer_hero_role_note(),
 } as const
 

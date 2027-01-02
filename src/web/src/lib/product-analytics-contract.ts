@@ -5,6 +5,7 @@ export const LANDING_CTA_NAMES = [
   "multiplayer_ai_web",
   ...["product", "identity", "continuity", "reach", "ownership", "value_context", "value_flows", "value_attention", "use_cases", "recently_shipped"].flatMap(section => [`${section}_open_app`, `${section}_get_started`]),
 ] as const
+export type LandingCtaName = (typeof LANDING_CTA_NAMES)[number]
 
 export const SOLUTION_SLUGS = [
   "multiplayer-ai",

@@ -77,7 +77,16 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
         }
         if (content.hero.expectationNote) {
           expect(hero!.textContent).toContain(content.hero.expectationNote)
+          const noteEl = Array.from(hero!.querySelectorAll("p")).find(
+            (el) => el.textContent?.trim() === content.hero.expectationNote,
+          )
+          expect(noteEl?.className).toContain("mx-auto")
+          expect(noteEl?.className).toContain("lg:mx-0")
         }
+        const ctaRow = hero!.querySelector(".hero-cta-row")
+        expect(ctaRow?.getAttribute("data-wrap-cta")).toBe(
+          !isLoggedIn && content.hero.wrapCtaRow ? "true" : null,
+        )
 
         const trustItems = Array.from(hero!.querySelectorAll('ul[aria-label="Key highlights"] li')).map(li => li.textContent?.trim())
         expect(trustItems).toEqual([...content.hero.trustPoints, "100% Open Source↗"])

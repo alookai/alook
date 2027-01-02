@@ -30,6 +30,7 @@ export function CampaignLandingPage({
       isLoggedIn={Boolean(session.data?.user)}
       releasePreview={releasePreview}
       hero={{
+        ...content.hero,
         headline: (
           <>
             <span className={styles.landingHeroLead}>
@@ -47,17 +48,6 @@ export function CampaignLandingPage({
             </span>
           </>
         ),
-        subline: content.hero.subline,
-        loggedOutCta: content.hero.loggedOutCta,
-        loggedInCta: content.hero.loggedInCta,
-        trustPoints: content.hero.trustPoints,
-        desktopBenefitNote: content.hero.desktopBenefitNote,
-        desktopDownloadSurface: content.hero.desktopDownloadSurface,
-        desktopDownloadRef: content.hero.desktopDownloadRef,
-        webCtaLabel: content.hero.webCtaLabel,
-        webCtaHref: content.hero.webCtaHref,
-        webCtaName: content.hero.webCtaName,
-        expectationNote: content.hero.expectationNote,
       }}
       demoHeading={(
         <>

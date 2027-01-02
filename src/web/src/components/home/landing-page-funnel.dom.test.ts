@@ -69,18 +69,8 @@ describe("landing closing funnel entrance", () => {
       createElement(LandingPageShell, {
         isLoggedIn: false,
         hero: {
+          ...MULTIPLAYER_AI_HERO,
           headline: "Multiplayer AI",
-          subline: MULTIPLAYER_AI_HERO.subline,
-          loggedOutCta: MULTIPLAYER_AI_HERO.loggedOutCta,
-          loggedInCta: MULTIPLAYER_AI_HERO.loggedInCta,
-          trustPoints: MULTIPLAYER_AI_HERO.trustPoints,
-          desktopBenefitNote: MULTIPLAYER_AI_HERO.desktopBenefitNote,
-          desktopDownloadSurface: MULTIPLAYER_AI_HERO.desktopDownloadSurface,
-          desktopDownloadRef: MULTIPLAYER_AI_HERO.desktopDownloadRef,
-          webCtaLabel: MULTIPLAYER_AI_HERO.webCtaLabel,
-          webCtaHref: MULTIPLAYER_AI_HERO.webCtaHref,
-          webCtaName: MULTIPLAYER_AI_HERO.webCtaName,
-          expectationNote: MULTIPLAYER_AI_HERO.expectationNote,
         },
       })))
     const closing = screen.getByTestId("landing-closing")
@@ -95,10 +85,32 @@ describe("landing closing funnel entrance", () => {
     const webLink = within(closing).getByTestId("landing-closing-open")
     expect(webLink).toHaveAttribute("href", "/sign-in?ref=multiplayer_ai_web")
     expect(webLink).toHaveTextContent("Join or Chat on Web")
+    expect(webLink.className).toContain("min-h-11")
     fireEvent.click(webLink, { metaKey: true })
     expect(mocks.capture).toHaveBeenCalledWith(
       { cta_name: "multiplayer_ai_web" },
       expect.objectContaining({ type: "click", metaKey: true }),
+    )
+  })
+
+  it("supports primaryCtaMode='app' closing entrance with custom web CTA attribution", () => {
+    render(createElement("div", { onClick: (event: ReactMouseEvent) => event.preventDefault() },
+      createElement(LandingPageShell, {
+        isLoggedIn: false,
+        primaryCtaMode: "app",
+        hero: {
+          ...MULTIPLAYER_AI_HERO,
+          headline: "Multiplayer AI",
+        },
+      })))
+    const closing = screen.getByTestId("landing-closing")
+    expect(within(closing).queryByTestId("landing-closing-download")).toBeNull()
+    const openLink = within(closing).getByTestId("landing-closing-open")
+    expect(openLink).toHaveAttribute("href", "/sign-in?ref=multiplayer_ai_web")
+    fireEvent.click(openLink)
+    expect(mocks.capture).toHaveBeenCalledWith(
+      { cta_name: "multiplayer_ai_web" },
+      expect.objectContaining({ type: "click", button: 0 }),
     )
   })
 })
