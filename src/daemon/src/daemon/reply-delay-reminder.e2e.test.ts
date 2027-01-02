@@ -467,13 +467,19 @@ describe("reply-delay reminder end-to-end (live CredentialProxy HTTP + createDae
 
   it("cancels cleanly on agent:stop, agent:reset, machine:reset_all, commit --reset, bot:removed, and daemon stop()", async () => {
     let seq = 30;
+    let pendingInbox: Message[] = [];
     const h = await setupLiveDaemon({
       botId: "bot_life",
-      getInbox: () => ({ messages: [makeOwnerMsg(`#${seq}`, "@Elwira#8700 ping")] }),
+      getInbox: () => {
+        const batch = pendingInbox;
+        pendingInbox = [];
+        return { messages: batch };
+      },
     });
 
     const arm = async (label: string) => {
       seq += 1;
+      pendingInbox = [makeOwnerMsg(`#${seq}`, "@Elwira#8700 ping")];
       h.wake(INFRA_CH, seq, `launch_l_${seq}`);
       await vi.waitFor(() => expect(h.clock.activeTimers(), `arm failed at ${label}`).toHaveLength(1));
     };
@@ -509,9 +515,10 @@ describe("reply-delay reminder end-to-end (live CredentialProxy HTTP + createDae
     await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(0));
     await prevClosed;
 
-    // 4. local commit --reset via CredentialProxy (non-pooled http.request closes TCP deterministically on Windows)
+    // 4. local commit --reset via CredentialProxy (keep-alive + post-end agent.destroy mirrors real CLI exit)
     await arm("commit --reset");
     prevClosed = h.mainSessions.at(-1)!.closed;
+    const commitAgent = new http.Agent({ keepAlive: true });
     const commitStatus = await new Promise<number>((resolve, reject) => {
       const payload = JSON.stringify({ log: "distilled", reset: true });
       const u = new URL(LOCAL_MEMORY_COMMIT_PATH, h.daemon.proxyUrl);
@@ -521,17 +528,19 @@ describe("reply-delay reminder end-to-end (live CredentialProxy HTTP + createDae
           port: u.port,
           path: u.pathname,
           method: "POST",
-          agent: false,
+          agent: commitAgent,
           headers: {
             authorization: `Bearer ${h.getMainVoucher()}`,
             "content-type": "application/json",
             "content-length": String(Buffer.byteLength(payload)),
-            connection: "close",
           },
         },
         (res) => {
           res.resume();
-          res.once("end", () => resolve(res.statusCode ?? 0));
+          res.once("end", () => {
+            setImmediate(() => commitAgent.destroy());
+            resolve(res.statusCode ?? 0);
+          });
         },
       );
       req.once("error", reject);
