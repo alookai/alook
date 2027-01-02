@@ -7,7 +7,9 @@ vi.mock("next/navigation", () => ({
   },
 }))
 vi.mock("@/components/home/session-landing-page", () => ({ SessionLandingPage: () => null }))
-vi.mock("@/components/home/campaign-landing-page", () => ({ CampaignLandingPage: () => null }))
+vi.mock("@/components/home/campaign-landing-page", () => ({
+  CampaignLandingPage: ({ pillarSlot }: { pillarSlot?: React.ReactNode }) => pillarSlot ?? null,
+}))
 vi.mock("@/components/home/discord-alternative-page", () => ({ DiscordAlternativePage: () => null }))
 vi.mock("@/components/download/download-page-client", () => ({ DownloadPageClient: () => null }))
 vi.mock("@/app/pricing/pricing-client", () => ({ default: () => null }))
@@ -92,6 +94,11 @@ describe("Wave 1 thin [locale] static routes", () => {
     )
     expect(pillarHtml).toContain('"inLanguage":"ja"')
     expect(pillarHtml).toContain('"url":"https://alook.ai/ja/multiplayer-ai"')
+    const chatgptZhHtml = renderToStaticMarkup(
+      await LocalizedPillarPage({ params: Promise.resolve({ locale: "zh-cn", pillar: "chatgpt-group-chat" }) }),
+    )
+    expect(chatgptZhHtml).toContain('href="/zh-cn/ai-team-chat"')
+    expect(chatgptZhHtml).not.toContain("/tools/")
     expect(await generatePillarMetadata({ params: Promise.resolve({ locale: "ja", pillar: "unknown" }) })).toEqual({})
     await expect(
       LocalizedPillarPage({ params: Promise.resolve({ locale: "ja", pillar: "unknown" }) }),

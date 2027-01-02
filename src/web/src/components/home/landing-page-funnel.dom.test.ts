@@ -14,6 +14,7 @@ vi.mock("./marketing-nav", () => ({ MarketingNav: () => null }))
 vi.mock("./landing-shell-motion", () => ({ LandingShellMotion: () => null }))
 vi.mock("./landing-footer", () => ({ LandingFooter: () => null }))
 import { LandingPage, LandingPageShell } from "./landing-page"
+import { CAMPAIGN_LANDING_PAGES } from "./campaign-landing-content"
 import { MULTIPLAYER_AI_HERO } from "./multiplayer-ai-content"
 
 beforeEach(() => {
@@ -64,34 +65,54 @@ describe("landing closing funnel entrance", () => {
     }
   })
 
-  it("attributes multiplayer-ai host download and web CTAs with ?ref params without altering / defaults", () => {
-    render(createElement("div", { onClick: (event: ReactMouseEvent) => event.preventDefault() },
-      createElement(LandingPageShell, {
-        isLoggedIn: false,
-        hero: {
-          ...MULTIPLAYER_AI_HERO,
-          headline: "Multiplayer AI",
-        },
-      })))
-    const closing = screen.getByTestId("landing-closing")
-    const downloadBtn = within(closing).getByTestId("landing-closing-download")
-    expect(downloadBtn.getAttribute("href")).toMatch(/^\/download\?ref=multiplayer_ai_host(?:#.+)?$/)
-    expect(within(closing).getByTestId("landing-closing-benefit-note")).toHaveTextContent("Host local agents")
-    fireEvent.click(downloadBtn)
-    expect(mocks.trackDownload).toHaveBeenCalledWith(expect.objectContaining({
-      surface: "multiplayer_ai_host",
-    }))
+  it.each([
+    {
+      label: "multiplayer-ai",
+      hero: MULTIPLAYER_AI_HERO,
+      refHost: "multiplayer_ai_host",
+      refWeb: "multiplayer_ai_web",
+      badge: "Host local agents",
+      webText: "Join or Chat on Web",
+    },
+    {
+      label: "chatgpt-group-chat",
+      hero: CAMPAIGN_LANDING_PAGES["chatgpt-group-chat"].hero,
+      refHost: "chatgpt_group_chat_host",
+      refWeb: "chatgpt_group_chat_web",
+      badge: "Pair local Codex",
+      webText: "Open Free Web Room",
+    },
+  ])(
+    "attributes $label host download and web CTAs with ?ref params without altering / defaults",
+    ({ hero, refHost, refWeb, badge, webText }) => {
+      render(createElement("div", { onClick: (event: ReactMouseEvent) => event.preventDefault() },
+        createElement(LandingPageShell, {
+          isLoggedIn: false,
+          hero: {
+            ...hero,
+            headline: "Campaign Hero",
+          },
+        })))
+      const closing = screen.getByTestId("landing-closing")
+      const downloadBtn = within(closing).getByTestId("landing-closing-download")
+      expect(downloadBtn.getAttribute("href")).toMatch(new RegExp(`^/download\\?ref=${refHost}(?:#.+)?$`))
+      expect(within(closing).getByTestId("landing-closing-benefit-note")).toHaveTextContent(badge)
+      fireEvent.click(downloadBtn)
+      expect(mocks.trackDownload).toHaveBeenCalledWith(expect.objectContaining({
+        surface: refHost,
+      }))
 
-    const webLink = within(closing).getByTestId("landing-closing-open")
-    expect(webLink).toHaveAttribute("href", "/sign-in?ref=multiplayer_ai_web")
-    expect(webLink).toHaveTextContent("Join or Chat on Web")
-    expect(webLink.className).toContain("min-h-11")
-    fireEvent.click(webLink, { metaKey: true })
-    expect(mocks.capture).toHaveBeenCalledWith(
-      { cta_name: "multiplayer_ai_web" },
-      expect.objectContaining({ type: "click", metaKey: true }),
-    )
-  })
+      const webLink = within(closing).getByTestId("landing-closing-open")
+      expect(webLink).toHaveAttribute("href", `/sign-in?ref=${refWeb}`)
+      expect(webLink).toHaveTextContent(webText)
+      expect(webLink.className).toContain("min-h-11")
+      fireEvent.click(webLink, { metaKey: true })
+      expect(mocks.capture).toHaveBeenCalledWith(
+        { cta_name: refWeb },
+        expect.objectContaining({ type: "click", metaKey: true }),
+      )
+    },
+  )
 
   it("supports primaryCtaMode='app' closing entrance with custom web CTA attribution", () => {
     render(createElement("div", { onClick: (event: ReactMouseEvent) => event.preventDefault() },

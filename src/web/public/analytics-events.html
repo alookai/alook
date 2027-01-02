@@ -124,7 +124,7 @@ window.sendProductEvent = function ({ event, params }) {
     safe.conversation_type = params.conversation_type;
   }
   if (event === 'desktop_download_clicked') {
-    if (!['hero', 'closing', 'download_page', 'web_prompt', 'server_rail', 'machines_empty', 'blog_sidebar', 'blog_mid', 'blog_end', 'multiplayer_ai_host'].includes(params?.surface) || !['macos', 'windows', 'linux', 'android', 'ios', 'unknown'].includes(params?.platform) || !['direct_installer', 'download_page', 'store_link'].includes(params?.delivery)) return;
+    if (!['hero', 'closing', 'download_page', 'web_prompt', 'server_rail', 'machines_empty', 'blog_sidebar', 'blog_mid', 'blog_end', 'multiplayer_ai_host', 'chatgpt_group_chat_host'].includes(params?.surface) || !['macos', 'windows', 'linux', 'android', 'ios', 'unknown'].includes(params?.platform) || !['direct_installer', 'download_page', 'store_link'].includes(params?.delivery)) return;
     Object.assign(safe, { surface: params.surface, platform: params.platform, delivery: params.delivery });
   }
   if (event === 'web_desktop_prompt_action') {
@@ -142,7 +142,7 @@ window.sendProductEvent = function ({ event, params }) {
     if (['claude', 'agy', 'codex-app', 'cursor', 'grok', 'opencode', 'pi', 'copilot', 'codex-cli', 'qoder', 'cursor-sdk', 'pi-durable', 'codex', 'antigravity'].includes(params?.harness)) safe.harness = params.harness;
   }
   if (event === 'landing_cta_clicked') {
-    const names = ['open_app', 'get_started', 'templates', 'public_nav_open_app', 'public_nav_get_started', 'pricing_open_app', 'pricing_get_started', 'templates_open_app', 'templates_get_started', 'closing_open_app', 'closing_get_started', 'blog_topbar_get_started', 'blog_sidebar_get_started', 'blog_mid_get_started', 'blog_end_get_started', 'blog_end_use_cases', 'multiplayer_ai_web', ...['product', 'identity', 'continuity', 'reach', 'ownership', 'value_context', 'value_flows', 'value_attention', 'use_cases', 'recently_shipped'].flatMap(section => [section + '_open_app', section + '_get_started'])];
+    const names = ['open_app', 'get_started', 'templates', 'public_nav_open_app', 'public_nav_get_started', 'pricing_open_app', 'pricing_get_started', 'templates_open_app', 'templates_get_started', 'closing_open_app', 'closing_get_started', 'blog_topbar_get_started', 'blog_sidebar_get_started', 'blog_mid_get_started', 'blog_end_get_started', 'blog_end_use_cases', 'multiplayer_ai_web', 'chatgpt_group_chat_web', ...['product', 'identity', 'continuity', 'reach', 'ownership', 'value_context', 'value_flows', 'value_attention', 'use_cases', 'recently_shipped'].flatMap(section => [section + '_open_app', section + '_get_started'])];
     if (!names.includes(params?.cta_name)) return;
     safe.cta_name = params.cta_name;
     const path = params.source_path;

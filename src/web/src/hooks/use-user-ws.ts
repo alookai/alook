@@ -22,6 +22,10 @@ import {
   resolveUserWsClientKind,
   type DesktopWsActivityReporter,
 } from "@/lib/desktop-ws-activity"
+import {
+  registerActiveUserWsNetworkProbe,
+  triggerActiveUserWsNetworkProbe,
+} from "@/lib/ws-network-probe-bridge"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
 import { isLocalServiceEnvironment, resolveLocalDefaultWsPort } from "@/lib/utils"
 import { websocketUrl } from "@/lib/websocket-url"
@@ -107,6 +111,8 @@ function createUserWsController(
     generation: number
   } | null = null
   let closingSocketGeneration: number | null = null
+  let foregroundReconnectGeneration: number | null = null
+  let pendingNativeNetworkChange = false
   let networkChangeDebounceTimer: ReturnType<typeof setTimeout> | null = null
   let offline = isBrowserOffline()
   let offlineCleanupApplied = false
@@ -196,6 +202,7 @@ function createUserWsController(
       pendingOnlineValidation = false
       pendingNetworkValidation = null
       closingSocketGeneration = null
+      foregroundReconnectGeneration = null
       connectAttemptStartedAt = null
       lastHealthyNetworkProbeAt = null
       lastUnauthNetworkRecoveryAt = null
@@ -291,6 +298,7 @@ function createUserWsController(
   const suspend = (retireSocket: boolean) => {
     pendingOnlineValidation = false
     pendingNetworkValidation = null
+    pendingNativeNetworkChange = false
     closingSocketGeneration = null
     validationNeeded = true
     suspendedAt ??= Date.now()
@@ -300,6 +308,7 @@ function createUserWsController(
   const suspendOffline = () => {
     pendingOnlineValidation = false
     pendingNetworkValidation = null
+    pendingNativeNetworkChange = false
     closingSocketGeneration = null
     offline = true
     if (offlineCleanupApplied) return
@@ -366,6 +375,7 @@ function createUserWsController(
 
     validationNeeded = false
     stream.reconnect({ resetBackoff: wakeRecovery })
+    foregroundReconnectGeneration = stream.getStatus().generation
   }
 
   const recoverNetworkChange = (source: WsNetworkProbeSource) => {
@@ -377,6 +387,16 @@ function createUserWsController(
 
     if (status.isAuthenticated) {
       if (status.isValidating) {
+        if (pendingNetworkValidation === null) {
+          recordClientErrorBreadcrumb(`ws:network_changed:${source}`)
+          validationNeeded = false
+          pendingNetworkValidation = {
+            source,
+            startedAt: analyticsNowMs(),
+            generation: status.generation,
+          }
+          return
+        }
         networkProbeTelemetry.recordSuppressed(source, "suppressed_validating")
         return
       }
@@ -403,6 +423,13 @@ function createUserWsController(
       && connectAttemptStartedAt !== null
       && now - connectAttemptStartedAt < WS_NETWORK_CONNECT_GRACE_MS
     if (isFreshConnecting) {
+      if (source === "native" && foregroundReconnectGeneration === status.generation) {
+        foregroundReconnectGeneration = null
+        recordClientErrorBreadcrumb(`ws:network_changed:${source}`)
+        const cb = currentOptions?.onNetworkChange
+        runLifecycleCallback("network-change", cb ? () => cb({ willReconnect: true }) : undefined)
+        return
+      }
       networkProbeTelemetry.recordSuppressed(source, "suppressed_connecting")
       return
     }
@@ -438,7 +465,9 @@ function createUserWsController(
       refetchUsed = false
       pendingOnlineValidation = false
       pendingNetworkValidation = null
+      pendingNativeNetworkChange = false
       closingSocketGeneration = null
+      foregroundReconnectGeneration = null
       lastHealthyNetworkProbeAt = null
       lastUnauthNetworkRecoveryAt = null
       connectAttemptStartedAt = null
@@ -514,6 +543,9 @@ function createUserWsController(
     }
     connection?.addEventListener?.("change", onBrowserNetworkChange)
 
+    const unregisterProbe = viewerUserId !== null
+      ? registerActiveUserWsNetworkProbe((source) => recoverNetworkChange(source))
+      : () => undefined
     const unlistenNative = listenNativeWindowLifecycle({
       suspended: () => {
         nativeSuspended = true
@@ -524,10 +556,18 @@ function createUserWsController(
         nativeSuspended = false
         reporter.setBackground(isBackground())
         recoverForeground("resume", true, undefined, true)
+        if (!isBackground() && pendingNativeNetworkChange) {
+          pendingNativeNetworkChange = false
+          recoverNetworkChange("native")
+        }
       },
       networkChanged: () => {
         lastNetworkFingerprint = readNetworkFingerprint()
         clearNetworkDebounce()
+        if (isBackground() && !nativeSuspended) {
+          pendingNativeNetworkChange = true
+          return
+        }
         recoverNetworkChange("native")
       },
     })
@@ -536,8 +576,15 @@ function createUserWsController(
     const docEvents: ReadonlyArray<readonly [string, EventListener]> = [
       ["visibilitychange", () => {
         reporter.setBackground(isBackground())
-        if (isBackground()) suspend(false)
-        else recoverForeground("visibility", false)
+        if (isBackground()) {
+          suspend(false)
+          return
+        }
+        recoverForeground("visibility", false)
+        if (pendingNativeNetworkChange) {
+          pendingNativeNetworkChange = false
+          recoverNetworkChange("native")
+        }
       }],
       ["freeze", () => {
         frozen = true
@@ -578,6 +625,7 @@ function createUserWsController(
     }, WS_FOREGROUND_SENTINEL_INTERVAL_MS)
 
     return () => {
+      unregisterProbe()
       setActiveOwnerWsSender(null)
       reporter.dispose()
       activityReporter = null
@@ -588,7 +636,9 @@ function createUserWsController(
       lastUnauthNetworkRecoveryAt = null
       connectAttemptStartedAt = null
       pendingNetworkValidation = null
+      pendingNativeNetworkChange = false
       closingSocketGeneration = null
+      foregroundReconnectGeneration = null
       pendingOnlineValidation = false
       networkProbeTelemetry.flush()
       nativeSuspended = false
@@ -622,6 +672,8 @@ function createUserWsController(
     },
   }
 }
+
+export { triggerActiveUserWsNetworkProbe }
 
 export function useUserWs(
   onMessage: (

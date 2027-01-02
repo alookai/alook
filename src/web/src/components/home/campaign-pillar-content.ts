@@ -10,6 +10,7 @@ import type { CampaignLandingVariant } from "./campaign-landing-content"
 const CAMPAIGN_PILLAR_LAST_MODIFIED = "2026-12-21"
 const GEO_BATCH1_PILLAR_LAST_MODIFIED = "2026-12-29"
 const MULTIPLAYER_AI_PILLAR_LAST_MODIFIED = "2027-01-01"
+const CHATGPT_GROUP_CHAT_PILLAR_LAST_MODIFIED = "2027-01-02"
 
 type CampaignComparisonRow = {
   readonly factor: string
@@ -68,6 +69,7 @@ export type CampaignPillarContent = {
     readonly lead: string
     readonly items: readonly CampaignWorkflowItem[]
   }
+  readonly setupStepsFirst?: boolean
   readonly setupSteps?: {
     readonly eyebrow: string
     readonly heading: string
@@ -562,7 +564,8 @@ const CLAUDE_GROUP_CHAT_PILLAR: CampaignPillarContent = {
 }
 
 const CHATGPT_GROUP_CHAT_PILLAR: CampaignPillarContent = {
-  lastModified: GEO_BATCH1_PILLAR_LAST_MODIFIED,
+  lastModified: CHATGPT_GROUP_CHAT_PILLAR_LAST_MODIFIED,
+  setupStepsFirst: true,
   breadcrumbLabel: m.nav_chatgpt_group_chat(),
   opener: {
     eyebrow: m.campaign_chatgpt_pillar_opener_eyebrow(),
@@ -723,10 +726,10 @@ const CHATGPT_GROUP_CHAT_PILLAR: CampaignPillarContent = {
         crossZone: true,
       },
       {
-        href: "/tools/codex-config-generator",
+        href: "/ai-team-chat",
         title: m.campaign_chatgpt_pillar_rel_4_title(),
         summary: m.campaign_chatgpt_pillar_rel_4_summary(),
-        kind: m.agents_detail_badge_free_tool(),
+        kind: m.nav_footer_col_solutions(),
         crossZone: false,
       },
     ],

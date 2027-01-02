@@ -8,6 +8,7 @@ import {
 import { discoverDocumentUpdate, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { reportClientError } from "@/lib/client-errors"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
+import { triggerActiveUserWsNetworkProbe } from "@/lib/ws-network-probe-bridge"
 import { isOwnerSignCancelled, needsLazyOwnerSigning, stripOwnerSignContext } from "@/lib/owner-auth/sign-context"
 import {
   ApiError, formatApiError, getErrorMessage, isAbortError, UnauthorizedError,
@@ -201,6 +202,17 @@ const webTransport = createAlookTransport({
     onParseError: () => triggerServiceWorkerUpdateBestEffort(),
     onRequestError: (error, context) => {
       reportApiRequestFailure(error, context)
+      const method = context.method.toUpperCase()
+      const pathname = normalizeApiPathname(context.path)
+      if (
+        error.status === 0
+        && method !== "GET"
+        && method !== "HEAD"
+        && method !== "OPTIONS"
+        && !isTelemetrySelfPath(pathname)
+      ) {
+        triggerActiveUserWsNetworkProbe("mutation_timeout")
+      }
     },
 
     onUnauthorized: async ({ endpoint, authenticationAccount, requestOnUnauthorized, traceId, isJson }) => {

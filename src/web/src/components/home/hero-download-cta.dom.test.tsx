@@ -495,56 +495,62 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     expect(screen.getByTestId("custom-size")).toHaveTextContent("~10 MB")
   })
 
-  it("appends ?ref before hash on /download fallback links without mutating direct installer URLs", () => {
-    mocks.downloadEnvironment = { platform: "macos", architecture: "arm64" }
-    mocks.catalogInstallers = []
+  it.each([
+    "multiplayer_ai_host",
+    "chatgpt_group_chat_host",
+  ] as const)(
+    "appends ?ref=%s before hash on /download fallback links without mutating direct installer URLs",
+    (hostRef) => {
+      mocks.downloadEnvironment = { platform: "macos", architecture: "arm64" }
+      mocks.catalogInstallers = []
 
-    const { rerender } = render(
-      <div onClick={(event) => event.preventDefault()}>
-        <HeroDownloadCta
-          surface="multiplayer_ai_host"
-          downloadRef="multiplayer_ai_host"
-          testId="ref-download-cta"
-        />
-      </div>,
-    )
+      const { rerender } = render(
+        <div onClick={(event) => event.preventDefault()}>
+          <HeroDownloadCta
+            surface={hostRef}
+            downloadRef={hostRef}
+            testId="ref-download-cta"
+          />
+        </div>,
+      )
 
-    const cta = screen.getByTestId("ref-download-cta")
-    expect(cta).toHaveAttribute("href", "/download?ref=multiplayer_ai_host#macos")
-    fireEvent.click(cta)
-    expect(mocks.trackDesktopDownloadClicked).toHaveBeenCalledWith({
-      surface: "multiplayer_ai_host",
-      platform: "macos",
-      delivery: "download_page",
-    })
+      const cta = screen.getByTestId("ref-download-cta")
+      expect(cta).toHaveAttribute("href", `/download?ref=${hostRef}#macos`)
+      fireEvent.click(cta)
+      expect(mocks.trackDesktopDownloadClicked).toHaveBeenCalledWith({
+        surface: hostRef,
+        platform: "macos",
+        delivery: "download_page",
+      })
 
-    const directUrl = "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_aarch64.dmg"
-    mocks.catalogInstallers = [{ id: "mac-arm", version: "0.2.0", url: directUrl, bytes: 10_000_000 }]
-    fireEvent.pointerEnter(cta)
-    rerender(
-      <div onClick={(event) => event.preventDefault()}>
-        <HeroDownloadCta
-          surface="multiplayer_ai_host"
-          downloadRef="multiplayer_ai_host"
-          testId="ref-download-cta"
-        />
-      </div>,
-    )
-    expect(cta).toHaveAttribute("href", directUrl)
+      const directUrl = "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_aarch64.dmg"
+      mocks.catalogInstallers = [{ id: "mac-arm", version: "0.2.0", url: directUrl, bytes: 10_000_000 }]
+      fireEvent.pointerEnter(cta)
+      rerender(
+        <div onClick={(event) => event.preventDefault()}>
+          <HeroDownloadCta
+            surface={hostRef}
+            downloadRef={hostRef}
+            testId="ref-download-cta"
+          />
+        </div>,
+      )
+      expect(cta).toHaveAttribute("href", directUrl)
 
-    mocks.downloadEnvironment = { platform: "unknown", architecture: "unknown" }
-    mocks.catalogInstallers = []
-    rerender(
-      <div onClick={(event) => event.preventDefault()}>
-        <HeroDownloadCta
-          surface="multiplayer_ai_host"
-          downloadRef="multiplayer_ai_host"
-          testId="ref-download-cta"
-        />
-      </div>,
-    )
-    expect(cta).toHaveAttribute("href", "/download?ref=multiplayer_ai_host")
-  })
+      mocks.downloadEnvironment = { platform: "unknown", architecture: "unknown" }
+      mocks.catalogInstallers = []
+      rerender(
+        <div onClick={(event) => event.preventDefault()}>
+          <HeroDownloadCta
+            surface={hostRef}
+            downloadRef={hostRef}
+            testId="ref-download-cta"
+          />
+        </div>,
+      )
+      expect(cta).toHaveAttribute("href", `/download?ref=${hostRef}`)
+    },
+  )
 
   it("keeps Blog download CTAs unlocalized under non-English cookies while localizing main-zone CTAs", () => {
     mocks.downloadEnvironment = { platform: "unknown", architecture: "unknown" }

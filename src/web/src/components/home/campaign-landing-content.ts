@@ -1,5 +1,5 @@
 import * as m from "#paraglide/messages"
-import { LANDING_HERO, type LandingValue } from "./landing-content"
+import type { LandingValue } from "./landing-content"
 import type { LandingHeroCtaOverrides } from "./landing-page"
 import {
   MULTIPLAYER_AI_HERO,
@@ -91,7 +91,19 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
       subline: m.campaign_chatgpt_hero_subline(),
       loggedOutCta: m.common_action_start_free(),
       loggedInCta: m.common_open_alook(),
-      trustPoints: LANDING_HERO.trustPoints,
+      trustPoints: [
+        m.campaign_chatgpt_hero_trust_free(),
+        m.campaign_chatgpt_hero_trust_codex(),
+        m.campaign_chatgpt_hero_trust_invite(),
+      ],
+      desktopBenefitNote: m.campaign_chatgpt_desktop_benefit(),
+      desktopDownloadSurface: "chatgpt_group_chat_host",
+      desktopDownloadRef: "chatgpt_group_chat_host",
+      webCtaLabel: m.campaign_chatgpt_web_cta(),
+      webCtaHref: "/sign-in?ref=chatgpt_group_chat_web",
+      webCtaName: "chatgpt_group_chat_web",
+      wrapCtaRow: true,
+      expectationNote: m.campaign_chatgpt_hero_role_note(),
     },
     demoHeading: {
       lead: m.campaign_chatgpt_demo_lead(),

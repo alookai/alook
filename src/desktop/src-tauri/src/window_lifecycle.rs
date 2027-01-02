@@ -25,6 +25,7 @@ pub struct WindowLifecycleListenResult {
 struct WindowLifecycleCore<T> {
     window_suspended: bool,
     os_suspended: bool,
+    pending_network_changed: bool,
     listeners: CurrentListener<T>,
     last_network_changed_at: Option<Instant>,
 }
@@ -34,6 +35,7 @@ impl<T> Default for WindowLifecycleCore<T> {
         Self {
             window_suspended: false,
             os_suspended: false,
+            pending_network_changed: false,
             listeners: CurrentListener::default(),
             last_network_changed_at: None,
         }
@@ -59,29 +61,51 @@ impl<T> WindowLifecycleCore<T> {
 
     fn retire(&mut self) {
         self.listeners.retire();
+        self.pending_network_changed = false;
     }
 
-    fn emit_state(&mut self, suspended: bool, send: impl FnOnce(&T, WindowLifecycleEvent) -> bool) {
+    fn emit_state_at(
+        &mut self,
+        suspended: bool,
+        now: Instant,
+        mut send: impl FnMut(&T, WindowLifecycleEvent) -> bool,
+    ) {
         let event = if suspended {
             WindowLifecycleEvent::Suspended
         } else {
             WindowLifecycleEvent::Resumed
         };
         self.listeners.notify(|channel| send(channel, event));
+        if !suspended && std::mem::take(&mut self.pending_network_changed) {
+            self.last_network_changed_at = Some(now);
+            self.listeners
+                .notify(|channel| send(channel, WindowLifecycleEvent::NetworkChanged));
+        }
     }
 
     #[cfg(any(mobile, test))]
-    fn record(&mut self, suspended: bool, send: impl FnOnce(&T, WindowLifecycleEvent) -> bool) {
+    fn record_at(
+        &mut self,
+        suspended: bool,
+        now: Instant,
+        send: impl FnMut(&T, WindowLifecycleEvent) -> bool,
+    ) {
         self.window_suspended = suspended;
         self.os_suspended = false;
-        self.emit_state(suspended, send);
+        self.emit_state_at(suspended, now, send);
+    }
+
+    #[cfg(any(mobile, test))]
+    fn record(&mut self, suspended: bool, send: impl FnMut(&T, WindowLifecycleEvent) -> bool) {
+        self.record_at(suspended, Instant::now(), send);
     }
 
     #[cfg(any(desktop, test))]
-    fn record_transition(
+    fn record_transition_at(
         &mut self,
         suspended: bool,
-        send: impl FnOnce(&T, WindowLifecycleEvent) -> bool,
+        now: Instant,
+        send: impl FnMut(&T, WindowLifecycleEvent) -> bool,
     ) -> bool {
         let prev = self.is_suspended();
         self.window_suspended = suspended;
@@ -89,34 +113,54 @@ impl<T> WindowLifecycleCore<T> {
         if prev == next {
             return false;
         }
-        self.emit_state(next, send);
+        self.emit_state_at(next, now, send);
         true
     }
 
+    #[cfg(any(desktop, test))]
+    fn record_transition(
+        &mut self,
+        suspended: bool,
+        send: impl FnMut(&T, WindowLifecycleEvent) -> bool,
+    ) -> bool {
+        self.record_transition_at(suspended, Instant::now(), send)
+    }
+
     #[cfg(any(target_os = "linux", test))]
-    fn record_os_transition(
+    fn record_os_transition_at(
         &mut self,
         os_suspended: bool,
-        send: impl FnOnce(&T, WindowLifecycleEvent) -> bool,
+        now: Instant,
+        send: impl FnMut(&T, WindowLifecycleEvent) -> bool,
     ) -> (bool, bool) {
         let os_resumed = self.os_suspended && !os_suspended;
         let prev = self.is_suspended();
         self.os_suspended = os_suspended;
         let next = self.is_suspended();
         if prev != next {
-            self.emit_state(next, send);
+            self.emit_state_at(next, now, send);
             (true, os_resumed)
         } else {
             (false, os_resumed)
         }
     }
 
+    #[cfg(any(target_os = "linux", test))]
+    fn record_os_transition(
+        &mut self,
+        os_suspended: bool,
+        send: impl FnMut(&T, WindowLifecycleEvent) -> bool,
+    ) -> (bool, bool) {
+        self.record_os_transition_at(os_suspended, Instant::now(), send)
+    }
+
     fn record_network_changed_at(
         &mut self,
         now: Instant,
-        send: impl FnOnce(&T, WindowLifecycleEvent) -> bool,
+        mut send: impl FnMut(&T, WindowLifecycleEvent) -> bool,
     ) -> bool {
         if self.is_suspended() {
+            self.pending_network_changed = true;
             return false;
         }
         if self
@@ -402,15 +446,34 @@ mod tests {
             ]
         );
 
-        // Resuming allows subsequent network_changed delivery again.
+        // Resuming drains the latched network_changed right after Resumed and arms debounce.
         let resumed_events = Rc::new(RefCell::new(Vec::new()));
         core.listen(resumed_events.clone());
-        core.record(false, |sink, event| {
+        let t_resume = t0 + NETWORK_CHANGE_DEBOUNCE * 2;
+        core.record_at(false, t_resume, |sink, event| {
             sink.borrow_mut().push(event);
             true
         });
+        assert_eq!(
+            *resumed_events.borrow(),
+            vec![
+                WindowLifecycleEvent::Resumed,
+                WindowLifecycleEvent::NetworkChanged,
+            ]
+        );
+        // Post-resume bounce inside 500ms debounce window is suppressed.
+        assert!(!core.record_network_changed_at(
+            t_resume + NETWORK_CHANGE_DEBOUNCE - Duration::from_millis(1),
+            |sink, event| {
+                sink.borrow_mut().push(event);
+                true
+            }
+        ));
+        assert_eq!(resumed_events.borrow().len(), 2);
+
+        // Once debounce elapses, subsequent foreground network_changed delivers normally.
         assert!(core.record_network_changed_at(
-            t0 + NETWORK_CHANGE_DEBOUNCE,
+            t_resume + NETWORK_CHANGE_DEBOUNCE,
             |sink, event| {
                 sink.borrow_mut().push(event);
                 true
@@ -421,16 +484,17 @@ mod tests {
             vec![
                 WindowLifecycleEvent::Resumed,
                 WindowLifecycleEvent::NetworkChanged,
+                WindowLifecycleEvent::NetworkChanged,
             ]
         );
 
-        // OS-level suspension (screen lock / sleep) also suppresses network_changed.
-        core.record_os_transition(true, |sink, event| {
+        // OS-level suspension (screen lock / sleep) also suppresses immediate delivery.
+        core.record_os_transition_at(true, t_resume + NETWORK_CHANGE_DEBOUNCE, |sink, event| {
             sink.borrow_mut().push(event);
             true
         });
         assert!(!core.record_network_changed_at(
-            t0 + NETWORK_CHANGE_DEBOUNCE * 2,
+            t_resume + NETWORK_CHANGE_DEBOUNCE * 2,
             |sink, event| {
                 sink.borrow_mut().push(event);
                 true
@@ -442,9 +506,146 @@ mod tests {
             vec![
                 WindowLifecycleEvent::Resumed,
                 WindowLifecycleEvent::NetworkChanged,
+                WindowLifecycleEvent::NetworkChanged,
                 WindowLifecycleEvent::Suspended,
             ]
         );
+    }
+
+    #[test]
+    fn latched_background_network_changes_coalesce_across_all_resume_paths_and_clear_on_retire() {
+        let t0 = Instant::now();
+
+        // 1. Mobile record_at: multiple suspended network changes + redundant record(true) coalesce into one drain.
+        let mut mobile = WindowLifecycleCore::<Rc<RefCell<Vec<WindowLifecycleEvent>>>>::default();
+        let mobile_events = Rc::new(RefCell::new(Vec::new()));
+        mobile.listen(mobile_events.clone());
+        mobile.record_at(true, t0, |s, e| {
+            s.borrow_mut().push(e);
+            true
+        });
+        assert!(!mobile.record_network_changed_at(t0 + Duration::from_millis(10), |s, e| {
+            s.borrow_mut().push(e);
+            true
+        }));
+        assert!(!mobile.record_network_changed_at(t0 + Duration::from_millis(20), |s, e| {
+            s.borrow_mut().push(e);
+            true
+        }));
+        // Redundant suspended event preserves latch.
+        mobile.record_at(true, t0 + Duration::from_millis(30), |s, e| {
+            s.borrow_mut().push(e);
+            true
+        });
+        mobile.record_at(false, t0 + Duration::from_millis(100), |s, e| {
+            s.borrow_mut().push(e);
+            true
+        });
+        assert_eq!(
+            *mobile_events.borrow(),
+            vec![
+                WindowLifecycleEvent::Suspended,
+                WindowLifecycleEvent::Suspended,
+                WindowLifecycleEvent::Resumed,
+                WindowLifecycleEvent::NetworkChanged,
+            ]
+        );
+
+        // 2. Desktop record_transition_at + Linux combined suspend preserves latch until both clear.
+        let mut linux = WindowLifecycleCore::<Rc<RefCell<Vec<WindowLifecycleEvent>>>>::default();
+        let linux_events = Rc::new(RefCell::new(Vec::new()));
+        linux.listen(linux_events.clone());
+        assert_eq!(
+            linux.record_os_transition_at(true, t0, |s, e| {
+                s.borrow_mut().push(e);
+                true
+            }),
+            (true, false)
+        );
+        assert!(!linux.record_transition_at(true, t0 + Duration::from_millis(5), |s, e| {
+            s.borrow_mut().push(e);
+            true
+        }));
+        assert!(!linux.record_network_changed_at(t0 + Duration::from_millis(15), |s, e| {
+            s.borrow_mut().push(e);
+            true
+        }));
+        // OS unlock while window is still hidden keeps latch pending.
+        assert_eq!(
+            linux.record_os_transition_at(false, t0 + Duration::from_millis(25), |s, e| {
+                s.borrow_mut().push(e);
+                true
+            }),
+            (false, true)
+        );
+        assert_eq!(*linux_events.borrow(), vec![WindowLifecycleEvent::Suspended]);
+        // Showing window now emits Resumed then drained NetworkChanged.
+        assert!(linux.record_transition_at(false, t0 + Duration::from_millis(50), |s, e| {
+            s.borrow_mut().push(e);
+            true
+        }));
+        assert_eq!(
+            *linux_events.borrow(),
+            vec![
+                WindowLifecycleEvent::Suspended,
+                WindowLifecycleEvent::Resumed,
+                WindowLifecycleEvent::NetworkChanged,
+            ]
+        );
+
+        // 3. Pure OS suspend -> OS resume drains latched NetworkChanged directly.
+        let mut os_only = WindowLifecycleCore::<Rc<RefCell<Vec<WindowLifecycleEvent>>>>::default();
+        let os_events = Rc::new(RefCell::new(Vec::new()));
+        os_only.listen(os_events.clone());
+        os_only.record_os_transition_at(true, t0, |s, e| {
+            s.borrow_mut().push(e);
+            true
+        });
+        assert!(!os_only.record_network_changed_at(t0 + Duration::from_millis(5), |s, e| {
+            s.borrow_mut().push(e);
+            true
+        }));
+        assert_eq!(
+            os_only.record_os_transition_at(false, t0 + Duration::from_millis(50), |s, e| {
+                s.borrow_mut().push(e);
+                true
+            }),
+            (true, true)
+        );
+        assert_eq!(
+            *os_events.borrow(),
+            vec![
+                WindowLifecycleEvent::Suspended,
+                WindowLifecycleEvent::Resumed,
+                WindowLifecycleEvent::NetworkChanged,
+            ]
+        );
+
+        // 4. retire() clears pending_network_changed so a navigated document does not get stale events.
+        let mut nav = WindowLifecycleCore::<Rc<RefCell<Vec<WindowLifecycleEvent>>>>::default();
+        nav.listen(Rc::new(RefCell::new(Vec::new())));
+        nav.record_at(true, t0, |_, _| true);
+        assert!(!nav.record_network_changed_at(t0 + Duration::from_millis(10), |_, _| true));
+        nav.retire();
+        let post_nav = Rc::new(RefCell::new(Vec::new()));
+        nav.listen(post_nav.clone());
+        nav.record_at(false, t0 + Duration::from_millis(50), |s, e| {
+            s.borrow_mut().push(e);
+            true
+        });
+        assert_eq!(*post_nav.borrow(), vec![WindowLifecycleEvent::Resumed]);
+
+        // 5. Failed send on Resumed retires channel before drained NetworkChanged is attempted.
+        let mut broken = WindowLifecycleCore::<u8>::default();
+        broken.listen(1);
+        broken.record_at(true, t0, |_, _| true);
+        assert!(!broken.record_network_changed_at(t0 + Duration::from_millis(10), |_, _| true));
+        let mut seen = Vec::new();
+        broken.record_at(false, t0 + Duration::from_millis(20), |_, e| {
+            seen.push(e);
+            false
+        });
+        assert_eq!(seen, vec![WindowLifecycleEvent::Resumed]);
     }
 
     #[test]

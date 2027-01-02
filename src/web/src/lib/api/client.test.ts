@@ -905,4 +905,30 @@ describe("API request failure auto-telemetry", () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it("triggers mutation_timeout WS probe only on non-GET non-telemetry status 0 errors", async () => {
+    const { registerActiveUserWsNetworkProbe } = await import("@/lib/ws-network-probe-bridge")
+    const { apiFetch } = await import("./client")
+    const probe = vi.fn()
+    const unregister = registerActiveUserWsNetworkProbe(probe)
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Load failed")))
+
+    try {
+      await expect(apiFetch("/api/community/channels/c1/messages", { method: "POST", body: "{}" }))
+        .rejects.toMatchObject({ status: 0 })
+      expect(probe).toHaveBeenCalledTimes(1)
+      expect(probe).toHaveBeenCalledWith("mutation_timeout")
+
+      // GET, OPTIONS, and telemetry paths do not trigger mutation_timeout probe.
+      probe.mockClear()
+      await expect(apiFetch("/api/community/bots", { method: "GET" })).rejects.toMatchObject({ status: 0 })
+      await expect(apiFetch("/api/community/bots", { method: "OPTIONS" })).rejects.toMatchObject({ status: 0 })
+      await expect(apiFetch("/api/analytics/events", { method: "POST", body: "{}" }))
+        .rejects.toMatchObject({ status: 0 })
+      expect(probe).not.toHaveBeenCalled()
+    } finally {
+      unregister()
+      vi.unstubAllGlobals()
+    }
+  })
 })
