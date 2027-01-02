@@ -1,10 +1,12 @@
 "use client"
+import type { AlookUploadProgressHooks } from "@alook/sdk/transport"
 import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import {
   buildAttachmentUploadFormData, isVideoThumbnailRejectError,
   type UploadFileArgs, type UploadFileResult, type UploadTarget,
 } from "@/lib/community/media/attachment-upload"
 import { ApiError, isAbortError } from "@/lib/errors"
+import { triggerActiveUserWsNetworkProbe } from "@/lib/ws-network-probe-bridge"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 
@@ -23,9 +25,39 @@ const ATTACHMENT_UPLOAD_BASE_TIMEOUT_MS = 30_000
 const ATTACHMENT_UPLOAD_MAX_TIMEOUT_MS = 180_000
 const ATTACHMENT_UPLOAD_TIMEOUT_BYTES_STEP = 256 * 1024
 const ATTACHMENT_UPLOAD_TIMEOUT_STEP_MS = 1_000
+const ATTACHMENT_UPLOAD_STALL_TIMEOUT_MS = 10_000
+const ATTACHMENT_UPLOAD_RESPONSE_TIMEOUT_MS = 12_000
 const ATTACHMENT_UPLOAD_SMALL_TIMEOUT_RETRY_MAX_BYTES = 10 * 1024 * 1024
 const ATTACHMENT_UPLOAD_RETRY_BACKOFF_MS = 350
 const ATTACHMENT_UPLOAD_MAX_RETRIES = 1
+
+type UploadTimeoutReason = "upload_stall" | "upload_response_timeout" | "upload_budget_timeout"
+
+type TaggedUploadTimeoutError = DOMException & {
+  uploadTimeoutReason: UploadTimeoutReason
+}
+
+function createUploadTimeoutError(reason: UploadTimeoutReason): TaggedUploadTimeoutError {
+  const message = reason === "upload_stall"
+    ? "Attachment upload stalled"
+    : reason === "upload_response_timeout"
+      ? "Attachment upload response timed out"
+      : "Attachment upload timed out"
+  const error = new DOMException(message, "TimeoutError") as TaggedUploadTimeoutError
+  error.uploadTimeoutReason = reason
+  return error
+}
+
+function resolveUploadAnalyticsErrorCode(error: unknown): string | undefined {
+  if (error && typeof error === "object" && "uploadTimeoutReason" in error) {
+    const reason = (error as { uploadTimeoutReason?: unknown }).uploadTimeoutReason
+    if (typeof reason === "string") return reason
+  }
+  if (error instanceof ApiError && error.status === 0) {
+    return error.kind === "timeout" ? "upload_budget_timeout" : "network_error"
+  }
+  return undefined
+}
 
 function computeUploadTimeoutMs(payloadSizeBytes: number): number {
   const safeBytes = Math.max(0, payloadSizeBytes)
@@ -62,28 +94,85 @@ function sleepWithSignal(ms: number, signal: AbortSignal | undefined): Promise<v
 async function runUploadAttemptWithTimeout<T>(
   callerSignal: AbortSignal | undefined,
   timeoutMs: number,
+  enableProgressWatchdog: boolean,
   assertEligible: () => void,
-  run: (signal: AbortSignal) => Promise<T>,
+  run: (signal: AbortSignal, uploadProgress?: AlookUploadProgressHooks) => Promise<T>,
 ): Promise<T> {
   if (callerSignal?.aborted) throw callerSignal.reason ?? new DOMException("Aborted", "AbortError")
   const controller = new AbortController()
-  let timedOut = false
-  const onCallerAbort = () => controller.abort(callerSignal?.reason)
+  let timeoutReason: UploadTimeoutReason | null = null
+  let stallTimer: ReturnType<typeof setTimeout> | null = null
+  let responseTimer: ReturnType<typeof setTimeout> | null = null
+  let lastLoaded = 0
+  let uploadCompleted = false
+
+  const clearWatchdogTimers = () => {
+    if (stallTimer !== null) {
+      clearTimeout(stallTimer)
+      stallTimer = null
+    }
+    if (responseTimer !== null) {
+      clearTimeout(responseTimer)
+      responseTimer = null
+    }
+  }
+
+  const triggerTimeout = (reason: UploadTimeoutReason) => {
+    if (timeoutReason !== null || callerSignal?.aborted) return
+    timeoutReason = reason
+    clearWatchdogTimers()
+    controller.abort(createUploadTimeoutError(reason))
+  }
+
+  const armStallTimer = () => {
+    if (stallTimer !== null) clearTimeout(stallTimer)
+    stallTimer = setTimeout(() => triggerTimeout("upload_stall"), ATTACHMENT_UPLOAD_STALL_TIMEOUT_MS)
+  }
+
+  const onCallerAbort = () => {
+    clearWatchdogTimers()
+    controller.abort(callerSignal?.reason)
+  }
   callerSignal?.addEventListener("abort", onCallerAbort, { once: true })
-  const timer = setTimeout(() => {
-    timedOut = true
-    controller.abort(new DOMException("Attachment upload timed out", "TimeoutError"))
-  }, timeoutMs)
+  const budgetTimer = setTimeout(() => triggerTimeout("upload_budget_timeout"), timeoutMs)
+
+  let uploadProgress: AlookUploadProgressHooks | undefined
+  if (enableProgressWatchdog) {
+    armStallTimer()
+    uploadProgress = {
+      onProgress: (loaded) => {
+        if (uploadCompleted || timeoutReason !== null || callerSignal?.aborted) return
+        if (loaded > lastLoaded) {
+          lastLoaded = loaded
+          armStallTimer()
+        }
+      },
+      onUploadComplete: () => {
+        if (uploadCompleted || timeoutReason !== null || callerSignal?.aborted) return
+        uploadCompleted = true
+        if (stallTimer !== null) {
+          clearTimeout(stallTimer)
+          stallTimer = null
+        }
+        responseTimer = setTimeout(
+          () => triggerTimeout("upload_response_timeout"),
+          ATTACHMENT_UPLOAD_RESPONSE_TIMEOUT_MS,
+        )
+      },
+    }
+  }
+
   try {
-    return await run(controller.signal)
+    return await run(controller.signal, uploadProgress)
   } catch (error) {
-    if (timedOut && !callerSignal?.aborted) {
+    if (timeoutReason !== null && !callerSignal?.aborted) {
       assertEligible()
-      throw new DOMException("Attachment upload timed out", "TimeoutError")
+      throw createUploadTimeoutError(timeoutReason)
     }
     throw error
   } finally {
-    clearTimeout(timer)
+    clearTimeout(budgetTimer)
+    clearWatchdogTimers()
     callerSignal?.removeEventListener("abort", onCallerAbort)
   }
 }
@@ -100,14 +189,17 @@ async function executeAttachmentUploadWithRetry<T>({
   height,
   displayMode,
   callerSignal,
+  enableProgressWatchdog = false,
   checkEligible,
   send,
 }: Pick<UploadFileArgs, "file" | "builtinMemeSlug" | "thumbnailBlob" | "width" | "height" | "displayMode"> & {
   callerSignal?: AbortSignal
+  enableProgressWatchdog?: boolean
   checkEligible: () => void
   send: (
     body: FormData | { builtinMemeSlug: NonNullable<UploadFileArgs["builtinMemeSlug"]> },
     signal: AbortSignal,
+    uploadProgress?: AlookUploadProgressHooks,
   ) => Promise<T>
 }): Promise<T> {
   const payloadSizeBytes = builtinMemeSlug ? 0 : file.size + (thumbnailBlob?.size ?? 0)
@@ -121,8 +213,9 @@ async function executeAttachmentUploadWithRetry<T>({
       return await runUploadAttemptWithTimeout(
         callerSignal,
         timeoutMs,
+        enableProgressWatchdog && !builtinMemeSlug,
         checkEligible,
-        (signal) => send(buildBody(), signal),
+        (signal, uploadProgress) => send(buildBody(), signal, uploadProgress),
       )
     } catch (error) {
       if (!builtinMemeSlug && isVideoThumbnailRejectError(error, file, effectiveThumb)) {
@@ -130,6 +223,9 @@ async function executeAttachmentUploadWithRetry<T>({
         attempt -= 1
         checkEligible()
         continue
+      }
+      if (error && typeof error === "object" && "name" in error && error.name === "TimeoutError") {
+        triggerActiveUserWsNetworkProbe("mutation_timeout")
       }
       if (attempt >= ATTACHMENT_UPLOAD_MAX_RETRIES || !isRetryableUploadError(error, payloadSizeBytes)) throw error
       checkEligible()
@@ -160,7 +256,7 @@ export function uploadAttachmentsWithRetry<T>(
       checkEligible,
       send,
     }),
-    { surface },
+    { surface, errorCode: resolveUploadAnalyticsErrorCode },
   ))
 }
 
@@ -188,14 +284,19 @@ export function useUploadFile(options: { gcTime?: number } = {}) {
           height,
           displayMode,
           callerSignal,
+          enableProgressWatchdog: !builtinMemeSlug,
           checkEligible,
-          send: (body, signal) => origin.runWith(
+          send: (body, signal, uploadProgress) => origin.runWith(
             original,
-            (opts) => webSdk.channels.uploadAttachment<UploadFileResult>(targetId, body, opts),
+            (opts) => webSdk.channels.uploadAttachment<UploadFileResult>(
+              targetId,
+              body,
+              uploadProgress ? { ...opts, uploadProgress } : opts,
+            ),
             { signal, assertActive: assertEligible },
           ),
         }),
-        { surface: isSticker ? "sticker" : "file" },
+        { surface: isSticker ? "sticker" : "file", errorCode: resolveUploadAnalyticsErrorCode },
       )
       if (isSticker) trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: "composer", target: "sticker_meme" })
       return result

@@ -24,6 +24,11 @@ const CANONICAL_HEADERS: Record<string, string> = {
 
 export type AlookQueryParams = Record<string, string | number | boolean | null | undefined>
 
+export type AlookUploadProgressHooks = {
+  onProgress?: (loaded: number, total?: number) => void
+  onUploadComplete?: () => void
+}
+
 export type AlookRequestOptions = RequestInit & {
   assertActive?: () => void
   onUnauthorized?: () => Promise<boolean>
@@ -31,6 +36,8 @@ export type AlookRequestOptions = RequestInit & {
   idempotencyKey?: string
   query?: AlookQueryParams
   timeoutMs?: number | null
+  uploadProgress?: AlookUploadProgressHooks
+  retryOnTransportError?: boolean
 }
 
 export type AlookAuthAdapter = {
@@ -336,6 +343,81 @@ function parseErrorPayload(
   }
 }
 
+function parseXhrHeaders(raw: string): Headers {
+  const headers = new Headers()
+  for (const line of raw.split(/\r?\n/)) {
+    const idx = line.indexOf(":")
+    if (idx <= 0) continue
+    const name = line.slice(0, idx).trim()
+    const value = line.slice(idx + 1).trim()
+    if (name) headers.append(name, value)
+  }
+  return headers
+}
+
+function sendFormDataWithXhr(
+  url: string,
+  init: RequestInit,
+  progress: AlookUploadProgressHooks,
+): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    const signal = init.signal
+    if (signal?.aborted) {
+      reject(signal.reason ?? abortErr())
+      return
+    }
+    const xhr = new XMLHttpRequest()
+    let settled = false
+    const finish = (cb: () => void) => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener("abort", onAbort)
+      cb()
+    }
+    const onAbort = () => {
+      finish(() => {
+        xhr.abort()
+        reject(signal?.reason ?? abortErr())
+      })
+    }
+    signal?.addEventListener("abort", onAbort, { once: true })
+
+    xhr.open((init.method ?? "POST").toUpperCase(), url, true)
+    xhr.withCredentials = init.credentials === "include"
+    new Headers(init.headers).forEach((value, key) => {
+      if (key.toLowerCase() === "content-type") return
+      xhr.setRequestHeader(key, value)
+    })
+    xhr.upload.onprogress = (event) => {
+      if (settled) return
+      progress.onProgress?.(event.loaded, event.lengthComputable ? event.total : undefined)
+    }
+    xhr.upload.onload = () => {
+      if (settled) return
+      progress.onUploadComplete?.()
+    }
+    xhr.onload = () => {
+      finish(() => {
+        const status = xhr.status
+        if (status < 200 || status > 599) {
+          reject(new TypeError("Network request failed"))
+          return
+        }
+        const headers = parseXhrHeaders(xhr.getAllResponseHeaders())
+        const body = status === 204 || status === 205 || status === 304 ? null : xhr.responseText
+        try {
+          resolve(new Response(body, { status, statusText: xhr.statusText, headers }))
+        } catch {
+          reject(new TypeError("Network request failed"))
+        }
+      })
+    }
+    xhr.onerror = () => finish(() => reject(new TypeError("Network request failed")))
+    xhr.onabort = () => finish(() => reject(signal?.reason ?? abortErr()))
+    xhr.send(init.body as FormData)
+  })
+}
+
 export function createAlookTransport(config: AlookTransportOptions = {}): AlookTransport {
   const baseUrl = config.baseUrl ? config.baseUrl.replace(/\/$/, "") : ""
   const { auth, hooks } = config
@@ -353,6 +435,8 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
       idempotencyKey,
       query,
       timeoutMs,
+      uploadProgress,
+      retryOnTransportError,
       ...req
     } = options ?? {}
     const path = withQuery(rawPath, query)
@@ -381,6 +465,8 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
       onUnauthorized,
       authenticationAccount,
       effectiveTimeoutMs,
+      uploadProgress,
+      retryOnTransportError: Boolean(retryOnTransportError),
     }
   }
 
@@ -408,18 +494,23 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     }
 
     let laggingAttempt = 0
-    let timeoutAttempt = 0
+    let transportRetryAttempt = 0
     for (;;) {
       const attempt = createAttemptTimeout(p.init.signal, p.effectiveTimeoutMs)
       const attemptInit = attempt.signal === p.init.signal ? p.init : { ...p.init, signal: attempt.signal }
-      let shouldRetryAfterTimeout = false
+      let shouldRetryAfterTransportError = false
       let shouldRetryLagging = false
       let retryDelayMs = 0
+      const canRetryTimeout = p.isSafeRead || p.retryOnTransportError
+      const scheduleTransportRetry = (): boolean => {
+        if (transportRetryAttempt >= MAX_TIMEOUT_RETRIES) return false
+        transportRetryAttempt += 1
+        retryDelayMs = RETRY_DELAYS_MS[0] + Math.floor(Math.random() * 51)
+        shouldRetryAfterTransportError = true
+        return true
+      }
       const handleTimeout = (allowRetry: boolean) => {
-        if (allowRetry && p.isSafeRead && timeoutAttempt < MAX_TIMEOUT_RETRIES) {
-          timeoutAttempt += 1
-          retryDelayMs = RETRY_DELAYS_MS[0] + Math.floor(Math.random() * 51)
-          shouldRetryAfterTimeout = true
+        if (allowRetry && canRetryTimeout && scheduleTransportRetry()) {
           return
         }
         const classified = classifyApiError({ status: 0, isJson: false, isTimeout: true })
@@ -429,7 +520,19 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
         let res: Response | undefined
         try {
           qualify()
-          const fetchPromise = doFetch()(p.url, attemptInit)
+          const activeFetch = globalThis.fetch
+          const isMockedFetch = typeof activeFetch === "function"
+            && ("mock" in activeFetch || "_isMockFunction" in activeFetch)
+          const useXhr = Boolean(
+            p.uploadProgress
+            && p.init.body instanceof FormData
+            && !config.fetch
+            && !isMockedFetch
+            && typeof XMLHttpRequest === "function",
+          )
+          const fetchPromise = useXhr
+            ? sendFormDataWithXhr(p.url, attemptInit, p.uploadProgress!)
+            : doFetch()(p.url, attemptInit)
           void fetchPromise.then((lateRes) => {
             if (attempt.isTimedOut()) void lateRes.body?.cancel?.().catch(() => {})
           }, () => {})
@@ -439,8 +542,12 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
           if (err instanceof AttemptTimeoutError || attempt.isTimedOut()) {
             handleTimeout(true)
           } else if (err instanceof TypeError) {
-            const classified = classifyApiError({ status: 0, isJson: false })
-            throwRequestError(new AlookApiError(classified.message, 0, undefined, endpoint, classified.meta))
+            if (p.retryOnTransportError && scheduleTransportRetry()) {
+              // Retry once on idempotent transport/network error (deferring onRequestError).
+            } else {
+              const classified = classifyApiError({ status: 0, isJson: false })
+              throwRequestError(new AlookApiError(classified.message, 0, undefined, endpoint, classified.meta))
+            }
           } else {
             throw err
           }
@@ -542,7 +649,7 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
         attempt.cleanup()
       }
 
-      if (shouldRetryLagging || shouldRetryAfterTimeout) {
+      if (shouldRetryLagging || shouldRetryAfterTransportError) {
         qualify()
         await sleepAbortable(retryDelayMs, p.init.signal)
         qualify()

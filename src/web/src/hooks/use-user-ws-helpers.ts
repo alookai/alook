@@ -70,7 +70,9 @@ export function createWsConnectTelemetry() {
   return { start, finish, clear, onPreAuthClose }
 }
 
-export type WsNetworkProbeSource = "native" | "browser"
+import type { WsNetworkProbeTriggerSource } from "@/lib/ws-network-probe-bridge"
+
+export type WsNetworkProbeSource = WsNetworkProbeTriggerSource
 export type WsNetworkProbeSuppressedReason =
   | "suppressed_cooldown"
   | "suppressed_validating"

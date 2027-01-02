@@ -17,6 +17,10 @@ const BASE = "/api/community/messages"
 const msg = (id: string) => `${BASE}/${enc(id)}`
 const channelMsgs = (channelId: string) => `/api/community/channels/${enc(channelId)}/messages`
 
+function isRetryableMessageNonce(nonce: string | undefined): boolean {
+  return typeof nonce === "string" && nonce.trim().length > 0 && !nonce.startsWith("srv:")
+}
+
 export type AlookMessagesPage = {
   profiles: CommunityResourceProfile[]
   messages: CommunityMessageResource[]
@@ -76,7 +80,10 @@ export function createMessagesDomain(t: AlookTransport) {
     getBySeq: <T = { id: string }>(channelId: string, seq: number, opts?: Opts) =>
       t.get<T>(`${channelMsgs(channelId)}/seq/${seq}`, opts),
     send: <T = AlookPostedMessage>(channelId: string, input: MessageSendInput, opts?: Opts) =>
-      t.post<T>(channelMsgs(channelId), input, opts),
+      t.post<T>(channelMsgs(channelId), input, {
+        ...opts,
+        retryOnTransportError: opts?.retryOnTransportError ?? isRetryableMessageNonce(input.nonce),
+      }),
     delete: (messageId: string, opts?: Opts) => t.delete<void>(msg(messageId), opts),
 
     setTags: <T = { tags: string[] }>(messageId: string, tags: string[], opts?: Opts) =>
