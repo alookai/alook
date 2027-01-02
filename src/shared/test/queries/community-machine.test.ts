@@ -470,8 +470,9 @@ describe("toSummary", () => {
 // ---------------------------------------------------------------------------
 
 function makeUpdateChain(returningRows: unknown[], priorStatus: "online" | "offline") {
+  const machine = makeMachineRow({ status: priorStatus });
   return makeDbChain({
-    limitRows: [makeMachineRow({ status: priorStatus })],
+    limitRows: [{ machine }],
     returningRows,
   });
 }
@@ -762,7 +763,10 @@ describe("session ready transition", () => {
         { id: "codex", status: "healthy" as const },
       ],
     };
-    const chain = makeDbChain({ limitRows: [priorRow], returningRows: [updated] });
+    const chain = makeDbChain({
+      limitRows: [{ machine: priorRow }],
+      returningRows: [updated],
+    });
     const res = await readyEpoch(chain, "u_1", "cm_1", {
       availableRuntimes: [
         { id: "claude", status: "healthy" },
@@ -786,7 +790,10 @@ describe("session ready transition", () => {
   });
 
   it("preserves prior availableRuntimes when caller passes undefined", async () => {
-    const chain = makeDbChain({ limitRows: [priorRow], returningRows: [priorRow] });
+    const chain = makeDbChain({
+      limitRows: [{ machine: priorRow }],
+      returningRows: [priorRow],
+    });
     await readyEpoch(chain, "u_1", "cm_1", { hostname: "host2" }, "hash");
     expect(chain.set).toHaveBeenCalledWith(
       expect.objectContaining({ availableRuntimes: [{ id: "claude", status: "healthy" }] })
@@ -795,7 +802,7 @@ describe("session ready transition", () => {
 
   it("writes status='online' on every ready-frame upsert (the DO gates broadcast on priorStatus)", async () => {
     const chain = makeDbChain({
-      limitRows: [priorRow],
+      limitRows: [{ machine: priorRow }],
       returningRows: [{ ...priorRow, status: "online", lastSeenAt: "now" }],
     });
     await readyEpoch(chain, "u_1", "cm_1", { hostname: "host2" }, "hash");
@@ -804,7 +811,7 @@ describe("session ready transition", () => {
 
   it("returns priorStatus='offline' when the row was offline before the upsert", async () => {
     const chain = makeDbChain({
-      limitRows: [priorRow],
+      limitRows: [{ machine: priorRow }],
       returningRows: [{ ...priorRow, status: "online", lastSeenAt: "now" }],
     });
     const res = await readyEpoch(chain, "u_1", "cm_1", {}, "hash");
@@ -813,13 +820,16 @@ describe("session ready transition", () => {
 
   it("returns priorStatus='online' when the row was already online (repeat ready-frame)", async () => {
     const onlinePrior = { ...priorRow, status: "online" as const };
-    const chain = makeDbChain({ limitRows: [onlinePrior], returningRows: [onlinePrior] });
+    const chain = makeDbChain({
+      limitRows: [{ machine: onlinePrior }],
+      returningRows: [onlinePrior],
+    });
     const res = await readyEpoch(chain, "u_1", "cm_1", {}, "hash");
     expect(res?.priorStatus).toBe("online");
   });
 
   it("returns null when the ready frame credential is no longer current", async () => {
-    const chain = makeDbChain({ limitRows: [priorRow], returningRows: [] });
+    const chain = makeDbChain({ limitRows: [], returningRows: [] });
     const res = await readyEpoch(
       chain,
       "u_1",

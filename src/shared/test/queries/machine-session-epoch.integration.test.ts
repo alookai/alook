@@ -3,7 +3,10 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../../src/db";
 import { hashCredential } from "../../src/db/queries/community/machine";
-import { transitionMachineSessionEpoch } from "../../src/db/queries/community/machine-session-epoch";
+import {
+  MACHINE_READY_LAST_SEEN_THROTTLE_MS,
+  transitionMachineSessionEpoch,
+} from "../../src/db/queries/community/machine-session-epoch";
 import { createMigratedDb } from "../helpers/migrated-db";
 
 const OLD_HASH = "a".repeat(64);
@@ -185,25 +188,68 @@ describe("machine session epoch SQL transaction", () => {
         },
       },
     });
+    const metadata = {
+      hostname: "old-host",
+      platform: "darwin",
+      arch: "arm64",
+      osRelease: "23",
+      daemonVersion: "0.1.0",
+      availableRuntimes: [],
+    };
     const result = await transitionMachineSessionEpoch(loggedDb as never, {
       type: "ready",
       epoch: { userId: "u_1", machineId: "cm_machine", credentialHash: OLD_HASH },
-      metadata: {
-        hostname: "old-host",
-        platform: "darwin",
-        arch: "arm64",
-        osRelease: "23",
-        daemonVersion: "0.1.0",
-        availableRuntimes: [],
-      },
+      metadata,
     });
     expect(result.type).toBe("transitioned");
     expect(capturedQueries.some((q) => /community_funnel_analytics_event/i.test(q))).toBe(false);
     expect(capturedQueries.some((q) => /^update "community_machine" set "last_seen_at" = \? where /i.test(q))).toBe(true);
     const stored = sqlite.prepare(`
-      SELECT updated_at AS updatedAt FROM community_machine WHERE id = 'cm_machine'
-    `).get() as { updatedAt: string };
+      SELECT last_seen_at AS lastSeenAt, updated_at AS updatedAt FROM community_machine WHERE id = 'cm_machine'
+    `).get() as { lastSeenAt: string; updatedAt: string };
     expect(stored.updatedAt).toBe("2026-08-18T00:00:00.000Z");
+
+    // Second ready within the 5-minute throttle window executes 1 read-only SELECT and 0 D1 writes.
+    capturedQueries.length = 0;
+    const beforeChanges = (sqlite.prepare("SELECT total_changes() AS c").get() as { c: number }).c;
+    const throttled = await transitionMachineSessionEpoch(loggedDb as never, {
+      type: "ready",
+      epoch: { userId: "u_1", machineId: "cm_machine", credentialHash: OLD_HASH },
+      metadata,
+    });
+    const afterChanges = (sqlite.prepare("SELECT total_changes() AS c").get() as { c: number }).c;
+    expect(throttled.type).toBe("transitioned");
+    if (throttled.type !== "transitioned") throw new Error("expected throttled ready transition");
+    expect(throttled.priorStatus).toBe("online");
+    expect(throttled.machine.lastSeenAt).toBe(stored.lastSeenAt);
+    expect(capturedQueries).toHaveLength(1);
+    expect(afterChanges - beforeChanges).toBe(0);
+
+    // Revoked credential within the 5-minute window is still immediately rejected as stale_epoch.
+    sqlite.prepare("UPDATE community_machine_credential SET revoked_at = ? WHERE id = 'cred_old'").run(
+      new Date().toISOString(),
+    );
+    const revokedRes = await transitionMachineSessionEpoch(loggedDb as never, {
+      type: "ready",
+      epoch: { userId: "u_1", machineId: "cm_machine", credentialHash: OLD_HASH },
+      metadata,
+    });
+    expect(revokedRes).toEqual({ type: "stale_epoch" });
+    sqlite.prepare("UPDATE community_machine_credential SET revoked_at = NULL WHERE id = 'cred_old'").run();
+
+    // Rewinding last_seen_at past MACHINE_READY_LAST_SEEN_THROTTLE_MS triggers fastReadyRows UPDATE.
+    const expiredIso = new Date(Date.now() - MACHINE_READY_LAST_SEEN_THROTTLE_MS - 1_000).toISOString();
+    sqlite.prepare("UPDATE community_machine SET last_seen_at = ? WHERE id = 'cm_machine'").run(expiredIso);
+    capturedQueries.length = 0;
+    const refreshed = await transitionMachineSessionEpoch(loggedDb as never, {
+      type: "ready",
+      epoch: { userId: "u_1", machineId: "cm_machine", credentialHash: OLD_HASH },
+      metadata,
+    });
+    expect(refreshed.type).toBe("transitioned");
+    if (refreshed.type !== "transitioned") throw new Error("expected expired ready refresh");
+    expect(refreshed.machine.lastSeenAt).not.toBe(expiredIso);
+    expect(capturedQueries.some((q) => /^update "community_machine" set "last_seen_at" = \? where /i.test(q))).toBe(true);
   });
 
   it("falls back to full ready UPDATE when status concurrently flips offline between SELECT and fast-path UPDATE", async () => {
@@ -325,8 +371,7 @@ describe("machine session epoch SQL transaction", () => {
     });
     expect(sqlite.prepare("SELECT device_fingerprint AS fp FROM community_machine WHERE id = 'cm_machine'").get()).toEqual({ fp });
     const steadyUpdate = loggedQueries.find((q) => q.startsWith('update "community_machine" set '));
-    expect(steadyUpdate).toContain('set "last_seen_at" = ? where');
-    expect(steadyUpdate).not.toContain('"device_fingerprint" = ?');
+    expect(steadyUpdate).toBeUndefined();
 
     // 3. Repeat activate WITHOUT targetMachineId for same (user_id, device_fingerprint) rotates cm_machine in-place (even at Free cap = 1) and returns revokedDoNames
     sqlite.prepare("UPDATE community_machine_token SET status = 'revoked' WHERE id = 'cmt_rotate'").run();

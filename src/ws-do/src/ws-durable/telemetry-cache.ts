@@ -18,6 +18,7 @@ const TELEMETRY_DEDUPE_KEY = "telemetry_dedupe_v1"
 const MAX_PERSISTED_DEDUPE_CHARS = 48_000
 const PERSISTED_MAP_CAPS = { m: 64, p: 64, t: 128, u: 256 } as const
 export const CLONE_FINGERPRINT_TTL_MS = 90_000
+const BOT_AUDIT_COALESCE_WINDOW_MS = 60_000
 
 type BotBindingResult = NonNullable<Awaited<ReturnType<typeof queries.communityBot.getBotBinding>>>
 type BotBindingWithOwnerResult = NonNullable<
@@ -90,6 +91,7 @@ export class MachineTelemetryCache {
   private readonly botBindingsWithOwner = new Map<string, TtlEntry<BotBindingWithOwnerResult>>()
   private readonly botProfiles = new Map<string, TtlEntry<BotProfileResult>>()
   private readonly botRuntimeFingerprints = new Map<string, TtlEntry<CachedBotRuntimeFingerprint>>()
+  private readonly botAuditEventCooldowns = new Map<string, number>()
   private readonly agentGenerations = new Map<string, number>()
   private readonly agentLifecycleGenerations = new Map<string, number>()
   private invalidationSeq = 0
@@ -321,6 +323,15 @@ export class MachineTelemetryCache {
     )
   }
 
+  shouldCoalesceBotAuditEvent(agentId: string, eventKey: string, nowMs = Date.now()): boolean {
+    const recordedAt = this.botAuditEventCooldowns.get(`${agentId}\u0000${eventKey}`)
+    return recordedAt !== undefined && nowMs >= recordedAt && nowMs - recordedAt < BOT_AUDIT_COALESCE_WINDOW_MS
+  }
+
+  recordBotAuditEvent(agentId: string, eventKey: string, nowMs = Date.now()): void {
+    setBoundedMapEntry(this.botAuditEventCooldowns, `${agentId}\u0000${eventKey}`, nowMs, this.maxEntries)
+  }
+
   clearBotRuntimeForMachine(machineId: string): void {
     const prefix = `${machineId}\u0000`
     for (const key of this.botRuntimeFingerprints.keys()) {
@@ -367,6 +378,10 @@ export class MachineTelemetryCache {
     for (const key of this.botRuntimeFingerprints.keys()) {
       if (key.endsWith(suffix)) this.botRuntimeFingerprints.delete(key)
     }
+    const agentPrefix = `${agentId}\u0000`
+    for (const key of this.botAuditEventCooldowns.keys()) {
+      if (key.startsWith(agentPrefix)) this.botAuditEventCooldowns.delete(key)
+    }
   }
 
   clear(): void {
@@ -384,6 +399,7 @@ export class MachineTelemetryCache {
     this.botBindingsWithOwner.clear()
     this.botProfiles.clear()
     this.botRuntimeFingerprints.clear()
+    this.botAuditEventCooldowns.clear()
   }
 }
 
@@ -474,7 +490,7 @@ function enqueueDedupeSnapshotWrite(
       if (isDedupeFenced(context, state, clearGen, fcGen)) return
       if (!state.hydrated) {
         await hydrateTelemetryDedupe(context)
-        if (isDedupeFenced(context, state, clearGen, fcGen)) return
+        if (isDedupeFenced(context, state, clearGen, fcGen) || !state.hydrated) return
       }
       if (onlyIfPersisted && !state.persisted) return
       const payload = buildDedupePayload(context)

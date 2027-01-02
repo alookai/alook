@@ -75,6 +75,11 @@ type ToolClass = "shell" | "file_target" | "pattern" | "fallthrough";
 function classify(canonicalName: string): ToolClass {
   switch (canonicalName) {
     case "bash":
+    case "run_command":
+    case "run_terminal_command":
+    case "powershell":
+    case "exec":
+    case "exec_command":
       return "shell";
     case "read":
     case "edit":
@@ -110,8 +115,10 @@ function coerceInputRecord(input: unknown): Record<string, unknown> | undefined 
 export function pickCommandString(input: unknown): string | undefined {
   const rec = coerceInputRecord(input);
   if (!rec) return undefined;
-  if (typeof rec.command === "string") return rec.command;
-  if (Array.isArray(rec.command)) return rec.command.filter((v) => typeof v === "string").join(" ");
+  for (const raw of [rec.command, rec.CommandLine, rec.cmd]) {
+    if (typeof raw === "string") return raw;
+    if (Array.isArray(raw)) return raw.filter((v) => typeof v === "string").join(" ");
+  }
   return undefined;
 }
 
@@ -144,13 +151,109 @@ function pickFallthroughTarget(input: unknown): string | undefined {
 }
 
 const ALOOK_CLI_ENV_VAR = "ALOOK_CLI";
-const ALOOK_SHELL_INVOCATION_RE = new RegExp(
-  `^(?:alook|\\$\\{?${ALOOK_CLI_ENV_VAR}\\}?|"\\$\\{?${ALOOK_CLI_ENV_VAR}\\}?")(\\s|$)`,
+const BARE_ALOOK_PREFIX_RE = /^alook(?:[ \t]+|$)/;
+const POSIX_VAR_PREFIX_RE = new RegExp(
+  `^(?:\\$${ALOOK_CLI_ENV_VAR}|\\$\\{${ALOOK_CLI_ENV_VAR}\\}`
+  + `|"\\$${ALOOK_CLI_ENV_VAR}"|"\\$\\{${ALOOK_CLI_ENV_VAR}\\}")(?:[ \\t]+|$)`,
 );
+const POWERSHELL_PREFIX_RE = new RegExp(
+  `^&[ \\t]+(?:\\$[Ee][Nn][Vv]:${ALOOK_CLI_ENV_VAR}`
+  + `|"\\$[Ee][Nn][Vv]:${ALOOK_CLI_ENV_VAR}")(?:[ \\t]+|$)`,
+);
+const SAFE_ALOOK_FIRST_ARG_RE = /^(?:[A-Za-z]|--?[A-Za-z])/;
+const TRAILING_LITERAL_HEREDOC_RE = /(?:^|[ \t])<<(-?)[ \t]*'([A-Za-z0-9_-]+)'[ \t]*$/;
+const UNSAFE_ARG_CHAR_RE = /[\u2018-\u201b\u201c-\u201e\u2028\u2029\x00-\x08\x0b-\x1f\x7f]/;
 
-export function isAlookShellInvocation(command: string | undefined): boolean {
+function hasSafeAlookArgs(
+  argsText: string,
+  powerShellMode: boolean,
+  allowSingleQuotedCmdMeta: boolean,
+): boolean {
+  if (UNSAFE_ARG_CHAR_RE.test(argsText)) return false;
+  let quote: "'" | '"' | null = null;
+  let dqInSingle = 0;
+  for (let i = 0; i < argsText.length; i += 1) {
+    const ch = argsText[i]!;
+    if (quote === "'") {
+      if (ch === "'") {
+        if (!allowSingleQuotedCmdMeta && dqInSingle % 2 !== 0) return false;
+        quote = null;
+        dqInSingle = 0;
+      } else if (!allowSingleQuotedCmdMeta) {
+        if (ch === '"') dqInSingle += 1;
+        else if (
+          ch === "&" || ch === "|" || ch === ">" || ch === "<"
+          || ch === "(" || ch === ")" || ch === "^"
+        ) {
+          return false;
+        }
+      }
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === "`" || (ch === "$" && (argsText[i + 1] === "(" || argsText[i + 1] === "{"))) {
+        return false;
+      }
+      if (!powerShellMode && ch === "\\") return false;
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (
+      ch === ";" || ch === "|" || ch === "&" || ch === ">"
+      || ch === "<" || ch === "`" || ch === "(" || ch === ")"
+      || ch === "^" || ch === "{" || ch === "}"
+    ) {
+      return false;
+    }
+    if (!powerShellMode && ch === "$" && argsText[i + 1] === "'") return false;
+    if (!powerShellMode && ch === "\\") return false;
+    if (ch === "#" && (i === 0 || argsText[i - 1] === " " || argsText[i - 1] === "\t")) {
+      return false;
+    }
+  }
+  return quote === null;
+}
+
+export function isAlookShellInvocation(
+  command: string | undefined,
+  shellFlavor: "posix" | "powershell" | "auto" = "auto",
+): boolean {
   if (!command) return false;
-  return ALOOK_SHELL_INVOCATION_RE.test(command.trimStart());
+  const trimmed = command.trimStart();
+  const nlIdx = trimmed.indexOf("\n");
+  const firstLine = (nlIdx === -1 ? trimmed : trimmed.slice(0, nlIdx)).replace(/\r$/, "");
+  if (firstLine.includes("\r")) return false;
+  const psMatch = shellFlavor === "posix" ? null : POWERSHELL_PREFIX_RE.exec(firstLine);
+  const prefixMatch = psMatch
+    ?? BARE_ALOOK_PREFIX_RE.exec(firstLine)
+    ?? (shellFlavor === "powershell" ? null : POSIX_VAR_PREFIX_RE.exec(firstLine));
+  if (!prefixMatch) return false;
+
+  const powerShellMode = shellFlavor === "powershell" || psMatch !== null;
+  const rest = firstLine.slice(prefixMatch[0].length);
+  if (rest.length > 0 && !SAFE_ALOOK_FIRST_ARG_RE.test(rest)) return false;
+  if (powerShellMode) {
+    if (nlIdx !== -1 || trimmed.includes("\r")) return false;
+    return hasSafeAlookArgs(rest, true, true);
+  }
+
+  const hm = TRAILING_LITERAL_HEREDOC_RE.exec(rest);
+  const argsText = hm ? rest.slice(0, hm.index) : rest;
+  if (!hasSafeAlookArgs(argsText, false, shellFlavor === "posix")) return false;
+  if (nlIdx === -1) return hm === null;
+
+  const tailLines = trimmed.slice(nlIdx + 1).split(/\r?\n/);
+  if (!hm) return tailLines.every((line) => line.trim().length === 0);
+  const stripTabs = hm[1] === "-";
+  const delimiter = hm[2]!;
+  const termIdx = tailLines.findIndex(
+    (line) => (stripTabs ? line.replace(/^\t+/, "") : line) === delimiter,
+  );
+  return termIdx !== -1 && tailLines.slice(termIdx + 1).every((line) => line.trim().length === 0);
 }
 
 export function truncateTargetToCodeUnits(s: string): string {
@@ -169,7 +272,8 @@ export function extractToolAudit(
   const cls = classify(name);
   if (cls === "shell") {
     const raw = pickCommandString(rawInput);
-    if (isAlookShellInvocation(raw)) {
+    const shellFlavor = name === "powershell" ? "powershell" : name === "bash" ? "posix" : "auto";
+    if (isAlookShellInvocation(raw, shellFlavor)) {
       return { name, suppressed: true };
     }
     const firstLine = typeof raw === "string"

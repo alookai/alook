@@ -126,12 +126,15 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
           updatedAt: string
         }
       ).updatedAt
+      const beforeChanges = (sqlite.prepare("SELECT total_changes() AS total").get() as { total: number }).total
       captured.length = 0
       capturing = true
       const singleRes = await transitionMachineSessionEpoch(db, { type: "ready", epoch, metadata })
       capturing = false
 
       const sqlCount = captured.length
+      const throttledWrites =
+        (sqlite.prepare("SELECT total_changes() AS total").get() as { total: number }).total - beforeChanges
       const touchedFunnel = captured.some((entry) => /community_funnel_analytics_event/i.test(entry.sql))
       const afterUpdatedAt = (
         sqlite.prepare("SELECT updated_at AS updatedAt FROM community_machine WHERE id = 'machine_1'").get() as {
@@ -139,7 +142,10 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
         }
       ).updatedAt
       if (singleRes.type !== "transitioned") failures.push(`expected transitioned ready, got ${singleRes.type}`)
-      if (sqlCount !== 2) failures.push(`expected 2 SQLs for steady-state ready, got ${sqlCount}`)
+      if (sqlCount !== 1) failures.push(`expected 1 SQL for throttled steady-state ready, got ${sqlCount}`)
+      if (throttledWrites !== 0) {
+        failures.push(`expected 0 DB writes for throttled steady-state ready, got ${throttledWrites}`)
+      }
       if (touchedFunnel) failures.push("steady-state ready executed community_funnel_analytics_event insert")
       if (afterUpdatedAt !== beforeUpdatedAt) failures.push("steady-state ready mutated updated_at")
 
@@ -148,8 +154,42 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
         await transitionMachineSessionEpoch(db, { type: "ready", epoch, metadata })
       }
       const elapsed = performance.now() - t0
+      const loopWrites =
+        (sqlite.prepare("SELECT total_changes() AS total").get() as { total: number }).total - beforeChanges
+      if (loopWrites !== 0) failures.push(`expected 0 DB writes across steady-state ready loop, got ${loopWrites}`)
+
+      // Stale last_seen_at (> 5m) refreshes last_seen_at via PK UPDATE without touching updated_at or funnel.
+      sqlite
+        .prepare("UPDATE community_machine SET last_seen_at = '2026-01-01T00:00:00.000Z' WHERE id = 'machine_1'")
+        .run()
+      captured.length = 0
+      capturing = true
+      const refreshedRes = await transitionMachineSessionEpoch(db, { type: "ready", epoch, metadata })
+      capturing = false
+      if (refreshedRes.type !== "transitioned") {
+        failures.push(`expected transitioned stale ready, got ${refreshedRes.type}`)
+      }
+      if (captured.length !== 2) failures.push(`expected 2 SQLs for stale steady-state ready, got ${captured.length}`)
+      if (captured.some((entry) => /community_funnel_analytics_event/i.test(entry.sql))) {
+        failures.push("stale steady-state ready executed community_funnel_analytics_event insert")
+      }
+      const afterStaleUpdatedAt = (
+        sqlite.prepare("SELECT updated_at AS updatedAt FROM community_machine WHERE id = 'machine_1'").get() as {
+          updatedAt: string
+        }
+      ).updatedAt
+      if (afterStaleUpdatedAt !== beforeUpdatedAt) failures.push("stale steady-state ready mutated updated_at")
+
       budgets.push(
-        recordMetric("ready.steady_state", preset.iterations.ready, sqlCount, 1, "PK last_seen_at only (0 funnel writes)", elapsed, failures),
+        recordMetric(
+          "ready.steady_state",
+          preset.iterations.ready,
+          sqlCount,
+          0,
+          "PK+cred JOIN 5m throttle (0 writes; 2 SQL refresh >5m)",
+          elapsed,
+          failures,
+        ),
       )
     }
 
@@ -279,22 +319,29 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
         agentId: "bot_1",
         backendId: "claude",
         model: "claude-sonnet-4-6",
-        runtimeConfigRevision: 1,
+        runtimeConfigRevision: 0,
         observedAt: "2026-12-07T10:00:00.000Z",
       }
-      await recordBotModelObservation(db, "owner_1", "machine_1", report)
       const failures: string[] = []
+      const initialRes = await recordBotModelObservation(db, "owner_1", "machine_1", report)
+      if (initialRes !== "written") failures.push(`expected written on initial model_observation, got ${initialRes}`)
+      const advancingReport = { ...report, observedAt: "2026-12-07T10:05:00.000Z" }
       captured.length = 0
       capturing = true
-      await recordBotModelObservation(db, "owner_1", "machine_1", report)
+      const noopRes = await recordBotModelObservation(db, "owner_1", "machine_1", advancingReport)
       capturing = false
       const sqlCount = captured.length
+      if (noopRes !== "unchanged") failures.push(`expected unchanged for advancing observedAt, got ${noopRes}`)
       if (sqlCount !== 1) failures.push(`expected 1 SQL for repeated model_observation, got ${sqlCount}`)
 
       const beforeChanges = sqlite.prepare("SELECT total_changes() AS total").get() as { total: number }
+      const baseObservedMs = Date.parse(advancingReport.observedAt)
       const t0 = performance.now()
       for (let i = 0; i < preset.iterations.modelNoop; i++) {
-        await recordBotModelObservation(db, "owner_1", "machine_1", report)
+        await recordBotModelObservation(db, "owner_1", "machine_1", {
+          ...report,
+          observedAt: new Date(baseObservedMs + (i + 1) * 60_000).toISOString(),
+        })
       }
       const elapsed = performance.now() - t0
       const afterChanges = sqlite.prepare("SELECT total_changes() AS total").get() as { total: number }
@@ -306,7 +353,7 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
           preset.iterations.modelNoop,
           sqlCount,
           deltaChanges / preset.iterations.modelNoop,
-          "observedAt guard (0 writes)",
+          "semantic guard incl. advancing observedAt (1 SELECT, 0 writes)",
           elapsed,
           failures,
         ),

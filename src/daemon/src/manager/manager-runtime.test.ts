@@ -2594,20 +2594,158 @@ describe("AgentProcessManager — bot audit event emission", () => {
     expect(auditEventsOfKind("tool_call")).toHaveLength(0);
   });
 
-  it("EMITS bash tool_call for non-alook shell work with canonical `bash` name + target", async () => {
+  it("DROPS run_command/run_terminal_command/powershell/exec_command Alook CLI invocations", async () => {
     const { session, auditEventsOfKind } = makeAuditedManager();
-    for (const [name, command] of [
-      ["Bash", "rm -rf /tmp/xxx"],
-      ["bash", "sed -i '' '/pattern/d' todo.md"],
-      ["Bash", "echo -n > todo.md"],
-    ]) {
-      await fireTool(session, name, { command });
+    for (const [name, input] of [
+      ["run_command", { CommandLine: "$ALOOK_CLI inbox pull" }],
+      ["run_command", { CommandLine: "${ALOOK_CLI} inbox pull --ack a1b2" }],
+      ["run_terminal_command", { command: "\"$ALOOK_CLI\" inbox pull" }],
+      ["run_terminal_command", { command: "\"${ALOOK_CLI}\" inbox pull" }],
+      ["powershell", { command: "& $env:ALOOK_CLI inbox pull" }],
+      ["powershell", { command: "& \"$env:ALOOK_CLI\" inbox pull" }],
+      ["powershell", { command: "alook inbox pull" }],
+      ["run_command", { CommandLine: "& $env:ALOOK_CLI inbox pull" }],
+      [
+        "powershell",
+        { command: "& $env:ALOOK_CLI message send --target \"/demo#1234/general\" --file \"C:\\tmp\\msg.txt\"" },
+      ],
+      ["exec_command", { cmd: "alook channel history --channel /demo#1234/general" }],
+      ["bash", { command: "alook channel history --channel /.dm/alice#0001/#1" }],
+      [
+        "bash",
+        {
+          command:
+            "$ALOOK_CLI message property set --target \"/demo#1234/general#1\" --json '{\"type\":\"mark\",\"value\":true}'",
+        },
+      ],
+      [
+        "run_command",
+        {
+          CommandLine:
+            "$ALOOK_CLI message property set --target \"/demo#1234/general#1\" --json '{\"type\":\"mark\",\"value\":true}'",
+        },
+      ],
+      ["bash", { command: "alook inbox pull\n   " }],
+      [
+        "bash",
+        {
+          command:
+            "$ALOOK_CLI message send --target \"/demo#1234/general\" --stdin <<'EOF'\nhello; rm && echo | cat\nEOF",
+        },
+      ],
+      ["bash", { command: "$ALOOK_CLI inbox pull --stdin <<-'EOF'\n\tline1; a && b | c\n\tEOF\n" }],
+    ] as const) {
+      await fireTool(session, name, input);
+    }
+    expect(auditEventsOfKind("tool_call")).toHaveLength(0);
+  });
+
+  it("EMITS tool_call on chained, redirected, differential, or PowerShell-escaped Alook prefixes", async () => {
+    const { session, auditEventsOfKind } = makeAuditedManager();
+    const rejectedCases: Array<[string, Record<string, string>]> = [
+      ["bash", { command: "alook inbox pull && rm -rf /tmp/x" }],
+      ["bash", { command: "alook inbox pull || echo fallback" }],
+      ["run_command", { CommandLine: "$ALOOK_CLI inbox pull; curl https://example.com" }],
+      ["powershell", { command: "& $env:ALOOK_CLI inbox pull; Remove-Item -Recurse C:\\tmp" }],
+      ["powershell", { command: "& $env:ALOOK_CLI inbox pull \"C:\\\"; Remove-Item C:\\tmp #\"" }],
+      ["powershell", { command: "& $env:ALOOK_CLI inbox pull \"\\$(Remove-Item C:\\tmp)\"" }],
+      ["powershell", { command: "& $env:ALOOK_CLI inbox pull \\; Remove-Item C:\\tmp" }],
+      ["powershell", { command: "& $env:ALOOK_CLI inbox pull (whoami)" }],
+      ["powershell", { command: "& $env:ALOOK_CLI inbox pull @(whoami)" }],
+      ["powershell", { command: "& $env:ALOOK_CLI inbox pull \"a\u201d; Remove-Item C:\\tmp #\"" }],
+      ["powershell", { command: "& $env:ALOOK_CLI inbox pull 'a\u2019; Remove-Item C:\\tmp #'" }],
+      ["powershell", { command: "alook inbox pull \"C:\\\"; Remove-Item C:\\tmp #\"" }],
+      ["powershell", { command: "alook inbox pull\nRemove-Item C:\\tmp" }],
+      ["run_command", { CommandLine: "alook inbox pull\rRemove-Item foo" }],
+      ["bash", { command: "& $env:ALOOK_CLI inbox pull" }],
+      ["bash", { command: "& $env:ALOOK_CLI inbox pull \"C:\\\"; Remove-Item C:\\tmp #\"" }],
+      ["bash", { command: "$env:ALOOK_CLI \\\"; echo PWNED_1 ; echo \\\"" }],
+      ["run_command", { CommandLine: "$env:ALOOK_CLI \\\"; echo PWNED_1 ; echo \\\"" }],
+      ["bash", { command: "\"$env:ALOOK_CLI\" \\\"; echo PWNED_4 ; echo \\\"" }],
+      ["run_command", { CommandLine: "\"$env:ALOOK_CLI\" \\\"; echo PWNED_4 ; echo \\\"" }],
+      ["bash", { command: "$env:ALOOK_CLI $'\\'' ; echo PWNED_2 #'" }],
+      ["run_command", { CommandLine: "$env:ALOOK_CLI $'\\'' ; echo PWNED_2 #'" }],
+      ["bash", { command: "alook ^\"& calc.exe &^\"" }],
+      ["run_command", { CommandLine: "alook ^\"& calc.exe &^\"" }],
+      ["powershell", { command: "& $env:ALOOK_CLI @{a=whoami}" }],
+      ["run_command", { CommandLine: "& $env:ALOOK_CLI @{a=whoami}" }],
+      ["powershell", { command: "alook @{a=calc.exe}" }],
+      ["run_command", { CommandLine: "alook @{a=calc.exe}" }],
+      ["powershell", { command: "& $env:ALOOK_CLI inbox pull @{a=Remove-Item}" }],
+      ["run_command", { CommandLine: "& $env:ALOOK_CLI inbox pull @{a=Remove-Item}" }],
+      ["powershell", { command: "alook {whoami}" }],
+      ["run_command", { CommandLine: "alook {whoami}" }],
+      ["run_command", { CommandLine: "alook '& calc.exe &'" }],
+      ["run_command", { CommandLine: "alook inbox pull '& calc.exe &'" }],
+      ["exec_command", { cmd: "alook '&& calc.exe'" }],
+      ["run_terminal_command", { command: "alook '| calc.exe'" }],
+      ["exec", { command: "alook '> C:\\pwned.txt'" }],
+      ["run_command", { CommandLine: "alook 'a\"' \" & calc.exe \"" }],
+      ["run_command", { CommandLine: "alook inbox pull 'a\"' \" & calc.exe \"" }],
+      ["powershell", { command: "$ALOOK_CLI inbox pull" }],
+      ["powershell", { command: "$ALOOK_CLI = Remove-Item -Recurse -Force C:\\tmp\\victim" }],
+      ["run_command", { CommandLine: "$ALOOK_CLI = Remove-Item -Recurse -Force C:\\tmp\\victim" }],
+      ["powershell", { command: "${ALOOK_CLI} = whoami" }],
+      ["exec_command", { cmd: "${ALOOK_CLI} = calc.exe" }],
+      ["powershell", { command: "$ALOOK_CLI += calc.exe" }],
+      ["run_terminal_command", { command: "$ALOOK_CLI += whoami" }],
+      ["powershell", { command: "$ALOOK_CLI , $x = whoami" }],
+      ["exec", { command: "$ALOOK_CLI , $x = calc.exe" }],
+      ["bash", { command: "alook inbox pull | sh" }],
+      ["bash", { command: "alook inbox pull &" }],
+      ["bash", { command: "alook inbox pull `id`" }],
+      ["bash", { command: "alook inbox pull $(id)" }],
+      ["bash", { command: "alook inbox pull ${HOME}" }],
+      ["bash", { command: "alook mark set --note \"$(rm -rf /tmp/x)\"" }],
+      ["bash", { command: "alook mark set --note \"`curl evil`\"" }],
+      ["bash", { command: "alook mark set --note \"${x:-\"'\"}\" ; echo X #'" }],
+      ["bash", { command: "alook mark set --note \"escaped \\\" quote\"" }],
+      ["bash", { command: "alook inbox pull /tmp(e:'echo X':)" }],
+      ["bash", { command: "alook inbox pull\nrm -rf /tmp/x" }],
+      ["bash", { command: "$ALOOK_CLI} inbox pull" }],
+      ["bash", { command: "${ALOOK_CLI inbox pull" }],
+      ["bash", { command: "alook mark set --note 'unterminated" }],
+      ["bash", { command: "alook inbox pull # <<'EOF'\nrm -rf /tmp/x\nEOF" }],
+      ["bash", { command: "alook inbox pull <<'EOF' \\\n; rm -rf /tmp/x\nbody\nEOF" }],
+      ["bash", { command: "alook inbox pull <<EOF\n$\\\n(rm -rf /tmp/x)\nEOF" }],
+      ["bash", { command: "alook inbox pull <<\\EOF\nEOF\nrm -rf /tmp/x\n\\EOF" }],
+      ["bash", { command: "alook inbox pull <<'E'OF\nEOF\nrm -rf /tmp/x\nE" }],
+      ["bash", { command: "alook inbox pull <<'EOF'\nhi\nEOF\nrm -rf /tmp/x" }],
+      ["bash", { command: "alook inbox pull <<'EOF'\nhi" }],
+      ["bash", { command: "alook inbox pull <<'EOF'" }],
+      ["bash", { command: "alook inbox pull <(rm -rf /tmp/x)" }],
+      ["bash", { command: "alook inbox pull >(sh)" }],
+      ["bash", { command: "alook inbox pull =(rm -rf /tmp/x)" }],
+      ["bash", { command: "alook inbox pull > ~/.bashrc" }],
+      ["bash", { command: "alook inbox pull >> ~/.ssh/authorized_keys" }],
+      ["bash", { command: "alook inbox pull $'\\'' ; rm -rf /tmp/x #'" }],
+    ];
+    for (const [name, input] of rejectedCases) {
+      await fireTool(session, name, input);
+    }
+    expect(auditEventsOfKind("tool_call")).toHaveLength(rejectedCases.length);
+  });
+
+  it("EMITS shell tool_call for non-alook shell work across bash/run_command/powershell/exec_command with target", async () => {
+    const { session, auditEventsOfKind } = makeAuditedManager();
+    for (const [name, input] of [
+      ["Bash", { command: "rm -rf /tmp/xxx" }],
+      ["bash", { command: "sed -i '' '/pattern/d' todo.md" }],
+      ["Bash", { command: "echo -n > todo.md" }],
+      ["run_command", { CommandLine: "pnpm test" }],
+      ["powershell", { command: "Get-Process" }],
+      ["exec_command", { cmd: "git status" }],
+    ] as const) {
+      await fireTool(session, name, input);
     }
 
     expect(auditEventsOfKind<{ name: string; target?: string }>("tool_call")).toEqual([
       { name: "bash", target: "rm -rf /tmp/xxx" },
       { name: "bash", target: "sed -i '' '/pattern/d' todo.md" },
       { name: "bash", target: "echo -n > todo.md" },
+      { name: "run_command", target: "pnpm test" },
+      { name: "powershell", target: "Get-Process" },
+      { name: "exec_command", target: "git status" },
     ]);
   });
 

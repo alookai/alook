@@ -119,6 +119,110 @@ export function buildPrivateInboxInsertRow(input: {
 }
 
 export const MAX_PENDING_ROWS_PER_BOT = 500
+export const PRIVATE_INBOX_PRUNE_INTERVAL = 25
+export const PRIVATE_INBOX_PRUNE_BATCH_SIZE = 100
+
+const privateInboxPruneCounters = new Map<string, number>()
+
+function shouldPrunePrivateInbox(partitionKey: string): boolean {
+  const existing = privateInboxPruneCounters.get(partitionKey)
+  if (existing === undefined) {
+    if (privateInboxPruneCounters.size > 1000) {
+      privateInboxPruneCounters.clear()
+    }
+    // Seed a random phase in [0, PRIVATE_INBOX_PRUNE_INTERVAL) so stateless
+    // Worker cold starts do not fire a prune scan on every first enqueue.
+    const phase = Math.floor(Math.random() * PRIVATE_INBOX_PRUNE_INTERVAL)
+    privateInboxPruneCounters.set(partitionKey, (phase + 1) % PRIVATE_INBOX_PRUNE_INTERVAL)
+    return phase === 0
+  }
+  privateInboxPruneCounters.set(partitionKey, (existing + 1) % PRIVATE_INBOX_PRUNE_INTERVAL)
+  return existing === 0
+}
+
+export function resetPrivateInboxPruneCadenceForTests(): void {
+  privateInboxPruneCounters.clear()
+}
+
+export async function prunePrivateInboxPendingForBot(
+  db: Database,
+  botUserId: string,
+): Promise<void> {
+  const probe = await db
+    .select({
+      createdAtMs: communityBotPrivateInbox.createdAtMs,
+      rowId: sql<number>`rowid`,
+    })
+    .from(communityBotPrivateInbox)
+    .where(
+      and(
+        eq(communityBotPrivateInbox.botUserId, botUserId),
+        sql`${communityBotPrivateInbox.status} = 'pending'`,
+      ),
+    )
+    .orderBy(desc(communityBotPrivateInbox.createdAtMs), sql`rowid DESC`)
+    .limit(MAX_PENDING_ROWS_PER_BOT + 1)
+  const cutoff = probe[MAX_PENDING_ROWS_PER_BOT]
+  if (!cutoff) return
+  await db
+    .delete(communityBotPrivateInbox)
+    .where(
+      sql`rowid IN (
+        SELECT rowid FROM ${communityBotPrivateInbox}
+        WHERE ${eq(communityBotPrivateInbox.botUserId, botUserId)}
+          AND ${communityBotPrivateInbox.status} = 'pending'
+          AND (${communityBotPrivateInbox.createdAtMs}, rowid) <= (${cutoff.createdAtMs}, ${cutoff.rowId})
+        ORDER BY ${communityBotPrivateInbox.createdAtMs} ASC, rowid ASC
+        LIMIT ${PRIVATE_INBOX_PRUNE_BATCH_SIZE}
+      )`,
+    )
+}
+
+export async function prunePrivateInboxSourceBucket(
+  db: Database,
+  sourceKind: BotPrivateInboxSourceKind,
+  sourceId: string,
+  isNoiseAuditStatus: boolean,
+  retentionLimit: number,
+): Promise<void> {
+  const limit = Math.floor(retentionLimit)
+  if (!Number.isFinite(limit) || limit <= 0) return
+  const bucketStatusCond = isNoiseAuditStatus
+    ? sql`${communityBotPrivateInbox.status} IN ('blocked', 'ignored')`
+    : sql`${communityBotPrivateInbox.status} NOT IN ('pending', 'blocked', 'ignored')`
+  const probe = await db
+    .select({
+      createdAtMs: communityBotPrivateInbox.createdAtMs,
+      id: communityBotPrivateInbox.id,
+    })
+    .from(communityBotPrivateInbox)
+    .where(
+      and(
+        eq(communityBotPrivateInbox.sourceKind, sourceKind),
+        eq(communityBotPrivateInbox.sourceId, sourceId),
+        bucketStatusCond,
+      ),
+    )
+    .orderBy(desc(communityBotPrivateInbox.createdAtMs), desc(communityBotPrivateInbox.id))
+    .limit(limit + 1)
+  const cutoff = probe[limit]
+  if (!cutoff) return
+  const createdAtCol = communityBotPrivateInbox.createdAtMs
+  const idCol = communityBotPrivateInbox.id
+  await db
+    .delete(communityBotPrivateInbox)
+    .where(
+      sql`rowid IN (
+        SELECT rowid FROM ${communityBotPrivateInbox}
+        WHERE ${eq(communityBotPrivateInbox.sourceKind, sourceKind)}
+          AND ${eq(communityBotPrivateInbox.sourceId, sourceId)}
+          AND ${bucketStatusCond}
+          AND (${createdAtCol}, ${idCol}) <= (${cutoff.createdAtMs}, ${cutoff.id})
+        ORDER BY ${createdAtCol} ASC, ${idCol} ASC
+        LIMIT ${PRIVATE_INBOX_PRUNE_BATCH_SIZE}
+      )`,
+    )
+}
 
 export async function getPrivateInboxEventByDedupeKey(
   db: Database,
@@ -145,72 +249,53 @@ export async function getPrivateInboxEventByDedupeKey(
 export async function enqueuePrivateInboxEvent(
   db: Database,
   input: Parameters<typeof buildPrivateInboxInsertRow>[0] & { retentionLimit?: number },
+  options?: { prune?: boolean },
 ): Promise<{ inserted: boolean; event: StoredBotPrivateInboxEvent }> {
   const rowValues = buildPrivateInboxInsertRow(input)
-  const insertStmt = db
+  const insertedRows = await db
     .insert(communityBotPrivateInbox)
     .values(rowValues)
     .onConflictDoNothing()
     .returning()
 
-  const retentionLimit =
-    input.retentionLimit && input.retentionLimit > 0 ? Math.floor(input.retentionLimit) : 0
-  const pruneStatements: BatchItem<"sqlite">[] = []
-  if (input.status === "pending" && retentionLimit > 0) {
-    // Bound offline pending rows per bot in a single streaming CO-ROUTINE index scan via
-    // idx_community_bot_private_inbox_bot_pending (no double scan, no MATERIALIZE, no OFFSET).
-    pruneStatements.push(
-      db
-        .delete(communityBotPrivateInbox)
-        .where(
-          sql`${communityBotPrivateInbox.id} IN (
-            SELECT id FROM (
-              SELECT id, ROW_NUMBER() OVER (ORDER BY created_at_ms DESC) AS rn
-              FROM community_bot_private_inbox
-              WHERE bot_user_id = CASE WHEN EXISTS (
-                  SELECT 1 FROM community_bot_private_inbox WHERE id = ${rowValues.id}
-                ) THEN ${input.botUserId} ELSE NULL END
-                AND status = 'pending'
-            ) WHERE rn > ${MAX_PENDING_ROWS_PER_BOT}
-          )`,
-        ),
-    )
-  }
-  if (retentionLimit > 0) {
-    const isNoiseAuditStatus = input.status === "blocked" || input.status === "ignored"
-    const bucketStatusCond = isNoiseAuditStatus
-      ? sql`status IN ('blocked', 'ignored')`
-      : sql`status NOT IN ('pending', 'blocked', 'ignored')`
-    // Never prune pending rows here, and isolate blocked/ignored audit rows from dispatched/failed
-    // dedupe rows; single streaming CO-ROUTINE scan via idx_community_bot_private_inbox_source_created.
-    pruneStatements.push(
-      db
-        .delete(communityBotPrivateInbox)
-        .where(
-          sql`${communityBotPrivateInbox.id} IN (
-            SELECT id FROM (
-              SELECT id, ROW_NUMBER() OVER (ORDER BY created_at_ms DESC, id DESC) AS rn
-              FROM community_bot_private_inbox
-              WHERE source_kind = CASE WHEN EXISTS (
-                  SELECT 1 FROM community_bot_private_inbox WHERE id = ${rowValues.id}
-                ) THEN ${input.sourceKind} ELSE NULL END
-                AND source_id = ${input.sourceId}
-                AND ${bucketStatusCond}
-            ) WHERE rn > ${retentionLimit}
-          )`,
-        ),
-    )
-  }
-
-  let insertedRows: Array<typeof communityBotPrivateInbox.$inferSelect>
-  if (pruneStatements.length > 0) {
-    const [firstResult] = await runBatchDynamic(db, [insertStmt, ...pruneStatements])
-    insertedRows = firstResult as Array<typeof communityBotPrivateInbox.$inferSelect>
-  } else {
-    insertedRows = await insertStmt
-  }
-
   if (insertedRows[0]) {
+    const retentionLimit =
+      input.retentionLimit && input.retentionLimit > 0 ? Math.floor(input.retentionLimit) : 0
+    if (retentionLimit > 0) {
+      const shouldPrunePending =
+        input.status === "pending"
+        && (options?.prune ?? shouldPrunePrivateInbox(`bot:${input.botUserId}`))
+      const isNoiseAuditStatus = input.status === "blocked" || input.status === "ignored"
+      const bucketKey = `src:${input.sourceKind}:${input.sourceId}:${isNoiseAuditStatus ? "noise" : "terminal"}`
+      const shouldPruneSource = options?.prune ?? shouldPrunePrivateInbox(bucketKey)
+      if (shouldPrunePending) {
+        try {
+          await prunePrivateInboxPendingForBot(db, input.botUserId)
+        } catch (err) {
+          console.warn("private_inbox_pending_prune_failed", {
+            botUserId: input.botUserId,
+            err: String(err),
+          })
+        }
+      }
+      if (shouldPruneSource) {
+        try {
+          await prunePrivateInboxSourceBucket(
+            db,
+            input.sourceKind,
+            input.sourceId,
+            isNoiseAuditStatus,
+            retentionLimit,
+          )
+        } catch (err) {
+          console.warn("private_inbox_source_prune_failed", {
+            sourceKind: input.sourceKind,
+            sourceId: input.sourceId,
+            err: String(err),
+          })
+        }
+      }
+    }
     return { inserted: true, event: mapInboxRow(insertedRows[0]) }
   }
 

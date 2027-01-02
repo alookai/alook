@@ -265,7 +265,9 @@ export async function handleReadyFrame(
   const ownerSigEnforced = ready.capabilities.includes(OWNER_SIG_ENFORCED_CAPABILITY)
   const ownerMsgSig = ready.capabilities.includes(OWNER_MSG_SIG_CAPABILITY)
   const ownerBotCert = ready.capabilities.includes(OWNER_BOT_CERT_CAPABILITY)
-  const writeSocketAttachment = (heartbeatEnabled: boolean): void => {
+  const writeSocketAttachment = (heartbeatEnabled: boolean, lastSeenAt?: string | null): void => {
+    const parsedLastSeenMs = lastSeenAt ? Date.parse(lastSeenAt) : Number.NaN
+    const leaseRenewedAt = Number.isFinite(parsedLastSeenMs) ? parsedLastSeenMs : Date.now()
     patchAttachment({
       controlHeartbeat: heartbeatEnabled,
       pii: ready.capabilities.includes(PII_CAPABILITY),
@@ -285,7 +287,7 @@ export async function handleReadyFrame(
       ownerMsgSig,
       ownerBotCert,
       ...(heartbeatEnabled
-        ? { lastHeartbeatAckAt: Date.now(), lastLeaseRenewedAt: Date.now() }
+        ? { lastHeartbeatAckAt: Date.now(), lastLeaseRenewedAt: leaseRenewedAt }
         : {}),
       pendingHeartbeatNonce: undefined,
       platform: normalizeAnalyticsPlatform(ready.platform),
@@ -419,7 +421,7 @@ export async function handleReadyFrame(
       }
     }
     if (isThisSocketLive() && !isForceClosed()) {
-      writeSocketAttachment(true)
+      writeSocketAttachment(true, result.machine.lastSeenAt)
     }
     if (isSuperseded()) {
       if (!(await abortIfOfflineSuperseded())) {
