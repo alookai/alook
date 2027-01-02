@@ -1196,7 +1196,13 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     expect(sendBtn).toBeDefined()
     fireEvent.click(sendBtn!)
     await waitFor(() => expect(mocks.requestDeviceApproval).toHaveBeenCalledTimes(1))
-    act(() => { resolveApproval({ cert: validSecondaryCert, ownerRootPubKey: secPrimary.pubKey, minRevocationRev: 0 }) })
+    act(() => {
+      resolveApproval({
+        cert: validSecondaryCert,
+        ownerRootPubKey: secPrimary.pubKey,
+        minRevocationRev: 0,
+      })
+    })
     await waitFor(() => expect(mocks.syncSecondaryDesktopBotCertIfNeeded).toHaveBeenCalledWith("u-sec-bot"))
     view2.unmount()
   })

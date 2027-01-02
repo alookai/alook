@@ -773,7 +773,10 @@ describe("daemon #7 remote bot:message SPAKE2 pairing, capability gating, and si
       const stopInstallCb = vi.fn();
       const stopSent: OwnerBotCertMachineFrame[] = [];
       const stopCtrl = gwWithTel.createBotCertController({
-        sendFrame: (f) => { stopSent.push(f); return true; },
+        sendFrame: (f) => {
+          stopSent.push(f);
+          return true;
+        },
         onCertInstalled: stopInstallCb,
         isStopping: () => stoppingFlag,
       })!;
