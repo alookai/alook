@@ -4,6 +4,8 @@ import { act, fireEvent, screen, waitFor, within } from "@/test/react-dom-harnes
 import { renderCommunity } from "@/test/community-owner-harness"
 import { DesktopPaneItemContext } from "@/contexts/community/desktop-pane-context"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
+import { clearMermaidSvgCache } from "@/hooks/community/use-message-block-actions"
+import * as streamdownPlugins from "@/lib/streamdown-plugins"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
 import { PageSharePopover } from "@/components/community/messages/media/page-share-popover"
 import * as openArtifact from "@/lib/community/media/open-artifact"
@@ -441,11 +443,15 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       .mockResolvedValueOnce({ path: "references/style-guide.md", size: 64, etag: "etag-md-2" })
     fireEvent.click(within(rail).getByRole("button", { name: "style-guide.md" }))
     await waitFor(() => {
-      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Style Guide")
+      const preview = container.querySelector('[data-slot="skill-file-preview"]')
+      expect(preview?.getAttribute("data-preview-kind")).toBe("markdown")
+      expect(preview?.textContent).toContain("Keep it concise.")
     })
-    expect(container.querySelector('[data-slot="skill-asset-header"]')?.textContent).toContain(
-      "Release Notes Helper/references/",
-    )
+    const mdHeader = container.querySelector('[data-slot="skill-asset-header"]') as HTMLElement
+    expect(mdHeader.querySelector("h1")?.textContent).toBe("Style Guide")
+    expect(mdHeader.textContent).toContain("Release Notes Helper/references/style-guide.md")
+    expect(container.querySelectorAll("article h1")).toHaveLength(1)
+    expect(container.querySelector('[data-slot="skill-file-preview"] pre')).toBeNull()
 
     fireEvent.click(screen.getByTestId(tid.docEditButton))
     expect(screen.queryByTestId("mock-doc-editor")).toBeNull()
@@ -573,6 +579,177 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       expect(container.querySelector('[data-slot="skill-metadata-header"]')).not.toBeNull()
       expect(container.querySelector('[data-slot="skill-asset-header"]')).toBeNull()
     })
+  })
+
+  it("renders supporting .md/.mdx as safe editorial prose, .txt unboxed, and code in CodeBlockView", async () => {
+    clearMermaidSvgCache()
+    const renderMermaid = vi.fn(async () => ({
+      svg: '<svg viewBox="0 0 100 40"><text>Flow</text></svg>',
+    }))
+    const getMermaidSpy = vi.spyOn(streamdownPlugins.mermaid, "getMermaid").mockReturnValue({
+      initialize: vi.fn(),
+      render: renderMermaid,
+    })
+    const typedAssets: bundleApi.PageBundleAssetItem[] = [
+      { path: "references/motion.md", size: 640, contentType: "text/markdown" },
+      { path: "references/guide.mdx", size: 220, contentType: "text/plain" },
+      { path: "references/title-only.md", size: 40, contentType: "text/markdown" },
+      { path: "references/empty.md", size: 4, contentType: "text/markdown" },
+      { path: "notes.txt", size: 120, contentType: "text/plain" },
+      { path: "empty.txt", size: 3, contentType: "text/plain" },
+      { path: "LICENSE", size: 80, contentType: "text/plain" },
+      { path: "scripts/collect_prs.py", size: 160, contentType: "text/x-python" },
+    ]
+    const mdRich = [
+      "---",
+      "name: motion-spec",
+      "---",
+      "",
+      "# Motion Guidelines",
+      "",
+      "Visit [Docs](https://example.com/docs), [Support](mailto:hi@example.com),",
+      "[Section](#tokens), or [Bad](javascript:alert(1)).",
+      "",
+      "![Diagram](/api/community/pages/pg_skill_types/assets/a.png)",
+      "![Unsafe](javascript:alert(2))",
+      "",
+      "## Tokens",
+      "",
+      "| Surface | Duration |",
+      "| --- | --- |",
+      "| Popover | 200ms |",
+      "",
+      "```css",
+      ".drawer { opacity: 1; }",
+      "```",
+      "",
+      "```mermaid",
+      "flowchart LR",
+      "  A --> B",
+      "```",
+    ].join("\n")
+
+    const previewMap: Record<string, string> = {
+      "references/motion.md": mdRich,
+      "references/guide.mdx": "Plain lead without H1.\n\n- First item",
+      "references/title-only.md": "# Heading Only",
+      "references/empty.md": "   ",
+      "notes.txt": "Line one\n\nLine two",
+      "empty.txt": "   ",
+      LICENSE: "MIT License",
+      "scripts/collect_prs.py": "print('ok')",
+    }
+    vi.spyOn(bundleApi, "fetchPageBundleAssetText").mockImplementation(async (_id, relPath) => ({
+      text: previewMap[relPath] ?? "",
+      etag: `etag-${relPath}`,
+    }))
+
+    try {
+      const { container } = renderSkillSheet(
+        makeSkillDoc({ id: "pg_skill_types", assets: typedAssets }),
+        { page: { ...SKILL_PAGE, id: "pg_skill_types" } },
+      )
+      const rail = await waitFor(() => {
+        const el = container.querySelector('[data-slot="skill-file-tree-rail"]')
+        expect(el).not.toBeNull()
+        return el as HTMLElement
+      })
+
+      // 1. Supporting .md: frontmatter stripped, H1 promoted, table + code + mermaid + safe links/images
+      fireEvent.click(within(rail).getByRole("button", { name: "motion.md" }))
+      await waitFor(() => {
+        const preview = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(preview?.getAttribute("data-preview-kind")).toBe("markdown")
+        expect(preview?.querySelector("table")).not.toBeNull()
+      })
+      const header = container.querySelector('[data-slot="skill-asset-header"]') as HTMLElement
+      expect(header.querySelector("h1")?.textContent).toBe("Motion Guidelines")
+      expect(header.textContent).toContain("release-notes-helper/references/motion.md")
+      expect(container.querySelectorAll("article h1")).toHaveLength(1)
+      expect(container.textContent).not.toContain("name: motion-spec")
+
+      const preview = container.querySelector('[data-slot="skill-file-preview"]') as HTMLElement
+      expect(within(preview).getByRole("link", { name: "Docs" })).toHaveAttribute("target", "_blank")
+      expect(within(preview).getByRole("link", { name: "Support" })).toHaveAttribute(
+        "href",
+        "mailto:hi@example.com",
+      )
+      expect(within(preview).getByRole("link", { name: "Section" })).toHaveAttribute("href", "#tokens")
+      expect(within(preview).queryByRole("link", { name: "Bad" })).toBeNull()
+      expect(preview.textContent).toContain("Bad")
+      const imgs = preview.querySelectorAll("img")
+      expect(imgs).toHaveLength(1)
+      expect(imgs[0]?.getAttribute("src")).toBe("/api/community/pages/pg_skill_types/assets/a.png")
+      expect(preview.querySelector("pre code")?.textContent).toContain(".drawer { opacity: 1; }")
+      await waitFor(() => {
+        expect(preview.querySelector('[data-streamdown="mermaid"] svg')).not.toBeNull()
+      })
+
+      // Edit mode preserves raw Markdown + frontmatter verbatim in Textarea
+      fireEvent.click(screen.getByTestId(tid.docEditButton))
+      const rawTextarea = screen.getByLabelText("motion.md") as HTMLTextAreaElement
+      expect(rawTextarea.value).toBe(mdRich)
+      fireEvent.click(screen.getByTestId(tid.docCancelButton))
+
+      const activeRail = await waitFor(() => {
+        const el = container.querySelector('[data-slot="skill-file-tree-rail"]')
+        expect(el).not.toBeNull()
+        return el as HTMLElement
+      })
+
+      // 2. Supporting .mdx without leading H1 keeps filename header and renders markdown prose
+      fireEvent.click(within(activeRail).getByRole("button", { name: "guide.mdx" }))
+      await waitFor(() => {
+        const mdxPreview = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(mdxPreview?.getAttribute("data-preview-kind")).toBe("markdown")
+        expect(mdxPreview?.querySelector("ul li")?.textContent).toContain("First item")
+      })
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("guide.mdx")
+
+      // 3. Heading-only .md and whitespace-only .md
+      fireEvent.click(within(activeRail).getByRole("button", { name: "title-only.md" }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("Heading Only")
+      })
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toBe("")
+
+      fireEvent.click(within(activeRail).getByRole("button", { name: "empty.md" }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Empty document.")
+      })
+
+      // 4. Supporting .txt & unknown-ext text/plain render unboxed text without <pre>
+      fireEvent.click(within(activeRail).getByRole("button", { name: "notes.txt" }))
+      await waitFor(() => {
+        const txtPreview = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(txtPreview?.getAttribute("data-preview-kind")).toBe("text")
+        expect(txtPreview?.textContent).toContain("Line one")
+      })
+      expect(container.querySelector('[data-slot="skill-file-preview"] pre')).toBeNull()
+
+      fireEvent.click(within(activeRail).getByRole("button", { name: "empty.txt" }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Empty document.")
+      })
+
+      fireEvent.click(within(activeRail).getByRole("button", { name: "LICENSE" }))
+      await waitFor(() => {
+        const licPreview = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(licPreview?.getAttribute("data-preview-kind")).toBe("text")
+        expect(licPreview?.textContent).toContain("MIT License")
+      })
+
+      // 5. Code file preserves borderless CodeBlockView
+      fireEvent.click(within(activeRail).getByRole("button", { name: "collect_prs.py" }))
+      await waitFor(() => {
+        const codePreview = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(codePreview?.getAttribute("data-preview-kind")).toBe("code")
+        expect(codePreview?.querySelector("pre code")?.textContent).toContain("print('ok')")
+      })
+    } finally {
+      getMermaidSpy.mockRestore()
+      clearMermaidSvgCache()
+    }
   })
 })
 

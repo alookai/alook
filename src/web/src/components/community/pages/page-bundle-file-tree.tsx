@@ -1,11 +1,18 @@
 "use client"
 
 import * as m from "#paraglide/messages"
-import { useMemo } from "react"
+import { isValidElement, useMemo, type ComponentProps, type ReactNode } from "react"
+import remarkGfm from "remark-gfm"
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize"
+import type { PluggableList } from "unified"
+import { isSafeDocUrl } from "@alook/shared/doc-markdown-ast"
+import { parseSkillFrontmatter } from "@alook/shared/skill-markdown"
 import {
   Blocks, ChevronRight, Download, File, FileCode2, FileText, Folder,
   PanelLeft, PanelLeftClose, Trash2, XIcon,
 } from "@/components/icons/lucide"
+import { LazyMermaidDiagramBlock } from "@/components/community/messages/markdown/mermaid-diagram-block-lazy"
+import { CachedStaticMarkdownBlock } from "@/components/community/messages/markdown/static-markdown-cache"
 import { useEscapeKeyDismiss } from "@/hooks/community/use-page-bundle-files"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -23,7 +30,7 @@ import {
 } from "@/lib/community/media/page-bundle-api"
 import { formatBytes } from "@/lib/query-persister"
 import { cn } from "@/lib/utils"
-import { CodeBlockView, SkillEditorialHeader } from "./alook-doc-reader"
+import { CodeBlockView, DocSafeLink, SkillEditorialHeader } from "./alook-doc-reader"
 import styles from "./alook-doc-editorial.module.css"
 
 const BUNDLE_NAV_BTN_CLASS = cn(
@@ -242,6 +249,62 @@ export function PageBundleMobileFileDrawer({
   )
 }
 
+const MARKDOWN_EXTS = new Set(["md", "markdown", "mdx"])
+const LEADING_H1_RE = /^\s*#[ \t]+([^\n#][^\n]*?)[ \t]*#*[ \t]*(?:\n+|$)/
+const CODE_LANG_RE = /language-([^\s]+)/
+const BUNDLE_MD_REMARK_PLUGINS: PluggableList = [remarkGfm]
+const BUNDLE_MD_REHYPE_PLUGINS: PluggableList = [[rehypeSanitize, defaultSchema]]
+
+function classifyBundlePreviewKind(asset: AlookSkillAssetItem): "markdown" | "text" | "code" {
+  const ext = bundleAssetExtOf(asset.path)
+  const mime = asset.contentType.split(";")[0]?.trim().toLowerCase() ?? ""
+  if (MARKDOWN_EXTS.has(ext) || mime === "text/markdown") return "markdown"
+  if (ext === "txt" || (mime === "text/plain" && !Object.hasOwn(TEXT_EXT_LANG, ext))) return "text"
+  return "code"
+}
+
+function splitMarkdownAssetHeading(markdown: string): { heading: string | null; body: string } {
+  const body = parseSkillFrontmatter(markdown).bodyMarkdown
+  const match = LEADING_H1_RE.exec(body)
+  if (!match) return { heading: null, body }
+  return { heading: match[1]!.trim(), body: body.slice(match[0].length) }
+}
+
+function extractReactText(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node)
+  if (Array.isArray(node)) return node.map(extractReactText).join("")
+  if (isValidElement<{ children?: ReactNode }>(node)) return extractReactText(node.props.children)
+  return ""
+}
+
+const BUNDLE_MD_COMPONENTS = {
+  a: ({ href, children }: ComponentProps<"a">) => (
+    <DocSafeLink href={href}>{children}</DocSafeLink>
+  ),
+  img: ({ src, alt }: ComponentProps<"img">) => {
+    const clean = typeof src === "string" ? src.trim() : ""
+    if (!clean || !isSafeDocUrl(clean, false)) return null
+    return <img src={clean} alt={typeof alt === "string" ? alt : ""} loading="lazy" decoding="async" />
+  },
+  table: ({ children }: ComponentProps<"table">) => (
+    <div className={styles.tableScroll}>
+      <table>{children}</table>
+    </div>
+  ),
+  pre: ({ children }: ComponentProps<"pre">) => {
+    const codeChild = isValidElement<{ className?: string }>(children) ? children : null
+    const langMatch = typeof codeChild?.props.className === "string"
+      ? CODE_LANG_RE.exec(codeChild.props.className)
+      : null
+    const language = langMatch?.[1] ?? ""
+    const code = extractReactText(children).replace(/\n$/, "")
+    if (language.toLowerCase() === "mermaid" && code.trim().length > 0) {
+      return <LazyMermaidDiagramBlock chart={code} surface="doc" showActions />
+    }
+    return <CodeBlockView language={language} code={code} />
+  },
+}
+
 export function PageBundleAssetViewer({
   asset, skillSlug, canEdit, previewText, loading = false, loadError = null,
   editing = false, draftText = "", saving = false,
@@ -267,13 +330,22 @@ export function PageBundleAssetViewer({
   const parentDir = slash > 0 ? asset.path.slice(0, slash + 1) : null
   const eyebrowPath = skillSlug ? `${skillSlug}/${parentDir ?? ""}` : (parentDir ?? "/")
   const previewable = isPreviewableBundleAsset(asset) && previewText !== undefined
+  const previewKind = classifyBundlePreviewKind(asset)
   const language = TEXT_EXT_LANG[bundleAssetExtOf(asset.path)] ?? (bundleAssetExtOf(asset.path) || "text")
+  const parsedMarkdown = useMemo(
+    () => (previewable && previewKind === "markdown" ? splitMarkdownAssetHeading(previewText) : null),
+    [previewKind, previewText, previewable],
+  )
+  const headerTitle = !editing && parsedMarkdown?.heading ? parsedMarkdown.heading : filename
+  const headerEyebrow = !editing && parsedMarkdown?.heading
+    ? (skillSlug ? `${skillSlug}/${asset.path}` : asset.path)
+    : eyebrowPath
 
   return (
     <ScrollArea className={styles.scrollArea}>
       <div className={styles.layout} data-slot="skill-asset-viewer">
         <article className={styles.article}>
-          <SkillEditorialHeader title={filename} eyebrowCode={eyebrowPath} slot="skill-asset-header" />
+          <SkillEditorialHeader title={headerTitle} eyebrowCode={headerEyebrow} slot="skill-asset-header" />
 
           {editing ? (
             <div data-slot="skill-file-editor">
@@ -311,9 +383,42 @@ export function PageBundleAssetViewer({
               )}
             </div>
           ) : previewable ? (
-            <div data-slot="skill-file-preview">
-              <CodeBlockView borderless language={language} code={previewText} />
-            </div>
+            previewKind === "markdown" && parsedMarkdown ? (
+              <div
+                data-slot="skill-file-preview"
+                data-preview-kind="markdown"
+                className={cn(styles.prose, styles.readerProse)}
+              >
+                {parsedMarkdown.body.trim() ? (
+                  <CachedStaticMarkdownBlock
+                    content={parsedMarkdown.body}
+                    index={0}
+                    components={BUNDLE_MD_COMPONENTS}
+                    remarkPlugins={BUNDLE_MD_REMARK_PLUGINS}
+                    rehypePlugins={BUNDLE_MD_REHYPE_PLUGINS}
+                    isIncomplete={false}
+                    shouldParseIncompleteMarkdown={false}
+                    shouldNormalizeHtmlIndentation={false}
+                  />
+                ) : !parsedMarkdown.heading ? (
+                  <p className="text-muted-foreground">{m.community_pages_doc_empty()}</p>
+                ) : null}
+              </div>
+            ) : previewKind === "text" ? (
+              <div
+                data-slot="skill-file-preview"
+                data-preview-kind="text"
+                className="whitespace-pre-wrap wrap-break-word font-sans text-base leading-relaxed text-foreground"
+              >
+                {previewText.trim() ? previewText : (
+                  <span className="text-muted-foreground">{m.community_pages_doc_empty()}</span>
+                )}
+              </div>
+            ) : (
+              <div data-slot="skill-file-preview" data-preview-kind="code">
+                <CodeBlockView borderless language={language} code={previewText} />
+              </div>
+            )
           ) : (
             <div className="flex flex-col items-center gap-3 rounded-2xl bg-muted/35 p-6 text-center">
               <BundleAssetIcon path={asset.path} className="size-7 text-muted-foreground" />

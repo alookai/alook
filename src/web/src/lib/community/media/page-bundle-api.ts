@@ -11,10 +11,10 @@ export const TEXT_EXT_LANG: Record<string, string> = {
   py: "python", ts: "typescript", tsx: "tsx", js: "javascript", jsx: "jsx", mjs: "javascript",
   cjs: "javascript", sh: "bash", bash: "bash", zsh: "bash", json: "json", yaml: "yaml", yml: "yaml",
   toml: "toml", sql: "sql", css: "css", html: "html", xml: "xml", go: "go", rs: "rust",
-  md: "markdown", markdown: "markdown", txt: "text", csv: "csv", tsv: "text", env: "text",
+  md: "markdown", markdown: "markdown", mdx: "markdown", txt: "text", csv: "csv", tsv: "text", env: "text",
   ini: "text", cfg: "text",
 }
-export const PROSE_EXTS = new Set(["md", "markdown", "txt", "csv", "tsv", "env", "ini", "cfg"])
+export const PROSE_EXTS = new Set(["md", "markdown", "mdx", "txt", "csv", "tsv", "env", "ini", "cfg"])
 
 export const PageBundleAssetSchema = z.object({
   path: z.string().trim().min(1),

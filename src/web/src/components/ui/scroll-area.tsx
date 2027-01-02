@@ -89,7 +89,8 @@ function ScrollAreaViewport({
       ...props,
       tabIndex: resolvedTabIndex,
       className: cn(
-        "base-ui-disable-scrollbar size-full rounded-[inherit] scrollbar-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "base-ui-disable-scrollbar h-full w-full rounded-[inherit] scrollbar-none outline-none",
+        "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         className,
       ),
       style,
@@ -233,10 +234,10 @@ function ScrollArea({
         : "overflow-auto"
 
   return (
-    <ScrollAreaRoot className={className} {...props}>
+    <ScrollAreaRoot className={cn("flex min-h-0 flex-col", className)} {...props}>
       <ScrollAreaViewport
         ref={viewportRef}
-        className={cn(axisClass, viewportClassName)}
+        className={cn("h-auto min-h-0 min-w-0 flex-auto", axisClass, viewportClassName)}
         {...viewportProps}
       >
         <ScrollAreaContent className={contentClassName}>

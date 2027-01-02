@@ -337,7 +337,7 @@ export function AlookDocSheetSurface({
   ) : null
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col alook-rounded-inherit">
       {showTopHeader ? (
         <header className="flex shrink-0 items-center justify-between gap-2 px-3 pt-3 pb-1 sm:pr-3 sm:pl-4">
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -395,7 +395,7 @@ export function AlookDocSheetSurface({
         </>
       )}
 
-      <div className={styles.shell}>
+      <div className={cn(styles.shell, "alook-rounded-inherit", showTopHeader && "rounded-t-none")}>
         {conflict && editing && (
           <ArtifactConflictBanner
             message={m.community_pages_doc_conflict_banner()}
@@ -422,7 +422,7 @@ export function AlookDocSheetSurface({
         )}
 
         {doc && parsedDoc && !editing && (hasSkillNavigator ? (
-          <div className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 flex-1 alook-rounded-inherit">
             {!embedded && sidebarOpen && !bundle.editingAsset && (
               <PageBundleFileTreeRail
                 assets={bundle.assets}
@@ -430,7 +430,7 @@ export function AlookDocSheetSurface({
                 onSelectPath={bundle.selectPath}
               />
             )}
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col alook-rounded-inherit">
               {selectedSkillAsset ? (
                 <PageBundleAssetViewer
                   asset={selectedSkillAsset}

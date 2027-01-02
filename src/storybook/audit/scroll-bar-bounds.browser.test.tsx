@@ -346,4 +346,54 @@ describe("ScrollBar track padding bounds in Chromium", () => {
     await settleFrames(3)
     expect(Math.abs(viewport.scrollLeft - maxScrollLeft)).toBeLessThanOrEqual(1)
   })
+
+  it("bounds max-h-* auto-height ScrollArea cleanly for both short and overflowing lists", async () => {
+    const host = mountHarness(
+      <div className="flex flex-col gap-4">
+        <div data-testid="short-host" className="w-64 overflow-hidden rounded-lg border border-border bg-card">
+          <ScrollArea className="max-h-40" viewportProps={{ "data-testid": "short-vp" }}>
+            <div className="flex flex-col gap-1 p-2">
+              <div className="h-8 rounded bg-muted px-2 text-xs leading-8">Row 1</div>
+              <div className="h-8 rounded bg-muted px-2 text-xs leading-8">Row 2</div>
+            </div>
+          </ScrollArea>
+        </div>
+        <div data-testid="long-host" className="w-64 overflow-hidden rounded-lg border border-border bg-card">
+          <ScrollArea className="max-h-40" viewportProps={{ "data-testid": "long-vp" }}>
+            <div className="flex flex-col gap-1 p-2">
+              {Array.from({ length: 15 }, (_, idx) => (
+                <div key={idx} className="h-8 rounded bg-muted px-2 text-xs leading-8">
+                  Overflow row {idx + 1}
+                </div>
+              ))}
+            </div>
+          </ScrollArea>
+        </div>
+      </div>,
+    )
+
+    const shortRoot = host.querySelector<HTMLElement>('[data-testid="short-host"] [data-slot="scroll-area"]')!
+    const shortVp = host.querySelector<HTMLElement>('[data-testid="short-vp"]')!
+    expect(shortRoot.getBoundingClientRect().height).toBeLessThan(100)
+    expect(shortVp.scrollHeight).toBe(shortVp.clientHeight)
+
+    const longRoot = host.querySelector<HTMLElement>('[data-testid="long-host"] [data-slot="scroll-area"]')!
+    const longVp = host.querySelector<HTMLElement>('[data-testid="long-vp"]')!
+    const longBar = await waitForSelector<HTMLElement>(
+      host.querySelector('[data-testid="long-host"]')!,
+      '[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]',
+    )
+    const longThumb = longBar.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
+
+    expect(longVp.clientHeight).toBeLessThanOrEqual(161)
+    expect(longVp.scrollHeight).toBeGreaterThan(longVp.clientHeight + 200)
+    expect(longVp.getBoundingClientRect().bottom).toBeLessThanOrEqual(longRoot.getBoundingClientRect().bottom + 0.5)
+
+    const maxScroll = longVp.scrollHeight - longVp.clientHeight
+    longVp.scrollTop = maxScroll
+    longVp.dispatchEvent(new Event("scroll", { bubbles: false }))
+    await settleFrames(4)
+    expect(Math.abs(longVp.scrollTop - maxScroll)).toBeLessThanOrEqual(1)
+    expect(longThumb.getBoundingClientRect().bottom).toBeLessThanOrEqual(longBar.getBoundingClientRect().bottom + 0.5)
+  })
 })

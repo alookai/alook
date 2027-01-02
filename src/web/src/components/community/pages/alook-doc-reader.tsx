@@ -109,6 +109,26 @@ export function CodeBlockView({
   )
 }
 
+export function DocSafeLink({ href, children }: { href?: string; children?: React.ReactNode }) {
+  const clean = typeof href === "string" ? href.trim() : ""
+  if (!clean || !isSafeDocUrl(clean, true)) return <span>{children}</span>
+  if (/^https?:\/\//i.test(clean)) {
+    return (
+      <MessageExternalLink
+        href={clean.replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase())}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {children}
+      </MessageExternalLink>
+    )
+  }
+  if (/^mailto:/i.test(clean)) {
+    return <MessageExternalLink href={clean.replace(/^mailto:/i, "mailto:")}>{children}</MessageExternalLink>
+  }
+  return <a href={clean}>{children}</a>
+}
+
 function renderInlineNodes(nodes: readonly DocNode[] | undefined, keyPrefix: string): React.ReactNode {
   if (!nodes || nodes.length === 0) return null
   return nodes.map((node, index) => {
@@ -132,25 +152,7 @@ function renderInlineNodes(nodes: readonly DocNode[] | undefined, keyPrefix: str
     const linkMark = marks.find((m) => m.type === "link")
     const href = typeof linkMark?.attrs?.href === "string" ? linkMark.attrs.href.trim() : ""
     if (href && isSafeDocUrl(href, true)) {
-      if (/^https?:\/\//i.test(href)) {
-        element = (
-          <MessageExternalLink
-            href={href.replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase())}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {element}
-          </MessageExternalLink>
-        )
-      } else if (/^mailto:/i.test(href)) {
-        element = (
-          <MessageExternalLink href={href.replace(/^mailto:/i, "mailto:")}>
-            {element}
-          </MessageExternalLink>
-        )
-      } else {
-        element = <a href={href}>{element}</a>
-      }
+      element = <DocSafeLink href={href}>{element}</DocSafeLink>
     }
     return <Fragment key={key}>{element}</Fragment>
   })
@@ -468,19 +470,21 @@ export function AlookDocReader({
         {hasToc && (
           <nav className={styles.tocRail} aria-label={community_messages_on_this_page()}>
             <p className={styles.tocHeading}>{community_messages_on_this_page()}</p>
-            <ul className={styles.tocList}>
-              {parsed.headings.map((heading) => (
-                <li key={heading.id}>
-                  <button
-                    type="button"
-                    className={`${styles.tocLink} ${heading.level === 3 ? styles.tocLinkSub : ""}`}
-                    onClick={() => handleTocClick(heading.id)}
-                  >
-                    {heading.text}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <ScrollArea className="min-h-0 flex-1" viewportClassName="overscroll-contain pr-2">
+              <ul className={styles.tocList}>
+                {parsed.headings.map((heading) => (
+                  <li key={heading.id}>
+                    <button
+                      type="button"
+                      className={`${styles.tocLink} ${heading.level === 3 ? styles.tocLinkSub : ""}`}
+                      onClick={() => handleTocClick(heading.id)}
+                    >
+                      {heading.text}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </ScrollArea>
           </nav>
         )}
       </div>
