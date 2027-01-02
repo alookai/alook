@@ -1,78 +1,57 @@
-#[cfg(desktop)]
+use command_group::CommandGroup;
 use serde::Serialize;
-#[cfg(desktop)]
 use std::path::PathBuf;
-#[cfg(desktop)]
 use std::{
     io::Read,
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
-#[cfg(desktop)]
-use command_group::CommandGroup;
 
-#[cfg(desktop)]
 const PATH_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
 
-#[cfg(desktop)]
 const STAGE2_PATH_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(4);
 
-#[cfg(desktop)]
 const WINDOWS_REG_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
 
-#[cfg(desktop)]
 const MAX_WINDOWS_PATH_ENTRIES: usize = 256;
 
-#[cfg(all(desktop, windows))]
+#[cfg(windows)]
 const WINDOWS_REG_MAX_VALUES: u32 = 512;
 
-#[cfg(all(desktop, windows))]
+#[cfg(windows)]
 const WINDOWS_REG_MAX_NAME_CHARS: usize = 4096;
 
-#[cfg(all(desktop, windows))]
+#[cfg(windows)]
 const WINDOWS_REG_MAX_DATA_BYTES: usize = 64 * 1024;
 
-#[cfg(desktop)]
 const PIPE_DRAIN_AFTER_EXIT_TIMEOUT: Duration = Duration::from_millis(500);
 
-#[cfg(desktop)]
 const MAX_CAPTURED_PIPE_BYTES: usize = 1024 * 1024 + 1;
 
-#[cfg(desktop)]
 const MAX_ETC_PATHS_FILE_BYTES: u64 = 16 * 1024;
 
-#[cfg(desktop)]
 const MAX_ETC_PATHS_D_FILES: usize = 64;
 
-#[cfg(desktop)]
 const MAX_FALLBACK_PATH_ENTRIES: usize = 128;
 
-#[cfg(desktop)]
 const SHELL_ENV_TIMEOUT_SENTINEL: &str = "__alook_shell_env_timeout__";
 
-#[cfg(desktop)]
 const RUNTIME_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Single source of truth for native daemon start/pair timeout (aligned below Web's 75s ceiling).
-#[cfg(desktop)]
 pub(crate) const DAEMON_PAIR_TIMEOUT: Duration = Duration::from_secs(60);
 
-#[cfg(desktop)]
 const MAX_FAILURE_MESSAGE_CHARS: usize = 512;
 
-#[cfg(desktop)]
 const MIN_NODE_VERSION: (u64, u64, u64) = (22, 12, 0);
 
-#[cfg(desktop)]
 pub(crate) static DAEMON_PAIR_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
-#[cfg(desktop)]
 pub(crate) struct DaemonPairGuard<'a> {
     flag: &'a AtomicBool,
 }
 
-#[cfg(desktop)]
 impl<'a> DaemonPairGuard<'a> {
     pub(crate) fn acquire(flag: &'a AtomicBool) -> Option<Self> {
         flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -81,15 +60,13 @@ impl<'a> DaemonPairGuard<'a> {
     }
 }
 
-#[cfg(desktop)]
 impl Drop for DaemonPairGuard<'_> {
     fn drop(&mut self) {
         self.flag.store(false, Ordering::SeqCst);
     }
 }
 
-#[derive(Serialize)]
-#[cfg(desktop)]
+#[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandResult {
     pub status: String,
@@ -108,7 +85,6 @@ pub struct CommandResult {
     pub credential_delivered: bool,
 }
 
-#[cfg(desktop)]
 fn error_code_for_pair_stage(stage: Option<&str>) -> &'static str {
     match stage {
         Some("data_dir_unavailable") => "data_dir_unavailable",
@@ -118,73 +94,54 @@ fn error_code_for_pair_stage(stage: Option<&str>) -> &'static str {
     }
 }
 
-#[cfg(desktop)]
 impl CommandResult {
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        status: &str,
-        success: bool,
-        busy: bool,
-        message: impl Into<String>,
-        error_code: Option<String>,
-        machine_id: Option<String>,
-        boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming>,
-        failure_stage: Option<String>,
-        credential_delivered: bool,
-    ) -> Self {
-        Self {
-            status: status.into(),
-            success,
-            busy,
-            message: message.into(),
-            error_code,
-            machine_id,
-            boot_timing,
-            failure_stage,
-            credential_delivered,
-        }
-    }
     fn started(
         msg: impl Into<String>,
         id: Option<String>,
         bt: Option<crate::daemon_coordinator::DaemonStartupBootTiming>,
     ) -> Self {
-        Self::new("started", true, false, msg, None, id, bt, None, false)
+        Self {
+            status: "started".into(),
+            success: true,
+            message: msg.into(),
+            machine_id: id,
+            boot_timing: bt,
+            ..Self::default()
+        }
     }
     fn busy(msg: impl Into<String>) -> Self {
-        Self::new(
-            "busy",
-            false,
-            true,
-            msg,
-            Some("daemon_busy".into()),
-            None,
-            None,
-            Some("busy".into()),
-            false,
-        )
+        Self {
+            status: "busy".into(),
+            busy: true,
+            message: msg.into(),
+            error_code: Some("daemon_busy".into()),
+            failure_stage: Some("busy".into()),
+            ..Self::default()
+        }
     }
     fn cancelled(msg: impl Into<String>) -> Self {
-        Self::new(
-            "cancelled",
-            false,
-            false,
-            msg,
-            Some("cancelled".into()),
-            None,
-            None,
-            Some("cancelled".into()),
-            false,
-        )
+        Self {
+            status: "cancelled".into(),
+            message: msg.into(),
+            error_code: Some("cancelled".into()),
+            failure_stage: Some("cancelled".into()),
+            ..Self::default()
+        }
     }
     fn failed(msg: impl Into<String>, stage: Option<String>, delivered: bool) -> Self {
         let code = error_code_for_pair_stage(stage.as_deref()).to_string();
-        Self::new("failed", false, false, msg, Some(code), None, None, stage, delivered)
+        Self {
+            status: "failed".into(),
+            message: msg.into(),
+            error_code: Some(code),
+            failure_stage: stage,
+            credential_delivered: delivered,
+            ..Self::default()
+        }
     }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-#[cfg(desktop)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonRuntimeCapability {
     pub available: bool,
@@ -193,14 +150,12 @@ pub struct DaemonRuntimeCapability {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg(desktop)]
 struct DaemonConfig {
     command: &'static str,
     base_args: &'static [&'static str],
     cwd: Option<PathBuf>,
 }
 
-#[cfg(desktop)]
 fn daemon_config() -> DaemonConfig {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let monorepo_root = manifest_dir
@@ -215,7 +170,6 @@ fn daemon_config() -> DaemonConfig {
     }
 }
 
-#[cfg(desktop)]
 fn executable_for_platform(command: &str, is_windows: bool) -> String {
     if is_windows && command == "pnpm" {
         format!("{command}.cmd")
@@ -224,17 +178,14 @@ fn executable_for_platform(command: &str, is_windows: bool) -> String {
     }
 }
 
-#[cfg(desktop)]
 fn executable(command: &str) -> String {
     executable_for_platform(command, cfg!(windows))
 }
 
-#[cfg(desktop)]
 pub(crate) fn daemon_endpoints_for(is_debug: bool) -> (&'static str, &'static str) {
     crate::app_origin::daemon_endpoints(is_debug)
 }
 
-#[cfg(desktop)]
 #[derive(Debug)]
 pub(crate) struct DaemonOutput {
     pub(crate) success: bool,
@@ -243,16 +194,13 @@ pub(crate) struct DaemonOutput {
     pub(crate) stderr: String,
 }
 
-#[cfg(desktop)]
 const PIPE_JOIN_AFTER_KILL_TIMEOUT: Duration = Duration::from_millis(300);
 
-#[cfg(desktop)]
 struct CapturedPipe {
     buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
     handle: std::thread::JoinHandle<()>,
 }
 
-#[cfg(desktop)]
 fn join_pipe_bounded(handle: std::thread::JoinHandle<()>, budget: Duration) {
     let deadline = Instant::now() + budget;
     while !handle.is_finished() && Instant::now() < deadline {
@@ -263,20 +211,16 @@ fn join_pipe_bounded(handle: std::thread::JoinHandle<()>, budget: Duration) {
     }
 }
 
-#[cfg(desktop)]
 fn snapshot_pipe_bytes(buf: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>) -> Vec<u8> {
     buf.lock().map(|guard| guard.clone()).unwrap_or_default()
 }
 
-#[cfg(desktop)]
 pub(crate) type LineCallback = Box<dyn FnMut(&str) + Send>;
 
-#[cfg(desktop)]
 fn read_process_pipe<R: Read + Send + 'static>(pipe: R) -> CapturedPipe {
     read_process_pipe_with_lines(pipe, None)
 }
 
-#[cfg(desktop)]
 fn read_process_pipe_with_lines<R: Read + Send + 'static>(
     mut pipe: R,
     mut on_line: Option<LineCallback>,
@@ -323,7 +267,109 @@ fn read_process_pipe_with_lines<R: Read + Send + 'static>(
     CapturedPipe { buf, handle }
 }
 
-#[cfg(desktop)]
+enum ManagedChild<'a> {
+    Group(&'a mut command_group::GroupChild),
+    Detached(&'a mut std::process::Child),
+}
+
+impl ManagedChild<'_> {
+    fn inner_mut(&mut self) -> &mut std::process::Child {
+        match self {
+            Self::Group(child) => child.inner(),
+            Self::Detached(child) => child,
+        }
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        match self {
+            Self::Group(child) => child.try_wait(),
+            Self::Detached(child) => child.try_wait(),
+        }
+    }
+
+    fn kill_and_wait(&mut self) {
+        match self {
+            Self::Group(child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            Self::Detached(child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
+fn wait_child_with_pipes(
+    mut child: ManagedChild<'_>,
+    stdin_writer: Option<std::thread::JoinHandle<()>>,
+    on_stdout_line: Option<LineCallback>,
+    timeout: Duration,
+    timeout_message: String,
+    kill_on_drain_timeout: bool,
+) -> Result<DaemonOutput, String> {
+    let stdout = child
+        .inner_mut()
+        .stdout
+        .take()
+        .map(|pipe| read_process_pipe_with_lines(pipe, on_stdout_line))
+        .ok_or("failed to capture process stdout")?;
+    let stderr = child
+        .inner_mut()
+        .stderr
+        .take()
+        .map(read_process_pipe)
+        .ok_or("failed to capture process stderr")?;
+    let deadline = Instant::now() + timeout;
+    let mut status = None;
+    let mut exit_drain_deadline: Option<Instant> = None;
+    let mut timed_out = false;
+
+    loop {
+        if status.is_none() {
+            status = child.try_wait().map_err(|error| error.to_string())?;
+            if status.is_some() {
+                exit_drain_deadline = Some(Instant::now() + PIPE_DRAIN_AFTER_EXIT_TIMEOUT);
+            }
+        }
+        if status.is_some() && stdout.handle.is_finished() && stderr.handle.is_finished() {
+            break;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            child.kill_and_wait();
+            timed_out = true;
+            break;
+        }
+        if exit_drain_deadline.is_some_and(|drain_deadline| now >= drain_deadline) {
+            if kill_on_drain_timeout {
+                // Child exited cleanly, but a leaked or setsid grandchild still holds stdout/stderr open.
+                child.kill_and_wait();
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    if let Some(writer) = stdin_writer {
+        join_pipe_bounded(writer, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+    }
+    join_pipe_bounded(stdout.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+    join_pipe_bounded(stderr.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
+    if timed_out {
+        return Err(timeout_message);
+    }
+    let stdout_bytes = snapshot_pipe_bytes(&stdout.buf);
+    let stderr_bytes = snapshot_pipe_bytes(&stderr.buf);
+    Ok(DaemonOutput {
+        success: status.is_some_and(|status| status.success()),
+        exit_code: status.and_then(|status| status.code()),
+        stdout: String::from_utf8_lossy(&stdout_bytes).trim().to_string(),
+        stderr: String::from_utf8_lossy(&stderr_bytes).trim().to_string(),
+    })
+}
+
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn run_process_with_stdin_timeout(
     mut command: Command,
@@ -370,18 +416,6 @@ pub(crate) fn run_process_with_stdin_timeout(
         group.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = group.spawn().map_err(|error| error.to_string())?;
-    let stdout = child
-        .inner()
-        .stdout
-        .take()
-        .map(|pipe| read_process_pipe_with_lines(pipe, on_stdout_line))
-        .ok_or("failed to capture process stdout")?;
-    let stderr = child
-        .inner()
-        .stderr
-        .take()
-        .map(read_process_pipe)
-        .ok_or("failed to capture process stderr")?;
     let stdin_writer = stdin_payload.and_then(|secret| {
         child.inner().stdin.take().map(|mut stdin| {
             std::thread::spawn(move || {
@@ -390,60 +424,16 @@ pub(crate) fn run_process_with_stdin_timeout(
             })
         })
     });
-    let deadline = Instant::now() + timeout;
-
-    let mut status = None;
-    let mut exit_drain_deadline: Option<Instant> = None;
-    loop {
-        if status.is_none() {
-            status = child.try_wait().map_err(|error| error.to_string())?;
-            if status.is_some() {
-                exit_drain_deadline = Some(Instant::now() + PIPE_DRAIN_AFTER_EXIT_TIMEOUT);
-            }
-        }
-        if status.is_some() && stdout.handle.is_finished() && stderr.handle.is_finished() {
-            break;
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            if let Some(writer) = stdin_writer {
-                join_pipe_bounded(writer, PIPE_JOIN_AFTER_KILL_TIMEOUT);
-            }
-            join_pipe_bounded(stdout.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
-            join_pipe_bounded(stderr.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
-            return Err(timeout_message);
-        }
-        if let Some(drain_deadline) = exit_drain_deadline {
-            if now >= drain_deadline {
-                // Child exited cleanly, but a leaked or setsid grandchild still holds stdout/stderr open.
-                let _ = child.kill();
-                let _ = child.wait();
-                break;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-
-    let stdout_buf = stdout.buf;
-    let stderr_buf = stderr.buf;
-    if let Some(writer) = stdin_writer {
-        join_pipe_bounded(writer, PIPE_JOIN_AFTER_KILL_TIMEOUT);
-    }
-    join_pipe_bounded(stdout.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
-    join_pipe_bounded(stderr.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
-    let stdout_bytes = snapshot_pipe_bytes(&stdout_buf);
-    let stderr_bytes = snapshot_pipe_bytes(&stderr_buf);
-    Ok(DaemonOutput {
-        success: status.is_some_and(|status| status.success()),
-        exit_code: status.and_then(|status| status.code()),
-        stdout: String::from_utf8_lossy(&stdout_bytes).trim().to_string(),
-        stderr: String::from_utf8_lossy(&stderr_bytes).trim().to_string(),
-    })
+    wait_child_with_pipes(
+        ManagedChild::Group(&mut child),
+        stdin_writer,
+        on_stdout_line,
+        timeout,
+        timeout_message,
+        true,
+    )
 }
 
-#[cfg(desktop)]
 fn run_process_with_timeout(
     command: Command,
     timeout: Duration,
@@ -452,7 +442,6 @@ fn run_process_with_timeout(
     run_process_with_stdin_timeout(command, None, timeout, timeout_message, None)
 }
 
-#[cfg(desktop)]
 pub(crate) async fn run_process_with_stdin(
     command: Command,
     stdin_payload: Option<zeroize::Zeroizing<String>>,
@@ -473,20 +462,14 @@ pub(crate) async fn run_process_with_stdin(
     .map_err(|error| error.to_string())?
 }
 
-#[cfg(desktop)]
 async fn run_process(
     command: Command,
     timeout: Duration,
     timeout_message: String,
 ) -> Result<DaemonOutput, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        run_process_with_timeout(command, timeout, timeout_message)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    run_process_with_stdin(command, None, timeout, timeout_message, None).await
 }
 
-#[cfg(desktop)]
 fn parse_shell_path(stdout: &str) -> Option<String> {
     let value = stdout.trim();
     if value.is_empty() || value.contains(['\r', '\n', '\0']) {
@@ -501,10 +484,8 @@ fn parse_shell_path(stdout: &str) -> Option<String> {
     std::env::join_paths(&paths).ok()?.into_string().ok()
 }
 
-#[cfg(desktop)]
 const ENV_MARKER: &str = "__ALOOK_ENV_V1__";
 
-#[cfg(desktop)]
 fn parse_shell_environment(
     stdout: &str,
     is_windows: bool,
@@ -560,12 +541,10 @@ fn parse_shell_environment(
     Ok(entries)
 }
 
-#[cfg(desktop)]
 fn valid_shell_path(value: &str) -> bool {
     !value.is_empty() && value.lines().count() == 1 && PathBuf::from(value).is_absolute()
 }
 
-#[cfg(desktop)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ShellEnvResolution {
     Full(Vec<(String, String)>),
@@ -578,7 +557,6 @@ pub(crate) enum ShellEnvResolution {
     },
 }
 
-#[cfg(desktop)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UnixShellFamily {
     Posix,
@@ -586,7 +564,6 @@ enum UnixShellFamily {
     Other,
 }
 
-#[cfg(desktop)]
 fn classify_unix_shell(shell_path: &str) -> UnixShellFamily {
     let basename = PathBuf::from(shell_path)
         .file_name()
@@ -600,7 +577,6 @@ fn classify_unix_shell(shell_path: &str) -> UnixShellFamily {
     }
 }
 
-#[cfg(desktop)]
 fn default_unix_shell() -> &'static str {
     if cfg!(target_os = "macos") {
         "/bin/zsh"
@@ -609,12 +585,11 @@ fn default_unix_shell() -> &'static str {
     }
 }
 
-#[cfg(all(desktop, test))]
+#[cfg(test)]
 fn shell_environment_command_for(environment: Vec<(String, String)>) -> Command {
     shell_environment_command_for_mode(environment, true)
 }
 
-#[cfg(desktop)]
 fn shell_environment_command_for_mode(
     environment: Vec<(String, String)>,
     interactive: bool,
@@ -627,8 +602,8 @@ fn shell_environment_command_for_mode(
     ];
     let baseline: Vec<_> = environment
         .iter()
-        .cloned()
         .filter(|(key, _)| allowed.contains(&key.to_uppercase().as_str()))
+        .cloned()
         .collect();
     let shell = environment
         .iter()
@@ -667,7 +642,6 @@ fn shell_environment_command_for_mode(
     command
 }
 
-#[cfg(desktop)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct WindowsRegEnvValue {
     name: String,
@@ -675,20 +649,17 @@ struct WindowsRegEnvValue {
     expandable: bool,
 }
 
-#[cfg(desktop)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct WindowsRegistryEnvSnapshot {
     machine: Vec<WindowsRegEnvValue>,
     user: Vec<WindowsRegEnvValue>,
 }
 
-#[cfg(desktop)]
 const WINDOWS_PINNED_LOGIN_KEYS: &[&str] = &[
     "USERNAME", "USERDOMAIN", "USERPROFILE", "HOMEDRIVE",
     "HOMEPATH", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT",
 ];
 
-#[cfg(desktop)]
 fn is_safe_windows_drive_path(raw: &str) -> bool {
     if raw.is_empty() || raw.contains(['\0', '\r', '\n']) {
         return false;
@@ -700,7 +671,6 @@ fn is_safe_windows_drive_path(raw: &str) -> bool {
     bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/')
 }
 
-#[cfg(desktop)]
 fn normalize_windows_path_dedup_key(entry: &str) -> String {
     let mut normalized = entry.replace('/', "\\").to_ascii_lowercase();
     while normalized.len() > 3 && normalized.ends_with('\\') {
@@ -709,7 +679,6 @@ fn normalize_windows_path_dedup_key(entry: &str) -> String {
     normalized
 }
 
-#[cfg(desktop)]
 fn expand_windows_env_vars(raw: &str, env: &std::collections::BTreeMap<String, String>) -> String {
     let mut current = raw.to_string();
     for _ in 0..4 {
@@ -752,7 +721,6 @@ fn expand_windows_env_vars(raw: &str, env: &std::collections::BTreeMap<String, S
     current
 }
 
-#[cfg(desktop)]
 fn sanitize_windows_path_segments<'a>(segments: impl IntoIterator<Item = &'a str>) -> Option<String> {
     let mut seen = std::collections::HashSet::<String>::new();
     let mut out = Vec::<String>::new();
@@ -779,15 +747,16 @@ fn sanitize_windows_path_segments<'a>(segments: impl IntoIterator<Item = &'a str
     (!out.is_empty()).then(|| out.join(";"))
 }
 
-#[cfg(desktop)]
-fn merge_windows_registry_environment(
+fn collect_windows_base_env(
     base_env: &[(String, String)],
-    snapshot: &WindowsRegistryEnvSnapshot,
-) -> Result<Vec<(String, String)>, &'static str> {
-    let mut env = std::collections::BTreeMap::<String, String>::new();
-    let mut pinned = std::collections::BTreeMap::<String, String>::new();
+) -> (
+    std::collections::BTreeMap<String, String>,
+    std::collections::BTreeMap<String, String>,
+    String,
+) {
+    let mut env = std::collections::BTreeMap::new();
+    let mut pinned = std::collections::BTreeMap::new();
     let mut inherited_path = String::new();
-
     for (key, value) in base_env {
         if key.is_empty() || key.contains(['=', '\0']) || value.contains('\0') {
             continue;
@@ -802,6 +771,14 @@ fn merge_windows_registry_environment(
         }
         env.insert(upper, value.clone());
     }
+    (env, pinned, inherited_path)
+}
+
+fn merge_windows_registry_environment(
+    base_env: &[(String, String)],
+    snapshot: &WindowsRegistryEnvSnapshot,
+) -> Result<Vec<(String, String)>, &'static str> {
+    let (mut env, pinned, inherited_path) = collect_windows_base_env(base_env);
 
     let mut machine_path_raw: Option<String> = None;
     let mut user_path_raw: Option<String> = None;
@@ -843,9 +820,9 @@ fn merge_windows_registry_environment(
         }
     }
 
-    if !env
+    if env
         .get("USERPROFILE")
-        .is_some_and(|v| !v.trim().is_empty())
+        .is_none_or(|v| v.trim().is_empty())
     {
         return Err("shell_env_parse_home_missing");
     }
@@ -877,38 +854,26 @@ fn merge_windows_registry_environment(
     Ok(env.into_iter().collect())
 }
 
-#[cfg(desktop)]
 fn synthesize_windows_fallback_environment(
     base_env: &[(String, String)],
 ) -> Option<Vec<(String, String)>> {
-    let mut env = std::collections::BTreeMap::<String, String>::new();
-    let mut inherited_path = String::new();
-    for (key, value) in base_env {
-        if key.is_empty() || key.contains(['=', '\0']) || value.contains('\0') {
-            continue;
-        }
-        let upper = key.to_ascii_uppercase();
-        if upper == "PATH" {
-            inherited_path = value.clone();
-            continue;
-        }
-        env.insert(upper, value.clone());
-    }
+    let (mut env, _, inherited_path) = collect_windows_base_env(base_env);
+    let safe_env_dir = |key: &str| {
+        env.get(key)
+            .map(|v| v.trim().trim_end_matches(['\\', '/']))
+            .filter(|v| is_safe_windows_drive_path(v))
+    };
 
     let user_profile = env
         .get("USERPROFILE")
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())?;
-    let system_root = env
-        .get("SYSTEMROOT")
-        .or_else(|| env.get("WINDIR"))
-        .map(|v| v.trim().trim_end_matches(['\\', '/']).to_string())
-        .filter(|v| is_safe_windows_drive_path(v))
+    let system_root = safe_env_dir("SYSTEMROOT")
+        .or_else(|| safe_env_dir("WINDIR"))
+        .map(str::to_string)
         .unwrap_or_else(|| r"C:\Windows".to_string());
-    let program_files = env
-        .get("PROGRAMFILES")
-        .map(|v| v.trim().trim_end_matches(['\\', '/']).to_string())
-        .filter(|v| is_safe_windows_drive_path(v))
+    let program_files = safe_env_dir("PROGRAMFILES")
+        .map(str::to_string)
         .unwrap_or_else(|| r"C:\Program Files".to_string());
 
     let mut standard_dirs = vec![
@@ -916,11 +881,7 @@ fn synthesize_windows_fallback_environment(
         system_root,
         format!(r"{program_files}\nodejs"),
     ];
-    if let Some(appdata) = env
-        .get("APPDATA")
-        .map(|v| v.trim().trim_end_matches(['\\', '/']))
-        .filter(|v| is_safe_windows_drive_path(v))
-    {
+    if let Some(appdata) = safe_env_dir("APPDATA") {
         standard_dirs.push(format!(r"{appdata}\npm"));
     }
     let trimmed_profile = user_profile.trim_end_matches(['\\', '/']);
@@ -928,11 +889,7 @@ fn synthesize_windows_fallback_environment(
         standard_dirs.push(format!(r"{trimmed_profile}\.local\bin"));
         standard_dirs.push(format!(r"{trimmed_profile}\.volta\bin"));
     }
-    if let Some(local_appdata) = env
-        .get("LOCALAPPDATA")
-        .map(|v| v.trim().trim_end_matches(['\\', '/']))
-        .filter(|v| is_safe_windows_drive_path(v))
-    {
+    if let Some(local_appdata) = safe_env_dir("LOCALAPPDATA") {
         standard_dirs.push(format!(r"{local_appdata}\Volta\bin"));
     }
 
@@ -947,7 +904,6 @@ fn synthesize_windows_fallback_environment(
     Some(env.into_iter().collect())
 }
 
-#[cfg(desktop)]
 fn resolve_windows_environment_detailed_with(
     base_env: Vec<(String, String)>,
     reg_result: Result<WindowsRegistryEnvSnapshot, &'static str>,
@@ -966,7 +922,7 @@ fn resolve_windows_environment_detailed_with(
     }
 }
 
-#[cfg(all(desktop, windows))]
+#[cfg(windows)]
 fn read_windows_registry_hive(
     root: windows::Win32::System::Registry::HKEY,
     subkey: &str,
@@ -1071,7 +1027,7 @@ fn read_windows_registry_hive(
     Ok(out)
 }
 
-#[cfg(all(desktop, windows))]
+#[cfg(windows)]
 fn read_windows_registry_hives_blocking() -> Result<WindowsRegistryEnvSnapshot, &'static str> {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     let machine = read_windows_registry_hive(
@@ -1088,7 +1044,6 @@ fn read_windows_registry_hives_blocking() -> Result<WindowsRegistryEnvSnapshot, 
     Err("shell_env_parse_failed")
 }
 
-#[cfg(desktop)]
 async fn resolve_windows_environment_detailed(
     base_env: Vec<(String, String)>,
 ) -> ShellEnvResolution {
@@ -1105,7 +1060,6 @@ async fn resolve_windows_environment_detailed(
     resolve_windows_environment_detailed_with(base_env, reg_result)
 }
 
-#[cfg(desktop)]
 fn read_bounded_paths_file(path: &std::path::Path) -> Vec<String> {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return Vec::new();
@@ -1135,7 +1089,6 @@ fn read_bounded_paths_file(path: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
-#[cfg(desktop)]
 fn synthesize_unix_fallback_environment_with_paths(
     base_env: &[(String, String)],
     etc_paths_file: Option<&std::path::Path>,
@@ -1235,7 +1188,6 @@ fn synthesize_unix_fallback_environment_with_paths(
     Some(env)
 }
 
-#[cfg(desktop)]
 async fn run_shell_probe_command(
     command: Command,
     timeout: Duration,
@@ -1255,7 +1207,6 @@ async fn run_shell_probe_command(
     parse_shell_environment(&output.stdout, false)
 }
 
-#[cfg(desktop)]
 async fn resolve_unix_environment_detailed_with(
     base_env: Vec<(String, String)>,
     user_shell: String,
@@ -1286,26 +1237,21 @@ async fn resolve_unix_environment_detailed_with(
         }
     };
 
-    if matches!(family, UnixShellFamily::Posix | UnixShellFamily::Fish) {
-        let cmd = shell_environment_command_for_mode(with_shell(&base_env, &user_shell), false);
-        if let Ok(env) = run_shell_probe_command(cmd, stage2_timeout).await {
-            return ShellEnvResolution::Degraded {
-                env,
-                reason: stage1_reason.to_string(),
-            };
-        }
-    }
-
-    if user_shell != system_fallback_shell {
-        let cmd = shell_environment_command_for_mode(
-            with_shell(&base_env, system_fallback_shell),
-            false,
-        );
-        if let Ok(env) = run_shell_probe_command(cmd, stage2_timeout).await {
-            return ShellEnvResolution::Degraded {
-                env,
-                reason: stage1_reason.to_string(),
-            };
+    for (enabled, shell) in [
+        (
+            matches!(family, UnixShellFamily::Posix | UnixShellFamily::Fish),
+            user_shell.as_str(),
+        ),
+        (user_shell != system_fallback_shell, system_fallback_shell),
+    ] {
+        if enabled {
+            let cmd = shell_environment_command_for_mode(with_shell(&base_env, shell), false);
+            if let Ok(env) = run_shell_probe_command(cmd, stage2_timeout).await {
+                return ShellEnvResolution::Degraded {
+                    env,
+                    reason: stage1_reason.to_string(),
+                };
+            }
         }
     }
 
@@ -1331,7 +1277,6 @@ async fn resolve_unix_environment_detailed_with(
     }
 }
 
-#[cfg(desktop)]
 fn parse_configured_shell(stdout: &str, is_macos: bool) -> Option<String> {
     let output = stdout.trim();
     let shell = if is_macos {
@@ -1342,7 +1287,6 @@ fn parse_configured_shell(stdout: &str, is_macos: bool) -> Option<String> {
     (shell.lines().count() == 1 && PathBuf::from(shell).is_absolute()).then(|| shell.to_string())
 }
 
-#[cfg(desktop)]
 async fn configured_login_shell(environment: &[(String, String)]) -> Result<String, String> {
     let failure = "Could not find this account's login shell.".to_string();
     let user = environment
@@ -1369,7 +1313,6 @@ async fn configured_login_shell(environment: &[(String, String)]) -> Result<Stri
     parse_configured_shell(&output.stdout, cfg!(target_os = "macos")).ok_or(failure)
 }
 
-#[cfg(desktop)]
 pub(crate) async fn resolve_environment_detailed() -> ShellEnvResolution {
     let environment: Vec<_> = std::env::vars().collect();
     if cfg!(windows) {
@@ -1406,7 +1349,6 @@ pub(crate) async fn resolve_environment_detailed() -> ShellEnvResolution {
     .await
 }
 
-#[cfg(desktop)]
 pub(crate) async fn resolve_environment() -> Result<Vec<(String, String)>, String> {
     match resolve_environment_detailed().await {
         ShellEnvResolution::Full(env) | ShellEnvResolution::Degraded { env, .. } => Ok(env),
@@ -1414,7 +1356,7 @@ pub(crate) async fn resolve_environment() -> Result<Vec<(String, String)>, Strin
     }
 }
 
-#[cfg(all(desktop, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn verify_no_symlink_segments(
     base: &std::path::Path,
     segments: &[&str],
@@ -1457,7 +1399,7 @@ pub(crate) fn verify_no_symlink_segments(
     Some(cur)
 }
 
-#[cfg(all(desktop, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HelperSigningPolicy<'a> {
     AllowUnsignedDev,
@@ -1465,7 +1407,7 @@ pub(crate) enum HelperSigningPolicy<'a> {
     Reject,
 }
 
-#[cfg(all(desktop, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn is_valid_apple_team_id(value: &str) -> bool {
     value.len() == 10
         && value
@@ -1473,21 +1415,14 @@ pub(crate) fn is_valid_apple_team_id(value: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
-#[cfg(all(desktop, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn macos_helper_signing_policy<'a>(
     dev_mode: bool,
     expected_team_id: &'a str,
 ) -> HelperSigningPolicy<'a> {
     let trimmed = expected_team_id.trim();
-    if dev_mode {
-        if trimmed.is_empty() {
-            return HelperSigningPolicy::AllowUnsignedDev;
-        }
-        return if is_valid_apple_team_id(trimmed) {
-            HelperSigningPolicy::RequireCodesign(trimmed)
-        } else {
-            HelperSigningPolicy::Reject
-        };
+    if dev_mode && trimmed.is_empty() {
+        return HelperSigningPolicy::AllowUnsignedDev;
     }
     if is_valid_apple_team_id(trimmed) {
         HelperSigningPolicy::RequireCodesign(trimmed)
@@ -1496,14 +1431,14 @@ pub(crate) fn macos_helper_signing_policy<'a>(
     }
 }
 
-#[cfg(all(desktop, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn build_macos_helper_codesign_requirement(team_id: &str) -> String {
     format!(
         "=anchor apple generic and identifier \"ai.alook.computer-use\" and certificate leaf[subject.OU] = \"{team_id}\""
     )
 }
 
-#[cfg(all(desktop, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn codesign_line_has_hardened_runtime(line: &str) -> bool {
     if !line.starts_with("CodeDirectory ") {
         return false;
@@ -1524,7 +1459,7 @@ fn codesign_line_has_hardened_runtime(line: &str) -> bool {
     })
 }
 
-#[cfg(all(desktop, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn verify_codesign_identity_output(
     codesign_dvvv_output: &str,
     expected_identifier: &str,
@@ -1552,44 +1487,36 @@ pub(crate) fn verify_codesign_identity_output(
     saw_id && saw_team && saw_runtime
 }
 
-#[cfg(all(desktop, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn verify_macos_helper_codesign(helper_app: &std::path::Path, expected_team_id: &str) -> bool {
     if !is_valid_apple_team_id(expected_team_id) {
         return false;
     }
+    let run_codesign = |args: &[&str], timeout_msg: &str| {
+        let mut cmd = Command::new("/usr/bin/codesign");
+        cmd.args(args).arg(helper_app);
+        run_process_with_timeout(cmd, Duration::from_secs(5), timeout_msg.to_string())
+            .ok()
+            .filter(|out| out.success)
+    };
     let requirement = build_macos_helper_codesign_requirement(expected_team_id);
-    let mut verify_cmd = Command::new("/usr/bin/codesign");
-    verify_cmd.args(["--verify", "--deep", "--strict", "-R", &requirement]);
-    verify_cmd.arg(helper_app);
-    let Ok(verify_out) = run_process_with_timeout(
-        verify_cmd,
-        Duration::from_secs(5),
-        "codesign verify timed out".to_string(),
-    ) else {
-        return false;
-    };
-    if !verify_out.success {
+    if run_codesign(
+        &["--verify", "--deep", "--strict", "-R", &requirement],
+        "codesign verify timed out",
+    )
+    .is_none()
+    {
         return false;
     }
-    let mut info_cmd = Command::new("/usr/bin/codesign");
-    info_cmd.arg("-dvvv");
-    info_cmd.arg(helper_app);
-    let Ok(info_out) = run_process_with_timeout(
-        info_cmd,
-        Duration::from_secs(5),
-        "codesign inspect timed out".to_string(),
-    ) else {
+    let Some(info_out) = run_codesign(&["-dvvv"], "codesign inspect timed out") else {
         return false;
     };
-    if !info_out.success {
-        return false;
-    }
     // `codesign -dvvv` writes metadata to stderr.
     let combined = format!("{}\n{}", info_out.stdout, info_out.stderr);
     verify_codesign_identity_output(&combined, "ai.alook.computer-use", expected_team_id)
 }
 
-#[cfg(all(desktop, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn verify_macos_helper_app_if_required(helper_app: &std::path::Path) -> bool {
     let expected_team_id = option_env!("ALOOK_APPLE_TEAM_ID").unwrap_or("");
     match macos_helper_signing_policy(crate::app_origin::is_dev_mode(), expected_team_id) {
@@ -1601,7 +1528,7 @@ pub(crate) fn verify_macos_helper_app_if_required(helper_app: &std::path::Path) 
     }
 }
 
-#[cfg(all(desktop, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn resolve_bundled_computer_helper_with(
     current_exe: &std::path::Path,
     verify_app: impl FnOnce(&std::path::Path) -> bool,
@@ -1632,7 +1559,7 @@ fn resolve_bundled_computer_helper_with(
     Some(helper_bin)
 }
 
-#[cfg(all(desktop, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> Option<PathBuf> {
     resolve_bundled_computer_helper_with(current_exe, verify_macos_helper_app_if_required)
 }
@@ -1642,7 +1569,6 @@ pub(crate) fn resolve_bundled_computer_helper(current_exe: &std::path::Path) -> 
 /// `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB` (falling back
 /// if an outer enterprise Job denies breakaway), optional `--credential-stdin` piping, and
 /// immediate secret buffer zeroization.
-#[cfg(desktop)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ManagedProcessSpawnError {
     pub(crate) message: String,
@@ -1650,7 +1576,6 @@ pub(crate) struct ManagedProcessSpawnError {
     pub(crate) credential_delivered: bool,
 }
 
-#[cfg(desktop)]
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn spawn_detached_managed_process_detailed(
     program: &std::path::Path,
@@ -1733,61 +1658,18 @@ pub(crate) fn spawn_detached_managed_process_detailed(
         }
     }
 
-    let stdout = child
-        .stdout
-        .take()
-        .map(read_process_pipe)
-        .ok_or_else(|| post_err("failed to capture process stdout".into()))?;
-    let stderr = child
-        .stderr
-        .take()
-        .map(read_process_pipe)
-        .ok_or_else(|| post_err("failed to capture process stderr".into()))?;
-    let deadline = Instant::now() + timeout;
-
-    let mut status = None;
-    let mut exit_drain_deadline: Option<Instant> = None;
-    loop {
-        if status.is_none() {
-            status = child.try_wait().map_err(|error| post_err(error.to_string()))?;
-            if status.is_some() {
-                exit_drain_deadline = Some(Instant::now() + PIPE_DRAIN_AFTER_EXIT_TIMEOUT);
-            }
-        }
-        if status.is_some() && stdout.handle.is_finished() && stderr.handle.is_finished() {
-            break;
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            join_pipe_bounded(stdout.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
-            join_pipe_bounded(stderr.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
-            return Err(post_err(timeout_message));
-        }
-        if let Some(drain_deadline) = exit_drain_deadline {
-            if now >= drain_deadline {
-                break;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-
-    let stdout_buf = stdout.buf;
-    let stderr_buf = stderr.buf;
-    join_pipe_bounded(stdout.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
-    join_pipe_bounded(stderr.handle, PIPE_JOIN_AFTER_KILL_TIMEOUT);
-    let stdout_bytes = snapshot_pipe_bytes(&stdout_buf);
-    let stderr_bytes = snapshot_pipe_bytes(&stderr_buf);
-    Ok(DaemonOutput {
-        success: status.is_some_and(|s| s.success()),
-        exit_code: status.and_then(|s| s.code()),
-        stdout: String::from_utf8_lossy(&stdout_bytes).trim().to_string(),
-        stderr: String::from_utf8_lossy(&stderr_bytes).trim().to_string(),
-    })
+    // Detached managed daemon grandchildren intentionally keep stdout/stderr open after launcher exit.
+    wait_child_with_pipes(
+        ManagedChild::Detached(&mut child),
+        None,
+        None,
+        timeout,
+        timeout_message,
+        false,
+    )
+    .map_err(post_err)
 }
 
-#[cfg(desktop)]
 pub(crate) fn spawn_detached_managed_process(
     program: &std::path::Path, args: &[std::ffi::OsString], env_entries: &[(String, String)],
     stdin_payload: Option<zeroize::Zeroizing<String>>, timeout: Duration, timeout_message: String,
@@ -1795,10 +1677,8 @@ pub(crate) fn spawn_detached_managed_process(
     spawn_detached_managed_process_detailed(program, args, env_entries, stdin_payload, timeout, timeout_message).map_err(|err| err.message)
 }
 
-#[cfg(desktop)]
 pub(crate) async fn run_daemon(extra_args: &[String]) -> Result<DaemonOutput, String> {
     let cfg = daemon_config();
-    let args = daemon_argv(&cfg, extra_args);
     let env_entries = resolve_environment().await?;
 
     let mut command = Command::new(executable(cfg.command));
@@ -1821,7 +1701,7 @@ pub(crate) async fn run_daemon(extra_args: &[String]) -> Result<DaemonOutput, St
     if let Some(cwd) = &cfg.cwd {
         command.current_dir(cwd);
     }
-    command.args(&args);
+    command.args(cfg.base_args).args(extra_args);
     run_process(
         command,
         DAEMON_PAIR_TIMEOUT,
@@ -1831,45 +1711,30 @@ pub(crate) async fn run_daemon(extra_args: &[String]) -> Result<DaemonOutput, St
     .await
 }
 
-#[cfg(desktop)]
-fn daemon_argv(cfg: &DaemonConfig, extra_args: &[String]) -> Vec<String> {
-    cfg.base_args
-        .iter()
-        .map(|arg| (*arg).to_string())
-        .chain(extra_args.iter().cloned())
-        .collect()
+fn is_valid_id_chars(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
-#[cfg(desktop)]
 pub(crate) fn valid_machine_key(machine_key: &str) -> bool {
-    let value = machine_key
+    machine_key
         .strip_prefix("cmt_")
-        .or_else(|| machine_key.strip_prefix("cmk_"));
-    let Some(value) = value else {
-        return false;
-    };
-    value.len() == 32
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+        .or_else(|| machine_key.strip_prefix("cmk_"))
+        .is_some_and(|value| value.len() == 32 && is_valid_id_chars(value))
 }
 
-#[cfg(desktop)]
 pub(crate) fn valid_machine_id(machine_id: &str) -> bool {
-    let Some(value) = machine_id.strip_prefix("cm_") else {
-        return false;
-    };
-    (8..=64).contains(&value.len())
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    machine_id
+        .strip_prefix("cm_")
+        .is_some_and(|value| (8..=64).contains(&value.len()) && is_valid_id_chars(value))
 }
 
-#[cfg(desktop)]
-pub(crate) fn daemon_pair_args(
+fn build_daemon_pair_args(
     machine_key: &str,
     machine_id: Option<&str>,
     is_debug: bool,
+    credential_via_stdin: bool,
 ) -> Result<Vec<String>, String> {
     if !valid_machine_key(machine_key) {
         return Err("invalid Community machine key".to_string());
@@ -1891,9 +1756,12 @@ pub(crate) fn daemon_pair_args(
     if let Some(machine_id) = machine_id {
         args.extend(["--id".to_string(), machine_id.to_string()]);
     }
+    if credential_via_stdin {
+        args.push("--credential-stdin".to_string());
+    } else {
+        args.extend(["--machine-key".to_string(), machine_key.to_string()]);
+    }
     args.extend([
-        "--machine-key".to_string(),
-        machine_key.to_string(),
         "--server-url".to_string(),
         server_url.to_string(),
         "--ws-url".to_string(),
@@ -1902,22 +1770,33 @@ pub(crate) fn daemon_pair_args(
     Ok(args)
 }
 
-#[cfg(desktop)]
+pub(crate) fn daemon_pair_args(
+    machine_key: &str,
+    machine_id: Option<&str>,
+    is_debug: bool,
+) -> Result<Vec<String>, String> {
+    build_daemon_pair_args(machine_key, machine_id, is_debug, false)
+}
+
 fn evaluate_runtime_capability_for(
     node: Result<String, String>,
     package_manager: Result<String, String>,
     package_manager_name: &str,
 ) -> DaemonRuntimeCapability {
+    let unavailable = |reason: String, node_version: Option<String>| DaemonRuntimeCapability {
+        available: false,
+        reason: Some(reason),
+        node_version,
+    };
     let node_output = match node {
         Ok(output) => output.trim().to_string(),
         Err(reason) => {
-            return DaemonRuntimeCapability {
-                available: false,
-                reason: Some(format!(
+            return unavailable(
+                format!(
                     "Node.js 22.12 or newer is required: {reason}. Install Node.js 22.12+ (which includes a compatible npm) and try again."
-                )),
-                node_version: None,
-            };
+                ),
+                None,
+            );
         }
     };
     let node_version = (!node_output.is_empty()).then_some(node_output.clone());
@@ -1927,31 +1806,28 @@ fn evaluate_runtime_capability_for(
         } else {
             format!("got \"{node_output}\"")
         };
-        return DaemonRuntimeCapability {
-            available: false,
-            reason: Some(format!(
+        return unavailable(
+            format!(
                 "Could not verify the Node.js version ({detail}). Node.js 22.12 or newer is required; upgrade Node.js or switch your default shell version (e.g. nvm, fnm, or volta) and try again."
-            )),
+            ),
             node_version,
-        };
+        );
     };
     if !parsed_node.meets_floor(MIN_NODE_VERSION) {
-        return DaemonRuntimeCapability {
-            available: false,
-            reason: Some(format!(
+        return unavailable(
+            format!(
                 "Node.js {node_output} is too old. Node.js 22.12 or newer is required; upgrade Node.js (which includes a compatible npm) or switch your default shell version (e.g. nvm, fnm, or volta) and try again."
-            )),
+            ),
             node_version,
-        };
+        );
     }
     if let Err(reason) = package_manager {
-        return DaemonRuntimeCapability {
-            available: false,
-            reason: Some(format!(
+        return unavailable(
+            format!(
                 "Node.js {node_output} is available, but {reason}. Install {package_manager_name} with Node.js and try again."
-            )),
+            ),
             node_version,
-        };
+        );
     }
     DaemonRuntimeCapability {
         available: true,
@@ -1960,7 +1836,6 @@ fn evaluate_runtime_capability_for(
     }
 }
 
-#[cfg(desktop)]
 fn strip_ansi_sequences(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -1996,55 +1871,39 @@ fn strip_ansi_sequences(input: &str) -> String {
     output
 }
 
-#[cfg(desktop)]
 fn is_token_char(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' || byte == b'.'
 }
 
-#[cfg(desktop)]
 fn redact_sensitive_text(input: &str) -> String {
+    const PREFIX_RULES: [(&str, bool, bool); 3] = [
+        ("bearer ", true, true),
+        ("--machine-key=", false, false),
+        ("--machine-key ", false, true),
+    ];
     let bytes = input.as_bytes();
     let mut output = String::with_capacity(input.len());
     let mut index = 0;
     while index < bytes.len() {
         let rest = &input[index..];
-        let lower_prefix_bearer = rest
-            .get(..7)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bearer "));
-        if lower_prefix_bearer {
-            output.push_str(&rest[..7]);
-            index += 7;
-            while index < bytes.len() && bytes[index].is_ascii_whitespace() {
-                output.push(bytes[index] as char);
-                index += 1;
-            }
-            let start = index;
-            while index < bytes.len() && !bytes[index].is_ascii_whitespace() {
-                index += 1;
-            }
-            if index > start {
-                output.push_str("[REDACTED]");
-            }
-            continue;
-        }
-        if rest.starts_with("--machine-key=") {
-            output.push_str("--machine-key=");
-            index += "--machine-key=".len();
-            let start = index;
-            while index < bytes.len() && !bytes[index].is_ascii_whitespace() {
-                index += 1;
-            }
-            if index > start {
-                output.push_str("[REDACTED]");
-            }
-            continue;
-        }
-        if rest.starts_with("--machine-key ") {
-            output.push_str("--machine-key ");
-            index += "--machine-key ".len();
-            while index < bytes.len() && bytes[index].is_ascii_whitespace() {
-                output.push(bytes[index] as char);
-                index += 1;
+        if let Some((prefix, _, skip_extra_ws)) = PREFIX_RULES.iter().copied().find(
+            |(prefix, ignore_case, _)| {
+                rest.get(..prefix.len()).is_some_and(|head| {
+                    if *ignore_case {
+                        head.eq_ignore_ascii_case(prefix)
+                    } else {
+                        head == *prefix
+                    }
+                })
+            },
+        ) {
+            output.push_str(&rest[..prefix.len()]);
+            index += prefix.len();
+            if skip_extra_ws {
+                while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+                    output.push(bytes[index] as char);
+                    index += 1;
+                }
             }
             let start = index;
             while index < bytes.len() && !bytes[index].is_ascii_whitespace() {
@@ -2074,7 +1933,6 @@ fn redact_sensitive_text(input: &str) -> String {
     output
 }
 
-#[cfg(desktop)]
 fn truncate_chars(input: &str, max_chars: usize) -> String {
     if input.chars().count() <= max_chars {
         return input.to_string();
@@ -2084,7 +1942,6 @@ fn truncate_chars(input: &str, max_chars: usize) -> String {
     format!("{truncated}…")
 }
 
-#[cfg(desktop)]
 fn runtime_version_failure_detail(detail: &str) -> Option<String> {
     let lower = detail.to_ascii_lowercase();
     let is_engine_mismatch = detail.contains("@alook/daemon requires Node.js")
@@ -2099,7 +1956,6 @@ fn runtime_version_failure_detail(detail: &str) -> Option<String> {
     None
 }
 
-#[cfg(desktop)]
 pub(crate) fn daemon_failure_message(stdout: &str, stderr: &str) -> String {
     let raw = if !stderr.trim().is_empty() {
         stderr.trim()
@@ -2126,7 +1982,6 @@ pub(crate) fn daemon_failure_message(stdout: &str, stderr: &str) -> String {
     "Couldn't connect this computer. Check your connection and try again.".to_string()
 }
 
-#[cfg(desktop)]
 async fn probe_runtime_command(
     command: &'static str,
     environment: Vec<(String, String)>,
@@ -2152,7 +2007,6 @@ async fn probe_runtime_command(
     Ok(output.stdout)
 }
 
-#[cfg(desktop)]
 pub(crate) fn build_machine_key_stdin_payload(
     machine_key: &str,
 ) -> Result<zeroize::Zeroizing<String>, String> {
@@ -2168,49 +2022,20 @@ pub(crate) fn build_machine_key_stdin_payload(
         .map_err(|err| format!("failed serializing machine key payload: {err}"))
 }
 
-#[cfg(desktop)]
 pub(crate) fn daemon_pair_stdin_args(
     machine_key: &str,
     machine_id: Option<&str>,
     is_debug: bool,
 ) -> Result<(Vec<String>, zeroize::Zeroizing<String>), String> {
-    if !valid_machine_key(machine_key) {
-        return Err("invalid Community machine key".to_string());
-    }
-    if let Some(machine_id) = machine_id {
-        if !machine_key.starts_with("cmt_") || !valid_machine_id(machine_id) {
-            return Err("invalid Community reconnect identity".to_string());
-        }
-    }
-    let (server_url, ws_url) = daemon_endpoints_for(is_debug);
-    let mut args = vec![
-        "daemon".to_string(),
-        if machine_id.is_some() {
-            "reconnect".to_string()
-        } else {
-            "start".to_string()
-        },
-    ];
-    if let Some(machine_id) = machine_id {
-        args.extend(["--id".to_string(), machine_id.to_string()]);
-    }
-    args.extend([
-        "--credential-stdin".to_string(),
-        "--server-url".to_string(),
-        server_url.to_string(),
-        "--ws-url".to_string(),
-        ws_url.to_string(),
-    ]);
+    let args = build_daemon_pair_args(machine_key, machine_id, is_debug, true)?;
     Ok((args, build_machine_key_stdin_payload(machine_key)?))
 }
 
-#[cfg(desktop)]
 fn report_daemon_capability_telemetry(cap: &DaemonRuntimeCapability, started: Instant, env_failed: bool) {
     let code = (!cap.available).then_some(if env_failed { "env_probe_failed" } else if cap.node_version.is_none() { "node_missing" } else { "runtime_unsupported" });
     crate::native_telemetry::report_analytics_event("operation", "native.daemon_setup", "capability_probe", if cap.available { "node_ok" } else { "node_missing" }, if cap.available { "ok" } else { "error" }, code, Some(started.elapsed().as_millis() as u64));
 }
 
-#[cfg(desktop)]
 fn map_daemon_ipc_error(message: impl Into<String>) -> crate::ipc_error::TauriCommandError {
     let msg = message.into();
     if msg == "untrusted_caller" {
@@ -2233,7 +2058,6 @@ fn map_daemon_ipc_error(message: impl Into<String>) -> crate::ipc_error::TauriCo
     crate::ipc_error::TauriCommandError::new(code, msg)
 }
 
-#[cfg(desktop)]
 fn classify_daemon_pair_telemetry(
     result: &Result<CommandResult, crate::ipc_error::TauriCommandError>,
 ) -> Option<(&'static str, Option<&str>)> {
@@ -2252,7 +2076,6 @@ fn classify_daemon_pair_telemetry(
     }
 }
 
-#[cfg(desktop)]
 fn report_daemon_pair_telemetry(
     result: &Result<CommandResult, crate::ipc_error::TauriCommandError>,
     started: Instant,
@@ -2263,7 +2086,6 @@ fn report_daemon_pair_telemetry(
     crate::native_telemetry::report_analytics_event("operation", "native.daemon_setup", "pair", "pair", outcome, code, Some(started.elapsed().as_millis() as u64));
 }
 
-#[cfg(desktop)]
 #[tauri::command]
 pub async fn daemon_runtime_capability(
     window: tauri::WebviewWindow,
@@ -2278,7 +2100,11 @@ pub async fn daemon_runtime_capability(
     let environment = match resolve_environment().await {
         Ok(environment) => environment,
         Err(reason) => {
-            let capability = DaemonRuntimeCapability { available: false, reason: Some(reason), node_version: None };
+            let capability = DaemonRuntimeCapability {
+                available: false,
+                reason: Some(reason),
+                node_version: None,
+            };
             report_daemon_capability_telemetry(&capability, started, true);
             return Ok(capability);
         }
@@ -2293,29 +2119,8 @@ pub async fn daemon_runtime_capability(
     Ok(capability)
 }
 
-#[cfg(desktop)]
 #[tauri::command]
 pub async fn daemon_pair(
-    window: tauri::WebviewWindow,
-    machine_key: String,
-    machine_id: Option<String>,
-    expected_owner_user_id: Option<String>,
-    auth_generation: Option<u64>,
-    coordinator: tauri::State<'_, crate::daemon_coordinator::DaemonCoordinatorState>,
-) -> Result<CommandResult, crate::ipc_error::TauriCommandError> {
-    daemon_pair_inner(
-        window,
-        machine_key,
-        machine_id,
-        expected_owner_user_id,
-        auth_generation,
-        coordinator,
-    )
-    .await
-}
-
-#[cfg(desktop)]
-async fn daemon_pair_inner(
     window: tauri::WebviewWindow,
     machine_key: String,
     machine_id: Option<String>,
@@ -2460,7 +2265,7 @@ async fn daemon_pair_inner(
     mapped
 }
 
-#[cfg(all(test, desktop))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

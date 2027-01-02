@@ -25,15 +25,25 @@ static ACTIVE_ACCOUNT_SESSION: RwLock<(Option<String>, u64)> = RwLock::new((None
 pub(crate) static ACTIVE_ACCOUNT_TEST_LOCK: tokio::sync::Mutex<()> =
     tokio::sync::Mutex::const_new(());
 
-fn sanitize_owner_user_id(raw: &str) -> Option<String> {
+fn sanitize_ascii_printable(raw: &str, max_len: usize) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > 128 {
-        return None;
-    }
-    if trimmed.bytes().any(|b| !(0x21..=0x7e).contains(&b)) {
+    if trimmed.is_empty()
+        || trimmed.len() > max_len
+        || trimmed.bytes().any(|b| !(0x21..=0x7e).contains(&b))
+    {
         return None;
     }
     Some(trimmed.to_string())
+}
+
+fn sanitize_owner_user_id(raw: &str) -> Option<String> {
+    sanitize_ascii_printable(raw, 128)
+}
+
+fn read_active_account_session() -> std::sync::RwLockReadGuard<'static, (Option<String>, u64)> {
+    ACTIVE_ACCOUNT_SESSION
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub(crate) fn set_active_account_user_id(user_id: Option<String>) -> u64 {
@@ -47,25 +57,16 @@ pub(crate) fn set_active_account_user_id(user_id: Option<String>) -> u64 {
 }
 
 pub(crate) fn active_account_user_id() -> Option<String> {
-    ACTIVE_ACCOUNT_SESSION
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .0
-        .clone()
+    read_active_account_session().0.clone()
 }
 
 #[cfg(test)]
 pub(crate) fn current_auth_session_generation() -> u64 {
-    ACTIVE_ACCOUNT_SESSION
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .1
+    read_active_account_session().1
 }
 
 pub(crate) fn require_active_account_snapshot() -> Result<(String, u64), String> {
-    let guard = ACTIVE_ACCOUNT_SESSION
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = read_active_account_session();
     let owner = guard
         .0
         .clone()
@@ -93,9 +94,7 @@ pub(crate) fn ensure_active_account_unchanged(
     expected_owner: &str,
     expected_generation: u64,
 ) -> Result<(), String> {
-    let guard = ACTIVE_ACCOUNT_SESSION
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = read_active_account_session();
     if guard.1 != expected_generation || guard.0.as_deref() != Some(expected_owner) {
         return Err("active desktop account changed".to_string());
     }
@@ -142,7 +141,7 @@ pub enum LocalBridgeUnavailableReason {
     IpcError,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalBridgeStatus {
     pub available: bool,
@@ -158,17 +157,13 @@ pub struct LocalBridgeStatus {
 impl LocalBridgeStatus {
     fn unavailable_with(reason: LocalBridgeUnavailableReason) -> Self {
         Self {
-            available: false,
-            protocol_version: None,
-            machine_id: None,
-            owner_user_id: None,
-            install_source: None,
             unavailable_reason: Some(reason),
+            ..Self::default()
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalBridgePushResult {
     pub delivered: bool,
@@ -179,12 +174,7 @@ pub struct LocalBridgePushResult {
 
 impl LocalBridgePushResult {
     fn undelivered() -> Self {
-        Self {
-            delivered: false,
-            accepted: 0,
-            suppressed: 0,
-            rejected: 0,
-        }
+        Self::default()
     }
 }
 
@@ -199,7 +189,7 @@ struct HealthResponse {
     install_source: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalBridgeReprobeResult {
     pub ok: bool,
@@ -210,20 +200,13 @@ pub struct LocalBridgeReprobeResult {
 
 impl LocalBridgeReprobeResult {
     fn unavailable() -> Self {
-        Self {
-            ok: false,
-            healthy_count: 0,
-            changed: false,
-            unsupported: false,
-        }
+        Self::default()
     }
 
     fn unsupported() -> Self {
         Self {
-            ok: false,
-            healthy_count: 0,
-            changed: false,
             unsupported: true,
+            ..Self::default()
         }
     }
 }
@@ -440,14 +423,7 @@ fn resolve_bridge_token_path(endpoint: &str) -> Option<PathBuf> {
 }
 
 fn sanitize_bridge_token(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > MAX_BRIDGE_TOKEN_BYTES {
-        return None;
-    }
-    if trimmed.bytes().any(|b| !(0x21..=0x7e).contains(&b)) {
-        return None;
-    }
-    Some(trimmed.to_string())
+    sanitize_ascii_printable(raw, MAX_BRIDGE_TOKEN_BYTES)
 }
 
 fn read_bounded_bridge_token(path: &Path) -> Option<String> {
@@ -662,58 +638,96 @@ fn classify_unix_connect_error(err: &std::io::Error) -> IpcErrorKind {
     }
 }
 
-#[cfg(unix)]
-pub(crate) async fn send_ipc_http_bounded_outcome(
-    endpoint: &str,
-    request_bytes: Vec<u8>,
-    timeout: Duration,
+fn auth_guard_unchanged(auth_guard: Option<(&str, u64)>) -> bool {
+    auth_guard.is_none_or(|(owner, generation)| {
+        ensure_active_account_unchanged(owner, generation).is_ok()
+    })
+}
+
+#[cfg(windows)]
+fn is_windows_pipe_eof_error(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::BrokenPipe
+        || err.raw_os_error() == Some(windows::Win32::Foundation::ERROR_PIPE_NOT_CONNECTED.0 as i32)
+}
+
+#[cfg(not(windows))]
+fn is_windows_pipe_eof_error(_err: &std::io::Error) -> bool {
+    false
+}
+
+async fn exchange_ipc_http_over_stream<S>(
+    stream: &mut S,
+    request_bytes: &[u8],
     max_response_bytes: usize,
     auth_guard: Option<(&str, u64)>,
-) -> IpcHttpOutcome {
+    tolerate_eof_pipe_error: bool,
+) -> Result<HttpResponse, IpcErrorKind>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::UnixStream;
 
-    if let Some((owner, generation)) = auth_guard {
-        if ensure_active_account_unchanged(owner, generation).is_err() {
-            return IpcHttpOutcome::Error(IpcErrorKind::AccountChanged);
-        }
+    if !auth_guard_unchanged(auth_guard) {
+        return Err(IpcErrorKind::AccountChanged);
     }
-    let path = Path::new(endpoint);
-    let fut = async {
-        let mut stream = UnixStream::connect(path)
-            .await
-            .map_err(|err| classify_unix_connect_error(&err))?;
-        if let Some((owner, generation)) = auth_guard {
-            if ensure_active_account_unchanged(owner, generation).is_err() {
-                return Err(IpcErrorKind::AccountChanged);
-            }
-        }
-        stream
-            .write_all(&request_bytes)
-            .await
-            .map_err(|_| IpcErrorKind::IoError)?;
-        stream.flush().await.map_err(|_| IpcErrorKind::IoError)?;
+    stream
+        .write_all(request_bytes)
+        .await
+        .map_err(|_| IpcErrorKind::IoError)?;
+    stream.flush().await.map_err(|_| IpcErrorKind::IoError)?;
 
-        let mut raw = Vec::with_capacity(512);
-        let mut buf = [0u8; 4096];
-        loop {
-            let read = stream.read(&mut buf).await.map_err(|_| IpcErrorKind::IoError)?;
-            if read == 0 {
+    let mut raw = Vec::with_capacity(512);
+    let mut buf = [0u8; 4096];
+    loop {
+        match stream.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(read) => {
+                if raw.len() + read > max_response_bytes {
+                    return Err(IpcErrorKind::InvalidHttp);
+                }
+                raw.extend_from_slice(&buf[..read]);
+            }
+            Err(err)
+                if tolerate_eof_pipe_error
+                    && !raw.is_empty()
+                    && is_windows_pipe_eof_error(&err) =>
+            {
                 break;
             }
-            if raw.len() + read > max_response_bytes {
-                return Err(IpcErrorKind::InvalidHttp);
-            }
-            raw.extend_from_slice(&buf[..read]);
+            Err(_) => return Err(IpcErrorKind::IoError),
         }
-        parse_http_response(&raw, max_response_bytes).ok_or(IpcErrorKind::InvalidHttp)
-    };
-
-    match tokio::time::timeout(timeout, fut).await {
-        Ok(Ok(response)) => IpcHttpOutcome::Response(response),
-        Ok(Err(kind)) => IpcHttpOutcome::Error(kind),
-        Err(_) => IpcHttpOutcome::Error(IpcErrorKind::IpcTimeout),
     }
+    parse_http_response(&raw, max_response_bytes).ok_or(IpcErrorKind::InvalidHttp)
+}
+
+#[cfg(windows)]
+fn query_windows_buffer_words(
+    min_size: usize,
+    mut query: impl FnMut(Option<*mut std::ffi::c_void>, u32, &mut u32) -> windows::core::Result<()>,
+) -> Option<Vec<u64>> {
+    use std::ffi::c_void;
+    use windows::core::HRESULT;
+    use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+
+    let mut len = 0u32;
+    let first = query(None, 0, &mut len);
+    if first.is_ok()
+        || len == 0
+        || (len as usize) < min_size
+        || len > 64 * 1024
+        || first
+            .err()
+            .is_some_and(|e| e.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0))
+    {
+        return None;
+    }
+    let mut words = vec![0u64; (len as usize).div_ceil(std::mem::size_of::<u64>())];
+    if query(Some(words.as_mut_ptr().cast::<c_void>()), len, &mut len).is_err()
+        || (len as usize) < min_size
+    {
+        return None;
+    }
+    Some(words)
 }
 
 #[cfg(windows)]
@@ -722,39 +736,10 @@ fn read_windows_token_info_words(
     class: windows::Win32::Security::TOKEN_INFORMATION_CLASS,
     min_size: usize,
 ) -> Option<Vec<u64>> {
-    use std::ffi::c_void;
-    use windows::core::HRESULT;
-    use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
     use windows::Win32::Security::GetTokenInformation;
-
-    let mut token_len = 0u32;
-    let first = unsafe { GetTokenInformation(token, class, None, 0, &mut token_len) };
-    if first.is_ok()
-        || token_len == 0
-        || (token_len as usize) < min_size
-        || token_len > 64 * 1024
-        || first
-            .err()
-            .is_some_and(|e| e.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0))
-    {
-        return None;
-    }
-    let mut words = vec![0u64; (token_len as usize).div_ceil(std::mem::size_of::<u64>())];
-    if unsafe {
-        GetTokenInformation(
-            token,
-            class,
-            Some(words.as_mut_ptr().cast::<c_void>()),
-            token_len,
-            &mut token_len,
-        )
-    }
-    .is_err()
-        || (token_len as usize) < min_size
-    {
-        return None;
-    }
-    Some(words)
+    query_windows_buffer_words(min_size, |buf, len, out_len| unsafe {
+        GetTokenInformation(token, class, buf, len, out_len)
+    })
 }
 
 #[cfg(windows)]
@@ -791,8 +776,8 @@ fn verify_windows_pipe_owner(
 ) -> bool {
     use std::ffi::c_void;
     use std::os::windows::io::AsRawHandle;
-    use windows::core::{BOOL, HRESULT};
-    use windows::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, HANDLE};
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{
         GetKernelObjectSecurity, GetSecurityDescriptorOwner, TokenOwner, TokenUser,
         OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_OWNER, TOKEN_QUERY,
@@ -810,40 +795,18 @@ fn verify_windows_pipe_owner(
     }
 
     let pipe_handle = HANDLE(pipe.as_raw_handle());
-    let mut sd_len = 0u32;
-    let first = unsafe {
+    let Some(mut sd_words) = query_windows_buffer_words(1, |buf, len, out_len| unsafe {
         GetKernelObjectSecurity(
             pipe_handle,
             OWNER_SECURITY_INFORMATION.0,
-            None,
-            0,
-            &mut sd_len,
+            buf.map(PSECURITY_DESCRIPTOR),
+            len,
+            out_len,
         )
+    }) else {
+        return false;
     };
-    if first.is_ok() || sd_len == 0 || sd_len > 64 * 1024 {
-        return false;
-    }
-    if first
-        .err()
-        .is_some_and(|e| e.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0))
-    {
-        return false;
-    }
-    let mut sd_words = vec![0u64; (sd_len as usize).div_ceil(std::mem::size_of::<u64>())];
     let sd_ptr = PSECURITY_DESCRIPTOR(sd_words.as_mut_ptr().cast::<c_void>());
-    if unsafe {
-        GetKernelObjectSecurity(
-            pipe_handle,
-            OWNER_SECURITY_INFORMATION.0,
-            Some(sd_ptr),
-            sd_len,
-            &mut sd_len,
-        )
-    }
-    .is_err()
-    {
-        return false;
-    }
     let mut pipe_owner_sid = PSID::default();
     let mut owner_defaulted = BOOL(0);
     if unsafe { GetSecurityDescriptorOwner(sd_ptr, &mut pipe_owner_sid, &mut owner_defaulted) }
@@ -889,6 +852,40 @@ fn classify_windows_open_error(err: &std::io::Error) -> IpcErrorKind {
 }
 
 #[cfg(windows)]
+async fn open_verified_windows_pipe(
+    endpoint: &str,
+    auth_guard: Option<(&str, u64)>,
+    waiting_pipe_busy: &std::sync::atomic::AtomicBool,
+) -> Result<tokio::net::windows::named_pipe::NamedPipeClient, IpcErrorKind> {
+    use std::sync::atomic::Ordering;
+    use tokio::net::windows::named_pipe::ClientOptions;
+    use windows::Win32::Foundation::ERROR_PIPE_BUSY;
+    use windows::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
+
+    let pipe = loop {
+        if !auth_guard_unchanged(auth_guard) {
+            return Err(IpcErrorKind::AccountChanged);
+        }
+        let mut options = ClientOptions::new();
+        options.security_qos_flags(SECURITY_ANONYMOUS.0);
+        match options.open(endpoint) {
+            Ok(client) => {
+                waiting_pipe_busy.store(false, Ordering::Relaxed);
+                break client;
+            }
+            Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => {
+                waiting_pipe_busy.store(true, Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Err(err) => return Err(classify_windows_open_error(&err)),
+        }
+    };
+    if !verify_windows_pipe_owner(&pipe) {
+        return Err(IpcErrorKind::PipeOwnerRejected);
+    }
+    Ok(pipe)
+}
+
 pub(crate) async fn send_ipc_http_bounded_outcome(
     endpoint: &str,
     request_bytes: Vec<u8>,
@@ -896,83 +893,43 @@ pub(crate) async fn send_ipc_http_bounded_outcome(
     max_response_bytes: usize,
     auth_guard: Option<(&str, u64)>,
 ) -> IpcHttpOutcome {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::windows::named_pipe::ClientOptions;
-    use windows::Win32::Foundation::{ERROR_PIPE_BUSY, ERROR_PIPE_NOT_CONNECTED};
-    use windows::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
-
+    #[cfg(windows)]
     if !is_valid_local_windows_pipe_path(endpoint) {
         return IpcHttpOutcome::Error(IpcErrorKind::PipeInvalidPath);
     }
-    if let Some((owner, generation)) = auth_guard {
-        if ensure_active_account_unchanged(owner, generation).is_err() {
-            return IpcHttpOutcome::Error(IpcErrorKind::AccountChanged);
-        }
+    if !auth_guard_unchanged(auth_guard) {
+        return IpcHttpOutcome::Error(IpcErrorKind::AccountChanged);
     }
-    let waiting_pipe_busy = AtomicBool::new(false);
+    #[cfg(windows)]
+    let waiting_pipe_busy = std::sync::atomic::AtomicBool::new(false);
     let fut = async {
-        let mut pipe = loop {
-            if let Some((owner, generation)) = auth_guard {
-                if ensure_active_account_unchanged(owner, generation).is_err() {
-                    return Err(IpcErrorKind::AccountChanged);
-                }
-            }
-            let mut options = ClientOptions::new();
-            options.security_qos_flags(SECURITY_ANONYMOUS.0);
-            match options.open(endpoint) {
-                Ok(client) => {
-                    waiting_pipe_busy.store(false, Ordering::Relaxed);
-                    break client;
-                }
-                Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => {
-                    waiting_pipe_busy.store(true, Ordering::Relaxed);
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-                Err(err) => return Err(classify_windows_open_error(&err)),
-            }
-        };
-        if !verify_windows_pipe_owner(&pipe) {
-            return Err(IpcErrorKind::PipeOwnerRejected);
-        }
-        if let Some((owner, generation)) = auth_guard {
-            if ensure_active_account_unchanged(owner, generation).is_err() {
-                return Err(IpcErrorKind::AccountChanged);
-            }
-        }
-        pipe.write_all(&request_bytes)
-            .await
-            .map_err(|_| IpcErrorKind::IoError)?;
-        pipe.flush().await.map_err(|_| IpcErrorKind::IoError)?;
-
-        let mut raw = Vec::with_capacity(512);
-        let mut buf = [0u8; 4096];
-        loop {
-            match pipe.read(&mut buf).await {
-                Ok(0) => break,
-                Ok(read) => {
-                    if raw.len() + read > max_response_bytes {
-                        return Err(IpcErrorKind::InvalidHttp);
-                    }
-                    raw.extend_from_slice(&buf[..read]);
-                }
-                Err(err)
-                    if !raw.is_empty()
-                        && (err.kind() == std::io::ErrorKind::BrokenPipe
-                            || err.raw_os_error() == Some(ERROR_PIPE_NOT_CONNECTED.0 as i32)) =>
-                {
-                    break;
-                }
-                Err(_) => return Err(IpcErrorKind::IoError),
-            }
-        }
-        parse_http_response(&raw, max_response_bytes).ok_or(IpcErrorKind::InvalidHttp)
+        #[cfg(unix)]
+        let (mut stream, tolerate_eof) = (
+            tokio::net::UnixStream::connect(Path::new(endpoint))
+                .await
+                .map_err(|err| classify_unix_connect_error(&err))?,
+            false,
+        );
+        #[cfg(windows)]
+        let (mut stream, tolerate_eof) = (
+            open_verified_windows_pipe(endpoint, auth_guard, &waiting_pipe_busy).await?,
+            true,
+        );
+        exchange_ipc_http_over_stream(
+            &mut stream,
+            &request_bytes,
+            max_response_bytes,
+            auth_guard,
+            tolerate_eof,
+        )
+        .await
     };
 
     match tokio::time::timeout(timeout, fut).await {
         Ok(Ok(response)) => IpcHttpOutcome::Response(response),
         Ok(Err(kind)) => IpcHttpOutcome::Error(kind),
-        Err(_) if waiting_pipe_busy.load(Ordering::Relaxed) => {
+        #[cfg(windows)]
+        Err(_) if waiting_pipe_busy.load(std::sync::atomic::Ordering::Relaxed) => {
             IpcHttpOutcome::Error(IpcErrorKind::PipeBusyTimeout)
         }
         Err(_) => IpcHttpOutcome::Error(IpcErrorKind::IpcTimeout),
@@ -1018,6 +975,47 @@ fn classify_health_http_status(status: u16) -> &'static str {
     }
 }
 
+fn trim_non_empty(value: Option<String>) -> Option<String> {
+    value
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn report_bridge_telemetry(surface: &str, telemetry: &BridgeTelemetryOutcome, elapsed_ms: u64) {
+    crate::native_telemetry::report_analytics_event(
+        "operation",
+        "native.local_bridge",
+        surface,
+        "ipc",
+        telemetry.outcome,
+        telemetry.error_code.as_deref(),
+        Some(elapsed_ms),
+    );
+}
+
+async fn send_target_ipc_request(
+    target: &ResolvedBridgeTarget,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    token: Option<&str>,
+    timeout: Duration,
+    auth_guard: Option<(&str, u64)>,
+) -> (IpcHttpOutcome, u64) {
+    let request =
+        format_http_request_with_owner(method, path, body, token, target.expected_owner.as_deref());
+    let started = std::time::Instant::now();
+    let ipc = send_ipc_http_bounded_outcome(
+        &target.endpoint,
+        request,
+        timeout,
+        MAX_RESPONSE_BYTES,
+        auth_guard,
+    )
+    .await;
+    (ipc, started.elapsed().as_millis() as u64)
+}
+
 fn evaluate_health_ipc_outcome(
     ipc: IpcHttpOutcome,
     expected_owner: Option<&str>,
@@ -1030,23 +1028,17 @@ fn evaluate_health_ipc_outcome(
     };
     let response = match ipc {
         IpcHttpOutcome::Response(response) => response,
-        IpcHttpOutcome::Error(IpcErrorKind::PipeNotFound) => {
-            return (
-                LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::PipeNotFound),
-                None,
-            );
-        }
-        IpcHttpOutcome::Error(IpcErrorKind::SocketNotFound) => {
-            return (
-                LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::SocketNotFound),
-                None,
-            );
-        }
-        IpcHttpOutcome::Error(IpcErrorKind::AccountChanged) => {
-            return (
-                LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::AccountChanged),
-                None,
-            );
+        IpcHttpOutcome::Error(
+            kind @ (IpcErrorKind::PipeNotFound
+            | IpcErrorKind::SocketNotFound
+            | IpcErrorKind::AccountChanged),
+        ) => {
+            let reason = match kind {
+                IpcErrorKind::PipeNotFound => LocalBridgeUnavailableReason::PipeNotFound,
+                IpcErrorKind::SocketNotFound => LocalBridgeUnavailableReason::SocketNotFound,
+                _ => LocalBridgeUnavailableReason::AccountChanged,
+            };
+            return (LocalBridgeStatus::unavailable_with(reason), None);
         }
         IpcHttpOutcome::Error(kind) => {
             return (
@@ -1064,27 +1056,17 @@ fn evaluate_health_ipc_outcome(
     if parsed.protocol_version != Some(PROTOCOL_VERSION) || parsed.ok != Some(true) {
         return fail("protocol_mismatch");
     }
-    let Some(machine_id) = parsed
-        .machine_id
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty())
-    else {
+    let Some(machine_id) = trim_non_empty(parsed.machine_id) else {
         return fail("missing_machine_id");
     };
-    let owner_user_id = parsed
-        .owner_user_id
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty());
+    let owner_user_id = trim_non_empty(parsed.owner_user_id);
     // Fail closed client-side when an authenticated account is active (covers legacy npm daemons).
     if let Some(expected_owner) = expected_owner {
         if owner_user_id.as_deref() != Some(expected_owner) {
             return fail("owner_mismatch");
         }
     }
-    let install_source = parsed
-        .install_source
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let install_source = trim_non_empty(parsed.install_source);
     (
         LocalBridgeStatus {
             available: true,
@@ -1103,41 +1085,30 @@ async fn fetch_health_outcome_for_target(
     timeout: Duration,
     auth_guard: Option<(&str, u64)>,
 ) -> (LocalBridgeStatus, Option<BridgeTelemetryOutcome>, u64) {
-    if let Some((owner, generation)) = auth_guard {
-        if ensure_active_account_unchanged(owner, generation).is_err() {
-            return (
-                LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::AccountChanged),
-                None,
-                0,
-            );
-        }
+    if !auth_guard_unchanged(auth_guard) {
+        return (
+            LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::AccountChanged),
+            None,
+            0,
+        );
     }
     let token = read_bridge_token_for_target(target);
-    let request = format_http_request_with_owner(
+    let (ipc, elapsed_ms) = send_target_ipc_request(
+        target,
         "GET",
         "/v1/health",
         None,
         token.as_deref(),
-        target.expected_owner.as_deref(),
-    );
-    let started = std::time::Instant::now();
-    let ipc = send_ipc_http_bounded_outcome(
-        &target.endpoint,
-        request,
         timeout,
-        MAX_RESPONSE_BYTES,
         auth_guard,
     )
     .await;
-    let elapsed_ms = started.elapsed().as_millis() as u64;
-    if let Some((owner, generation)) = auth_guard {
-        if ensure_active_account_unchanged(owner, generation).is_err() {
-            return (
-                LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::AccountChanged),
-                None,
-                elapsed_ms,
-            );
-        }
+    if !auth_guard_unchanged(auth_guard) {
+        return (
+            LocalBridgeStatus::unavailable_with(LocalBridgeUnavailableReason::AccountChanged),
+            None,
+            elapsed_ms,
+        );
     }
     let (status, telemetry) = evaluate_health_ipc_outcome(ipc, target.expected_owner.as_deref());
     (status, telemetry, elapsed_ms)
@@ -1150,26 +1121,15 @@ async fn fetch_health_for_target_with_guard(
 ) -> LocalBridgeStatus {
     let (status, telemetry, elapsed_ms) =
         fetch_health_outcome_for_target(target, timeout, auth_guard).await;
+    let mut budget = health_telemetry_budget()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if status.available {
-        health_telemetry_budget()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .record_healthy();
+        budget.record_healthy();
     } else if let Some(telemetry) = telemetry {
-        let allowed = health_telemetry_budget()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .allow_failure(&telemetry);
-        if allowed {
-            crate::native_telemetry::report_analytics_event(
-                "operation",
-                "native.local_bridge",
-                "health",
-                "ipc",
-                telemetry.outcome,
-                telemetry.error_code.as_deref(),
-                Some(elapsed_ms),
-            );
+        if budget.allow_failure(&telemetry) {
+            drop(budget);
+            report_bridge_telemetry("health", &telemetry, elapsed_ms);
         }
     }
     status
@@ -1216,6 +1176,20 @@ async fn resolve_active_bridge_target_and_status(
     Ok((target, status, expected_owner, auth_gen))
 }
 
+async fn resolve_matching_machine_bridge(
+    expected_machine_id: Option<&str>,
+) -> Option<(ResolvedBridgeTarget, String, u64)> {
+    let (target, status, owner, auth_gen) =
+        resolve_active_bridge_target_and_status(STATUS_TIMEOUT)
+            .await
+            .ok()?;
+    if expected_machine_id.is_some_and(|id| status.machine_id.as_deref() != Some(id)) {
+        return None;
+    }
+    ensure_active_account_unchanged(&owner, auth_gen).ok()?;
+    Some((target, owner, auth_gen))
+}
+
 pub(crate) async fn push_wakes_for_target(
     target: &ResolvedBridgeTarget,
     machine_id: String,
@@ -1224,13 +1198,12 @@ pub(crate) async fn push_wakes_for_target(
     auth_guard: Option<(&str, u64)>,
 ) -> LocalBridgePushResult {
     let trimmed_id = machine_id.trim();
-    if trimmed_id.is_empty() || frames.is_empty() || frames.len() > MAX_WAKE_FRAMES {
+    if trimmed_id.is_empty()
+        || frames.is_empty()
+        || frames.len() > MAX_WAKE_FRAMES
+        || !auth_guard_unchanged(auth_guard)
+    {
         return LocalBridgePushResult::undelivered();
-    }
-    if let Some((owner, generation)) = auth_guard {
-        if ensure_active_account_unchanged(owner, generation).is_err() {
-            return LocalBridgePushResult::undelivered();
-        }
     }
     let Ok(payload) = serde_json::to_vec(&serde_json::json!({
         "machineId": trimmed_id,
@@ -1242,33 +1215,18 @@ pub(crate) async fn push_wakes_for_target(
         return LocalBridgePushResult::undelivered();
     }
     let token = read_bridge_token_for_target(target);
-    let request = format_http_request_with_owner(
+    let (ipc, elapsed_ms) = send_target_ipc_request(
+        target,
         "POST",
         "/v1/wake",
         Some(&payload),
         token.as_deref(),
-        target.expected_owner.as_deref(),
-    );
-    let started = std::time::Instant::now();
-    let ipc = send_ipc_http_bounded_outcome(
-        &target.endpoint,
-        request,
         timeout,
-        MAX_RESPONSE_BYTES,
         auth_guard,
     )
     .await;
-    let elapsed_ms = started.elapsed().as_millis() as u64;
     let (result, telemetry) = evaluate_wake_ipc_outcome(ipc);
-    crate::native_telemetry::report_analytics_event(
-        "operation",
-        "native.local_bridge",
-        "wake",
-        "ipc",
-        telemetry.outcome,
-        telemetry.error_code.as_deref(),
-        Some(elapsed_ms),
-    );
+    report_bridge_telemetry("wake", &telemetry, elapsed_ms);
     result
 }
 
@@ -1305,14 +1263,9 @@ pub async fn daemon_local_bridge_push_wakes(
     frames: Vec<serde_json::Value>,
 ) -> Result<LocalBridgePushResult, String> {
     crate::native_command_guard::guard(&window)?;
-    let Ok((target, _, owner, auth_gen)) =
-        resolve_active_bridge_target_and_status(STATUS_TIMEOUT).await
-    else {
+    let Some((target, owner, auth_gen)) = resolve_matching_machine_bridge(None).await else {
         return Ok(LocalBridgePushResult::undelivered());
     };
-    if ensure_active_account_unchanged(&owner, auth_gen).is_err() {
-        return Ok(LocalBridgePushResult::undelivered());
-    }
     let result = push_wakes_for_target(
         &target,
         machine_id,
@@ -1376,47 +1329,25 @@ pub(crate) async fn reprobe_runtimes_for_target(
     auth_guard: Option<(&str, u64)>,
 ) -> LocalBridgeReprobeResult {
     let trimmed_id = machine_id.trim();
-    if trimmed_id.is_empty() || trimmed_id.len() > 128 {
+    if trimmed_id.is_empty() || trimmed_id.len() > 128 || !auth_guard_unchanged(auth_guard) {
         return LocalBridgeReprobeResult::unavailable();
     }
-    if let Some((owner, generation)) = auth_guard {
-        if ensure_active_account_unchanged(owner, generation).is_err() {
-            return LocalBridgeReprobeResult::unavailable();
-        }
-    }
-    let Ok(payload) = serde_json::to_vec(&serde_json::json!({
-        "machineId": trimmed_id,
-    })) else {
+    let Ok(payload) = serde_json::to_vec(&serde_json::json!({ "machineId": trimmed_id })) else {
         return LocalBridgeReprobeResult::unavailable();
     };
     let token = read_bridge_token_for_target(target);
-    let request = format_http_request_with_owner(
+    let (ipc, elapsed_ms) = send_target_ipc_request(
+        target,
         "POST",
         "/v1/runtimes/reprobe",
         Some(&payload),
         token.as_deref(),
-        target.expected_owner.as_deref(),
-    );
-    let started = std::time::Instant::now();
-    let ipc = send_ipc_http_bounded_outcome(
-        &target.endpoint,
-        request,
         timeout,
-        MAX_RESPONSE_BYTES,
         auth_guard,
     )
     .await;
-    let elapsed_ms = started.elapsed().as_millis() as u64;
     let (result, telemetry) = evaluate_reprobe_ipc_outcome(ipc);
-    crate::native_telemetry::report_analytics_event(
-        "operation",
-        "native.local_bridge",
-        "reprobe",
-        "ipc",
-        telemetry.outcome,
-        telemetry.error_code.as_deref(),
-        Some(elapsed_ms),
-    );
+    report_bridge_telemetry("reprobe", &telemetry, elapsed_ms);
     result
 }
 
@@ -1430,17 +1361,10 @@ pub async fn daemon_local_bridge_reprobe_runtimes(
     if trimmed_id.is_empty() || trimmed_id.len() > 128 {
         return Ok(LocalBridgeReprobeResult::unavailable());
     }
-    let Ok((target, status, owner, auth_gen)) =
-        resolve_active_bridge_target_and_status(STATUS_TIMEOUT).await
+    let Some((target, owner, auth_gen)) = resolve_matching_machine_bridge(Some(trimmed_id)).await
     else {
         return Ok(LocalBridgeReprobeResult::unavailable());
     };
-    if status.machine_id.as_deref() != Some(trimmed_id) {
-        return Ok(LocalBridgeReprobeResult::unavailable());
-    }
-    if ensure_active_account_unchanged(&owner, auth_gen).is_err() {
-        return Ok(LocalBridgeReprobeResult::unavailable());
-    }
     let result = reprobe_runtimes_for_target(
         &target,
         trimmed_id.to_string(),
@@ -1469,15 +1393,15 @@ pub(crate) async fn owner_security_blocks_request_for_target(
     timeout: Duration,
     auth_guard: Option<(&str, u64)>,
 ) -> Result<serde_json::Value, String> {
-    if let Some((owner, generation)) = auth_guard {
-        if ensure_active_account_unchanged(owner, generation).is_err() {
-            return Err("[account_changed] active account changed".to_string());
-        }
+    if !auth_guard_unchanged(auth_guard) {
+        return Err("[account_changed] active account changed".to_string());
     }
     let token = read_bridge_token_for_target(target)
         .ok_or_else(|| "[bridge_unavailable] local daemon bridge auth token unavailable".to_string())?;
-    let req = format_http_request_with_owner(method, path, body, Some(&token), target.expected_owner.as_deref());
-    match send_ipc_http_bounded_outcome(&target.endpoint, req, timeout, MAX_RESPONSE_BYTES, auth_guard).await {
+    let (ipc, _) =
+        send_target_ipc_request(target, method, path, body, Some(&token), timeout, auth_guard)
+            .await;
+    match ipc {
         IpcHttpOutcome::Response(r) if r.status == 200 => serde_json::from_slice(&r.body)
             .map_err(|_| "[bridge_rejected] invalid JSON from local daemon bridge".to_string()),
         IpcHttpOutcome::Response(r) if r.status == 404 => Ok(if method == "GET" {
