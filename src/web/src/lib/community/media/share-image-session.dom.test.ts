@@ -1308,6 +1308,7 @@ describe("prepareShareImageSession", () => {
     expect(prepared.markup).not.toContain("srcset=")
     expect(prepared.markup).not.toContain("crossorigin=")
     expect(prepared.markup).not.toContain("loading=")
+    expect(prepared.markup).toContain('decoding="sync"')
   })
 
   it("loads only the explicit primary face instead of the computed fallback list", async () => {
@@ -1469,6 +1470,16 @@ describe("capturePreparedShareImage", () => {
     expect(rasterize.mock.calls[0]![1]).toMatchObject({
       features: { fixSvgXmlDecode: false },
     })
+    const onCloneEachNode = rasterize.mock.calls[0]![1]?.onCloneEachNode
+    expect(typeof onCloneEachNode).toBe("function")
+    const clonedImg = document.createElement("img")
+    clonedImg.setAttribute("decoding", "async")
+    clonedImg.setAttribute("loading", "lazy")
+    onCloneEachNode?.(clonedImg)
+    expect(clonedImg.decoding).toBe("sync")
+    expect(clonedImg.getAttribute("decoding")).toBe("sync")
+    expect(clonedImg.loading).toBe("eager")
+    expect(clonedImg.getAttribute("loading")).toBe("eager")
     expect(document.querySelector("[data-share-detached-tree]")).toBeNull()
   })
 

@@ -6,6 +6,56 @@ import {
   type Options as ModernScreenshotOptions,
 } from "modern-screenshot"
 
+export type ShareRasterizeOptionsInput = Readonly<{
+  width: number
+  height: number
+  scale: number
+  backgroundColor: string | null
+  fontEmbedCSS: string
+  timeoutMs: number
+  isWebKit: boolean
+}>
+
+function isHtmlImageNode(node: Node): node is HTMLImageElement {
+  return (
+    node.nodeType === 1
+    && (
+      (typeof HTMLImageElement !== "undefined" && node instanceof HTMLImageElement)
+      || (node as Element).tagName.toUpperCase() === "IMG"
+    )
+  )
+}
+
+export function setSyncShareImageDecoding(image: HTMLImageElement): void {
+  image.decoding = "sync"
+  image.setAttribute("decoding", "sync")
+}
+
+export function forceSyncShareImageNode(node: Node): void {
+  if (!isHtmlImageNode(node)) return
+  setSyncShareImageDecoding(node)
+  node.loading = "eager"
+  node.setAttribute("loading", "eager")
+}
+
+export function isWebKitShareBrowser(userAgent: string): boolean {
+  return /AppleWebKit/.test(userAgent) && !/Chrome|Chromium|Android|Edg\/|OPR\//.test(userAgent)
+}
+
+export function createShareRasterizeOptions(input: ShareRasterizeOptionsInput): ModernScreenshotOptions {
+  return {
+    width: input.width,
+    height: input.height,
+    scale: input.scale,
+    backgroundColor: input.backgroundColor,
+    font: { cssText: input.fontEmbedCSS },
+    fetch: { bypassingCache: false },
+    timeout: input.timeoutMs,
+    onCloneEachNode: forceSyncShareImageNode,
+    ...(input.isWebKit ? { features: { fixSvgXmlDecode: false } } : {}),
+  }
+}
+
 export type WebKitSingleSvgRasterOptions = Readonly<{
   width: number
   height: number
@@ -17,8 +67,8 @@ export type WebKitSingleSvgRasterOptions = Readonly<{
   signal: AbortSignal
 }>
 
-function throwIfAborted(signal: AbortSignal): void {
-  if (signal.aborted) {
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
     throw new DOMException("Share image capture aborted", "AbortError")
   }
 }
@@ -83,14 +133,15 @@ export async function rasterizeWebKitSingleSvg(
   const { width, height, scales, backgroundColor, fontEmbedCSS, timeoutMs, maxBytes, signal } = options
   const firstScale = scales[0] ?? 2
   const contextOptions: ModernScreenshotOptions & { autoDestruct: false } = {
-    width,
-    height,
-    scale: firstScale,
-    backgroundColor,
-    font: { cssText: fontEmbedCSS },
-    fetch: { bypassingCache: false },
-    timeout: timeoutMs,
-    features: { fixSvgXmlDecode: false },
+    ...createShareRasterizeOptions({
+      width,
+      height,
+      scale: firstScale,
+      backgroundColor,
+      fontEmbedCSS,
+      timeoutMs,
+      isWebKit: true,
+    }),
     autoDestruct: false,
   }
   const context = await createContext(card, contextOptions)
