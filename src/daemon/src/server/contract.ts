@@ -95,7 +95,33 @@ export {
   isValidLocalMachineId,
   parseLocalClonesTarget,
 } from "@alook/shared/community-local-clones-ref";
-import { parseRef, type UnreadNotice } from "@alook/shared/community-cli-contract";
+import { isDmRef, isImmediateUnreadNotice, parseRef, type UnreadNotice } from "@alook/shared/community-cli-contract";
+
+export function isImmediateWakeNotice(
+  notice: Pick<UnreadNotice, "channel" | "direct" | "taskAutoUnblocked"> | undefined,
+): boolean {
+  return isImmediateUnreadNotice(notice) || Boolean(notice?.taskAutoUnblocked);
+}
+
+export function isExplicitDirectWakeNotice(
+  notice: Pick<UnreadNotice, "channel" | "direct" | "taskAutoUnblocked"> | undefined,
+): boolean {
+  if (!notice) return false;
+  if (notice.direct === true || Boolean(notice.taskAutoUnblocked)) return true;
+  return isDmRef(notice.channel);
+}
+
+export function mergeUnreadNotice(prev: UnreadNotice, next: UnreadNotice): UnreadNotice {
+  const keepTaskHint = prev.taskAutoUnblocked !== undefined && next.taskAutoUnblocked === undefined;
+  if (keepTaskHint) {
+    const keepDirect = isImmediateUnreadNotice(prev) || isImmediateUnreadNotice(next);
+    return { ...prev, ...(keepDirect ? { direct: true } : {}) };
+  }
+  const keepDirect =
+    (isImmediateUnreadNotice(prev) && !isImmediateUnreadNotice(next))
+    || (isExplicitDirectWakeNotice(prev) && !isExplicitDirectWakeNotice(next));
+  return keepDirect ? { ...next, direct: true } : next;
+}
 
 export {
   CONTROL_HEARTBEAT_CAPABILITY,
@@ -106,7 +132,6 @@ export {
   LOCAL_CLONES_REF,
   parseRef,
   parseFullMessageRef,
-  isImmediateUnreadNotice,
   formatRef,
   formatCanonicalMessageRef,
   parseSeq,

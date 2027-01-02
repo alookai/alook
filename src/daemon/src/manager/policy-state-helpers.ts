@@ -126,12 +126,12 @@ export function drainInbox(agent: AgentState): AgentMsg[] {
 }
 
 export function drainWhenBusy(agent: AgentState): AgentMsg[] {
-  if (agent.inbox.some(isReturnedFifoBarrier)) return [];
+  const hasFifoBarrier = agent.inbox.some(isReturnedFifoBarrier);
   const drained = drainInbox(agent);
   const immediate: AgentMsg[] = [];
   const deferred: AgentMsg[] = [];
   for (const m of drained) {
-    if (isNextTurnDelivery(m)) deferred.push(m);
+    if (isNextTurnDelivery(m) || (hasFifoBarrier && !m.includeWakeFooter)) deferred.push(m);
     else immediate.push(m);
   }
   agent.inbox = deferred;

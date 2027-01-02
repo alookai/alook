@@ -271,7 +271,7 @@ export function normalizeTerminationCause(value: unknown): TraceTerminationCause
   return value === "runtime_error" || value === "killed_stalled" ? value : "other";
 }
 
-export type UnreadDeliveryContext = { readonly delivery: "prompt" | "steer" };
+export type UnreadDeliveryContext = { readonly delivery: "prompt" | "steer"; readonly preSpawn?: boolean };
 
 export type DeliveryBatchPreparer = (
   messages: readonly AgentMessage[],
@@ -454,6 +454,7 @@ export interface ManagerRuntimeOpts {
     accountId?: string | null;
     resetsAt?: string;
     hasCustomEndpoint?: boolean;
+    isClone?: boolean;
     spawnStage?: string;
     errno?: string;
   }) => void;

@@ -372,7 +372,9 @@ export function buildNotificationEligibilityQuery(
       currentLevel: flatLevelSql.as("current_level"),
       hasAttention: sql<boolean>`(${attention})`.as("has_attention"),
       isUnread: sql<boolean>`
-        ${communityMessage.deletedAt} IS NULL
+        ${communityChannel.archived} = 0
+        AND COALESCE(${anchorCh.archived}, 0) = 0
+        AND ${communityMessage.deletedAt} IS NULL
         AND ${isNotSystemMessageSql(communityMessage.type)}
         AND ${communityMessage.seq} > MAX(COALESCE(${accountChannelCursor.readSeq}, 0), COALESCE(${accountChannelCursor.floorSeq}, 0))
       `.as("is_unread"),

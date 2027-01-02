@@ -21,7 +21,7 @@ import {
   pipeJsonResponse,
   type JsonResponseTransform,
 } from "./json-response-pipeline.js";
-import { createAckStateConsumer } from "./proxy-ack-rewrite.js";
+import { confirmedAckWatermarkCursors, createAckStateConsumer } from "./proxy-ack-rewrite.js";
 import { localAlignmentActorKey } from "./proxy-local-clones.js";
 import {
   createSelfUploadCapture,
@@ -116,11 +116,11 @@ function parseChannelRenameRequest(
 function parseRequestedAckCursors(
   filteredBody: Buffer | undefined,
   field: "cursors" | "ackCursors",
-): Array<{ channel: string; seq: number }> {
+): import("../server/contract.js").Cursor[] {
   if (!filteredBody) return [];
   try {
     const parsed = JSON.parse(filteredBody.toString("utf8")) as Record<string, unknown>;
-    return parseValidCursors(parsed?.[field]).map(({ channel, seq }) => ({ channel, seq }));
+    return parseValidCursors(parsed?.[field]);
   } catch {
     return [];
   }
@@ -303,9 +303,10 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   if (isCommunitySend && requestHasAckCursors) {
     responseTransforms.push((ctx) => {
       if (ctx.body.state !== "sent") return;
-      consumeAckState(ctx.body.ackApplied, ctx.body.ackFailed, false);
-      if (requestedSendAckCursors.length > 0) {
-        ownerIngress?.recordInboxAckedCursors(actorKey, requestedSendAckCursors);
+      const applied = consumeAckState(ctx.body.ackApplied, ctx.body.ackFailed, false);
+      const confirmed = confirmedAckWatermarkCursors(requestedSendAckCursors, applied);
+      if (confirmed.length > 0) {
+        ownerIngress?.recordInboxAckedCursors(actorKey, confirmed);
       }
     });
   }

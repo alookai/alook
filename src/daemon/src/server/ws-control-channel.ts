@@ -188,8 +188,8 @@ export class WsControlChannel implements HostControlChannel {
     return this.wakeCoordinator.modelSeenGeneration(agentId);
   }
 
-  beginInboxPull(agentId: string): PullObservationToken {
-    return this.wakeCoordinator.beginInboxPull(agentId);
+  beginInboxPull(agentId: string, launchId?: string): PullObservationToken {
+    return this.wakeCoordinator.beginInboxPull(agentId, launchId);
   }
 
   isPullTokenCurrent(agentId: string, token: PullObservationToken): boolean {

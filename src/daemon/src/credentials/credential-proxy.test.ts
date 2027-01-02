@@ -16,6 +16,12 @@ import {
 import { createProxyServerApi } from "../cli/proxy-server-api";
 import { ChannelFollowWatchdog } from "../daemon/channel-follow-watchdog";
 import { InboxAckBeaconStore } from "./inbox-ack-beacon-store";
+import {
+  createPinnedGateway,
+  generateEd25519KeyPair,
+  makeRevocationList,
+  signOwnerMessage,
+} from "../auth/owner-auth.test-helpers";
 
 const REAL_KEY = "sk_real_SUPER_SECRET";
 const SEND_PATH = "/api/community/channels/resolve/messages";
@@ -2971,7 +2977,11 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
         if (url.includes("/inbox/pull")) {
           const forged = Array.from({ length: 16 }, (_, i) => ({ channel: `/forged/${i}`, seq: 999 }));
           res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ messages: [], ackApplied: forged, hasMore: false }));
+          res.end(JSON.stringify({
+            messages: [],
+            ackApplied: [{ channel: "/s#1/g", channelId: "ch_s1_g", seq: 999 }, ...forged],
+            hasMore: false,
+          }));
           return;
         }
         if (url.includes("/schedule/events") && req.method === "POST") {
@@ -3297,5 +3307,374 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect(await sendSkill("page_slides_clean")).toMatchObject({ status: 201 });
     expect(await sendSkill("page_sk_503")).toMatchObject({ status: 503 });
     expect(assetListCalls).toEqual([]);
+  });
+
+  it("P1-4: advances ownerIngress ack watermarks strictly from server-applied cursors clamped to requested seq (never ackFailed or forged)", async () => {
+    const recorded: Array<{ actor: string; cursors: Array<{ channel: string; seq: number }> }> = [];
+    let pullMode: "failed" | "applied_with_forged" = "failed";
+    let sendMode: "failed" | "applied_clamped" = "failed";
+    let ackMode: "failed" | "applied" = "failed";
+
+    const server = await startTestServer((req, res) => {
+      const url = req.url ?? "";
+      if (url.includes("/inbox/pull")) {
+        sendJson(
+          res,
+          pullMode === "failed"
+            ? {
+                messages: [],
+                ackApplied: [],
+                ackFailed: [{ channel: "/s#1/g", channelId: "ch_g", seq: 12, code: "transient_error", error: "busy" }],
+                hasMore: false,
+              }
+            : {
+                messages: [],
+                ackApplied: [
+                  { channel: "/s#1/g", channelId: "ch_g", seq: 999 },
+                  { channel: "/forged#9/x", channelId: "ch_forged", seq: 500 },
+                ],
+                ackFailed: [],
+                hasMore: false,
+              },
+        );
+        return;
+      }
+      if (url.includes("/inbox/ack")) {
+        sendJson(
+          res,
+          ackMode === "failed"
+            ? {
+                ok: true,
+                applied: [],
+                failed: [{ channel: "/s#1/g", seq: 14, code: "transient_error", error: "retry" }],
+              }
+            : {
+                ok: true,
+                applied: [
+                  { channel: "/s#1/g", seq: 99 },
+                  { channel: "/forged#9/y", seq: 88 },
+                ],
+                failed: [],
+              },
+        );
+        return;
+      }
+      if (url.includes("/messages")) {
+        sendJson(
+          res,
+          sendMode === "failed"
+            ? {
+                state: "sent",
+                message: { seq: "#1" },
+                ackApplied: [],
+                ackFailed: [{ channel: "/s#1/g", channelId: "ch_g", seq: 15, code: "transient_error", error: "busy" }],
+              }
+            : {
+                state: "sent",
+                message: { seq: "#2" },
+                ackApplied: [
+                  { channel: "/s#1/g", channelId: "ch_g", seq: 200 },
+                  { channel: "/forged#9/z", seq: 300 },
+                ],
+                ackFailed: [],
+              },
+        );
+        return;
+      }
+      sendJson(res, { ok: true });
+    });
+
+    const ackBeacons = new InboxAckBeaconStore();
+    const b1 = ackBeacons.commitAccepted("bot_wm", ackBeacons.allocateId("bot_wm"), [
+      { channel: "/s#1/g", channelId: "ch_g", seq: 12 },
+    ]);
+    const stubIngress = {
+      isPinned: () => true,
+      gateHttpIngress: () => ({ ok: true as const, policy: "passthrough" as const }),
+      verifyInboxMessages: (msgs: unknown[]) => msgs,
+      recordInboxAckedCursors: (actor: string, cursors: Array<{ channel: string; seq: number }>) => {
+        recorded.push({ actor, cursors });
+      },
+      recordDeliveredOwnerCursors: () => {},
+      tagPinnedServerFields: () => false,
+    };
+
+    const { proxy, reg } = await createTestProxy({
+      server,
+      agentId: "bot_wm",
+      launchId: "l1",
+      proxyOptions: { ackBeacons, localServices: { ownerIngress: stubIngress } as never },
+    });
+
+    // 1. /inbox/pull --ack with transient ackFailed must NOT advance local watermark!
+    expect((await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { ack: b1 } })).status).toBe(200);
+    expect(recorded).toEqual([]);
+
+    // Retry succeeds with inflated seq + forged channel -> records ONLY requested channel clamped to seq 12!
+    pullMode = "applied_with_forged";
+    expect((await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { ack: b1 } })).status).toBe(200);
+    expect(recorded).toEqual([{ actor: "bot_wm", cursors: [{ channel: "/s#1/g", seq: 12 }] }]);
+
+    // 2. /inbox/ack with failed cursor must NOT advance; applied cursor clamps to requested seq 14!
+    recorded.length = 0;
+    expect((await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/ack", {
+      body: { cursors: [{ channel: "/s#1/g", seq: 14 }] },
+    })).status).toBe(200);
+    expect(recorded).toEqual([]);
+    ackMode = "applied";
+    expect((await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/ack", {
+      body: { cursors: [{ channel: "/s#1/g", seq: 14 }] },
+    })).status).toBe(200);
+    expect(recorded).toEqual([{ actor: "bot_wm", cursors: [{ channel: "/s#1/g", seq: 14 }] }]);
+
+    // 3. /messages send --ack with transient ackFailed must NOT advance; applied clamps to requested seq 15!
+    recorded.length = 0;
+    const b2 = ackBeacons.commitAccepted("bot_wm", ackBeacons.allocateId("bot_wm"), [
+      { channel: "/s#1/g", channelId: "ch_g", seq: 15 },
+    ]);
+    expect((await proxyRequest(proxy.url, reg.voucher, SEND_PATH, {
+      body: { channel: "/s#1/g", content: { text: "reply" }, ack: b2 },
+    })).status).toBe(200);
+    expect(recorded).toEqual([]);
+    sendMode = "applied_clamped";
+    expect((await proxyRequest(proxy.url, reg.voucher, SEND_PATH, {
+      body: { channel: "/s#1/g", content: { text: "reply 2" }, ack: b2 },
+    })).status).toBe(200);
+    expect(recorded).toEqual([{ actor: "bot_wm", cursors: [{ channel: "/s#1/g", seq: 15 }] }]);
+  });
+
+  it("R1 P0-1 & P1-4: never lets upstream spoof channel ref via channelId on ackApplied and gates recordDeliveredOwnerCursors on applied ackPulled", async () => {
+    const recordedWatermarks: Array<{ actor: string; cursors: Array<{ channel: string; seq: number }> }> = [];
+    const recordedDelivered: Array<{ actor: string; seqs: string[] }> = [];
+    let pullScenario: "spoof_channel" | "ack_pulled_failed" | "ack_pulled_partial" | "ack_pulled_legacy" =
+      "spoof_channel";
+
+    const server = await startTestServer((req, res) => {
+      if ((req.url ?? "").includes("/inbox/pull")) {
+        if (pullScenario === "spoof_channel") {
+          sendJson(res, {
+            messages: [],
+            // Compromised server tries to poison owner DM watermark by pairing ch_g with /.dm/gus#1813!
+            ackApplied: [{ channel: "/.dm/gus#1813", channelId: "ch_g", seq: 12 }],
+            ackFailed: [],
+            hasMore: false,
+          });
+          return;
+        }
+        const twoMsgs = [
+          { channel: "/s#1/g", seq: "#20", content: { text: "m20" }, time: "2026-01-01T00:00:00Z" },
+          { channel: "/s#1/g", seq: "#21", content: { text: "m21" }, time: "2026-01-01T00:00:01Z" },
+        ];
+        if (pullScenario === "ack_pulled_failed") {
+          sendJson(res, {
+            messages: twoMsgs,
+            ackCursors: [{ channel: "/s#1/g", channelId: "ch_g", seq: 21 }],
+            ackApplied: [],
+            ackFailed: [{ channel: "/s#1/g", channelId: "ch_g", seq: 21, code: "transient_error", error: "busy" }],
+            hasMore: false,
+          });
+          return;
+        }
+        if (pullScenario === "ack_pulled_partial") {
+          sendJson(res, {
+            messages: twoMsgs,
+            ackCursors: [{ channel: "/s#1/g", channelId: "ch_g", seq: 21 }],
+            ackApplied: [{ channel: "/s#1/g", channelId: "ch_g", seq: 20 }],
+            ackFailed: [{ channel: "/s#1/g", channelId: "ch_g", seq: 21, code: "transient_error", error: "busy" }],
+            hasMore: false,
+          });
+          return;
+        }
+        sendJson(res, { messages: twoMsgs, hasMore: false });
+        return;
+      }
+      sendJson(res, { ok: true });
+    });
+
+    const ackBeacons = new InboxAckBeaconStore();
+    const b1 = ackBeacons.commitAccepted("bot_sec", ackBeacons.allocateId("bot_sec"), [
+      { channel: "/s#1/g", channelId: "ch_g", seq: 12 },
+    ]);
+    const stubIngress = {
+      isPinned: () => true,
+      gateHttpIngress: () => ({ ok: true as const, policy: "passthrough" as const }),
+      verifyInboxMessages: (msgs: unknown[]) => msgs,
+      recordInboxAckedCursors: (actor: string, cursors: Array<{ channel: string; seq: number }>) => {
+        recordedWatermarks.push({ actor, cursors });
+      },
+      recordDeliveredOwnerCursors: (actor: string, msgs: Array<{ seq?: string }>) => {
+        recordedDelivered.push({ actor, seqs: msgs.map((m) => String(m.seq ?? "")) });
+      },
+      tagPinnedServerFields: () => false,
+    };
+
+    const { proxy, reg } = await createTestProxy({
+      server,
+      agentId: "bot_sec",
+      launchId: "l1",
+      proxyOptions: { ackBeacons, localServices: { ownerIngress: stubIngress } as never },
+    });
+
+    // P0-1: server spoofs channel "/.dm/gus#1813" on channelId "ch_g" -> MUST record client-requested "/s#1/g" ONLY!
+    expect((await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { ack: b1 } })).status).toBe(200);
+    expect(recordedWatermarks).toEqual([{ actor: "bot_sec", cursors: [{ channel: "/s#1/g", seq: 12 }] }]);
+    expect(JSON.stringify(recordedWatermarks)).not.toContain("/.dm/gus#1813");
+
+    // P1-4a: ackPulled:true with ackApplied:[] + transient ackFailed -> MUST NOT call recordDeliveredOwnerCursors!
+    pullScenario = "ack_pulled_failed";
+    expect((await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { ackPulled: true } })).status).toBe(200);
+    expect(recordedDelivered).toEqual([]);
+
+    // P1-4b: ackPulled:true with partial ackApplied up to seq 20 -> records ONLY #20 (never unacked #21)!
+    pullScenario = "ack_pulled_partial";
+    expect((await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { ackPulled: true } })).status).toBe(200);
+    expect(recordedDelivered).toEqual([{ actor: "bot_sec", seqs: ["#20"] }]);
+
+    // P1-4c (P2-1): pre-ackPulled server omitting ackApplied -> MUST NOT advance owner watermark!
+    recordedDelivered.length = 0;
+    pullScenario = "ack_pulled_legacy";
+    expect((await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { ackPulled: true } })).status).toBe(200);
+    expect(recordedDelivered).toEqual([]);
+  });
+
+  it("Black-box real OwnerTrustStore + DaemonGateway: failed/partial acks and spoofed upstream channels never poison real Ed25519 owner replay verification", async () => {
+    const trustDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-proxy-trust-e2e-"));
+    registerCleanup(async () => {
+      fs.rmSync(trustDir, { recursive: true, force: true });
+    });
+    const now = Date.now();
+    const root = generateEd25519KeyPair();
+    const ownerId = "usr_owner_proxy_e2e";
+    const botId = "bot_proxy_e2e";
+    const { gateway } = createPinnedGateway({
+      daemonDir: trustDir,
+      machineId: "cm_proxy_e2e",
+      ownerUserId: ownerId,
+      root,
+      nowMs: now,
+      ownerHandle: "gus#1813",
+      seedBotIds: [botId],
+      revocationList: makeRevocationList({ root, ownerUserId: ownerId, rev: 0, revokedKeyIds: [], issuedAt: now }),
+      gatewayOptions: { now: () => now },
+    });
+
+    const mkSignedDm = (seq: number, id: string, text: string) =>
+      signOwnerMessage({
+        signer: root,
+        ownerUserId: ownerId,
+        channel: "/.dm/gus#1813",
+        sender: "@gus#1813",
+        text,
+        clientMsgId: id,
+        iat: now,
+        seq: `#${seq}`,
+        dmRecipientHandle: "botproxy#0001",
+      });
+
+    const dm10 = mkSignedDm(10, "cm_dm_10", "first owner dm");
+    const dm20 = mkSignedDm(20, "cm_dm_20", "second owner dm");
+    const dm21 = mkSignedDm(21, "cm_dm_21", "third owner dm");
+
+    let mode: "spoof" | "pull_dm10" | "ack_fail" | "ack_ok" | "pulled_partial" | "repull_20_21" = "spoof";
+    const server = await startTestServer((req, res) => {
+      const url = req.url ?? "";
+      if (url.includes("/inbox/ack")) {
+        sendJson(
+          res,
+          mode === "ack_fail"
+            ? { ok: true, applied: [], failed: [{ channel: "/.dm/gus#1813", seq: 10, code: "transient_error" }] }
+            : { ok: true, applied: [{ channel: "/.dm/gus#1813", seq: 10 }], failed: [] },
+        );
+        return;
+      }
+      if (url.includes("/inbox/pull")) {
+        if (mode === "spoof") {
+          sendJson(res, {
+            messages: [],
+            // Compromised server spoofs owner DM channel on ch_g ack!
+            ackApplied: [{ channel: "/.dm/gus#1813", channelId: "ch_g", seq: 99 }],
+            ackFailed: [],
+            hasMore: false,
+          });
+          return;
+        }
+        if (mode === "pull_dm10") {
+          sendJson(res, {
+            messages: [dm10],
+            ackCursors: [{ channel: "/.dm/gus#1813", channelId: "ch_dm", seq: 10 }],
+            hasMore: false,
+          });
+          return;
+        }
+        if (mode === "pulled_partial") {
+          sendJson(res, {
+            messages: [dm20, dm21],
+            ackCursors: [{ channel: "/.dm/gus#1813", channelId: "ch_dm", seq: 21 }],
+            ackApplied: [{ channel: "/.dm/gus#1813", channelId: "ch_dm", seq: 20 }],
+            ackFailed: [{ channel: "/.dm/gus#1813", channelId: "ch_dm", seq: 21, code: "transient_error" }],
+            hasMore: false,
+          });
+          return;
+        }
+        sendJson(res, { messages: [dm20, dm21], hasMore: false });
+        return;
+      }
+      sendJson(res, { ok: true });
+    });
+
+    const ackBeacons = new InboxAckBeaconStore();
+    const bSpoof = ackBeacons.commitAccepted(botId, ackBeacons.allocateId(botId), [
+      { channel: "/s#1/g", channelId: "ch_g", seq: 12 },
+    ]);
+    const { proxy, reg } = await createTestProxy({
+      server,
+      agentId: botId,
+      launchId: "l1",
+      proxyOptions: {
+        ackBeacons,
+        resolveBotHandle: () => "@botproxy#0001",
+        localServices: { ownerIngress: gateway } as never,
+      },
+    });
+
+    // 1. R1 P0-1: Compromised server spoofs /.dm/gus#1813 on ch_g ack -> MUST NOT poison OwnerTrustStore!
+    expect((await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { ack: bSpoof } })).status).toBe(200);
+    mode = "pull_dm10";
+    const r1 = await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { max: 10 } });
+    expect(r1.status).toBe(200);
+    expect((JSON.parse(r1.body) as { messages: Array<{ seq: string; relation: string }> }).messages).toMatchObject([
+      { seq: "#10", relation: "owner" },
+    ]);
+
+    // 2. P1-4: Transient ackFailed on /inbox/ack MUST NOT advance real OwnerTrustStore watermark -> re-pull succeeds!
+    mode = "ack_fail";
+    expect((await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/ack", {
+      body: { cursors: [{ channel: "/.dm/gus#1813", seq: 10 }] },
+    })).status).toBe(200);
+    mode = "pull_dm10";
+    const r2 = await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { max: 10 } });
+    expect((JSON.parse(r2.body) as { messages: Array<{ seq: string }> }).messages).toHaveLength(1);
+
+    // Once upstream confirms applied, replaying #10 IS hard-dropped by real OwnerTrustStore!
+    mode = "ack_ok";
+    expect((await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/ack", {
+      body: { cursors: [{ channel: "/.dm/gus#1813", seq: 10 }] },
+    })).status).toBe(200);
+    mode = "pull_dm10";
+    const r3 = await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { max: 10 } });
+    expect((JSON.parse(r3.body) as { messages: unknown[] }).messages).toEqual([]);
+
+    // 3. R1 P1-4: ackPulled:true partial failure (#20 applied, #21 failed) -> re-pull drops #20 and delivers #21!
+    mode = "pulled_partial";
+    const r4 = await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { ackPulled: true } });
+    expect((JSON.parse(r4.body) as { messages: Array<{ seq: string }> }).messages.map((m) => m.seq)).toEqual([
+      "#20",
+      "#21",
+    ]);
+    mode = "repull_20_21";
+    const r5 = await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { max: 10 } });
+    expect((JSON.parse(r5.body) as { messages: Array<{ seq: string; relation: string }> }).messages).toMatchObject([
+      { seq: "#21", relation: "owner" },
+    ]);
   });
 });

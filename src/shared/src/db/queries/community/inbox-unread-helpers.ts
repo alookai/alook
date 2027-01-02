@@ -619,13 +619,31 @@ export function mapForumChildChannelRow(
   };
 }
 
+export const resyncDirectAllSql = sql<number>`CASE
+  WHEN ${communityChannel.type} = 'dm' OR ${communityMention.id} IS NOT NULL THEN 1
+  ELSE 0
+END`.as("is_direct");
+
+export function resyncMentionJoinCondition(botUserId: string) {
+  return and(
+    eq(communityMention.userId, botUserId),
+    eq(communityMention.channelId, communityChannel.id),
+    eq(communityMention.messageSeq, communityMessage.seq),
+    UNREAD_MENTION_SQL,
+  );
+}
+
 export function pickResyncWakeMessageIds(
-  mainRows: ReadonlyArray<{ id: string; createdAt: string }>,
+  mainRows: ReadonlyArray<{ id: string; createdAt: string; isDirect?: number | boolean }>,
   dmChildRows: ReadonlyArray<{ id: string; channelId?: string; createdAt: string }>,
   dmLimit = 32,
 ): { messageId: string; extraMessageIds?: string[] } | null {
-  let mainBest: { id: string; createdAt: string } | null = null;
-  for (const r of mainRows) if (!mainBest || r.createdAt > mainBest.createdAt) mainBest = r;
+  let mainBest: { id: string; createdAt: string; isDirect?: number | boolean } | null = null;
+  for (const r of mainRows) {
+    const rPri = r.isDirect ? 1 : 0;
+    const bPri = mainBest?.isDirect ? 1 : 0;
+    if (!mainBest || rPri > bPri || (rPri === bPri && r.createdAt > mainBest.createdAt)) mainBest = r;
+  }
   const dmByChannel = new Map<string, { id: string; createdAt: string }>();
   for (const r of dmChildRows) {
     const prev = dmByChannel.get(r.channelId ?? r.id);

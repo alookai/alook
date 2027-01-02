@@ -684,6 +684,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
         message: "Reached free model rate limit. Try again in 30 minutes.",
         accountId: "acct_devin_1",
         hasCustomEndpoint: false,
+        isClone: true,
       });
     } finally {
       await runtime.closeAll();

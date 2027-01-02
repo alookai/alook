@@ -687,6 +687,7 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
       .mockResolvedValueOnce(makeTextRes({
         messages: [spoofed, signedOk], hasMore: false,
         ackCursors: [{ channel: "/srv#1234/gen", channelId: "ch_1", seq: 10 }],
+        ackApplied: [{ channel: "/srv#1234/gen", channelId: "ch_1", seq: 10 }],
       }))
       .mockRejectedValueOnce(new Error("ack net err"));
     const res2 = await ctrlDirect(BOT_ID, {

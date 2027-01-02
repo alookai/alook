@@ -366,10 +366,17 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const hostFingerprint = opts.hostFingerprint ?? opts.deviceFingerprint ?? readHostFingerprint();
   const localSelfUploadCache = new LocalSelfUploadCache();
   const invalidateAgentUnreadBoundary = (agentId: string, preservePending = false, dropLaunchId?: string): void => {
-    const hasUnackedWork = inboxAckBeacons.hasActiveTurnPending(agentId)
-      || (prepareUnreadDeliveryRef?.hasStashed(agentId) ?? false);
+    const hasStashed = prepareUnreadDeliveryRef?.hasStashed(agentId) ?? false;
+    const hasUnackedWork = inboxAckBeacons.hasActiveTurnPending(agentId) || hasStashed;
+    const preserveStashedLaunch =
+      dropLaunchId !== undefined && (prepareUnreadDeliveryRef?.consumeStashPreEstablishRetry(agentId) ?? false);
     inboxAckBeacons.clearAgent(agentId);
-    channelRef?.invalidateAgentWakeCoverage(agentId, preservePending, hasUnackedWork, dropLaunchId);
+    channelRef?.invalidateAgentWakeCoverage(
+      agentId,
+      preservePending,
+      hasUnackedWork,
+      preserveStashedLaunch ? undefined : dropLaunchId,
+    );
   };
 
   const followSync = createDaemonFollowSync({

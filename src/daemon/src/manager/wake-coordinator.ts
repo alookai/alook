@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { isImmediateUnreadNotice, type HostCommand } from "@alook/shared";
+import type { HostCommand } from "@alook/shared";
 import { normalizeChannelKey } from "../credentials/inbox-ack-beacon-store.js";
+import {
+  isExplicitDirectWakeNotice,
+  isImmediateWakeNotice,
+  mergeUnreadNotice,
+} from "../server/contract.js";
 
 type WakeCommand = Extract<HostCommand, { type: "agent:wake" }>;
 
@@ -31,8 +36,11 @@ interface AgentDoorbellState {
   dispatch: ((command: WakeCommand) => void | Promise<void>) | null;
 }
 
-const noticeKeyOf = (cmd: WakeCommand): string =>
-  `${normalizeChannelKey(cmd.unreadNotice.channel)}:${cmd.unreadNotice.latestSeq}`;
+const noticeKeyOf = (cmd: WakeCommand): string => {
+  const base = `${normalizeChannelKey(cmd.unreadNotice.channel)}:${cmd.unreadNotice.latestSeq}`;
+  const unblock = cmd.unreadNotice.taskAutoUnblocked;
+  return unblock ? `${base}:u:${unblock.taskSeq}` : base;
+};
 
 /**
  * 0-Map 1-bit unread doorbell + monotonic `sessionEpoch` fence per agent.
@@ -48,15 +56,26 @@ export class WakeCoordinator {
   ): Promise<WakeCoordinationResult> {
     const state = this.agent(command.agentId);
     const noticeKey = noticeKeyOf(command);
-    const immediate = isImmediateUnreadNotice(command.unreadNotice);
+    const immediate = isImmediateWakeNotice(command.unreadNotice);
+    const explicitDirect = isExplicitDirectWakeNotice(command.unreadNotice);
     state.dispatch = dispatch;
     if (state.inFlightLaunchId !== null && state.inFlightDeferred && immediate) {
       this.clearInFlight(state);
     }
+    if (
+      state.inFlightLaunchId === null
+      && state.waitingForPullLaunchId !== null
+      && explicitDirect
+      && noticeKey !== state.activeNoticeKey
+    ) {
+      state.waitingForPullLaunchId = null;
+      state.waitingForPullDirtyVersion = null;
+      state.activeNoticeKey = null;
+    }
     if (state.inFlightLaunchId !== null || state.waitingForPullLaunchId !== null) {
       const promotesUrgency = state.dirty
         && state.latestWake !== null
-        && !isImmediateUnreadNotice(state.latestWake.unreadNotice)
+        && !isImmediateWakeNotice(state.latestWake.unreadNotice)
         && immediate;
       const isDupPending = state.dirty
         && state.latestWake !== null
@@ -64,20 +83,24 @@ export class WakeCoordinator {
         && !promotesUrgency;
       if ((noticeKey !== state.activeNoticeKey || promotesUrgency) && !isDupPending) {
         onDesiredAdvance?.(command);
-        const keepImmediate = state.dirty
-          && state.latestWake !== null
-          && isImmediateUnreadNotice(state.latestWake.unreadNotice)
-          && !immediate;
+        const mergedNotice = state.dirty && state.latestWake !== null
+          ? mergeUnreadNotice(state.latestWake.unreadNotice, command.unreadNotice)
+          : command.unreadNotice;
         this.markDirty(state);
-        state.latestWake = keepImmediate
-          ? { ...command, unreadNotice: { ...command.unreadNotice, direct: true } }
-          : command;
+        state.latestWake = mergedNotice === command.unreadNotice
+          ? command
+          : { ...command, unreadNotice: mergedNotice };
         state.latestWakeConsumed = true;
       }
       return { state: "suppressed", coveredSeq: command.unreadNotice.latestSeq };
     }
     onDesiredAdvance?.(command);
-    state.latestWake = command;
+    const mergedNotice = state.dirty && state.latestWake !== null
+      ? mergeUnreadNotice(state.latestWake.unreadNotice, command.unreadNotice)
+      : command.unreadNotice;
+    state.latestWake = mergedNotice === command.unreadNotice
+      ? command
+      : { ...command, unreadNotice: mergedNotice };
     state.latestWakeConsumed = false;
     this.markDirty(state);
     await this.flush(state);
@@ -88,9 +111,11 @@ export class WakeCoordinator {
     return this.agent(agentId).epoch;
   }
 
-  beginInboxPull(agentId: string): PullObservationToken {
+  beginInboxPull(agentId: string, launchId?: string): PullObservationToken {
     const state = this.agent(agentId);
-    state.inFlightDeferred = false;
+    if (launchId !== undefined && state.inFlightLaunchId === launchId) {
+      state.inFlightDeferred = false;
+    }
     return { epoch: state.epoch, dirtyVersion: state.dirtyVersion, acceptVersion: state.acceptVersion };
   }
 
@@ -121,9 +146,19 @@ export class WakeCoordinator {
     state.acceptVersion += 1;
     state.active = true;
     if (options.fallback || options.truncated) {
+      const waitingDirtyVersion = options.dirtyVersion ?? launchDirtyVersion ?? state.dirtyVersion;
+      if (
+        state.dirty
+        && state.latestWake !== null
+        && isExplicitDirectWakeNotice(state.latestWake.unreadNotice)
+      ) {
+        this.clearInFlight(state, options.launchId);
+        this.flushIfReady(state);
+        return true;
+      }
       this.clearInFlight(state, options.launchId, false);
       state.waitingForPullLaunchId = options.launchId ?? "";
-      state.waitingForPullDirtyVersion = options.dirtyVersion ?? launchDirtyVersion ?? state.dirtyVersion;
+      state.waitingForPullDirtyVersion = waitingDirtyVersion;
       return true;
     }
     this.clearInFlight(state, options.launchId);
@@ -145,7 +180,7 @@ export class WakeCoordinator {
       state.waitingForPullDirtyVersion = null;
       if (state.inFlightLaunchId === null) state.activeNoticeKey = null;
     }
-    if (!state.active) this.flushIfReady(state);
+    if (!options.retryable || !state.active) this.flushIfReady(state);
     return true;
   }
 
@@ -279,7 +314,7 @@ export class WakeCoordinator {
     state.latestWakeConsumed = true;
     state.inFlightLaunchId = cmd.launchId;
     state.inFlightDirtyVersion = state.dirtyVersion;
-    state.inFlightDeferred = state.active && !isImmediateUnreadNotice(cmd.unreadNotice);
+    state.inFlightDeferred = state.active && !isImmediateWakeNotice(cmd.unreadNotice);
     state.activeNoticeKey = noticeKeyOf(cmd);
     try {
       await state.dispatch(cmd);

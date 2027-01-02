@@ -257,13 +257,23 @@ describe("forced-gzip reverse proxy E2E against real web/API + ws-do (#3164)", (
         .find((r) => r.method === "POST" && r.pathname === "/api/community/users/me/inbox/pull")
       expect(jitPullObs).toMatchObject({ status: 200, acceptEncoding: "identity", forcedGzip: true })
 
-      // Verify JIT ackPulled committed readSeq on the real server, and that CLI reads
-      // through the running daemon's own credential proxy also decode forced-gzip JSON.
+      // Cold-spawn JIT pull omits ackPulled (keeping [ack:<beacon>] until the established
+      // bot explicitly acks), and CLI calls through the daemon's own credential proxy also
+      // decode forced-gzip JSON responses cleanly.
+      const delivered = deliveredPrompts.find((p) => p.includes(daemonText)) ?? ""
+      const ackMatch = /\[ack:([a-z0-9]+)\]/.exec(delivered)
+      expect(ackMatch?.[1]).toBeTruthy()
       expect(capturedVoucher).toBeDefined()
       const daemonApi = createProxyServerApi({ proxyUrl: daemon.proxyUrl, voucher: capturedVoucher! })
 
-      const remaining = await daemonApi.inboxPull({ agentId: fixture.bot.botUserId })
-      expect(remaining.messages).toEqual([])
+      // Wait for command_accepted to commit the cold-spawn beacon before sending --ack.
+      await waitForAsync(async () => {
+        const remaining = await daemonApi.inboxPull({
+          agentId: fixture.bot.botUserId,
+          ack: ackMatch![1]!,
+        })
+        return remaining.messages.length === 0 ? true : undefined
+      }, 5_000, 100)
 
       const readObsBefore = forcedProxy.observed.length
       const page = await daemonApi.read({ agentId: fixture.bot.botUserId, channel: channelRef })

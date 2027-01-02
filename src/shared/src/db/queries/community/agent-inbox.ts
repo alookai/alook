@@ -49,7 +49,12 @@ import { formatHandle } from "../../../lib/discriminator";
 import type { VisibleTopLevelChannel } from "./channel";
 import type { ReadableHomeAnchorChannel } from "./dm";
 import { batchUnreadCandidatesAndThreads } from "./inbox";
-import { agentMentionUnreadConditions, pickResyncWakeMessageIds } from "./inbox-unread-helpers";
+import {
+  agentMentionUnreadConditions,
+  pickResyncWakeMessageIds,
+  resyncDirectAllSql,
+  resyncMentionJoinCondition,
+} from "./inbox-unread-helpers";
 import { listParticipatingThreadIds } from "./thread";
 import { reachIsParticipantSet } from "../../../lib/community-roles";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
@@ -452,6 +457,8 @@ export async function discoverAgentInboxPull(db: Database, botUserId: string) {
     if (ch && !reachIsParticipantSet(ch.type)) addByLevel(ch);
   }
   for (const th of [...discovery.candidateServerThreads, ...discovery.candidateGroupDmThreads]) {
+    const parent = th.parentChannelId ? discovery.channelById.get(th.parentChannelId) : undefined;
+    if (parent && "archived" in parent && parent.archived !== 0) continue;
     if (reachIsParticipantSet(th.type)) addByLevel(th);
   }
   return { allIds, mentionsIds, markedCount, resolvedChannels, prefetchedScopeRefs };
@@ -571,12 +578,13 @@ async function resolveAgentDeliverableChannelsByPolicy(
   const nonThreadLevelById = new Map<string, "all" | "mentions">();
   for (const ch of [...anchorScope.topLevelServerChannels, ...anchorScope.dmAndGroupChannels]) {
     recordChannel(ch);
+    if ("archived" in ch && ch.archived !== 0) continue;
     if (reachIsParticipantSet(ch.type)) continue;
     const level = resolveEffectiveNotificationLevel(settings, ch);
     if (level === "all" || level === "mentions") nonThreadLevelById.set(ch.id, level);
   }
   const visibleParentIds = [
-    ...anchorScope.topLevelServerChannels.map((c) => c.id),
+    ...anchorScope.topLevelServerChannels.filter((c) => c.archived === 0).map((c) => c.id),
     ...anchorScope.dmAndGroupChannels.filter((c) => c.type === "group_dm" || c.type === "dm").map((c) => c.id),
   ];
   const [candidateNonThreadIds, candidateThreads] = await batchUnreadCandidatesAndThreads(
@@ -932,16 +940,18 @@ export function buildAgentLatestUnreadPolicyQuery(
   ids: readonly string[],
   mentionsOnly: boolean,
 ) {
-  return applyPolicyUnread(
+  const isDirect = mentionsOnly ? sql<number>`1`.as("is_direct") : resyncDirectAllSql;
+  const q = applyPolicyUnread(
     db,
     botUserId,
     ids,
     mentionsOnly,
-    db
-      .select({ id: communityMessage.id, createdAt: communityMessage.createdAt })
-      .from(communityChannel),
-  )
-    .orderBy(desc(communityMessage.createdAt))
+    db.select({ id: communityMessage.id, createdAt: communityMessage.createdAt, isDirect }).from(communityChannel),
+  );
+  if (mentionsOnly) return q.orderBy(desc(communityMessage.createdAt)).limit(1);
+  return q
+    .leftJoin(communityMention, resyncMentionJoinCondition(botUserId))
+    .orderBy(desc(sql.raw("is_direct")), desc(communityMessage.createdAt))
     .limit(1);
 }
 

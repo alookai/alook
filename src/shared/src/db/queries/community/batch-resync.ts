@@ -323,6 +323,7 @@ export async function getLatestUnreadMessagesForAgents(
     const nonThreadLevelById = new Map<string, "all" | "mentions">();
     const dmIdSet = new Set<string>();
     for (const ch of [...scope.topLevelServerChannels, ...scope.dmAndGroupChannels]) {
+      if ("archived" in ch && ch.archived !== 0) continue;
       if (ch.type === "dm") dmIdSet.add(ch.id);
       if (reachIsParticipantSet(ch.type)) continue;
       const level = resolveEffectiveNotificationLevel(settings, ch);
@@ -332,7 +333,7 @@ export async function getLatestUnreadMessagesForAgents(
     }
     const visibleParentIds = [
       ...new Set([
-        ...scope.topLevelServerChannels.map((c) => c.id),
+        ...scope.topLevelServerChannels.filter((c) => c.archived === 0).map((c) => c.id),
         ...scope.dmAndGroupChannels.filter((c) => c.type === "group_dm" || c.type === "dm").map((c) => c.id),
       ]),
     ];
@@ -346,7 +347,7 @@ export async function getLatestUnreadMessagesForAgents(
     );
     const threadSlot = wave1.addIf(
       visibleParentIds.length > 0,
-      () => buildParticipatingUnreadCandidateThreadsQuery(db, botId, visibleParentIds),
+      () => buildParticipatingUnreadCandidateThreadsQuery(db, botId, visibleParentIds, { unarchivedOnly: true }),
       [],
     );
     botMeta.push({ botId, settings, nonThreadLevelById, dmIdSet, candSlot, threadSlot });

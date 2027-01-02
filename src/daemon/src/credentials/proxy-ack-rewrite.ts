@@ -353,6 +353,36 @@ export async function prepareRequestBodyAndAckState(params: {
   };
 }
 
+export function confirmedAckWatermarkCursors(
+  requested: readonly Cursor[],
+  applied: readonly Cursor[],
+): Array<{ channel: string; seq: number }> {
+  if (requested.length === 0 || applied.length === 0) return [];
+  const maxById = new Map<string, { channel: string; seq: number }>();
+  const maxByChannelWithoutId = new Map<string, { channel: string; seq: number }>();
+  const maxByChannelAll = new Map<string, { channel: string; seq: number }>();
+  const recordMax = (map: Map<string, { channel: string; seq: number }>, key: string, cursor: Cursor) => {
+    const prev = map.get(key);
+    if (!prev || cursor.seq > prev.seq) map.set(key, { channel: cursor.channel, seq: cursor.seq });
+  };
+  for (const cursor of requested) {
+    const key = normalizeChannelKey(cursor.channel);
+    recordMax(maxByChannelAll, key, cursor);
+    if (cursor.channelId) recordMax(maxById, cursor.channelId, cursor);
+    else recordMax(maxByChannelWithoutId, key, cursor);
+  }
+  const confirmed: Array<{ channel: string; seq: number }> = [];
+  for (const cursor of applied) {
+    const key = normalizeChannelKey(cursor.channel);
+    const matched = cursor.channelId
+      ? (maxById.get(cursor.channelId) ?? maxByChannelWithoutId.get(key))
+      : maxByChannelAll.get(key);
+    if (!matched) continue;
+    confirmed.push({ channel: matched.channel, seq: Math.min(cursor.seq, matched.seq) });
+  }
+  return confirmed;
+}
+
 export function createAckStateConsumer(params: {
   agentId: string;
   ackBeacons: InboxAckBeaconStore | undefined;

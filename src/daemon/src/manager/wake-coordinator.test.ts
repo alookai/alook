@@ -12,6 +12,16 @@ const wake = (agentId: string, channel: string, latestSeq: number, launchId = `l
   unreadNotice: { kind: "unread_notice", channel, latestSeq },
 });
 
+const ambientWake = (
+  agentId: string,
+  channel: string,
+  latestSeq: number,
+  launchId = `l-${latestSeq}`,
+): WakeCommand => ({
+  ...wake(agentId, channel, latestSeq, launchId),
+  unreadNotice: { kind: "unread_notice", channel, latestSeq, direct: false },
+});
+
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
 describe("WakeCoordinator (0-Map 1-bit UnreadDoorbell + monotonic sessionEpoch)", () => {
@@ -71,9 +81,12 @@ describe("WakeCoordinator (0-Map 1-bit UnreadDoorbell + monotonic sessionEpoch)"
     const epoch = coord.modelSeenGeneration("a1");
     coord.recordAccepted("a1", epoch, { truncated: true, launchId: "l25" });
 
-    // Duplicate wake of same notice does not dirty; new wake sets dirty while held by waitingForPull.
+    // Duplicate wake of same notice does not dirty; non-immediate wake sets dirty while held by waitingForPull.
     expect(await coord.run(wake("a1", "/s/c", 25, "l25_dup"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 25 });
-    expect(await coord.run(wake("a1", "/s/c", 26, "l26"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 26 });
+    expect(await coord.run(ambientWake("a1", "/s/c", 26, "l26"), dispatch)).toEqual({
+      state: "suppressed",
+      coveredSeq: 26,
+    });
     expect(dispatched).toHaveLength(1);
 
     // Multi-page pull (hasMore: true) keeps waitingForPull (zero steer storm).
@@ -87,11 +100,11 @@ describe("WakeCoordinator (0-Map 1-bit UnreadDoorbell + monotonic sessionEpoch)"
     await tick();
     expect(dispatched).toHaveLength(1);
 
-    // If a wake arrives DURING an in-flight inbox pull, dirtyVersion advances so recordPullSettled flushes it!
+    // If a non-immediate wake arrives DURING an in-flight inbox pull, dirtyVersion advances so recordPullSettled flushes it!
     await coord.run(wake("a1", "/s/c", 27, "l27"), dispatch);
     coord.recordAccepted("a1", epoch, { fallback: true, launchId: "l27" });
     const pull2 = coord.beginInboxPull("a1");
-    await coord.run(wake("a1", "/s/c", 28, "l28"), dispatch);
+    await coord.run(ambientWake("a1", "/s/c", 28, "l28"), dispatch);
     coord.recordPullSettled("a1", pull2, { hasMore: false, drained: true });
     await tick();
     expect(dispatched).toHaveLength(3);
@@ -184,7 +197,10 @@ describe("WakeCoordinator (0-Map 1-bit UnreadDoorbell + monotonic sessionEpoch)"
     coord.recordAccepted("a1", epoch, { truncated: true, launchId: l2Id });
     coord.recordAccepted("a1", epoch, { fallback: true, launchId: "l1" });
     coord.recordReturned("a1", epoch, { retryable: false, launchId: "l1" });
-    expect(await coord.run(wake("a1", "/s/c", 3, "l3"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 3 });
+    expect(await coord.run(ambientWake("a1", "/s/c", 3, "l3"), dispatch)).toEqual({
+      state: "suppressed",
+      coveredSeq: 3,
+    });
 
     // Mismatched releaseInFlight after invalidate does NOT flush while still idle/stopping!
     coord.invalidate("a1", true, false);
@@ -238,7 +254,7 @@ describe("WakeCoordinator (0-Map 1-bit UnreadDoorbell + monotonic sessionEpoch)"
     coord.recordAccepted("a1", epoch, { truncated: true, launchId: replayId });
     const freshPull = coord.beginInboxPull("a1");
     expect(coord.isPullTokenCurrent("a1", freshPull)).toBe(true);
-    await coord.run(wake("a1", "/s/c", 3, "l3"), dispatch);
+    await coord.run(ambientWake("a1", "/s/c", 3, "l3"), dispatch);
     // pullBefore had dirtyVersion < replay's inFlightDirtyVersion -> MUST return false and NOT flush l3!
     expect(coord.recordPullSettled("a1", pullBefore, { hasMore: false, drained: true })).toBe(false);
     await tick();
@@ -320,7 +336,7 @@ describe("WakeCoordinator (0-Map 1-bit UnreadDoorbell + monotonic sessionEpoch)"
     coord.recordAgentActivity("a1", "running");
     const eTurn = coord.modelSeenGeneration("a1");
     coord.recordAccepted("a1", eTurn, { truncated: true, launchId: dispatched.at(-1)!.launchId });
-    await coord.run(wake("a1", "/s/c", 11, "l11"), dispatch);
+    await coord.run(ambientWake("a1", "/s/c", 11, "l11"), dispatch);
     expect(dispatched).toHaveLength(countBeforeRet + 1);
     coord.clearWaitingForPull("a1");
     await tick();
@@ -409,11 +425,11 @@ describe("WakeCoordinator (0-Map 1-bit UnreadDoorbell + monotonic sessionEpoch)"
     // Finish l-dm replay cleanly.
     coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: dispatched[2]!.launchId });
 
-    // 3. 1ms race closure: once beginInboxPull starts on a deferred wake, inFlightDeferred clears so an immediate wake
-    //    does NOT double-dispatch while the pull is in flight (it coalesces into dirty and flushes after accept).
+    // 3. 1ms race closure: once JIT beginInboxPull starts for the deferred launchId, inFlightDeferred clears so an
+    //    immediate wake does NOT double-dispatch while the pull is in flight (it coalesces into dirty and flushes).
     expect(await coord.run(deferredWake(20, "l-def-20"), dispatch)).toEqual({ state: "accepted" });
     expect(dispatched).toHaveLength(4);
-    const pull = coord.beginInboxPull("a1");
+    const pull = coord.beginInboxPull("a1", "l-def-20");
     const dm2Res = await coord.run(directWake("/.dm/alice#0001", 2, "l-dm-2", true), dispatch);
     expect(dm2Res).toEqual({ state: "suppressed", coveredSeq: 2 });
     expect(dispatched).toHaveLength(4);
@@ -508,5 +524,239 @@ describe("WakeCoordinator (0-Map 1-bit UnreadDoorbell + monotonic sessionEpoch)"
     coord2.markInFlightDeferred("a1", "l-w4");
     const w6Res = await coord2.run(directWake("/.dm/alice#0001", 2, "l-w6"), disp2);
     expect(w6Res).toEqual({ state: "accepted" });
+  });
+
+  it("preserves inFlightDeferred across mid-turn CLI beginInboxPull and recordPullSettled while matching JIT launchId clears it", async () => {
+    const coord = new WakeCoordinator();
+    const dispatched: WakeCommand[] = [];
+    const dispatch = (cmd: WakeCommand) => { dispatched.push(cmd); };
+    const deferredWake = (seq: number, launchId: string): WakeCommand => ({
+      ...wake("a1", "/srv#1/infra", seq, launchId),
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/infra", latestSeq: seq, direct: false },
+    });
+    const directWake = (seq: number, launchId: string): WakeCommand => ({
+      ...wake("a1", "/srv#1/infra", seq, launchId),
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/infra", latestSeq: seq, direct: true },
+    });
+
+    coord.recordAgentActivity("a1", "running");
+
+    // 1. Mid-turn CLI pull with hasMore:true (remaining unread) must NOT clobber inFlightDeferred.
+    expect(await coord.run(deferredWake(10, "l-def-10"), dispatch)).toEqual({ state: "accepted" });
+    const cliPullMore = coord.beginInboxPull("a1");
+    expect(coord.recordPullSettled("a1", cliPullMore, { hasMore: true, drained: true })).toBe(true);
+    expect(await coord.run(directWake(11, "l-dir-11"), dispatch)).toEqual({ state: "accepted" });
+    expect(dispatched.map((w) => w.launchId)).toEqual(["l-def-10", "l-dir-11"]);
+    coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: "l-dir-11" });
+
+    // 2. Mid-turn CLI pull with hasMore:false, drained:true (empty/drained) must NOT clobber inFlightDeferred.
+    expect(await coord.run(deferredWake(20, "l-def-20"), dispatch)).toEqual({ state: "accepted" });
+    const cliPullDrained = coord.beginInboxPull("a1");
+    expect(coord.recordPullSettled("a1", cliPullDrained, { hasMore: false, drained: true })).toBe(true);
+    // Mismatched launchId also leaves inFlightDeferred intact.
+    coord.beginInboxPull("a1", "stale-launch-id");
+    expect(await coord.run(directWake(21, "l-dir-21"), dispatch)).toEqual({ state: "accepted" });
+    expect(dispatched.at(-1)!.launchId).toBe("l-dir-21");
+    coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: "l-dir-21" });
+
+    // 3. Undrained CLI peek (drained:false) must NOT clobber inFlightDeferred.
+    expect(await coord.run(deferredWake(30, "l-def-30"), dispatch)).toEqual({ state: "accepted" });
+    const cliPeek = coord.beginInboxPull("a1");
+    expect(coord.recordPullSettled("a1", cliPeek, { hasMore: false, drained: false })).toBe(true);
+    expect(await coord.run(directWake(31, "l-dir-31"), dispatch)).toEqual({ state: "accepted" });
+    expect(dispatched.at(-1)!.launchId).toBe("l-dir-31");
+    coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: "l-dir-31" });
+
+    // 4. Matching JIT beginInboxPull(agentId, launchId) DOES clear inFlightDeferred so concurrent urgent wake coalesces.
+    expect(await coord.run(deferredWake(40, "l-def-40"), dispatch)).toEqual({ state: "accepted" });
+    const jitPull = coord.beginInboxPull("a1", "l-def-40");
+    expect(await coord.run(directWake(41, "l-dir-41"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 41 });
+    coord.recordAccepted("a1", jitPull.epoch, { launchId: "l-def-40", dirtyVersion: jitPull.dirtyVersion });
+    await tick();
+    expect(dispatched.at(-1)!.unreadNotice.latestSeq).toBe(41);
+    expect(dispatched.at(-1)!.unreadNotice.direct).toBe(true);
+  });
+
+  it("P0-3/P1-2: urgent wake punches through waitingForPull (preserving dirtyVersion fence) and taskAutoUnblocked has full immediate parity", async () => {
+    const coord = new WakeCoordinator();
+    const dispatched: WakeCommand[] = [];
+    const dispatch = (cmd: WakeCommand) => { dispatched.push(cmd); };
+    const taskUnblockedWake = (seq: number, launchId: string): WakeCommand => ({
+      ...wake("a1", "/srv#1/tasks", seq, launchId),
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/srv#1/tasks",
+        latestSeq: seq,
+        direct: false,
+        taskAutoUnblocked: { taskSeq: seq, remainingBlocked: false },
+      },
+    });
+    const directWake = (channel: string, seq: number, launchId: string): WakeCommand => ({
+      ...wake("a1", channel, seq, launchId),
+      unreadNotice: { kind: "unread_notice", channel, latestSeq: seq, direct: true },
+    });
+
+    coord.recordAgentActivity("a1", "running");
+
+    // 1. P0-3: waitingForPull (truncated / fallback) keeps same-notice and non-immediate wakes suppressed,
+    //    but a genuinely newer immediate @mention/DM punches through immediately!
+    await coord.run(directWake("/srv#1/ch", 10, "l-trunc-10"), dispatch);
+    const e1 = coord.modelSeenGeneration("a1");
+    coord.recordAccepted("a1", e1, { truncated: true, launchId: "l-trunc-10" });
+    const stalePullBeforePunch = coord.beginInboxPull("a1");
+    expect(await coord.run(directWake("/srv#1/ch", 10, "l-trunc-10-dup"), dispatch)).toEqual({
+      state: "suppressed",
+      coveredSeq: 10,
+    });
+    expect(await coord.run(ambientWake("a1", "/srv#1/ch", 11, "l-amb-11"), dispatch)).toEqual({
+      state: "suppressed",
+      coveredSeq: 11,
+    });
+    expect(dispatched).toHaveLength(1);
+
+    // Newer urgent @mention punches through waitingForPullLaunchId immediately.
+    expect(await coord.run(directWake("/srv#1/ch", 12, "l-urgent-12"), dispatch)).toEqual({ state: "accepted" });
+    expect(dispatched).toHaveLength(2);
+    expect(dispatched[1]!.launchId).toBe("l-urgent-12");
+    // A newer wake arrives behind l-urgent-12 -> stale pre-punch pull token MUST NOT clear dirty!
+    await coord.run(ambientWake("a1", "/srv#1/ch", 13, "l-amb-13"), dispatch);
+    expect(coord.isPullTokenCurrent("a1", stalePullBeforePunch)).toBe(false);
+    coord.recordPullSettled("a1", stalePullBeforePunch, { hasMore: false, drained: true });
+    coord.recordAccepted("a1", e1, { launchId: "l-urgent-12" });
+    await tick();
+    expect(dispatched).toHaveLength(3);
+    expect(dispatched[2]!.unreadNotice.latestSeq).toBe(13);
+
+    // 2. P1-2: taskAutoUnblocked with direct:false preempts inFlightDeferred, does NOT set inFlightDeferred on flush,
+    //    and preserves taskAutoUnblocked across subsequent ambient coalescing!
+    expect(await coord.run(taskUnblockedWake(20, "l-task-20"), dispatch)).toEqual({ state: "accepted" });
+    expect(dispatched).toHaveLength(4);
+    expect(dispatched[3]!.launchId).toBe("l-task-20");
+
+    // Because l-task-20 is immediate (not inFlightDeferred), a concurrent direct wake coalesces behind it cleanly.
+    expect(await coord.run(taskUnblockedWake(21, "l-task-21"), dispatch)).toEqual({
+      state: "suppressed",
+      coveredSeq: 21,
+    });
+    // Subsequent ambient wake must NOT strip taskAutoUnblocked from pending dirty wake!
+    expect(await coord.run(ambientWake("a1", "/srv#1/general", 22, "l-amb-22"), dispatch)).toEqual({
+      state: "suppressed",
+      coveredSeq: 22,
+    });
+    coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: "l-task-20" });
+    await tick();
+    expect(dispatched).toHaveLength(5);
+    // P1-1: channel MUST remain paired with taskAutoUnblocked.taskSeq ("/srv#1/tasks"), never "/srv#1/general"!
+    expect(dispatched[4]!.unreadNotice.channel).toBe("/srv#1/tasks");
+    expect(dispatched[4]!.unreadNotice.latestSeq).toBe(21);
+    expect(dispatched[4]!.unreadNotice.taskAutoUnblocked).toEqual({ taskSeq: 21, remainingBlocked: false });
+    coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: dispatched[4]!.launchId });
+
+    // Also test taskAutoUnblocked promoting a pending ambient wake with the SAME seq.
+    await coord.run(directWake("/srv#1/ch", 30, "l-dir-30"), dispatch);
+    await coord.run(ambientWake("a1", "/srv#1/tasks", 31, "l-amb-31"), dispatch);
+    await coord.run(taskUnblockedWake(31, "l-task-31"), dispatch);
+    coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: "l-dir-30" });
+    await tick();
+    expect(dispatched.at(-1)!.unreadNotice.taskAutoUnblocked).toEqual({ taskSeq: 31, remainingBlocked: false });
+    coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: dispatched.at(-1)!.launchId });
+
+    // 3. R1 P1-2 Bug A: urgent wake arriving 1ms BEFORE recordAccepted({ truncated | fallback }) during in-flight pull
+    //    skips arming waitingForPullLaunchId and flushes immediately!
+    await coord.run(directWake("/srv#1/ch", 40, "l-inflight-40"), dispatch);
+    const pullTrunc = coord.beginInboxPull("a1", "l-inflight-40");
+    await coord.run(directWake("/.dm/gus#1813", 41, "l-dm-41"), dispatch);
+    const countBeforeTrunc = dispatched.length;
+    coord.recordAccepted("a1", pullTrunc.epoch, {
+      truncated: true,
+      launchId: "l-inflight-40",
+      dirtyVersion: pullTrunc.dirtyVersion,
+    });
+    await tick();
+    expect(dispatched).toHaveLength(countBeforeTrunc + 1);
+    expect(dispatched.at(-1)!.unreadNotice.channel).toBe("/.dm/gus#1813");
+    coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: dispatched.at(-1)!.launchId });
+
+    // Same for fallback:true when urgent wake arrived before recordAccepted({ fallback: true }).
+    await coord.run(directWake("/srv#1/ch", 42, "l-fb-42"), dispatch);
+    await coord.run(directWake("/.dm/gus#1813", 43, "l-dm-43"), dispatch);
+    const countBeforeFb = dispatched.length;
+    coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { fallback: true, launchId: "l-fb-42" });
+    await tick();
+    expect(dispatched).toHaveLength(countBeforeFb + 1);
+    expect(dispatched.at(-1)!.unreadNotice.channel).toBe("/.dm/gus#1813");
+    coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: dispatched.at(-1)!.launchId });
+
+    // 4. R1 P1-2 Bug B: run() punch-through preserves pending dirty taskAutoUnblocked + its paired channel!
+    await coord.run(ambientWake("a1", "/srv#1/ch", 50, "l-def-50"), dispatch);
+    await coord.run(directWake("/srv#1/ch", 51, "l-pre-51"), dispatch);
+    // Queue taskAutoUnblocked while l-pre-51 is in-flight, then finish l-pre-51 as truncated at same dirtyVersion
+    // so dirty stays queued behind waitingForPullLaunchId, OR punch through waitingForPullLaunchId directly:
+    const e51 = coord.modelSeenGeneration("a1");
+    coord.recordAccepted("a1", e51, { truncated: true, launchId: "l-pre-51" });
+    // Queue ambient taskAutoUnblocked behind waitingForPull? taskAutoUnblocked itself is immediate so it punches through;
+    // test punch-through with pending dirty taskAutoUnblocked when l-def-52 is deferred & dirty has taskAutoUnblocked:
+    await coord.run(directWake("/srv#1/ch", 52, "l-run-52"), dispatch);
+    await coord.run(taskUnblockedWake(53, "l-task-53"), dispatch);
+    // Simulate l-run-52 marked deferred (e.g. non-direct flush) -> incoming direct wake punches through and preserves taskAutoUnblocked!
+    coord.markInFlightDeferred("a1", "l-run-52");
+    expect(await coord.run(directWake("/srv#1/general", 54, "l-punch-54"), dispatch)).toEqual({ state: "accepted" });
+    expect(dispatched.at(-1)!.launchId).toBe("l-punch-54");
+    expect(dispatched.at(-1)!.unreadNotice.channel).toBe("/srv#1/tasks");
+    expect(dispatched.at(-1)!.unreadNotice.direct).toBe(true);
+    expect(dispatched.at(-1)!.unreadNotice.taskAutoUnblocked).toEqual({ taskSeq: 53, remainingBlocked: false });
+
+    // 5. Round 1.5 D-P1-2: recordReturned({ retryable: false }) while active immediately flushes genuinely newer dirty wake!
+    await coord.run(directWake("/.dm/gus#1813", 60, "l-dm-60"), dispatch);
+    const countBeforeNonRetryable = dispatched.length;
+    coord.recordReturned("a1", coord.modelSeenGeneration("a1"), { retryable: false, launchId: "l-punch-54" });
+    await tick();
+    expect(dispatched).toHaveLength(countBeforeNonRetryable + 1);
+    expect(dispatched.at(-1)!.unreadNotice.channel).toBe("/.dm/gus#1813");
+    expect(dispatched.at(-1)!.unreadNotice.latestSeq).toBe(60);
+
+    // 6. R2 P1: urgent DM W2 arriving BEFORE beginInboxPull on a truncated cold/idle wake W1 MUST flush on recordAccepted!
+    const coord2 = new WakeCoordinator();
+    const dispatched2: WakeCommand[] = [];
+    const dispatch2 = async (cmd: WakeCommand) => {
+      dispatched2.push(cmd);
+    };
+    const eInit = coord2.modelSeenGeneration("a1");
+    await coord2.run(ambientWake("a1", "/srv#1/general", 100, "l-cold-100"), dispatch2);
+    expect(dispatched2).toHaveLength(1);
+    // Urgent DM W2 arrives BEFORE beginInboxPull runs for l-cold-100!
+    expect(await coord2.run(directWake("/.dm/gus#1813", 101, "l-dm-101"), dispatch2)).toEqual({
+      state: "suppressed",
+      coveredSeq: 101,
+    });
+    // Now beginInboxPull captures dirtyVersion AFTER W2 already incremented it -> recordAccepted({ truncated: true, dirtyVersion })!
+    const pullTok = coord2.beginInboxPull("a1", "l-cold-100");
+    coord2.recordAccepted("a1", eInit, { truncated: true, launchId: "l-cold-100", dirtyVersion: pullTok.dirtyVersion });
+    await tick();
+    expect(dispatched2).toHaveLength(2);
+    expect(dispatched2[1]!.unreadNotice.channel).toBe("/.dm/gus#1813");
+    expect(dispatched2[1]!.unreadNotice.latestSeq).toBe(101);
+
+    // 7. R1 P2-3: taskAutoUnblocked sharing exact (channel, seq) with a prior fallback non-direct wake
+    //    MUST punch through waitingForPullLaunchId, while an identical duplicate taskAutoUnblocked still dedups!
+    const coord3 = new WakeCoordinator();
+    const dispatched3: WakeCommand[] = [];
+    const dispatch3 = async (cmd: WakeCommand) => {
+      dispatched3.push(cmd);
+    };
+    const e3 = coord3.modelSeenGeneration("a1");
+    await coord3.run(ambientWake("a1", "/srv#1/tasks", 7, "l-fb-7"), dispatch3);
+    coord3.recordAccepted("a1", e3, { fallback: true, launchId: "l-fb-7" });
+    expect(await coord3.run(taskUnblockedWake(7, "l-unblock-7a"), dispatch3)).toEqual({ state: "accepted" });
+    expect(dispatched3).toHaveLength(2);
+    expect(dispatched3[1]!.unreadNotice.taskAutoUnblocked).toEqual({ taskSeq: 7, remainingBlocked: false });
+    // Identical duplicate twin while l-unblock-7a is in-flight is still deduped (does NOT mark dirty):
+    expect(await coord3.run(taskUnblockedWake(7, "l-unblock-7b"), dispatch3)).toEqual({
+      state: "suppressed",
+      coveredSeq: 7,
+    });
+    coord3.recordAccepted("a1", e3, { launchId: "l-unblock-7a" });
+    await tick();
+    expect(dispatched3).toHaveLength(2);
   });
 });

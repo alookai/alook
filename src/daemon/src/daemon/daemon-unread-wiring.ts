@@ -100,6 +100,23 @@ import type { DaemonGateway } from "../auth/daemon-gateway.js";
 import { OWNER_VERIFY_MAX_BUFFER_BYTES } from "../credentials/json-response-pipeline.js";
 
 const JIT_PULL_503_RETRY_DELAYS_MS = [150, 300] as const;
+const MAX_STASH_PRE_ESTABLISH_RETRIES = 2;
+
+function filterServerAckedMessages(
+  messages: readonly Message[],
+  ackCursors: readonly Cursor[],
+  appliedCursors: readonly Cursor[],
+): Message[] {
+  if (appliedCursors.length === 0 || messages.length === 0) return [];
+  const appliedIdx = createMaxSeqIndex();
+  accumulateMaxSeq(appliedIdx, appliedCursors);
+  const idByChannel = new Map(ackCursors.map((c) => [normalizeChannelKey(c.channel), c.channelId]));
+  return messages.filter((msg) => {
+    const seq = parsePositiveSeq(msg.seq);
+    const k = normalizeChannelKey(msg.channel);
+    return seq !== null && lookupMaxSeq(appliedIdx, k, idByChannel.get(k)) >= seq;
+  });
+}
 
 type RunningCredentialProxy = Awaited<ReturnType<typeof startCredentialProxy>>;
 
@@ -422,10 +439,36 @@ export interface PrepareUnreadDeliveryController {
   (agentId: string, message: AgentMsg, context?: UnreadDeliveryContext): Promise<PreparedUnreadDelivery>;
   clearAgent(agentId: string): void;
   hasStashed(agentId: string): boolean;
+  consumeStashPreEstablishRetry(agentId: string): boolean;
 }
 
 export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): PrepareUnreadDeliveryController {
   const unacceptedServerAckedByAgent = new Map<string, StashedServerAckedBatch>();
+  const stashPreEstablishRetriesByAgent = new Map<string, number>();
+  const pullTailByAgent = new Map<string, Promise<void>>();
+
+  const withAgentPullLock = async <T>(agentId: string, fn: () => Promise<T>): Promise<T> => {
+    const prev = pullTailByAgent.get(agentId) ?? Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => { release = resolve; });
+    const tail = prev.then(() => next);
+    pullTailByAgent.set(agentId, tail);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (pullTailByAgent.get(agentId) === tail) pullTailByAgent.delete(agentId);
+    }
+  };
+
+  const consumeStashPreEstablishRetry = (agentId: string): boolean => {
+    if ((unacceptedServerAckedByAgent.get(agentId)?.messages.length ?? 0) === 0) return false;
+    const count = stashPreEstablishRetriesByAgent.get(agentId) ?? 0;
+    if (count >= MAX_STASH_PRE_ESTABLISH_RETRIES) return false;
+    stashPreEstablishRetriesByAgent.set(agentId, count + 1);
+    return true;
+  };
 
   const stashServerAcked = (
     agentId: string,
@@ -467,6 +510,7 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
     const remaining = prev.messages.filter((m) => !deliveredKeys.has(messageDedupeKey(m)));
     if (remaining.length === 0) {
       unacceptedServerAckedByAgent.delete(agentId);
+      stashPreEstablishRetriesByAgent.delete(agentId);
       return false;
     }
     unacceptedServerAckedByAgent.set(agentId, { ...prev, messages: remaining });
@@ -588,11 +632,22 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
     const channel = deps.getChannel();
     const epoch = channel?.modelSeenGeneration(agentId) ?? 0;
     const launchId = message.unreadLaunchId;
-    const autoAck = context?.delivery === "prompt";
+    const autoAck = context?.delivery === "prompt" && !context?.preSpawn;
     const isCurrentEpoch = () => !deps.isStopping() && (deps.getChannel()?.modelSeenGeneration(agentId) ?? 0) === epoch;
     const onUnacceptedDrop = (retryable: boolean) => {
-      if (!isCurrentEpoch()) return;
-      deps.getChannel()?.recordReturned(agentId, epoch, { retryable, launchId });
+      if (isCurrentEpoch()) {
+        deps.getChannel()?.recordReturned(agentId, epoch, { retryable, launchId });
+        return;
+      }
+      if (
+        retryable
+        && !deps.isStopping()
+        && deps.getEnrolledKey(agentId)
+        && consumeStashPreEstablishRetry(agentId)
+      ) {
+        const ch = deps.getChannel();
+        if (ch) ch.recordReturned(agentId, ch.modelSeenGeneration(agentId), { retryable: true, launchId });
+      }
     };
     const fallbackResult = (text: string): PreparedUnreadDelivery => ({
       kind: "deliver" as const,
@@ -606,47 +661,44 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
       onRejected: onUnacceptedDrop,
     });
     try {
-      if (autoAck) deps.inboxAckBeacons.clearActiveTurn(agentId);
-      const pullToken = deps.getChannel()?.beginInboxPull(agentId);
-      // Never request a second server-side ackPulled batch while an unaccepted
-      // server-acked batch is still stashed; keeps stashed size <= 20 on retries.
-      const hasStashedBeforePull = (unacceptedServerAckedByAgent.get(agentId)?.messages.length ?? 0) > 0;
-      const requestAutoAck = autoAck && !hasStashedBeforePull;
-      const pull = await pullAgentInboxForDelivery(agentId, requestAutoAck);
-      let preVerifyReplySenders: Map<string, string> | undefined;
-      if (pull && deps.ownerIngress) {
-        const rawMessages = pull.messages;
-        preVerifyReplySenders = extractReplyToSenders(rawMessages);
-        pull.messages = deps.ownerIngress.verifyInboxMessages(rawMessages, {
-          actorKey: agentId,
-          botSelfUserId: agentId,
-          botSelfHandle: deps.resolveBotHandle?.(agentId),
-          fallbackOwnerHandle: deps.resolveOwnerHandle?.(agentId),
-        });
-        if (!requestAutoAck && pull.messages.length < rawMessages.length) {
-          const safeDropped = computeSafeDroppedCursors(rawMessages, pull.messages, pull.ackCursors);
-          if (safeDropped.length > 0) ackDroppedInboxCursors(agentId, safeDropped);
+      const locked = await withAgentPullLock(agentId, async () => {
+        if (autoAck) deps.inboxAckBeacons.clearActiveTurn(agentId);
+        const pullToken = deps.getChannel()?.beginInboxPull(agentId, launchId);
+        // Never request a second server-side ackPulled batch while an unaccepted
+        // server-acked batch is still stashed; keeps stashed size <= 20 on retries.
+        const hasStashedBeforePull = (unacceptedServerAckedByAgent.get(agentId)?.messages.length ?? 0) > 0;
+        const requestAutoAck = autoAck && !hasStashedBeforePull;
+        const pull = await pullAgentInboxForDelivery(agentId, requestAutoAck);
+        let preVerifyReplySenders: Map<string, string> | undefined;
+        if (pull && deps.ownerIngress) {
+          const rawMessages = pull.messages;
+          preVerifyReplySenders = extractReplyToSenders(rawMessages);
+          pull.messages = deps.ownerIngress.verifyInboxMessages(rawMessages, {
+            actorKey: agentId,
+            botSelfUserId: agentId,
+            botSelfHandle: deps.resolveBotHandle?.(agentId),
+            fallbackOwnerHandle: deps.resolveOwnerHandle?.(agentId),
+          });
+          if (!requestAutoAck && pull.messages.length < rawMessages.length) {
+            const safeDropped = computeSafeDroppedCursors(rawMessages, pull.messages, pull.ackCursors);
+            if (safeDropped.length > 0) ackDroppedInboxCursors(agentId, safeDropped);
+          }
         }
-      }
-      if (autoAck) deps.inboxAckBeacons.clearActiveTurn(agentId);
-      const stashed = unacceptedServerAckedByAgent.get(agentId);
-      if (!pull && !stashed) return fallbackResult(message.text);
+        if (autoAck) deps.inboxAckBeacons.clearActiveTurn(agentId);
+        const stashed = unacceptedServerAckedByAgent.get(agentId);
+        if (!pull && !stashed) return null;
 
-      const effectivePull: InboxPullResponse = pull ?? { messages: [], hasMore: true, markedCount: 0 };
-      const newlyAckedCursors = requestAutoAck && Array.isArray(effectivePull.ackApplied) && effectivePull.ackApplied.length > 0
-        ? effectivePull.ackApplied
-        : [];
-      if (newlyAckedCursors.length > 0 && effectivePull.messages.length > 0) {
-        const appliedIdx = createMaxSeqIndex();
-        accumulateMaxSeq(appliedIdx, newlyAckedCursors);
-        const idByChannel = new Map((effectivePull.ackCursors ?? []).map((c) => [normalizeChannelKey(c.channel), c.channelId]));
-        const newlyAcked = effectivePull.messages.filter((msg) => {
-          const seq = parsePositiveSeq(msg.seq);
-          if (seq === null) return false;
-          const k = normalizeChannelKey(msg.channel);
-          return lookupMaxSeq(appliedIdx, k, idByChannel.get(k)) >= seq;
-        });
-        if (newlyAcked.length > 0) {
+        const effectivePull: InboxPullResponse = pull ?? { messages: [], hasMore: true, markedCount: 0 };
+        const newlyAckedCursors =
+          requestAutoAck && Array.isArray(effectivePull.ackApplied) && effectivePull.ackApplied.length > 0
+            ? effectivePull.ackApplied
+            : [];
+        const newlyAcked = filterServerAckedMessages(
+          effectivePull.messages,
+          effectivePull.ackCursors ?? [],
+          newlyAckedCursors,
+        );
+        if (newlyAcked.length > 0 && !deps.isStopping() && deps.getEnrolledKey(agentId)) {
           stashServerAcked(
             agentId,
             newlyAcked,
@@ -655,7 +707,10 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
             preVerifyReplySenders,
           );
         }
-      }
+        return { pullToken, effectivePull, newlyAckedCursors, preVerifyReplySenders };
+      });
+      if (!locked) return fallbackResult(message.text);
+      const { pullToken, effectivePull, newlyAckedCursors, preVerifyReplySenders } = locked;
 
       const activeStash = unacceptedServerAckedByAgent.get(agentId);
       const replyToSenders = activeStash?.replyToSenders || preVerifyReplySenders
@@ -731,8 +786,14 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
         inlinedMessages: formatted.inlinedMessages,
         onAccepted: () => {
           if (!isCurrentEpoch()) return;
-          if (autoAck && formatted.inlinedMessages.length > 0) {
-            deps.ownerIngress?.recordDeliveredOwnerCursors(agentId, formatted.inlinedMessages);
+          stashPreEstablishRetriesByAgent.delete(agentId);
+          const confirmedDelivered = filterServerAckedMessages(
+            formatted.inlinedMessages,
+            mergedAckCursors,
+            alreadyAckedCursors,
+          );
+          if (confirmedDelivered.length > 0) {
+            deps.ownerIngress?.recordDeliveredOwnerCursors(agentId, confirmedDelivered);
           }
           const hasRemainingStash = clearStashedMessages(agentId, formatted.inlinedMessages);
           const followWatchdog = deps.getFollowWatchdog();
@@ -774,7 +835,13 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
     }
   };
   return Object.assign(prepare, {
-    clearAgent(agentId: string) { unacceptedServerAckedByAgent.delete(agentId); },
-    hasStashed(agentId: string) { return (unacceptedServerAckedByAgent.get(agentId)?.messages.length ?? 0) > 0; },
+    clearAgent(agentId: string) {
+      unacceptedServerAckedByAgent.delete(agentId);
+      stashPreEstablishRetriesByAgent.delete(agentId);
+    },
+    hasStashed(agentId: string) {
+      return (unacceptedServerAckedByAgent.get(agentId)?.messages.length ?? 0) > 0;
+    },
+    consumeStashPreEstablishRetry,
   });
 }

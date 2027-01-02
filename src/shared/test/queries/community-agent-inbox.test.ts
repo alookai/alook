@@ -958,10 +958,14 @@ describe("getLatestUnreadMessageForAgent", () => {
     expect(chainResult.limit).toHaveBeenCalledWith(1);
   });
 
-  it("joins read-state + channel + channel-member + server-member on the messages SQL (visibility & participation are pre-narrowed)", async () => {
+  it("joins read-state + channel + channel-member + server-member before crossJoin, plus mention priority leftJoin", async () => {
     const db = createUnreadScopeDb();
     await agentInbox.getLatestUnreadMessageForAgent(db, "bot_1");
-    expectPreNarrowedJoins(findQueryChain(db, "limit"));
+    const chain = findQueryChain(db, "limit");
+    expect(chain.crossJoin).toHaveBeenCalledTimes(1);
+    expect(chain.leftJoin).toHaveBeenCalledTimes(4);
+    expect(chain.leftJoin.mock.invocationCallOrder[2]).toBeLessThan(chain.crossJoin.mock.invocationCallOrder[0]!);
+    expect(chain.leftJoin.mock.invocationCallOrder[3]).toBeGreaterThan(chain.crossJoin.mock.invocationCallOrder[0]!);
   });
 });
 
@@ -1351,19 +1355,21 @@ describe("hasDeliverableUnreadForAgentScope", () => {
       await expect(agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "ch_default", 2)).resolves.toBe(false);
       await expect(agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "ch_override_all", 0)).resolves.toBe(true);
 
-      // Batched lookup used by daemon resync-wakes respects server default for bots.
+      // Batched lookup used by daemon resync-wakes respects server default for bots
+      // and prioritizes unread @mentions (direct) over newer non-@ all-channel chatter.
       const batched = await loadNotificationSettingLookupsForUsers(db, ["bot_1"], {
         includeServerDefaults: true,
       });
       await expect(
         agentInbox.getLatestUnreadMessageForAgent(db, "bot_1", { settings: batched.get("bot_1") }),
-      ).resolves.toEqual({ messageId: "m_firehose" });
-      sqlite.exec("DELETE FROM community_message WHERE id = 'm_firehose'");
+      ).resolves.toEqual({ messageId: "m_ping" });
+      sqlite.exec("INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES ('bot_1', 'ch_default', 0, 0, 2, 'm_ping', '2026-09-02T00:02:30Z', 0, 0)");
       syncSeededKernelState(sqlite);
       await expect(
         agentInbox.getLatestUnreadMessageForAgent(db, "bot_1", { settings: batched.get("bot_1") }),
-      ).resolves.toEqual({ messageId: "m_ping" });
-      sqlite.exec("INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev) VALUES ('bot_1', 'ch_default', 0, 0, 2, 'm_ping', '2026-09-02T00:02:30Z', 0, 0)");
+      ).resolves.toEqual({ messageId: "m_firehose" });
+      sqlite.exec("DELETE FROM community_message WHERE id = 'm_firehose'");
+      syncSeededKernelState(sqlite);
       await expect(
         agentInbox.getLatestUnreadMessageForAgent(db, "bot_1", { settings: batched.get("bot_1") }),
       ).resolves.toBeNull();
@@ -1549,6 +1555,206 @@ describe("hasDeliverableUnreadForAgentScope", () => {
         botOwnerId: "u_owner",
       });
       expect(ownerOnly[0]?.relation).toBe("owner");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("Layer 5 P1: resync-wakes prioritizes 1:1 root DM and unread @mention (in all or mentions channel) over newer non-@ all-channel chatter", async () => {
+    const batchResync = await import("../../src/db/queries/community/batch-resync");
+    const { db, sqlite } = createMigratedDb();
+    try {
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator, isBot) VALUES
+          ('owner_1', 'Gus', 'gus@test', '1813', 0),
+          ('other_1', 'Alice', 'alice@test', '0003', 0),
+          ('bot_r', 'Elwira', 'elwira@bot.test', '8700', 1);
+        INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
+          ('srv_r', 'Alook', '5620', 'owner_1', '2026-09-01T00:00:00Z');
+        INSERT INTO community_server_member (server_id, user_id, role, joined_at) VALUES
+          ('srv_r', 'owner_1', 'owner', '2026-09-01T00:00:00Z'),
+          ('srv_r', 'other_1', 'member', '2026-09-01T00:00:00Z'),
+          ('srv_r', 'bot_r', 'member', '2026-09-01T00:00:00Z');
+        INSERT INTO community_channel (id, server_id, name, type, created_at) VALUES
+          ('ch_all', 'srv_r', 'gus-infra', 'text', '2026-09-01T00:00:00Z'),
+          ('ch_noise', 'srv_r', 'random', 'text', '2026-09-01T00:00:00Z'),
+          ('ch_dm', NULL, NULL, 'dm', '2026-09-01T00:00:00Z');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+          ('cm_dm_1', 'ch_dm', 'owner_1', 'access', '2026-09-01T00:00:00Z'),
+          ('cm_dm_2', 'ch_dm', 'bot_r', 'access', '2026-09-01T00:00:00Z');
+        INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at) VALUES
+          ('m_dm', 'ch_dm', 'owner_1', 'urgent root dm', 'text', 1, '2026-09-02T00:01:00Z'),
+          ('m_mention_all', 'ch_all', 'owner_1', '@Elwira#8700 stop now', 'text', 1, '2026-09-02T00:02:00Z'),
+          ('m_chatter', 'ch_noise', 'other_1', 'casual chatter', 'text', 1, '2026-09-02T00:03:00Z');
+        INSERT INTO community_mention (id, message_id, user_id, kind, read, created_at, channel_id, message_seq) VALUES
+          ('mn_1', 'm_mention_all', 'bot_r', 'mention', 0, '2026-09-02T00:02:00Z', 'ch_all', 1);
+      `);
+      syncSeededKernelState(sqlite);
+      const settings = await loadNotificationSettingLookupsForUsers(db, ["bot_r"], {
+        includeServerDefaults: true,
+      });
+      const scopes = await batchResync.listAccessVisibleAnchorScopesForUsers(db, ["bot_r"]);
+
+      // 1. Both @mention in all-channel (t=02) and 1:1 root DM (t=01) beat newer non-@ chatter (t=03);
+      //    among direct messages, newest direct (m_mention_all) wins.
+      expect((await batchResync.getLatestUnreadMessagesForAgents(db, ["bot_r"], scopes, settings)).get("bot_r"))
+        .toEqual({ messageId: "m_mention_all" });
+      expect(await agentInbox.getLatestUnreadMessageForAgent(db, "bot_r", {
+        anchorScope: scopes.get("bot_r"),
+        settings: settings.get("bot_r"),
+      })).toEqual({ messageId: "m_mention_all" });
+
+      // 2. After reading m_mention_all, older 1:1 root DM (t=01) STILL beats newer non-@ chatter (t=03)!
+      sqlite.exec(`
+        INSERT OR REPLACE INTO account_channel_cursor
+          (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+        VALUES ('bot_r', 'ch_all', 0, 0, 1, 'm_mention_all', '2026-09-02T00:02:30Z', 0, 0);
+        UPDATE community_mention SET read = 1 WHERE id = 'mn_1';
+      `);
+      syncSeededKernelState(sqlite);
+      expect((await batchResync.getLatestUnreadMessagesForAgents(db, ["bot_r"], scopes, settings)).get("bot_r"))
+        .toEqual({ messageId: "m_dm" });
+      expect(await agentInbox.getLatestUnreadMessageForAgent(db, "bot_r", {
+        anchorScope: scopes.get("bot_r"),
+        settings: settings.get("bot_r"),
+      })).toEqual({ messageId: "m_dm" });
+
+      // 3. After reading m_dm, falls back cleanly to non-@ chatter (m_chatter).
+      sqlite.exec(`
+        INSERT OR REPLACE INTO account_channel_cursor
+          (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+        VALUES ('bot_r', 'ch_dm', 0, 0, 1, 'm_dm', '2026-09-02T00:02:40Z', 0, 0);
+      `);
+      syncSeededKernelState(sqlite);
+      expect((await batchResync.getLatestUnreadMessagesForAgents(db, ["bot_r"], scopes, settings)).get("bot_r"))
+        .toEqual({ messageId: "m_chatter" });
+
+      // 4. R1 P2-3: kind='reply' in community_mention ALSO prioritizes over newer non-@ chatter,
+      //    and EXPLAIN QUERY PLAN confirms SQLite uses COVERING INDEX idx_mention_user_channel_unread_seq!
+      sqlite.exec(`
+        INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at) VALUES
+          ('m_reply_all', 'ch_all', 'owner_1', 'direct reply to bot', 'text', 2, '2026-09-02T00:04:00Z'),
+          ('m_chatter_2', 'ch_noise', 'other_1', 'newer chatter', 'text', 2, '2026-09-02T00:05:00Z');
+        INSERT INTO community_mention (id, message_id, user_id, kind, read, created_at, channel_id, message_seq) VALUES
+          ('mn_reply', 'm_reply_all', 'bot_r', 'reply', 0, '2026-09-02T00:04:00Z', 'ch_all', 2);
+      `);
+      syncSeededKernelState(sqlite);
+      expect((await batchResync.getLatestUnreadMessagesForAgents(db, ["bot_r"], scopes, settings)).get("bot_r"))
+        .toEqual({ messageId: "m_reply_all" });
+      expect(await agentInbox.getLatestUnreadMessageForAgent(db, "bot_r", {
+        anchorScope: scopes.get("bot_r"),
+        settings: settings.get("bot_r"),
+      })).toEqual({ messageId: "m_reply_all" });
+
+      const builtSql = agentInbox.buildAgentLatestUnreadPolicyQuery(db, "bot_r", ["ch_all", "ch_noise"], false).toSQL();
+      const planRows = sqlite
+        .prepare(`EXPLAIN QUERY PLAN ${builtSql.sql}`)
+        .all(...builtSql.params) as Array<{ detail: string }>;
+      expect(planRows.some((r) => r.detail.includes("COVERING INDEX idx_mention_user_channel_unread_seq"))).toBe(true);
+
+      // 5. R1 P2-3: BOTH allSlot (ch_all reply at t=04) and mentionsSlot (ch_m_only mention at t=06)
+      //    return direct rows (isDirect=1) -> newer direct row in mentionsSlot wins!
+      sqlite.exec(`
+        INSERT INTO community_channel (id, server_id, name, type, created_at) VALUES
+          ('ch_m_only', 'srv_r', 'mentions-only', 'text', '2026-09-01T00:00:00Z');
+        INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level) VALUES
+          ('ns_m_only', 'bot_r', NULL, 'ch_m_only', 'mentions');
+        INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at) VALUES
+          ('m_mentions_newer', 'ch_m_only', 'owner_1', '@Elwira#8700 urgent', 'text', 1, '2026-09-02T00:06:00Z');
+        INSERT INTO community_mention (id, message_id, user_id, kind, read, created_at, channel_id, message_seq) VALUES
+          ('mn_m_only', 'm_mentions_newer', 'bot_r', 'mention', 0, '2026-09-02T00:06:00Z', 'ch_m_only', 1);
+      `);
+      syncSeededKernelState(sqlite);
+      const settings2 = await loadNotificationSettingLookupsForUsers(db, ["bot_r"], {
+        includeServerDefaults: true,
+      });
+      const scopes2 = await batchResync.listAccessVisibleAnchorScopesForUsers(db, ["bot_r"]);
+      expect((await batchResync.getLatestUnreadMessagesForAgents(db, ["bot_r"], scopes2, settings2)).get("bot_r"))
+        .toEqual({ messageId: "m_mentions_newer" });
+      expect(await agentInbox.getLatestUnreadMessageForAgent(db, "bot_r", {
+        anchorScope: scopes2.get("bot_r"),
+        settings: settings2.get("bot_r"),
+      })).toEqual({ messageId: "m_mentions_newer" });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("Round 1.5 A-P0-2: resync-wakes and notification-eligibility exclude archived channels and archived threads so active unreads survive", async () => {
+    const batchResync = await import("../../src/db/queries/community/batch-resync");
+    const notifElig = await import("../../src/db/queries/community/notification-eligibility");
+    const { db, sqlite } = createMigratedDb();
+    try {
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator, isBot) VALUES
+          ('owner_a', 'Gus', 'gusa@test', '1813', 0),
+          ('bot_a', 'Elwira', 'elwiraa@bot.test', '8700', 1);
+        INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
+          ('srv_a', 'Alook', '5620', 'owner_a', '2026-09-01T00:00:00Z');
+        INSERT INTO community_server_member (server_id, user_id, role, joined_at) VALUES
+          ('srv_a', 'owner_a', 'owner', '2026-09-01T00:00:00Z'),
+          ('srv_a', 'bot_a', 'member', '2026-09-01T00:00:00Z');
+        INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, archived, created_at) VALUES
+          ('ch_active', 'srv_a', 'active', 'text', NULL, 0, '2026-09-01T00:00:00Z'),
+          ('ch_arch', 'srv_a', 'old-channel', 'text', NULL, 1, '2026-09-01T00:00:00Z'),
+          ('th_arch', 'srv_a', 'old-thread', 'thread', 'ch_active', 1, '2026-09-01T00:00:00Z'),
+          ('th_under_arch', 'srv_a', 'child-of-archived', 'thread', 'ch_arch', 0, '2026-09-01T00:00:00Z');
+        INSERT INTO account_channel_cursor
+          (account_id, channel_id, participating, floor_seq, read_seq, has_unread, updated_rev) VALUES
+          ('bot_a', 'th_arch', 1, 0, 0, 1, 0),
+          ('bot_a', 'th_under_arch', 1, 0, 0, 1, 0);
+        INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at) VALUES
+          ('m_active', 'ch_active', 'owner_a', 'active msg', 'text', 1, '2026-09-02T00:01:00Z'),
+          ('m_arch_ch', 'ch_arch', 'owner_a', 'archived channel msg', 'text', 1, '2026-09-02T00:05:00Z'),
+          ('m_arch_th', 'th_arch', 'owner_a', 'archived thread msg', 'text', 1, '2026-09-02T00:06:00Z'),
+          ('m_child_under_arch', 'th_under_arch', 'owner_a', '@Elwira#8700 orphan', 'text', 1, '2026-09-02T00:07:00Z');
+        INSERT INTO community_mention
+          (id, message_id, user_id, kind, read, created_at, channel_id, message_seq) VALUES
+          ('mn_child_arch', 'm_child_under_arch', 'bot_a', 'mention', 0, '2026-09-02T00:07:00Z', 'th_under_arch', 1);
+      `);
+      syncSeededKernelState(sqlite);
+      const settings = await loadNotificationSettingLookupsForUsers(db, ["bot_a"], {
+        includeServerDefaults: true,
+      });
+      const scopes = await batchResync.listAccessVisibleAnchorScopesForUsers(db, ["bot_a"]);
+
+      // Both resync paths AND discoverAgentInboxPull / listUnreadMessagesForAgent (R2-P2-1)
+      // must ignore archived channels, archived threads, and child threads under archived parents!
+      expect((await batchResync.getLatestUnreadMessagesForAgents(db, ["bot_a"], scopes, settings)).get("bot_a"))
+        .toEqual({ messageId: "m_active" });
+      expect(await agentInbox.getLatestUnreadMessageForAgent(db, "bot_a", {
+        anchorScope: scopes.get("bot_a"),
+        settings: settings.get("bot_a"),
+      })).toEqual({ messageId: "m_active" });
+      const pullDiscovery = await agentInbox.discoverAgentInboxPull(db, "bot_a");
+      expect([...pullDiscovery.allIds, ...pullDiscovery.mentionsIds]).toEqual(["ch_active"]);
+      const pulled = await agentInbox.listUnreadMessagesForAgent(db, "bot_a", { max: 20 });
+      expect(pulled.map((m) => m.id)).toEqual(["m_active"]);
+
+      // Notification eligibility must report isUnread:false for archived channel, archived thread,
+      // AND unarchived child thread under an archived parent channel (R1 P1-2)!
+      const eligArchCh = await notifElig.resolveNotificationEligibilityForUsers(db, ["bot_a"], "m_arch_ch");
+      expect(eligArchCh.get("bot_a")?.isUnread).toBe(false);
+      const eligArchTh = await notifElig.resolveNotificationEligibilityForUsers(db, ["bot_a"], "m_arch_th");
+      expect(eligArchTh.get("bot_a")?.isUnread).toBe(false);
+      const eligChildArch = await notifElig.resolveNotificationEligibilityForUsers(db, ["bot_a"], "m_child_under_arch");
+      expect(eligChildArch.get("bot_a")?.isUnread).toBe(false);
+      const eligActive = await notifElig.resolveNotificationEligibilityForUsers(db, ["bot_a"], "m_active");
+      expect(eligActive.get("bot_a")?.isUnread).toBe(true);
+
+      // Once active unread is read, archived unreads must NOT produce zombie wakes (must return null)!
+      sqlite.exec(`
+        INSERT OR REPLACE INTO account_channel_cursor
+          (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+        VALUES ('bot_a', 'ch_active', 0, 0, 1, 'm_active', '2026-09-02T00:02:00Z', 0, 0);
+      `);
+      syncSeededKernelState(sqlite);
+      expect((await batchResync.getLatestUnreadMessagesForAgents(db, ["bot_a"], scopes, settings)).get("bot_a"))
+        .toBeNull();
+      expect(await agentInbox.getLatestUnreadMessageForAgent(db, "bot_a", {
+        anchorScope: scopes.get("bot_a"),
+        settings: settings.get("bot_a"),
+      })).toBeNull();
     } finally {
       sqlite.close();
     }
