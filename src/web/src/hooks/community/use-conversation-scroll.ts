@@ -11,16 +11,19 @@ import type { ConversationListScope } from "@/lib/community/navigation/conversat
 import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-behavior"
 import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
 import { capturePreviewReadingAnchor, takePreviewResize } from "./html-preview-reading-anchor"
-import { bindConversationDragListeners, isCompositionInputEvent } from "./conversation-scroll-drag"
+import {
+  bindConversationDragListeners, isCompositionInputEvent, markDragDirection, scheduleDoubleRaf,
+} from "./conversation-scroll-drag"
 import {
   PHYSICAL_BOTTOM_TOLERANCE_PX, WHEEL_UPWARD_THRESHOLD_PX, captureDetachAnchor,
   buildSyncedLayoutSnapshot, canScrollableDescendantScrollUp, captureAutomaticBridgeAnchor, captureAutomaticBridgeBottomId, captureBottomVisibleMessageId, captureBridgeAnchor, captureRowKeyAnchor, captureVisibleAnchor, computeDragAnchorAdjustment, computeLoadedBelowCount,
   computeTargetScrollTop, computeTrackedMessageVisibility, createInitialUiSnapshot,
   distanceFromEnd, estimatePrependPrefixDelta, evaluateScrollWriteFence, findMessageIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible,
-  isInteractiveKeyboardTarget, isLeadingFirstKeyFoldTransition,
-  isUpwardScrollAwayFromTailGeometry, leadingStateOf, measureMessageRow, readObservedRootDimensions, readScrollGeometry,
-  resolveAnchorBounds, resolveClampDrop, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
+  isInteractiveKeyboardTarget, isLeadingFirstKeyFoldTransition, isStrandedFollowingTail,
+  isUnshiftedUpwardFollowingGeometry, isUpwardScrollAwayFromTailGeometry, leadingStateOf,
+  measureMessageRow, readObservedRootDimensions, readScrollGeometry, resolveAnchorBounds,
+  resolveClampDrop, resolveFollowingScrollAction, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
   type ActiveDrag, type ConversationScrollInput, type PaginationOp, type PositionOutcome, type PresentOp, type ReadingAnchor, type ReconcileTrigger,
   type ResolvedConversationScrollProps, type ScrollBridgeControl,
   type ScrollGeometrySnapshot, type ScrollIndicatorState, type ScrollIndicatorStore, type ScrollState,
@@ -311,31 +314,27 @@ function createScrollEngine(
       if (typeof root.scrollTo === "function") root.scrollTo({ top: clamped, behavior: effective })
       else root.scrollTop = clamped
       const writtenTop = root.scrollTop
-      if (syncVirtualizer && (effective !== "smooth" || Math.abs(writtenTop - clamped) <= 1)) {
-        props.virtualizerBridge?.syncScrollOffset(writtenTop)
-      }
       setGeometry({ ...geo, scrollTop: writtenTop })
+      if (syncVirtualizer && (effective !== "smooth" || Math.abs(writtenTop - clamped) <= 1))
+        props.virtualizerBridge?.syncScrollOffset(writtenTop)
       return
     }
     if (Math.abs(geo.scrollTop - clamped) > 0.5) {
       if (writeFence?.smooth && typeof root.scrollTo === "function") root.scrollTo({ top: clamped, behavior: "instant" })
       if (!writeFence?.smooth || Math.abs(root.scrollTop - clamped) > 0.5) root.scrollTop = clamped
       const writtenTop = root.scrollTop
-      fenceGeneration += 1
-      const gen = fenceGeneration
+      const gen = ++fenceGeneration
       writeFence = { top: writtenTop, generation: gen, at: performance.now(), smooth: false }
-      if (fenceClearRaf !== null) window.cancelAnimationFrame(fenceClearRaf)
-      fenceClearRaf = window.requestAnimationFrame(() => {
-        fenceClearRaf = null
+      scheduleDoubleRaf(fenceClearRaf, (id) => { fenceClearRaf = id }, () => {
         if (writeFence?.generation === gen && !writeFence.smooth) writeFence = null
       })
-      if (syncVirtualizer) props.virtualizerBridge?.syncScrollOffset(writtenTop)
       setGeometry({ ...geo, scrollTop: writtenTop })
+      if (syncVirtualizer) props.virtualizerBridge?.syncScrollOffset(writtenTop)
       return
     }
     if (writeFence?.smooth) writeFence = null
-    if (syncVirtualizer) props.virtualizerBridge?.syncScrollOffset(geo.scrollTop)
     setGeometry(geo)
+    if (syncVirtualizer) props.virtualizerBridge?.syncScrollOffset(geo.scrollTop)
   }
 
   const reconcileScroll = (trigger: ReconcileTrigger, opts?: { allowNotify?: boolean; forceSnap?: boolean; deltaInsetPx?: number; prefixShifted?: boolean; knownGeo?: GeometrySnapshot }): boolean => {
@@ -396,12 +395,12 @@ function createScrollEngine(
           return false
         }
       }
-      if (writeFence?.smooth || Math.abs(root.scrollTop - top) > 0.5) writeScrollTop(top, false)
-      else props.virtualizerBridge?.syncScrollOffset(root.scrollTop)
+      const wroteSettle = Boolean(writeFence?.smooth || Math.abs(root.scrollTop - top) > 0.5)
+      if (wroteSettle) writeScrollTop(top, false)
+      else if (!needsMove) snapshotGeometry(root)
+      if (!wroteSettle) props.virtualizerBridge?.syncScrollOffset(root.scrollTop)
       clearSmoothSnapTimer()
       jumpPassCount = 0
-      writeFence = null
-      snapshotGeometry(root)
       const wasReadReady = readReady
       const settledState = state
       initialSettled = true
@@ -434,8 +433,10 @@ function createScrollEngine(
         snapshotGeometry(root, geo)
         return true
       }
-      const unshiftedUpward = trigger === "content-resize" && !!prevGeo && prevGeo.clientHeight === geo.clientHeight && prevGeo.clientWidth === geo.clientWidth && prevGeo.tailPaddingEnd === props.tailPaddingEnd && Math.abs(geo.scrollHeight - prevGeo.scrollHeight) <= 0.5 && geo.scrollTop < Math.max(0, prevGeo.scrollTop - resolveClampDrop(baselineTotalSize, minTotalSizeSinceSnapshot)) - 0.5 && performance.now() - lastScrollInput < PREVIEW_SCROLL_IDLE_MS
-      if (unshiftedUpward) {
+      const clampDrop = resolveClampDrop(baselineTotalSize, minTotalSizeSinceSnapshot)
+      if (initialSettled && readReady && trigger === "content-resize"
+        && performance.now() - lastScrollInput < PREVIEW_SCROLL_IDLE_MS
+        && isUnshiftedUpwardFollowingGeometry(prevGeo, geo, props.tailPaddingEnd, clampDrop)) {
         state.tailOffsetPx = Math.max(0, Math.min(maxScroll - geo.scrollTop, CONVERSATION_TAIL_SPACE_PX))
         snapshotGeometry(root, geo)
       } else if (trigger === "footer-resize" || trigger === "viewport-resize" || trigger === "keyboard-settle" || trigger === "content-resize") {
@@ -1013,40 +1014,39 @@ function createScrollEngine(
         else if (fenceStatus === "broken") { writeFence = null; if (fence?.smooth) clearSmoothSnapTimer() }
         const isOwn = fenceStatus === "instant-own" || fenceStatus === "smooth-landed" || fenceStatus === "smooth-inflight"
         const shChanged = !!prevGeo && prevGeo.scrollHeight !== geo.scrollHeight
+        const canAutoPin = !(props.hasMoreNewer && props.dataState === "ready" && initialSettled)
+        const finishRepin = () => {
+          reconcileScroll("content-resize", { knownGeo: geo })
+          scheduleScrollBookkeeping(false, false)
+        }
         if (isOwn) {
-          if (shChanged && state.mode === "following" && !(props.hasMoreNewer && props.dataState === "ready" && initialSettled)) {
-            reconcileScroll("content-resize", { knownGeo: geo })
-          } else {
-            snapshotGeometry(root, geo)
-          }
-          scheduleScrollBookkeeping(false, false); return
+          if ((shChanged || isStrandedFollowingTail(state, entryResolved, dist))
+            && state.mode === "following" && canAutoPin) return finishRepin()
+          snapshotGeometry(root, geo)
+          return scheduleScrollBookkeeping(false, false)
         }
         if (state.mode === "following" && hiddenResumeFollowing !== null) {
           if (props.initialScrollReady && props.items.some((item) => item.kind === "message") && !props.hasMoreNewer && !props.presentPending) reconcileScroll("resume", { knownGeo: geo })
           scheduleScrollBookkeeping(false, false); return
         }
         const clampDrop = resolveClampDrop(baselineTotalSize, minTotalSizeSinceSnapshot)
-        if ((shChanged || clampDrop > 0) && state.mode === "following" && !isUpwardScrollAwayFromTail(root, prevGeo, geo) && !(props.hasMoreNewer && props.dataState === "ready" && initialSettled)) {
-          reconcileScroll("content-resize", { knownGeo: geo }); scheduleScrollBookkeeping(false, false); return
-        }
-        if (Math.abs(delta) > 0.5) lastScrollInput = performance.now()
-        if (Math.abs(delta) > 0.5) {
-          const upwardAwayFromBottom = delta < 0 && dist > PHYSICAL_BOTTOM_TOLERANCE_PX
-          if (activeTouch) {
-            if (upwardAwayFromBottom) activeTouch.draggedUp = true
-            else if (delta > 0) activeTouch.draggedDown = true
-          }
-          for (const pt of activePointers.values()) {
-            if (upwardAwayFromBottom) pt.draggedUp = true
-            else if (delta > 0) pt.draggedDown = true
-          }
-        }
+        if ((shChanged || clampDrop > 0) && state.mode === "following"
+          && !isUpwardScrollAwayFromTail(root, prevGeo, geo) && canAutoPin) return finishRepin()
         const moved = Math.abs(delta) > 0.5
+        if (moved) {
+          if (state.mode !== "following" || (initialSettled && readReady)) lastScrollInput = performance.now()
+          markDragDirection(activeTouch, activePointers, delta, dist)
+        }
         const userDetached = state.mode === "detached" && manualOriginEpoch === epoch
         let needsAnchor = false
         if (state.mode === "following") {
-          if (initialSettled && geo.scrollHeight > geo.clientHeight + 1 && dist > CONVERSATION_TAIL_SPACE_PX && geo.scrollTop < Math.max(0, prevTop - clampDrop) - 0.5) detach(true, "user")
-          else if (dist <= CONVERSATION_TAIL_SPACE_PX) state.tailOffsetPx = Math.max(0, Math.min(dist, CONVERSATION_TAIL_SPACE_PX))
+          const action = resolveFollowingScrollAction({
+            initialSettled, readReady, entryResolved, hasPrevGeo: !!prevGeo, canAutoPin,
+            geo, prevTop, clampDrop, dist, tailOffsetPx: state.tailOffsetPx,
+          })
+          if (action.kind === "detach") detach(true, "user")
+          else if (action.kind === "set-offset") state.tailOffsetPx = action.tailOffsetPx
+          else if (action.kind === "repin") return finishRepin()
         } else if (state.mode === "detached") {
           if (delta < -0.5) reattachFoldRowKey = null
           if (delta > 0) tryReattach(true, false)

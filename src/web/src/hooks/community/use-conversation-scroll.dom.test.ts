@@ -2071,4 +2071,179 @@ describe("useConversationScroll", () => {
     resize()
     expect(typeof scrollFixture.latest.captureOlderPageAnchor(false)).toBe("function")
   })
+
+  it("never latches tailOffsetPx before readReady or initialSettled and self-heals stranded entry scroll", () => {
+    const onTakeover = vi.fn()
+    // 1. Pre-readReady entry window (initialFrames = 0 leaves initialSettled=true, readReady=false).
+    const h = mount({ onUserTakeover: onTakeover }, false, undefined, undefined, 0)
+    expect(scrollFixture.latest.readPositionReady).toBe(false)
+    const entryMax = maxScrollOf(h.root)
+    setScrollAndDispatch(h.root, entryMax - 10)
+    expectPinnedTail(h.root, { exact: true, noTakeover: onTakeover })
+    // Subsequent content growth and resize must pin to exact maxScroll (not maxScroll - 10).
+    runFrames()
+    growAndResize("m13", 220)
+    expectPinnedTail(h.root, { exact: true, noTakeover: onTakeover })
+    unmountHandle(h)
+
+    // 2. Pending entry (!initialSettled) scroll at dist = 10 must not latch tailOffsetPx either.
+    const hPending = mount(
+      { initialScrollReady: false, positionDataState: "pending", onUserTakeover: onTakeover },
+      false, undefined, undefined, 0,
+    )
+    setScrollAndDispatch(hPending.root, Math.max(0, maxScrollOf(hPending.root) - 10))
+    hPending.update({ initialScrollReady: true, positionDataState: "ready" })
+    growAndResize("m14", 200)
+    expectPinnedTail(hPending.root, { exact: true, noTakeover: onTakeover })
+  })
+
+  it("self-heals post-settlement non-upward stranded scroll at dist=10 and shrinks tailOffsetPx monotonically", () => {
+    const h = mount()
+    expectPinnedTail(h.root, { exact: true })
+
+    // 1. Fenced isOwn scroll while stranded >2px short of maxScroll (shChanged === false) self-heals.
+    const protoDesc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")
+    let clampShort = true
+    let backing = h.root.scrollTop
+    Object.defineProperty(h.root, "scrollTop", {
+      configurable: true,
+      get: () => backing,
+      set(value: number) {
+        const limit = clampShort ? Math.max(0, maxScrollOf(h.root) - 10) : maxScrollOf(h.root)
+        backing = Math.max(0, Math.min(value, limit))
+        protoDesc?.set?.call(h.root, backing)
+      },
+    })
+    h.stage({ items: [...h.input.items, message("m-tail-1")] })
+    const firstAppendMax = maxScrollOf(h.root)
+    expect(h.root.scrollTop).toBe(firstAppendMax - 10)
+    clampShort = false
+    setScrollAndDispatch(h.root)
+    expectPinnedTail(h.root, { exact: true })
+
+    // 2. Post-fence (after 2 rAFs) non-upward (delta === 0) stranded scroll at dist = 10 self-heals via repin.
+    clampShort = true
+    h.stage({ items: [...h.input.items, message("m-tail-2")] })
+    const afterAppendMax = maxScrollOf(h.root)
+    expect(h.root.scrollTop).toBe(afterAppendMax - 10)
+    runFrames()
+    clampShort = false
+    setScrollAndDispatch(h.root)
+    expectPinnedTail(h.root, { exact: true })
+
+    // 3. Settled intentional upward scroll (without wheel/pointer) to dist = 30 latches tailOffsetPx = 30,
+    // downward scroll to dist = 10 shrinks monotonically to 10, and resize preserves 10.
+    scrollAndRun(h.root, afterAppendMax - 30)
+    expect(distanceToBottom(h.root)).toBe(30)
+    scrollAndRun(h.root, afterAppendMax - 10)
+    expect(distanceToBottom(h.root)).toBe(10)
+    resizeTo(scrollFixture.height + 80)
+    expect(distanceToBottom(h.root)).toBe(10)
+    scrollAndRun(h.root, maxScrollOf(h.root))
+    expect(distanceToBottom(h.root)).toBe(0)
+
+    // 4. Detached touch drag downward releasing at max - 20 re-attaches via tryReattach with tailOffsetPx = 20.
+    const currentMax = maxScrollOf(h.root)
+    h.move(currentMax - 200)
+    expect(scrollFixture.latest.followingTail).toBe(false)
+    fireEvent.touchStart(h.root, { touches: [{ clientY: 300 }] })
+    fireEvent.touchMove(h.root, { touches: [{ clientY: 260 }] })
+    setScrollAndDispatch(h.root, currentMax - 20)
+    fireEvent.touchEnd(h.root, { touches: [] })
+    runFrames()
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    resizeTo(scrollFixture.height - 60)
+    expect(distanceToBottom(h.root)).toBe(20)
+  })
+
+  it("updates lastGeometry before re-entrant syncScrollOffset so +10px growth is never clobbered", () => {
+    let triggerGrowth = false
+    let rootRef: HTMLElement | null = null
+    const syncScrollOffset = vi.fn(() => {
+      if (!triggerGrowth) return
+      triggerGrowth = false
+      scrollFixture.bodyHeights.set("m-reentrant", 110)
+      scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged()
+    })
+    const h = mount({
+      virtualizerBridge: {
+        getTotalSize: () => rootRef?.scrollHeight ?? 0,
+        getListTopOffset: () => 0,
+        getItemBounds: () => null,
+        findLastIndexAbove: () => -1,
+        findFirstMessageAtOrBelow: () => null,
+        estimatePrefixHeight: () => 0,
+        syncScrollOffset,
+        setTransientPinKeys: vi.fn(),
+      },
+    })
+    rootRef = h.root
+    scrollFixture.bodyHeights.set("m-reentrant", 100)
+    triggerGrowth = true
+    h.stage({ items: [...h.input.items, message("m-reentrant")] })
+    const grownMax = maxScrollOf(h.root)
+    expect(h.root.scrollTop).toBe(grownMax)
+    // After 2 rAFs clear writeFence, a trailing scroll at grownMax sees fresh geometry (0px drift).
+    runFrames()
+    setScrollAndDispatch(h.root)
+    expectPinnedTail(h.root, { exact: true })
+  })
+
+  it("preserves reconcileScroll(jump) instant writeFence across 2 rAFs and breaks immediately on >2px scroll", () => {
+    const h = mount()
+    h.move(100)
+    expect(scrollFixture.latest.followingTail).toBe(false)
+
+    act(() => { scrollFixture.latest.scrollToBottom() })
+    const max = maxScrollOf(h.root)
+    expect(h.root.scrollTop).toBe(max)
+
+    // After 1 rAF, instant writeFence is still active: <=2px subpixel dip is treated as isOwn (tailOffsetPx stays 0).
+    runFrames(1)
+    setScrollAndDispatch(h.root, max - 1.5)
+    resizeTo(scrollFixture.height + 40)
+    expectPinnedTail(h.root, { exact: true })
+
+    // After 2nd rAF clears fence, intentional upward scroll by 2px latches tailOffsetPx = 2 cleanly.
+    runFrames()
+    const nextMax = maxScrollOf(h.root)
+    scrollAndRun(h.root, nextMax - 2)
+    resizeTo(scrollFixture.height - 40)
+    expect(distanceToBottom(h.root)).toBe(2)
+
+    // A >2px upward scroll breaks a fresh 2-rAF fence immediately on frame 0 without waiting 2 rAFs.
+    h.move(100)
+    act(() => { scrollFixture.latest.scrollToBottom() })
+    const jumpMax = maxScrollOf(h.root)
+    setScrollAndDispatch(h.root, jumpMax - 60)
+    expect(scrollFixture.latest.followingTail).toBe(false)
+  })
+
+  it("keeps tailOffsetPx=0 with 0 write loops on Android DPR fractional maxScroll truncation (0.75px)", () => {
+    const h = mount()
+    const protoDesc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")
+    let backing = maxScrollOf(h.root) - 0.75
+    let writes = 0
+    Object.defineProperty(h.root, "scrollTop", {
+      configurable: true,
+      get: () => backing,
+      set(value: number) {
+        writes += 1
+        backing = Math.max(0, Math.min(value, Math.max(0, maxScrollOf(h.root) - 0.75)))
+        protoDesc?.set?.call(h.root, backing)
+      },
+    })
+    runFrames()
+    writes = 0
+    const getReads = countScrollHeightReads(h.root)
+    setScrollAndDispatch(h.root)
+    expect(writes).toBe(0)
+    expect(getReads()).toBe(1)
+
+    // Growing content by +100px pins to newMax - 0.75 (proving tailOffsetPx stayed 0, not 0.75).
+    const beforeMax = maxScrollOf(h.root)
+    growAndResize("m13", 200)
+    expect(maxScrollOf(h.root)).toBeGreaterThan(beforeMax)
+    expectNear(h.root.scrollTop, maxScrollOf(h.root) - 0.75, 0.01)
+  })
 })

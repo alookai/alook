@@ -2636,4 +2636,54 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       scroller.remove()
     }
   })
+
+  it("reports intermediate batch minTotalSize on net-zero -10/+10px shrink-then-grow in applyPremeasuredBatch", () => {
+    const scopeKey = "test:batch-shrink-grow-clamp-drop"
+    const initialItems = makeMessageItems("bg", 6)
+    for (const item of initialItems) rowHeightByKey.set(item.key, 80)
+    const scroller = createPreScrolledRoot(0)
+    scrollerSize = { width: 390, height: 640 }
+    const control = createMockScrollBridgeControl()
+    const { view, getVirtualizer } = renderVirtualList(
+      {
+        items: initialItems,
+        scopeKey,
+        scrollElement: scroller,
+        scrollBridgeControl: control,
+        deferWarmScrollAttach: false,
+      },
+      { container: scroller },
+    )
+    try {
+      const virtualizer = getVirtualizer()!
+      const totalBefore = virtualizer.getTotalSize()
+      vi.mocked(control.notifyTotalSizeChanged).mockClear()
+
+      // Row 0 shrinks by -10px while Row 1 grows by +10px in the same commit batch (net totalSize unchanged).
+      rowHeightByKey.set(initialItems[0]!.key, 70)
+      rowHeightByKey.set(initialItems[1]!.key, 90)
+      const nextItems = initialItems.map((item, idx) => (
+        idx <= 1 && item.kind === "message"
+          ? { ...item, m: { ...item.m, content: `${item.m.content}-resized` } }
+          : item
+      ))
+      view.rerender(
+        <VirtualListHarness
+          items={nextItems}
+          scopeKey={scopeKey}
+          scrollElement={scroller}
+          scrollBridgeControl={control}
+          deferWarmScrollAttach={false}
+        />,
+      )
+      expect(virtualizer.getTotalSize()).toBe(totalBefore)
+      expect(control.notifyTotalSizeChanged).toHaveBeenCalledWith({
+        defer: true,
+        totalSize: totalBefore - 10,
+      })
+    } finally {
+      view.unmount()
+      scroller.remove()
+    }
+  })
 })

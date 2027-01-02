@@ -330,8 +330,20 @@ test("warm-cached stale tail with delayed +40 entry, cursor inversion, and shrin
     followingTail: "true",
     readReady: "true",
   })
-  const tailDistance = await scroller.evaluate((el) => Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop))
-  expect(tailDistance).toBeLessThanOrEqual(40)
+  const tailCheck = await scroller.evaluate((el, id) => {
+    const root = el as HTMLElement
+    const rootRect = root.getBoundingClientRect()
+    const occlusion = Number(root.dataset.composerOcclusion ?? 0)
+    const msgRect = root.querySelector<HTMLElement>(`[data-msg-id="${id}"]`)?.getBoundingClientRect() ?? null
+    return {
+      tailDistance: Math.max(0, root.scrollHeight - root.clientHeight - root.scrollTop),
+      msgBottom: msgRect?.bottom ?? null,
+      readableBottom: rootRect.bottom - occlusion,
+    }
+  }, latestId)
+  expect(tailCheck.tailDistance).toBeLessThanOrEqual(2)
+  expect(tailCheck.msgBottom).not.toBeNull()
+  expect(tailCheck.msgBottom!).toBeLessThanOrEqual(tailCheck.readableBottom + 2)
 
   // Regression guard 1: intentional upward scroll must detach and stay away from bottom.
   const box = (await scroller.boundingBox())!

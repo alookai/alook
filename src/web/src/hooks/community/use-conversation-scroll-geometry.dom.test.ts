@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { computeBelowCount, type FlatItem } from "@/lib/community/messages/message-list-items"
 import { messageRailTailPaddingEnd } from "@/lib/community/navigation/conversation-layout"
+import { markDragDirection } from "./conversation-scroll-drag"
 import {
   captureRowKeyAnchor,
   captureVisibleAnchor,
@@ -14,10 +15,12 @@ import {
   findMessageIndex,
   isInteractiveScrollTarget,
   isLeadingFirstKeyFoldTransition,
+  isUnshiftedUpwardFollowingGeometry,
   isUpwardScrollAwayFromTailGeometry,
   messageContentBounds,
   resolveAnchorBounds,
   resolveClampDrop,
+  resolveFollowingScrollAction,
   tryDetachedPureTailAppendGeometry,
 } from "./use-conversation-scroll-geometry"
 
@@ -785,5 +788,61 @@ describe("use-conversation-scroll-geometry", () => {
       scrollTop: 100,
       tailPaddingEnd: 36,
     })
+  })
+
+  it("guards tailOffsetPx latching, monotonic shrink, DPR tolerance, and unshifted upward geometry", () => {
+    const baseGeo = { clientHeight: 500, clientWidth: 390, scrollHeight: 1500, scrollTop: 990, tailPaddingEnd: 32 }
+    const prevGeo = { clientHeight: 500, clientWidth: 390, scrollHeight: 1500, scrollTop: 1000, tailPaddingEnd: 32 }
+    expect(isUnshiftedUpwardFollowingGeometry(null, baseGeo, 32, 0)).toBe(false)
+    expect(isUnshiftedUpwardFollowingGeometry(prevGeo, baseGeo, 32, 0)).toBe(true)
+    expect(isUnshiftedUpwardFollowingGeometry(prevGeo, baseGeo, 32, 10)).toBe(false)
+
+    // Pre-settlement (!readReady) or missing prevGeo never latches tailOffsetPx and self-heals when entryResolved.
+    expect(resolveFollowingScrollAction({
+      initialSettled: true, readReady: false, entryResolved: true, hasPrevGeo: true, canAutoPin: true,
+      geo: baseGeo, prevTop: 1000, clampDrop: 0, dist: 10, tailOffsetPx: 0,
+    })).toEqual({ kind: "repin" })
+    expect(resolveFollowingScrollAction({
+      initialSettled: true, readReady: true, entryResolved: true, hasPrevGeo: false, canAutoPin: true,
+      geo: baseGeo, prevTop: 990, clampDrop: 0, dist: 10, tailOffsetPx: 0,
+    })).toEqual({ kind: "repin" })
+    // Android DPR fractional residual (0.75px <= 2px) keeps tailOffsetPx = 0 with no repin loop.
+    expect(resolveFollowingScrollAction({
+      initialSettled: true, readReady: true, entryResolved: true, hasPrevGeo: true, canAutoPin: true,
+      geo: { ...baseGeo, scrollTop: 999.25 }, prevTop: 999.25, clampDrop: 0, dist: 0.75, tailOffsetPx: 0,
+    })).toEqual({ kind: "keep" })
+    // Settled upward scroll within 40px latches exact offset; beyond 40px detaches; >40px without upward keeps.
+    expect(resolveFollowingScrollAction({
+      initialSettled: true, readReady: true, entryResolved: true, hasPrevGeo: true, canAutoPin: true,
+      geo: { ...baseGeo, scrollTop: 960 }, prevTop: 1000, clampDrop: 0, dist: 40, tailOffsetPx: 0,
+    })).toEqual({ kind: "set-offset", tailOffsetPx: 40 })
+    expect(resolveFollowingScrollAction({
+      initialSettled: true, readReady: true, entryResolved: true, hasPrevGeo: true, canAutoPin: true,
+      geo: { ...baseGeo, scrollTop: 959 }, prevTop: 1000, clampDrop: 0, dist: 41, tailOffsetPx: 0,
+    })).toEqual({ kind: "detach" })
+    expect(resolveFollowingScrollAction({
+      initialSettled: true, readReady: true, entryResolved: true, hasPrevGeo: true, canAutoPin: true,
+      geo: { ...baseGeo, scrollTop: 959 }, prevTop: 959, clampDrop: 0, dist: 41, tailOffsetPx: 0,
+    })).toEqual({ kind: "keep" })
+    // Non-upward scroll when tailOffsetPx > 0 shrinks monotonically and zeroes at <= 0.5px.
+    expect(resolveFollowingScrollAction({
+      initialSettled: true, readReady: true, entryResolved: true, hasPrevGeo: true, canAutoPin: true,
+      geo: { ...baseGeo, scrollTop: 990 }, prevTop: 970, clampDrop: 0, dist: 10, tailOffsetPx: 30,
+    })).toEqual({ kind: "set-offset", tailOffsetPx: 10 })
+    expect(resolveFollowingScrollAction({
+      initialSettled: true, readReady: true, entryResolved: true, hasPrevGeo: true, canAutoPin: true,
+      geo: { ...baseGeo, scrollTop: 1000 }, prevTop: 990, clampDrop: 0, dist: 0, tailOffsetPx: 10,
+    })).toEqual({ kind: "set-offset", tailOffsetPx: 0 })
+
+    // markDragDirection marks upward away-from-bottom and downward drags across touch and pointers.
+    const touch = { startY: 100, interactive: false, draggedUp: false, draggedDown: false }
+    const ptr = { startY: 100, interactive: false, draggedUp: false, draggedDown: false }
+    const pointers = new Map([[1, ptr]])
+    markDragDirection(touch, pointers, -10, 20)
+    expect(touch.draggedUp).toBe(true)
+    expect(ptr.draggedUp).toBe(true)
+    markDragDirection(touch, pointers, 10, 0)
+    expect(touch.draggedDown).toBe(true)
+    expect(ptr.draggedDown).toBe(true)
   })
 })
