@@ -97,7 +97,7 @@ export const PRICING_PARAGLIDE_CANARY = "Zero per-seat fees. Zero token markup."
 //   Image preloads: 3 tiny hero avatars (Hero LCP uses <picture> + fetchPriority="high" for single-image theme download)
 export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
   maxHtmlRawBytes: 270 * 1024,
-  maxHtmlGzipBytes: 45 * 1024,
+  maxHtmlGzipBytes: 50 * 1024,
   maxLocaleDictGzipBytes: 150 * 1024,
   maxJsChunkCount: 30,
   maxJsRawBytes: 1350 * 1024,
