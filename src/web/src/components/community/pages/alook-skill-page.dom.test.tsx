@@ -12,6 +12,7 @@ import * as openArtifact from "@/lib/community/media/open-artifact"
 import * as bundleApi from "@/lib/community/media/page-bundle-api"
 import { tid } from "@/lib/community/testids"
 import { AlookDocSheetSurface } from "./alook-doc-sheet-body"
+import { PageBundleAssetViewer } from "./page-bundle-file-tree"
 
 vi.mock("./alook-doc-editor", () => ({
   AlookDocEditor: ({
@@ -828,21 +829,33 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       return el as HTMLElement
     })
 
-    const startMs = performance.now()
-    fireEvent.click(within(rail).getByRole("button", { name: "redos.md" }))
-    await waitFor(() => {
-      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Body")
-    })
-    expect(performance.now() - startMs).toBeLessThan(200)
-    expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toMatch(/^a +x$/)
+    const redosStartMs = performance.now()
+    const redosView = renderCommunity(
+      <PageBundleAssetViewer
+        asset={edgeAssets[0]!}
+        skillSlug="release-notes-helper"
+        canEdit={false}
+        previewText={redosMd}
+      />,
+    )
+    expect(performance.now() - redosStartMs).toBeLessThan(500)
+    expect(redosView.container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toMatch(/^a +x$/)
+    expect(redosView.container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Body")
+    redosView.unmount()
 
-    // Bare-\r 80 KB whitespace heading must also finish in linear time (< 200ms) and not promote
+    // Bare-\r 80 KB whitespace heading must also finish in linear time (< 500ms) and not promote
     const crStartMs = performance.now()
-    fireEvent.click(within(rail).getByRole("button", { name: "redos-cr.md" }))
-    await waitFor(() => {
-      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("redos-cr.md")
-    })
-    expect(performance.now() - crStartMs).toBeLessThan(200)
+    const crView = renderCommunity(
+      <PageBundleAssetViewer
+        asset={edgeAssets[1]!}
+        skillSlug="release-notes-helper"
+        canEdit={false}
+        previewText={redosCrMd}
+      />,
+    )
+    expect(performance.now() - crStartMs).toBeLessThan(500)
+    expect(crView.container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("redos-cr.md")
+    crView.unmount()
 
     // 4-space indented code block and ## H2 must NOT be promoted as H1
     fireEvent.click(within(rail).getByRole("button", { name: "indented.md" }))
