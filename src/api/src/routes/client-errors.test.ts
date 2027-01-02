@@ -1158,5 +1158,41 @@ describe("POST /api/client-errors", () => {
       ])
       expect(badRes.status, JSON.stringify(badState)).toBe(400)
     }
+
+    // Android headless DirectReplyReceiver native telemetry uses stage=direct_reply.
+    writeDataPoint.mockClear()
+    const directReplyRes = await postNativeEvents(
+      [
+        {
+          platform: "android",
+          kind: "notification_pipeline",
+          appVersion: "27.1.102",
+          surface: "/c",
+          boundary: "notification_pipeline",
+          name: "NotificationPipeline",
+          code: "direct_reply_owner_auth_required",
+          message: "Notification direct_reply: owner_auth_required",
+          state: {
+            notifStage: "direct_reply",
+            notifOutcome: "denied",
+            durationMs: 24,
+          },
+        },
+      ],
+      {
+        "X-Alook-Client": "native",
+        "Content-Type": "application/json",
+        "User-Agent": "AlookNative/27.1.102 (Android 15)",
+      },
+    )
+    expect(directReplyRes.status).toBe(204)
+    expect(writeDataPoint).toHaveBeenCalledTimes(1)
+    const drPoint = writeDataPoint.mock.calls[0]?.[0] as { blobs: string[]; doubles: number[] }
+    expect(drPoint.blobs[0]).toBe("android")
+    expect(drPoint.blobs[5]).toBe("notification_pipeline")
+    expect(drPoint.blobs[9]).toBe("direct_reply_owner_auth_required")
+    expect(drPoint.blobs[17]).toBe("direct_reply")
+    expect(drPoint.blobs[18]).toBe("denied")
+    expect(drPoint.doubles).toEqual([1, 0, 24])
   })
 })

@@ -5,20 +5,136 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import com.fasterxml.jackson.databind.ObjectMapper
+import java.io.File
+import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 internal const val ACTION_DIRECT_REPLY = "ai.alook.plugin.mobilepush.ACTION_DIRECT_REPLY"
 internal const val KEY_TEXT_REPLY = "alook_direct_reply_text"
 internal const val MAX_DIRECT_REPLY_CHARS = 4000
 private const val DR_TIMEOUT_MS = 10_000
+internal const val PENDING_DIRECT_REPLY_TELEMETRY_FILENAME = "pending-direct-reply-telemetry.jsonl"
+private const val PRODUCTION_ANDROID_PACKAGE = "ai.alook.android"
+internal const val MAX_DIRECT_REPLY_TELEMETRY_LINES = 10
+internal const val MAX_DIRECT_REPLY_TELEMETRY_BYTES = 8 * 1024
+private const val MAX_DIRECT_REPLY_TELEMETRY_DURATION_MS = 86_400_000L
+private val DIRECT_REPLY_MAPPER = ObjectMapper()
+
+internal enum class DirectReplyTelemetryCode(val slug: String, val notifOutcome: String) {
+    OK("ok", "ok"),
+    KEYSTORE_ERROR("keystore_error", "error"),
+    TOKEN_MISSING("token_missing", "denied"),
+    OWNER_AUTH_REQUIRED("owner_auth_required", "denied"),
+    HTTP_401("http_401", "denied"),
+    HTTP_403("http_403", "denied"),
+    HTTP_4XX("http_4xx", "error"),
+    HTTP_5XX("http_5xx", "error"),
+    HTTP_OTHER("http_other", "error"),
+    NETWORK_TIMEOUT("network_timeout", "timeout"),
+    NETWORK_ERROR("network_error", "error"),
+}
+
+internal object DirectReplyTelemetryQueue {
+    private val QUEUE_LOCK = Any()
+    private val TMP_SEQ = AtomicLong(0L)
+    private val SEMVER_RE = Regex("^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]{1,24})?$")
+    private val TWO_PART_VER_RE = Regex("^(\\d+\\.\\d+)$")
+
+    internal fun normalizeSemver(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.length > 32) return null
+        if (SEMVER_RE.matches(trimmed)) return trimmed
+        return TWO_PART_VER_RE.matchEntire(trimmed)?.let { "${it.groupValues[1]}.0" }
+    }
+
+    internal fun buildEventJson(
+        appVersion: String?,
+        code: DirectReplyTelemetryCode,
+        durationMs: Long,
+    ): String? {
+        val version = normalizeSemver(appVersion) ?: return null
+        val clampedMs = durationMs.coerceIn(0L, MAX_DIRECT_REPLY_TELEMETRY_DURATION_MS)
+        val payload = linkedMapOf<String, Any>(
+            "platform" to "android",
+            "kind" to "notification_pipeline",
+            "appVersion" to version,
+            "surface" to "/c",
+            "boundary" to "notification_pipeline",
+            "name" to "NotificationPipeline",
+            "code" to "direct_reply_${code.slug}",
+            "message" to "Notification direct_reply: ${code.slug}",
+            "state" to linkedMapOf(
+                "notifStage" to "direct_reply",
+                "notifOutcome" to code.notifOutcome,
+                "durationMs" to clampedMs,
+            ),
+        )
+        return runCatching { DIRECT_REPLY_MAPPER.writeValueAsString(payload) }.getOrNull()
+    }
+
+    internal fun appendToDir(
+        dir: File,
+        appVersion: String?,
+        code: DirectReplyTelemetryCode,
+        durationMs: Long,
+    ): Boolean {
+        val line = buildEventJson(appVersion, code, durationMs) ?: return false
+        if (line.contains('\n') || line.toByteArray(Charsets.UTF_8).size > MAX_DIRECT_REPLY_TELEMETRY_BYTES) {
+            return false
+        }
+        return synchronized(QUEUE_LOCK) {
+            runCatching {
+                if (!dir.exists()) dir.mkdirs()
+                val file = File(dir, PENDING_DIRECT_REPLY_TELEMETRY_FILENAME)
+                val kept = if (file.isFile && file.length() <= MAX_DIRECT_REPLY_TELEMETRY_BYTES.toLong()) {
+                    file.readText(Charsets.UTF_8).lines()
+                        .map(String::trim)
+                        .filter { it.startsWith('{') && it.endsWith('}') }
+                        .takeLast(MAX_DIRECT_REPLY_TELEMETRY_LINES - 1)
+                        .toMutableList()
+                } else mutableListOf()
+                kept.add(line)
+                var bytes = kept.joinToString("\n").toByteArray(Charsets.UTF_8)
+                while (bytes.size > MAX_DIRECT_REPLY_TELEMETRY_BYTES && kept.size > 1) {
+                    kept.removeAt(0)
+                    bytes = kept.joinToString("\n").toByteArray(Charsets.UTF_8)
+                }
+                if (bytes.size > MAX_DIRECT_REPLY_TELEMETRY_BYTES) return@runCatching false
+                val tmp = File(dir, "$PENDING_DIRECT_REPLY_TELEMETRY_FILENAME.tmp.${TMP_SEQ.incrementAndGet()}")
+                val renamed = runCatching {
+                    tmp.writeBytes(bytes)
+                    tmp.renameTo(file)
+                }.getOrDefault(false)
+                if (!renamed) {
+                    runCatching { tmp.delete() }
+                    file.writeBytes(bytes)
+                }
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    fun recordForContext(context: Context, code: DirectReplyTelemetryCode, durationMs: Long) {
+        runCatching {
+            val disabled = System.getProperty("alook.disableNativeTelemetry")?.trim()?.lowercase()
+            if (disabled == "1" || disabled == "true" || disabled == "yes") return@runCatching
+            val isDebuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            if (isDebuggable || context.packageName != PRODUCTION_ANDROID_PACKAGE) return@runCatching
+            val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+            appendToDir(context.filesDir, version, code, durationMs)
+        }
+    }
+}
 
 internal data class DirectReplyMeta(
     val route: MobilePushRoute,
@@ -145,8 +261,17 @@ internal class DirectReplyProcessor(
     private val postReply: (String, String, String, String) -> DirectReplyHttpResult,
     private val ownerDeviceAuthStore: OwnerDeviceAuthStore? = null,
     private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
+    private val onTelemetry: ((DirectReplyTelemetryCode, Long) -> Unit)? = null,
 ) {
+    private fun emitTelemetry(code: DirectReplyTelemetryCode, startedMs: Long) {
+        runCatching {
+            val elapsed = (nowMsProvider() - startedMs).coerceAtLeast(0L)
+            onTelemetry?.invoke(code, elapsed)
+        }
+    }
+
     fun process(input: DirectReplyRequestInput): DirectReplyOutcome {
+        val startedMs = nowMsProvider()
         val expected = expectedSecretProvider()
         val provided = input.providedSecret
         if (expected.isEmpty() || provided.isNullOrEmpty()
@@ -159,21 +284,42 @@ internal class DirectReplyProcessor(
         if (trimmed.isEmpty() || trimmed.length > MAX_DIRECT_REPLY_CHARS) {
             return DirectReplyOutcome.Rejected
         }
-        val record = tokenStore.readForViewer(input.viewerUserId)
-            ?: return DirectReplyOutcome.Unauthorized
+        val record = when (val tokenRes = tokenStore.readForViewerDetailed(input.viewerUserId)) {
+            is DirectReplyTokenReadResult.Found -> tokenRes.record
+            is DirectReplyTokenReadResult.KeystoreError -> {
+                emitTelemetry(DirectReplyTelemetryCode.KEYSTORE_ERROR, startedMs)
+                return DirectReplyOutcome.Unauthorized
+            }
+            is DirectReplyTokenReadResult.Missing -> {
+                emitTelemetry(DirectReplyTelemetryCode.TOKEN_MISSING, startedMs)
+                return DirectReplyOutcome.Unauthorized
+            }
+        }
         val nonce = buildDirectReplyClientNonce(input.notificationId, trimmed)
         val ownerAuth = if (input.requiresOwnerSig) {
             val authStore = ownerDeviceAuthStore
             val viewer = input.viewerUserId
             val signTarget = input.signTarget
             if (authStore == null || viewer == null || signTarget == null) {
+                emitTelemetry(DirectReplyTelemetryCode.OWNER_AUTH_REQUIRED, startedMs)
                 return DirectReplyOutcome.AppRequired
             }
-            runCatching {
-                authStore.buildSignedDirectReplyAuth(
+            val signRes = runCatching {
+                authStore.buildSignedDirectReplyAuthDetailed(
                     viewer, trimmed, nonce, signTarget, nowMsProvider(),
                 )
-            }.getOrNull() ?: return DirectReplyOutcome.AppRequired
+            }.getOrElse { DirectReplySignResult.KeystoreError }
+            when (signRes) {
+                is DirectReplySignResult.Signed -> signRes.auth
+                is DirectReplySignResult.KeystoreError -> {
+                    emitTelemetry(DirectReplyTelemetryCode.KEYSTORE_ERROR, startedMs)
+                    return DirectReplyOutcome.AppRequired
+                }
+                is DirectReplySignResult.AuthRequired -> {
+                    emitTelemetry(DirectReplyTelemetryCode.OWNER_AUTH_REQUIRED, startedMs)
+                    return DirectReplyOutcome.AppRequired
+                }
+            }
         } else null
         val bodyMap = buildMap<String, Any> {
             put("targetId", input.targetId)
@@ -181,28 +327,46 @@ internal class DirectReplyProcessor(
             put("clientNonce", nonce)
             if (ownerAuth != null) put("ownerMessageAuth", ownerAuth)
         }
-        val payload = MAPPER.writeValueAsString(bodyMap)
+        val payload = DIRECT_REPLY_MAPPER.writeValueAsString(bodyMap)
         val url = "${normalizeTrustedApiBaseUrl(record.apiBaseUrl)}/api/community/notifications/direct-reply"
-        val res = runCatching {
+        val res = try {
             postReply(url, record.token, record.installationId, payload)
-        }.getOrNull() ?: return DirectReplyOutcome.TransientFailure
+        } catch (_: InterruptedIOException) {
+            emitTelemetry(DirectReplyTelemetryCode.NETWORK_TIMEOUT, startedMs)
+            return DirectReplyOutcome.TransientFailure
+        } catch (_: Throwable) {
+            emitTelemetry(DirectReplyTelemetryCode.NETWORK_ERROR, startedMs)
+            return DirectReplyOutcome.TransientFailure
+        }
         return when (res.statusCode) {
-            200, 201 -> DirectReplyOutcome.Sent(res.seq)
+            200, 201 -> DirectReplyOutcome.Sent(res.seq).also { emitTelemetry(DirectReplyTelemetryCode.OK, startedMs) }
             401, 403 -> {
                 if (input.viewerUserId != null) {
                     tokenStore.clearIfOwnerMatches(input.viewerUserId)
                 } else {
                     tokenStore.clear()
                 }
+                val code = if (res.statusCode == 401) {
+                    DirectReplyTelemetryCode.HTTP_401
+                } else {
+                    DirectReplyTelemetryCode.HTTP_403
+                }
+                emitTelemetry(code, startedMs)
                 DirectReplyOutcome.Unauthorized
             }
-            428 -> DirectReplyOutcome.AppRequired
-            else -> DirectReplyOutcome.TransientFailure
+            428 -> DirectReplyOutcome.AppRequired.also {
+                emitTelemetry(DirectReplyTelemetryCode.OWNER_AUTH_REQUIRED, startedMs)
+            }
+            in 400..499 -> DirectReplyOutcome.TransientFailure.also {
+                emitTelemetry(DirectReplyTelemetryCode.HTTP_4XX, startedMs)
+            }
+            in 500..599 -> DirectReplyOutcome.TransientFailure.also {
+                emitTelemetry(DirectReplyTelemetryCode.HTTP_5XX, startedMs)
+            }
+            else -> DirectReplyOutcome.TransientFailure.also {
+                emitTelemetry(DirectReplyTelemetryCode.HTTP_OTHER, startedMs)
+            }
         }
-    }
-
-    companion object {
-        private val MAPPER = ObjectMapper()
     }
 }
 
@@ -243,6 +407,9 @@ class DirectReplyReceiver : BroadcastReceiver() {
                     expectedSecretProvider = { runCatching { store.intentSecret() }.getOrDefault("") },
                     postReply = ::executeHttpDirectReply,
                     ownerDeviceAuthStore = OwnerDeviceAuthStore(appContext),
+                    onTelemetry = { code, durationMs ->
+                        DirectReplyTelemetryQueue.recordForContext(appContext, code, durationMs)
+                    },
                 )
                 val req = DirectReplyRequestInput(
                     route.notificationId, route.targetId, route.viewerUserId, replyText, providedSecret,
@@ -358,7 +525,9 @@ class DirectReplyReceiver : BroadcastReceiver() {
             conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
             val status = conn.responseCode
             val seq = if (status in 200..299) {
-                runCatching { MAPPER.readTree(conn.inputStream).path("seq").asLong(-1L).takeIf { it > 0L } }.getOrNull()
+                runCatching {
+                    DIRECT_REPLY_MAPPER.readTree(conn.inputStream).path("seq").asLong(-1L).takeIf { it > 0L }
+                }.getOrNull()
             } else {
                 null
             }
@@ -369,7 +538,6 @@ class DirectReplyReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        private val MAPPER = ObjectMapper()
         private val EXECUTOR = Executors.newCachedThreadPool()
     }
 }

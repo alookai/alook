@@ -70,6 +70,7 @@ export type NotifPipelineStage =
   | "tap"
   | "dismiss"
   | "badge"
+  | "direct_reply"
 
 export type NotifPipelineOutcome =
   | "ok"

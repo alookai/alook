@@ -124,6 +124,7 @@ export const NOTIF_PIPELINE_STAGES = [
   "tap",
   "dismiss",
   "badge",
+  "direct_reply",
 ] as const satisfies readonly NotifPipelineStage[]
 
 export const NOTIF_PIPELINE_OUTCOMES = [
