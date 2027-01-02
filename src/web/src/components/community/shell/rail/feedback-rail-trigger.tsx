@@ -32,6 +32,7 @@ export type FeedbackRailTriggerViewProps = {
   latestReply?: UserFeedbackReply | null
   onMarkReplyRead?: (id: string) => void
   onDismissReply?: (id: string) => void
+  onPreload?: () => void
 }
 
 export function FeedbackRailTriggerView({
@@ -39,6 +40,7 @@ export function FeedbackRailTriggerView({
   latestReply = null,
   onMarkReplyRead,
   onDismissReply,
+  onPreload,
 }: FeedbackRailTriggerViewProps) {
   const isMobile = useIsMobile()
   const [open, setOpen] = useState(initialOpen)
@@ -60,8 +62,9 @@ export function FeedbackRailTriggerView({
   useFeedbackReplyAutoRead(open && hasUnreadReply, replyKey, markVisibleReplyRead)
 
   const preload = useCallback(() => {
+    onPreload?.()
     void LazyFeedbackPopover.preload().catch(() => undefined)
-  }, [])
+  }, [onPreload])
 
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     if (nextOpen && !open) {
@@ -175,10 +178,11 @@ export function FeedbackRailTriggerView({
 }
 
 function FeedbackRailTriggerLive() {
-  const { latestReply, markRead, dismiss } = useLatestUserFeedbackReply()
+  const { latestReply, ensureLoaded, markRead, dismiss } = useLatestUserFeedbackReply()
   return (
     <FeedbackRailTriggerView
       latestReply={latestReply}
+      onPreload={ensureLoaded}
       onMarkReplyRead={markRead}
       onDismissReply={dismiss}
     />

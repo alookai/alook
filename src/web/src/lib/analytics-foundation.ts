@@ -16,6 +16,7 @@ import {
 } from "@alook/shared/analytics"
 import { isMobile, isTauri } from "@alook/shared/mode"
 import { isEmbeddedAnalyticsContext, readAnalyticsConsent } from "@/lib/analytics-consent"
+import { resetAnalyticsTimerFetchReadySignals } from "@/lib/analytics-timer-signals"
 
 const ENDPOINT = "/api/analytics/events"
 const ANON_KEY = "alook:analytics-anon-id"
@@ -388,6 +389,10 @@ export function peekAnalyticsTimerToken(key: string, matchId?: string): number {
   if (!entry) return 0
   if (entry.matchId && matchId !== entry.matchId) return 0
   return entry.token
+}
+
+export function hasPendingAnalyticsTimer(key: string): boolean {
+  return pendingTimers.has(key)
 }
 
 export function isAnalyticsTimerFetchReady(key: string, matchId?: string): boolean {
@@ -967,6 +972,7 @@ export function resetAnalyticsFoundationForTests(): void {
   cachedPlatform = null
   bootPreMountConsumed = false
   pendingAccountSwitch = null
+  resetAnalyticsTimerFetchReadySignals()
   try {
     if (typeof window !== "undefined") window.sessionStorage?.removeItem(ACCOUNT_SWITCH_KEY)
   } catch {}

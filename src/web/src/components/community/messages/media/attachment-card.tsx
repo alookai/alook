@@ -31,6 +31,7 @@ import { MediaAttachmentBlock } from "./media-attachment-block"
 import { AttachmentContextMenu } from "./attachment-context-menu"
 import { tid } from "@/lib/community/testids"
 import {
+  isAttachmentSizePreviewable,
   resolveAttachmentPresentation,
   type AttachmentCategory,
 } from "@/lib/community/media/attachment-presentation"
@@ -304,7 +305,9 @@ function FileAttachmentCard({
   })
   const Icon = CATEGORY_ICONS[presentation.category]
   const hasUrl = attachment.url.trim().length > 0
-  const canPreview = hasUrl && presentation.previewKind !== null && Boolean(onPreview)
+  const canPreview = hasUrl
+    && isAttachmentSizePreviewable(presentation.previewKind, attachment.sizeBytes)
+    && Boolean(onPreview)
   const isUnavailable = !hasUrl
   const statusText = canPreview ? null : fileDownloadStatusText(download.state)
   const ActionIcon = canPreview

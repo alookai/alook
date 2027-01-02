@@ -166,12 +166,24 @@ type CachedTaskDetailReply = {
 }
 
 type CachedTaskDetailPage = {
-  task?: { messageId: string; channelId: string }
+  task?: {
+    messageId: string
+    channelId: string
+    serverId?: string | null
+    participants?: readonly { botId?: string }[]
+  }
   sourceMessage?: { replyToId?: string | null; replyTo?: { id?: string | null } | null } | null
   replies?: readonly CachedTaskDetailReply[]
   replyChannelId?: string | null
   threadChannelId?: string | null
   hasMoreOlder?: boolean
+}
+
+function isTaskParticipantBot(
+  task: CachedTaskDetailPage["task"],
+  botId: string | null | undefined,
+): boolean {
+  return Boolean(botId && task?.participants?.some((p) => p.botId === botId))
 }
 
 function matchesReplyChain(
@@ -227,20 +239,24 @@ function invalidateOpenChannelBotTaskDetails(
   event: BotTaskDetailChannelEvent,
 ) {
   const directMessageId = event.kind === "create" ? event.replyToId : event.messageId
-  const refreshOpts = event.kind === "create"
+  const isVisibleBot = event.kind === "create"
     && isVisibleBotReplyAuthor(queryClient, event.channelId, event.authorId, event.viewerId, event.serverId)
-    ? { steerAck: true }
-    : undefined
-  const scheduleRefresh = (id: string) => (
-    refreshOpts
-      ? scheduleBotTaskDetailNewestRefresh(queryClient, id, refreshOpts)
+  const scheduleRefresh = (id: string, task?: CachedTaskDetailPage["task"]) => {
+    const isSteerAck = event.kind === "create"
+      && (isVisibleBot || isTaskParticipantBot(task, event.authorId))
+    return isSteerAck
+      ? scheduleBotTaskDetailNewestRefresh(queryClient, id, { steerAck: true })
       : scheduleBotTaskDetailNewestRefresh(queryClient, id)
-  )
+  }
   if (directMessageId) {
     if (event.kind === "delete") {
       markBotTaskDetailNotFound(queryClient, directMessageId)
     } else {
-      scheduleRefresh(directMessageId)
+      const directRaw = queryClient.getQueryData<CachedTaskDetailPage & { pages?: CachedTaskDetailPage[] }>(
+        communityKeys.botTaskDetail(directMessageId),
+      )
+      const directTask = (directRaw?.pages?.[0] ?? directRaw)?.task
+      scheduleRefresh(directMessageId, directTask)
     }
   }
   const registry = getCommunityDbRegistry(queryClient)
@@ -261,17 +277,24 @@ function invalidateOpenChannelBotTaskDetails(
       || (Boolean(detail.replyChannelId) && detail.replyChannelId !== detail.task.channelId && detail.replyChannelId === event.channelId)
       || (Boolean(parentMsgId) && detail.task.messageId === parentMsgId)
     if (isDedicatedThread) {
-      scheduleRefresh(detail.task.messageId)
+      scheduleRefresh(detail.task.messageId, detail.task)
       continue
     }
     if (detail.task.channelId !== event.channelId) continue
 
     const taskDeletedReplies = deletedByTask?.get(detail.task.messageId)
     if (event.kind === "create") {
-      if (!event.replyToId) continue
+      const isDirectDmBotReply =
+        !detail.task.serverId
+        && isTaskParticipantBot(detail.task, event.authorId)
+      if (!event.replyToId) {
+        if (isDirectDmBotReply) scheduleRefresh(detail.task.messageId, detail.task)
+        continue
+      }
       const hasUnloadedOlder = Boolean(pages[pages.length - 1]?.hasMoreOlder)
       if (
         hasUnloadedOlder
+        || isDirectDmBotReply
         || matchesReplyChain(
           event.replyToId,
           detail.task.messageId,
@@ -281,7 +304,7 @@ function invalidateOpenChannelBotTaskDetails(
           registry?.collections.messages,
         )
       ) {
-        scheduleRefresh(detail.task.messageId)
+        scheduleRefresh(detail.task.messageId, detail.task)
       }
       continue
     }

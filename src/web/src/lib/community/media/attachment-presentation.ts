@@ -18,6 +18,18 @@ import { isInlineAttachmentContentType } from "./attachment-content-type"
 export const MAX_TEXT_ATTACHMENT_PREVIEW_BYTES = 1024 * 1024
 export const MAX_PDF_ATTACHMENT_PREVIEW_BYTES = 10 * 1024 * 1024
 
+export function maxAttachmentPreviewBytes(previewKind: AttachmentPreviewKind | null | undefined): number {
+  return previewKind === "pdf" ? MAX_PDF_ATTACHMENT_PREVIEW_BYTES : MAX_TEXT_ATTACHMENT_PREVIEW_BYTES
+}
+
+export function isAttachmentSizePreviewable(
+  previewKind: AttachmentPreviewKind | null | undefined,
+  sizeBytes?: number,
+): boolean {
+  if (!previewKind) return false
+  return sizeBytes === undefined || sizeBytes <= maxAttachmentPreviewBytes(previewKind)
+}
+
 export type AttachmentCategory =
   | "image"
   | "pdf"

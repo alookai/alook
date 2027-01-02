@@ -27,6 +27,7 @@ import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { useDesktopSlotId } from "@/contexts/community/desktop-tabs"
 import { useAnalyticsOpenTimer, useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
+import { useCancelAttachmentPreviewOnClose } from "@/hooks/community/use-attachment-preview-query"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import {
@@ -45,7 +46,7 @@ import type { FileAttachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import {
   formatAttachmentSize,
-  MAX_PDF_ATTACHMENT_PREVIEW_BYTES,
+  maxAttachmentPreviewBytes,
   MAX_TEXT_ATTACHMENT_PREVIEW_BYTES,
   resolveAttachmentPresentation,
 } from "@/lib/community/media/attachment-presentation"
@@ -302,15 +303,31 @@ export function AttachmentPreviewSheet({
   }
   const selected = (open ? attachment : null) ?? retained
   const presentation = selected ? resolveAttachmentPresentation(selected.name, selected.contentType) : null
-  const maxBytes = presentation?.previewKind === "pdf" ? MAX_PDF_ATTACHMENT_PREVIEW_BYTES : MAX_TEXT_ATTACHMENT_PREVIEW_BYTES
+  const maxBytes = maxAttachmentPreviewBytes(presentation?.previewKind)
   const unavailable = !presentation?.previewKind
     ? m.community_messages_media_cannot_preview_type()
     : selected?.sizeBytes !== undefined && selected.sizeBytes > maxBytes
       ? m.community_messages_media_too_large_preview()
       : null
+  const previewGcTime = presentation?.previewKind === "pdf" ? 60_000 : 5 * 60_000
+  const previewQueryKey = useMemo(
+    () => applicationKey(
+      owner,
+      "attachment-preview",
+      selected?.url ?? null,
+      presentation?.previewKind ?? null,
+      maxBytes,
+    ),
+    [maxBytes, owner, presentation?.previewKind, selected?.url],
+  )
+  const previewEnabled = open && selected !== null && unavailable === null
+  useCancelAttachmentPreviewOnClose(owner.queryClient, previewQueryKey, previewEnabled)
   const content = useQuery({
-    queryKey: applicationKey(owner, "attachment-preview", open ? selected?.url ?? null : null, presentation?.previewKind ?? null, maxBytes),
-    enabled: open && selected !== null && unavailable === null, gcTime: 0, staleTime: Infinity, retry: false,
+    queryKey: previewQueryKey,
+    enabled: previewEnabled,
+    gcTime: previewGcTime,
+    staleTime: Infinity,
+    retry: false,
     queryFn: async ({ signal }) => {
       const token = captureApplicationOwner(owner)
       const assert = () => assertApplicationOwner(token, signal)
@@ -342,7 +359,7 @@ export function AttachmentPreviewSheet({
   const preview: PreviewState = !selected ? IDLE_STATE
     : unavailable ? { status: "error", content: null, error: unavailable }
     : !open ? (retainedData ?? IDLE_STATE)
-    : content.isError
+    : content.isError && !content.isFetching
       ? {
           status: "error",
           content: null,

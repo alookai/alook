@@ -99,7 +99,9 @@ export function useInboxWarmup(
     if (isDataSaverEnabled() || typeof window === "undefined") return
     let cancelChunkIdle: (() => void) | undefined
     let cancelMessagesIdle: (() => void) | undefined
+    let chunkPreloaded = false
     let chunkScheduled = false
+    let messagesPrefetched = false
     let messagesScheduled = false
     let switchedChannelSettled = false
     const registry = getCommunityDbRegistry(queryClient)
@@ -114,21 +116,37 @@ export function useInboxWarmup(
       unsubscribeCache = undefined
     }
 
+    const runChunkWarmup = () => {
+      if (chunkPreloaded || isDataSaverEnabled()) return
+      chunkPreloaded = true
+      chunkScheduled = true
+      window.clearTimeout(chunkTimer)
+      cancelChunkIdle?.()
+      cancelChunkIdle = undefined
+      preloadChunk()
+    }
+
     const scheduleChunkWarmup = (timeoutMs: number) => {
-      if (chunkScheduled || isDataSaverEnabled()) return
+      if (chunkPreloaded || chunkScheduled || isDataSaverEnabled()) return
       chunkScheduled = true
       window.clearTimeout(chunkTimer)
       cancelChunkIdle = scheduleIdleTask(() => {
-        if (!isDataSaverEnabled()) preloadChunk()
+        cancelChunkIdle = undefined
+        runChunkWarmup()
       }, timeoutMs)
     }
 
-    const scheduleMessagesWarmup = (timeoutMs: number) => {
-      if (messagesScheduled || isDataSaverEnabled()) return
+    const scheduleMessagesWarmup = (timeoutMs: number, supersedePending = false) => {
+      if (messagesPrefetched || isDataSaverEnabled()) return
+      if (messagesScheduled && !supersedePending) return
       messagesScheduled = true
       cleanupPostSwitchWatchers()
       window.clearTimeout(messagesTimer)
+      cancelMessagesIdle?.()
       cancelMessagesIdle = scheduleIdleTask(() => {
+        cancelMessagesIdle = undefined
+        if (messagesPrefetched || isDataSaverEnabled()) return
+        messagesPrefetched = true
         const topTarget = targetsRef.current[0]
         if (topTarget) prefetchInboxUnreadTargets(queryClient, [topTarget])
       }, timeoutMs)
@@ -142,7 +160,7 @@ export function useInboxWarmup(
     }, INBOX_MESSAGES_WARMUP_DELAY_MS)
 
     const maybeWarmAfterSwitch = () => {
-      if (messagesScheduled || isDataSaverEnabled() || !registry) return
+      if (messagesPrefetched || isDataSaverEnabled() || !registry) return
       if (!switchedChannelSettled) {
         const currentChannelId = registry.runtime.ui.get().currentChannelId
         if (!currentChannelId) return
@@ -154,9 +172,9 @@ export function useInboxWarmup(
         if (!isChannelWindowSettled(queryClient, currentChannelId)) return
         switchedChannelSettled = true
       }
-      scheduleChunkWarmup(INBOX_POST_SWITCH_IDLE_TIMEOUT_MS)
+      runChunkWarmup()
       if (targetsRef.current[0]) {
-        scheduleMessagesWarmup(INBOX_POST_SWITCH_IDLE_TIMEOUT_MS)
+        scheduleMessagesWarmup(INBOX_POST_SWITCH_IDLE_TIMEOUT_MS, true)
       }
     }
 

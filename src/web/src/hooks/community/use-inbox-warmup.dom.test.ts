@@ -517,4 +517,68 @@ describe("useInboxWarmup", () => {
       owner.client.clear()
     }
   })
+
+  it("supersedes a slow pending idle chunk warmup immediately when first channel switch settles", async () => {
+    const idleCallbacks = new Map<number, () => void>()
+    let nextIdleId = 1
+    vi.stubGlobal("requestIdleCallback", vi.fn((cb: () => void) => {
+      const id = nextIdleId++
+      idleCallbacks.set(id, cb)
+      return id
+    }))
+    vi.stubGlobal("cancelIdleCallback", vi.fn((id: number) => {
+      idleCallbacks.delete(id)
+    }))
+
+    const owner = await createCommunityQueryOwner()
+    const preloadChunk = vi.fn()
+    const Wrapper = ({ children }: PropsWithChildren) =>
+      createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
+    const hook = renderHook(
+      () => useInboxWarmup(
+        owner.client,
+        [{ channelId: "ch-unread-sup", throughSeq: 12, serverId: "srv-1" }],
+        preloadChunk,
+      ),
+      { wrapper: Wrapper },
+    )
+    try {
+      await act(async () => {
+        owner.registry.runtime.ui.actions.setCurrentChannelId("ch-boot-sup")
+        // 1_000ms timer fires and queues a slow idle callback that has not run yet
+        await vi.advanceTimersByTimeAsync(1_050)
+      })
+      expect(preloadChunk).not.toHaveBeenCalled()
+      expect(idleCallbacks.size).toBe(1)
+
+      seedCommunityMessageWindow(owner.client, communityKeys.channelMessages("ch-dest-sup"), {
+        pages: [{
+          messages: [messageResourceFixture({ id: "m-dest-sup", channelId: "ch-dest-sup", seq: 1 })],
+          hasMore: false,
+        }],
+        pageParams: [{ mode: "newest" }],
+      })
+      await act(async () => {
+        owner.registry.runtime.ui.actions.setCurrentChannelId("ch-dest-sup")
+      })
+      // Post-switch settle supersedes the stalled idle callback immediately (0 extra wait)
+      expect(preloadChunk).toHaveBeenCalledTimes(1)
+
+      // Flushing any remaining idle callbacks must never double-invoke preloadChunk
+      await act(async () => {
+        for (const cb of [...idleCallbacks.values()]) cb()
+        await vi.advanceTimersByTimeAsync(5_000)
+      })
+      expect(preloadChunk).toHaveBeenCalledTimes(1)
+    } finally {
+      hook.unmount()
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
+  })
 })

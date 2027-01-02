@@ -2,6 +2,7 @@ import type {
   CommunityTypingStart,
   CommunityTypingStop,
 } from "@alook/shared"
+import { observeTaskDetailSteerSignal } from "@/lib/community/analytics/bot-interaction-spans"
 import {
   applyTypingIndicator,
   clearTypingIndicatorForChannel,
@@ -21,6 +22,11 @@ export function handleTypingStart(
     clearTypingIndicatorForChannel(queryClient, event.channelId, userId)
     return
   }
+  observeTaskDetailSteerSignal(queryClient, {
+    kind: "typing",
+    botId: userId,
+    channelId: event.channelId,
+  })
   // Focus check: only surface typing for the currently-viewed target.
   if (!matchesFocus(event)) return
   if (getCanonicalCommunityTypingMembership(queryClient, event.channelId, userId) === false) return

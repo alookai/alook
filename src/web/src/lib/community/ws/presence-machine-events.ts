@@ -1,10 +1,12 @@
 import { appendBotAuditEvent, type AuditEvent } from "@/hooks/community/use-bot-audit-log"
 import { pruneBotTasksForRemovedBots } from "@/lib/community/bots/bot-cache-lifecycle"
 import {
+  deriveBotRuntimeState,
   filterLiveBotClones,
   isOwnedBotRuntimeOnline,
   isSyntheticCloneId,
   runtimeSuppressesBotActivity,
+  type ChannelAccessScopes,
 } from "@/lib/community/bots/bot-activity-status"
 import { clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -43,7 +45,7 @@ import { getAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
 import { getCachedOwnerSecurityServer } from "@/hooks/community/use-owner-security-inventory"
 import { hasVisibleBotServerCache, isViewerOwnedBotId } from "@/lib/community/bots/bot-cache-lifecycle"
 import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
-import { finishBotSteerAck } from "@/lib/community/analytics/bot-interaction-spans"
+import { finishBotSteerAck, observeTaskDetailSteerSignal } from "@/lib/community/analytics/bot-interaction-spans"
 import { handleDesktopOnboardingAuditError } from "@/lib/community/desktop-onboarding-bridge"
 
 import type { PresenceMachineEventContext } from "@/lib/community/ws/handler-context"
@@ -164,6 +166,15 @@ export function handleBotModelChanged(
   return queryClient.invalidateQueries({ ...filter, refetchType: "active" })
 }
 
+function isOwnedMainBotWorking(
+  entry: OwnedBotRuntimeEntry | undefined,
+  scopes: ChannelAccessScopes,
+): boolean {
+  if (!entry) return false
+  const mainOnly = entry.clones?.length ? { ...entry, clones: [] } : entry
+  return deriveBotRuntimeState(null, null, mainOnly, true, scopes).isWorking
+}
+
 function syncOwnedBotRuntimeSideEffects(
   queryClient: PresenceMachineEventContext["queryClient"],
   bots: readonly OwnedBotRuntimeEntry[],
@@ -174,7 +185,35 @@ function syncOwnedBotRuntimeSideEffects(
   for (const entry of bots) {
     const prev = prevRuntimeById.get(entry.botId)
     const online = isOwnedBotRuntimeOnline(entry)
-    if (!online) finishBotSteerAck(entry.botId, { outcome: "error", errorCode: "bot_offline" })
+    if (!online) {
+      finishBotSteerAck(entry.botId, { outcome: "error", errorCode: "bot_offline" })
+      observeTaskDetailSteerSignal(queryClient, { kind: "offline", botId: entry.botId })
+    } else {
+      const mainBecameWorking = Boolean(prev)
+        && !isOwnedMainBotWorking(prev, scopes)
+        && isOwnedMainBotWorking(entry, scopes)
+      const prevClones = new Map(
+        filterLiveBotClones(prev?.clones ?? [], scopes).map((clone) => [clone.id, clone.status] as const),
+      )
+      const newlyWorkingChannels = new Set<string>()
+      for (const clone of filterLiveBotClones(entry.clones ?? [], scopes)) {
+        if (
+          clone.status === "working"
+          && !isSyntheticCloneId(clone.id)
+          && prevClones.get(clone.id) !== "working"
+        ) {
+          newlyWorkingChannels.add(clone.id)
+        }
+      }
+      if (mainBecameWorking || newlyWorkingChannels.size > 0) {
+        observeTaskDetailSteerSignal(queryClient, {
+          kind: "working",
+          botId: entry.botId,
+          becameWorking: mainBecameWorking,
+          ...(newlyWorkingChannels.size > 0 ? { workingChannelIds: newlyWorkingChannels } : {}),
+        })
+      }
+    }
     const becameIdle = Boolean(prev)
       && !runtimeSuppressesBotActivity(prev, false, scopes)
       && runtimeSuppressesBotActivity(entry, false, scopes)

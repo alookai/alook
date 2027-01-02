@@ -69,6 +69,7 @@ import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { withCommunityCollectionWrites } from "@/lib/community-db/write"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
+import { fetchLatestUserFeedbackReply } from "@/hooks/community/use-zen-feedback"
 
 type CommunityEventType = CommunityWsEvent["type"]
 type CommunityEventFor<T extends CommunityEventType> = Extract<CommunityWsEvent, { type: T }>
@@ -155,10 +156,17 @@ export const communityWsRegistry = {
   "community:owner.security_changed": { reconnectPolicies: ["status-overlay"] },
   "community:user.feedback_reply": {
     handler: (_event, context) => {
-      void context.queryClient.invalidateQueries({
-        queryKey: communityKeys.userFeedbackLatestReply(),
-        refetchType: "active",
-      })
+      const queryKey = communityKeys.userFeedbackLatestReply()
+      const existing = context.queryClient.getQueryCache().find({ queryKey, exact: true })
+      if (existing?.isActive()) {
+        void context.queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "active" })
+        return
+      }
+      void context.queryClient.query({
+        queryKey,
+        queryFn: ({ signal }) => fetchLatestUserFeedbackReply(signal),
+        staleTime: 0,
+      }).catch(() => undefined)
     },
     reconnectPolicies: ["status-overlay"],
   },

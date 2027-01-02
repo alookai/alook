@@ -8,7 +8,7 @@ import {
   computeWarmTailRowLimit, isFlatItemLayoutEquivalent, resolveItemCacheKey as defaultResolveItemCacheKey,
 } from "@/lib/community/messages/message-list-height-key"
 import {
-  COMMUNITY_VIRTUALIZER_REACT_OPTIONS, invalidateVirtualizerMeasurements,
+  COMMUNITY_VIRTUALIZER_REACT_OPTIONS, invalidateVirtualizerMeasurements, isHiddenLeadingItem,
   measureCommunityVirtualizerElementWithStatus, observeCommunityVirtualizerRect,
   premeasureConnectedVirtualNodes, prepositionCommitVirtualRow, pruneDisconnectedItemKeys,
   readCommunityVirtualizerElementSize, readVirtualizerHoldOffset, reconcileUnmountedBucketSizes,
@@ -31,10 +31,6 @@ type MessageListHeightCacheAdapter = {
   getCachedItemSize?: (scopeKey: string, itemKey: string, viewportWidth?: number) => number | undefined
   getInitialObservedScrollRect?: (scopeKey: string) => { width: number; height: number; exact?: boolean } | null
   recordObservedScrollRect?: (scopeKey: string, width: number, height: number) => void
-}
-
-function isHiddenLeadingItem(item: FlatItem | undefined): boolean {
-  return Boolean(item?.kind === "leading" && (item.hidden || item.leadingState === "hidden"))
 }
 
 const COMPACT_INITIAL_STEPS = [2, 6] as const
@@ -731,7 +727,8 @@ export function useMessageListVirtualizer({
         && itemsRef.current[prevLen - 1]?.key === prevItemsRef.current[prevLen - 1]?.key
       const isScrollStepMount = isDetached && isSameItemsMount && pendingNodes.length <= 4
         && scrollOffset !== null && scrollOffset > 0 && hasObservedRect
-      const isWarmMount = hasWarmTailCache || switchedScope || hadPreviousScopeRef.current || compactOverscan
+      const isWarmOrColdSwitchMount =
+        hasWarmTailCache || switchedScope || hadPreviousScopeRef.current || compactOverscan || coldDesktopSwitchOnMount
       const isColdWarmupBatch = coldDesktopSwitchOnMount && !coldSwitchExpandedRef.current && !isDetached
       if (isColdWarmupBatch && !isFirstRowBatchForScope && warmSwitchOverscanReady) coldSwitchExpandedRef.current = true
       const canDeferInitialRowRead = ((deferInitialRowRead && !hasExplicitJumpTarget) || coldDesktopSwitchOnMount) && (isFirstRowBatchForScope || isColdWarmupBatch)
@@ -758,7 +755,7 @@ export function useMessageListVirtualizer({
               else if (
                 (isPureTailAppend && idx >= prevLen)
                 || isOffscreen
-                || (isWarmMount && (isFirstRowBatchForScope || (isSameItemsMount && !isDetached)))
+                || (isWarmOrColdSwitchMount && (isFirstRowBatchForScope || (isSameItemsMount && !isDetached)))
                 || canDeferInitialRowRead
               ) {
                 const existingMeasured = virtualizer.itemSizeCache.get(item.key)
