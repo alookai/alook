@@ -661,7 +661,7 @@ jobs:
           Developer ID signed, hardened-runtime enabled, notarized, stapled, and Gatekeeper verified.
 
           ### Windows
-          [.exe Installer](${base}/Alook_${VERSION}_x64-setup.exe) | [.msi](${base}/Alook_${VERSION}_x64_en-US.msi)
+          [.exe Installer](${base}/Alook_${VERSION}_x64-setup.exe)
 
           Authenticode signed (MEMODB PTE. LTD.) with SHA-256 and an RFC 3161 timestamp. Embedded application executables and exact-byte updater signatures are verified before publication.
 

@@ -8,7 +8,6 @@ export const DOWNLOAD_TARGETS = [
   { id: "mac-arm", platform: "macos", label: "Apple Silicon", format: "DMG", suffix: "_aarch64.dmg" },
   { id: "mac-intel", platform: "macos", label: "Intel", format: "DMG", suffix: "_x64.dmg" },
   { id: "windows-exe", platform: "windows", label: "Windows x64", format: "EXE", suffix: "_x64-setup.exe" },
-  { id: "windows-msi", platform: "windows", label: "Windows x64", format: "MSI", suffix: "_x64_en-US.msi" },
   { id: "linux-deb", platform: "linux", label: "Debian / Ubuntu · x64", format: "DEB", suffix: "_amd64.deb" },
   { id: "linux-rpm", platform: "linux", label: "Fedora / RHEL · x64", format: "RPM", suffix: ".x86_64.rpm" },
   { id: "linux-appimage", platform: "linux", label: "Linux x64", format: "AppImage", suffix: "_amd64.AppImage" },
@@ -83,6 +82,6 @@ export function currentDownloadTargets(environment: DownloadEnvironment): Downlo
     return architecture === "unknown" ? ["linux-appimage", "linux-arm64-appimage"] : []
   }
   if (architecture === "arm64" || architecture === "unsupported") return []
-  if (platform === "windows") return ["windows-exe", "windows-msi"]
+  if (platform === "windows") return ["windows-exe"]
   return []
 }

@@ -102,10 +102,10 @@ describe.skipIf(!hasPowerShell)("actual Windows staged installer verifier (requi
     expect(result.stdout + result.stderr).toMatch(/Authenticode|signtool/i)
   })
 
-  it.each(["x64-setup.exe", "x64_en-US.msi"])("rejects tampered %s even if its manifest digest was updated", async suffix => {
+  it("rejects tampered x64-setup.exe even if its manifest digest was updated", async () => {
     const fixture = await createAllStages()
     const stage = join(fixture.stages, "desktop-release-windows-x86_64")
-    const name = `Alook_${version}_${suffix}`
+    const name = `Alook_${version}_x64-setup.exe`
     const data = Buffer.from("tampered installer bytes")
     writeFileSync(join(stage, "files", name), data)
     const path = join(stage, "manifest.json")
@@ -218,7 +218,15 @@ describe.skipIf(!hasPowerShell)("Windows Azure Artifact Signing PowerShell helpe
         SignerCertificate = [PSCustomObject]@{ SubjectName = $subject }
         TimeStamperCertificate = [PSCustomObject]@{ Subject = "CN=Microsoft Timestamp" }
       }
-      Assert-AuthenticodeVerificationResult -Signature $sig -SignToolOutput "${validOutput}" -SignToolExitCode 0 -Label "msi" -ExpectedCommonName "MEMODB PTE. LTD." -ExpectedOrganization "MEMODB PTE. LTD."
+      $verifyArgs = @{
+        Signature = $sig
+        SignToolOutput = "${validOutput}"
+        SignToolExitCode = 0
+        Label = "nsis"
+        ExpectedCommonName = "MEMODB PTE. LTD."
+        ExpectedOrganization = "MEMODB PTE. LTD."
+      }
+      Assert-AuthenticodeVerificationResult @verifyArgs
     `
     const valid = runPwsh(validScript)
     expect(valid.status, valid.output).toBe(0)
@@ -253,7 +261,7 @@ describe.skipIf(!hasPowerShell)("Windows Azure Artifact Signing PowerShell helpe
     expect(notSigned.status).not.toBe(0)
     expect(notSigned.output).toContain("Authenticode status is NotSigned")
 
-    const signtoolFailed = runPwsh(validScript.replace("-SignToolExitCode 0", "-SignToolExitCode 1"))
+    const signtoolFailed = runPwsh(validScript.replace("SignToolExitCode = 0", "SignToolExitCode = 1"))
     expect(signtoolFailed.status).not.toBe(0)
     expect(signtoolFailed.output).toContain("signtool verify /pa rejected")
 
@@ -276,9 +284,15 @@ describe.skipIf(!hasPowerShell)("Windows Azure Artifact Signing PowerShell helpe
       $release = '${releaseRoot}'
       $temp = '${tempRoot}'
       if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $release 'alook-desktop.exe'))) { throw 'main exe rejected' }
-      if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $release 'bundle\\msi\\Alook_0.1.110_x64_en-US.msi'))) { throw 'msi rejected' }
+      $retiredMsi = Join-Path $release 'bundle\\msi\\Alook_0.1.110_x64_en-US.msi'
+      if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath $retiredMsi) {
+        throw 'retired msi accepted'
+      }
       if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $release 'bundle\\nsis\\Alook_0.1.110_x64-setup.exe'))) { throw 'nsis rejected' }
-      if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $release 'wix\\x64\\wix\\WixUIExtension.dll'))) { throw 'wix dll rejected' }
+      $retiredWix = Join-Path $release 'wix\\x64\\wix\\WixUIExtension.dll'
+      if (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath $retiredWix) {
+        throw 'retired wix dll accepted'
+      }
       if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp 'nstA1B2.tmp'))) { throw 'nsis temp nstA1B2.tmp rejected' }
       if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp 'nstf.tmp'))) { throw 'nsis temp nstf.tmp rejected' }
       if (-not (Test-AllowedWindowsSigningTarget -ReleaseRoot $release -TempRoot $temp -TargetPath (Join-Path $temp 'nst09af.tmp'))) { throw 'nsis temp nst09af.tmp rejected' }
@@ -486,7 +500,7 @@ describe("desktop release artifact staging", () => {
     }
   })
 
-  it("aggregates all fifteen updater keys deterministically", async () => {
+  it("aggregates all thirteen updater keys deterministically", async () => {
     const fixture = await createAllStages()
     const firstOutput = join(fixture.directory, "output-a")
     const first = await aggregateStages({
@@ -615,6 +629,9 @@ describe("desktop release artifact staging", () => {
     expect(() => assertPublishableRelease({ releaseJsonPath, expectedTag: "v1.2.4" })).toThrow("Release tag mismatch")
 
     writeRelease("v1.2.3", [`Alook_${version}_x64-setup.exe`, `Alook_${version}_x64-setup.exe.sig`])
+    expect(() => assertPublishableRelease({ releaseJsonPath, expectedTag: "v1.2.3" })).toThrow("must start empty")
+
+    writeRelease("v1.2.3", [`Alook_${version}_x64_en-US.msi`])
     expect(() => assertPublishableRelease({ releaseJsonPath, expectedTag: "v1.2.3" })).toThrow("must start empty")
 
     writeRelease("v1.2.3", [`Alook_${version}_arm64.deb`])

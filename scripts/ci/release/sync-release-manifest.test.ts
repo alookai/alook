@@ -39,7 +39,6 @@ function makeDesktopAssets(version: string) {
     `Alook_${version}_aarch64.AppImage`,
     `Alook_${version}_arm64.deb`,
     `Alook-${version}-1.aarch64.rpm`,
-    `Alook_${version}_x64_en-US.msi`,
     `Alook_${version}_x64-setup.exe`,
   ]
   const updaterAssets = updaterNames.flatMap((name) => [
@@ -85,11 +84,11 @@ describe("sync-release-manifest builder", () => {
     })
 
     expect(manifest.schemaVersion).toBe(1)
-    expect(manifest.installers).toHaveLength(11)
+    expect(manifest.installers).toHaveLength(10)
     expect(manifest.installers.every((item) => item.version === "0.1.74")).toBe(true)
     expect(manifest.desktopUpdater?.version).toBe("0.1.74")
-    expect(Object.keys(manifest.desktopUpdater?.platforms ?? {})).toHaveLength(10)
-    expect(fetchSignature).toHaveBeenCalledTimes(10)
+    expect(Object.keys(manifest.desktopUpdater?.platforms ?? {})).toHaveLength(9)
+    expect(fetchSignature).toHaveBeenCalledTimes(9)
 
     // Cross-validate against the exact web runtime schema validator!
     const validated = validateReleaseManifest(manifest)

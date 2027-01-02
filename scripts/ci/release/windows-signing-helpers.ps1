@@ -225,9 +225,7 @@ function Test-AllowedWindowsSigningTarget {
         $allowedReleasePatterns = @(
             '^alook-desktop\.exe$',
             '^alook-cli-shim\.exe$',
-            '^bundle\\msi\\Alook_[0-9]+\.[0-9]+\.[0-9]+_x64_en-US\.msi$',
             '^bundle\\nsis\\Alook_[0-9]+\.[0-9]+\.[0-9]+_x64-setup\.exe$',
-            '^wix\\x64\\wix\\Wix[A-Za-z0-9_]+\.dll$',
             '^nsis\\x64\\Plugins\\x86-unicode\\(?:additional\\)?[A-Za-z0-9_]+\.dll$'
         )
         foreach ($pattern in $allowedReleasePatterns) {

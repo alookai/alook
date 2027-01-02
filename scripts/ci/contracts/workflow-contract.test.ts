@@ -145,7 +145,13 @@ const desktopConfig = JSON.parse(
     security?: { csp?: string | null; capabilities?: Array<string | Record<string, unknown>> }
   }
   bundle?: { createUpdaterArtifacts?: boolean | string; windows?: Record<string, unknown> }
-  plugins?: { updater?: { endpoints?: string[] } }
+  plugins?: {
+    updater?: {
+      endpoints?: string[]
+      allowDowngrades?: boolean
+      requireSignedVersion?: boolean
+    }
+  }
 }
 type ExternalLinksCapability = {
   identifier: string
@@ -188,6 +194,21 @@ const desktopLinuxConfig = JSON.parse(
     }
   }
 }
+const desktopWindowsConfig = JSON.parse(
+  readFileSync(resolve(import.meta.dirname, "../../../src/desktop/src-tauri/tauri.windows.conf.json"), "utf8"),
+) as {
+  bundle?: {
+    targets?: string[] | string
+    windows?: {
+      allowDowngrades?: boolean
+      nsis?: { installerHooks?: string }
+    }
+  }
+}
+const desktopWindowsHooks = readFileSync(
+  resolve(import.meta.dirname, "../../../src/desktop/src-tauri/windows/hooks.nsh"),
+  "utf8",
+)
 const desktopIosConfig = JSON.parse(
   readFileSync(resolve(import.meta.dirname, "../../../src/desktop/src-tauri/tauri.ios.conf.json"), "utf8"),
 ) as { identifier?: string }
@@ -2238,11 +2259,13 @@ describe("Desktop updater release", () => {
     expect(binaryUpload).toBeLessThan(metadataUpload)
   })
 
-  it("builds exact self-contained updater assets and one deterministic fifteen-key latest.json", () => {
+  it("builds exact self-contained updater assets and one deterministic thirteen-key latest.json", () => {
     expect(desktopConfig.bundle?.createUpdaterArtifacts).toBe(true)
     expect(desktopConfig.plugins?.updater?.endpoints).toEqual([
       "https://alook.ai/api/desktop/update/{{target}}/{{arch}}/{{current_version}}?bundle_type={{bundle_type}}",
     ])
+    expect(desktopConfig.plugins?.updater?.allowDowngrades).toBe(false)
+    expect(desktopConfig.plugins?.updater?.requireSignedVersion).toBe(true)
     expect(desktopReleaseWorkflow).toContain("TAURI_SIGNING_PRIVATE_KEY:")
     expect(desktopReleaseWorkflow).toContain("ubuntu-22.04-arm")
     expect(desktopReleaseWorkflow).toContain("aarch64-unknown-linux-gnu")
@@ -2252,8 +2275,10 @@ describe("Desktop updater release", () => {
     expect(desktopReleaseWorkflow).toContain("Alook-${VERSION}-1.aarch64.rpm")
     expect(desktopReleaseWorkflow).toContain("Alook_${VERSION}_aarch64.AppImage")
     expect(desktopReleaseWorkflow).not.toContain("v1Compatible")
+    expect(desktopReleaseWorkflow).not.toContain("_x64_en-US.msi")
     expect(desktopReleaseArtifacts).not.toContain(".nsis.zip")
     expect(desktopReleaseArtifacts).not.toContain(".msi.zip")
+    expect(desktopReleaseArtifacts).not.toContain('"windows-x86_64-msi"')
     for (const platform of [
       "darwin-aarch64",
       "darwin-aarch64-app",
@@ -2267,8 +2292,6 @@ describe("Desktop updater release", () => {
       "linux-x86_64-appimage",
       "linux-x86_64-deb",
       "linux-x86_64-rpm",
-      "windows-x86_64",
-      "windows-x86_64-msi",
       "windows-x86_64-nsis",
     ]) {
       expect(desktopReleaseArtifacts).toContain(`"${platform}"`)
@@ -2280,10 +2303,32 @@ describe("Desktop updater release", () => {
     expect(releaseManifestLib).toContain('"linux-aarch64-appimage"')
     expect(releaseManifestLib).toContain('"linux-aarch64-deb"')
     expect(releaseManifestLib).toContain('"linux-aarch64-rpm"')
-    expect(releaseManifestLib).toContain('"windows-x86_64-msi"')
     expect(releaseManifestLib).toContain('"windows-x86_64-nsis"')
     expect(desktopUpdateRoute).toContain("isDesktopUpdaterPlatformKey")
     expect(desktopUpdateRoute).toContain("readReleaseManifestFromKv")
+  })
+
+  it("keeps Windows NSIS-only bundle targets, downgrade block, and hooks.nsh safety invariants locked", async () => {
+    const { REQUIRED_PLATFORM_KEYS, targetSpec } = await import("../release/desktop-release-artifacts.mjs")
+    expect(REQUIRED_PLATFORM_KEYS).toHaveLength(13)
+    expect(REQUIRED_PLATFORM_KEYS).not.toContain("windows-x86_64")
+    expect(REQUIRED_PLATFORM_KEYS).not.toContain("windows-x86_64-msi")
+    expect(desktopWindowsConfig.bundle?.targets).toEqual(["nsis"])
+    expect(desktopWindowsConfig.bundle?.windows?.allowDowngrades).toBe(false)
+    expect(desktopWindowsConfig.bundle?.windows?.nsis?.installerHooks).toBe("windows/hooks.nsh")
+    const windowsSpecSources = targetSpec("windows-x86_64", "0.1.110")
+      .filter((entry) => !entry.roles.includes("signature"))
+      .map((entry) => entry.source.split("/")[1])
+    expect(windowsSpecSources).toEqual(["nsis"])
+    expect(desktopWindowsHooks).not.toMatch(/\bwmic\b/i)
+    expect(desktopWindowsHooks).not.toContain('RMDir /r "$INSTDIR"')
+    expect(desktopWindowsHooks).toContain("!macro NSIS_HOOK_PREINSTALL")
+    expect(desktopWindowsHooks).toContain("!macro NSIS_HOOK_POSTUNINSTALL")
+    expect(desktopWindowsHooks).toContain("$UpdateMode <> 1")
+    expect(desktopWindowsHooks).toContain("StartupApproved\\Run")
+    expect(desktopWindowsHooks).toContain("/TIMEOUT=")
+    expect(desktopWindowsHooks).toContain("WriteErrorToConsole")
+    expect(desktopWindowsHooks).toContain('RMDir "$INSTDIR"')
   })
 
   it("keeps Linux desktop bundle targets aligned with release artifacts and excludes pacman", async () => {
@@ -2531,11 +2576,11 @@ describe("Desktop updater release", () => {
       "MEMODB PTE. LTD.",
       "alook-desktop.exe",
       "alook-cli-shim.exe",
-      "Assert-EmbeddedMainExecutable -Installer $msi",
       "Assert-EmbeddedMainExecutable -Installer $nsis",
       "if ($executables.Count -ne 1)",
       "if ($shims.Count -ne 1)",
     ])
+    expect(desktopWindowsVerifier).not.toContain("Assert-EmbeddedMainExecutable -Installer $msi")
     expect(desktopWindowsVerifier).not.toContain("not Authenticode code-signed")
 
     expect(ciWorkflow).toContain(

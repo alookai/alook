@@ -60,10 +60,10 @@ describe("public installer selection", () => {
 
   it("falls back per actual missing format rather than guessing an asset URL", () => {
     const newest = release("1.1.0")
-    newest.assets = newest.assets.filter((item) => !item.name.endsWith(".msi") && !item.name.endsWith(".apk"))
+    newest.assets = newest.assets.filter((item) => !item.name.endsWith(".rpm") && !item.name.endsWith(".apk"))
     const result = selectDownloadInstallers([newest, release("1.0.0")])
     expect(result.find((item) => item.id === "windows-exe")?.version).toBe("1.1.0")
-    expect(result.find((item) => item.id === "windows-msi")?.version).toBe("1.0.0")
+    expect(result.find((item) => item.id === "linux-rpm")?.version).toBe("1.0.0")
     expect(result.find((item) => item.id === "android-apk")?.version).toBe("1.0.0")
     expect(selectDownloadInstallers([{ ...newest, assets: [] }])).toEqual([])
   })

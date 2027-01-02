@@ -21,7 +21,6 @@ export const DOWNLOAD_TARGETS = [
   { id: "mac-arm", platform: "macos", suffix: "_aarch64.dmg" },
   { id: "mac-intel", platform: "macos", suffix: "_x64.dmg" },
   { id: "windows-exe", platform: "windows", suffix: "_x64-setup.exe" },
-  { id: "windows-msi", platform: "windows", suffix: "_x64_en-US.msi" },
   { id: "linux-deb", platform: "linux", suffix: "_amd64.deb" },
   { id: "linux-rpm", platform: "linux", suffix: ".x86_64.rpm" },
   { id: "linux-appimage", platform: "linux", suffix: "_amd64.AppImage" },
@@ -64,17 +63,9 @@ export const DESKTOP_UPDATER_PLATFORM_SPECS = {
     suffix: ".rpm",
     architecture: /(?:^|[._-])(?:aarch64|arm64)(?:[._-]|$)/i,
   },
-  "windows-x86_64-msi": {
-    suffix: ".msi",
-    architecture: /(?:^|[._-])(?:x64|x86_64)(?:[._-]|$)/i,
-  },
   "windows-x86_64-nsis": {
     suffix: "-setup.exe",
     architecture: /(?:^|[._-])(?:x64|x86_64)(?:[._-]|$)/i,
-  },
-  "windows-aarch64-msi": {
-    suffix: ".msi",
-    architecture: /(?:^|[._-])(?:aarch64|arm64)(?:[._-]|$)/i,
   },
   "windows-aarch64-nsis": {
     suffix: "-setup.exe",

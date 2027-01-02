@@ -3,8 +3,8 @@ use crate::macos_app_install_core::{
     is_prompt_eligible_location, parse_hdiutil_info_plist, parse_info_plist_xml,
     read_bundle_info_from_dir, resolve_app_bundle, resolve_install_target,
     select_verified_alook_dmg_targets, should_retry_detach, should_run_install_lifecycle,
-    verify_staged_bundle, BundleInfo, DiskImageInfo, InstallTarget, APP_BUNDLE_NAME,
-    DETACH_RETRY_DELAYS,
+    verify_replaceable_dest_bundle, verify_staged_bundle, BundleInfo, DiskImageInfo,
+    InstallTarget, APP_BUNDLE_NAME, DETACH_RETRY_DELAYS,
 };
 use objc2::{
     msg_send,
@@ -192,6 +192,11 @@ fn perform_move_and_relaunch(
     expected_bundle_id: &str,
 ) -> Result<RelaunchOutcome, String> {
     if fs::symlink_metadata(&target.dest_bundle).is_ok() {
+        verify_replaceable_dest_bundle(
+            &target.dest_bundle,
+            expected_bundle_id,
+            parse_bundle_info_bytes,
+        )?;
         terminate_running_target_instances(&target.dest_bundle, expected_bundle_id)?;
     }
 
@@ -204,6 +209,10 @@ fn perform_move_and_relaunch(
             verify_staged_bundle(stage, expected_bundle_id, parse_bundle_info_bytes)?;
             clear_quarantine_best_effort(stage);
             Ok(())
+        },
+        |existing| {
+            verify_replaceable_dest_bundle(existing, expected_bundle_id, parse_bundle_info_bytes)
+                .map(|_| ())
         },
     )?;
 
@@ -591,6 +600,76 @@ mod tests {
         assert_eq!(parsed.bundle_identifier, "ai.alook.desktop");
         assert_eq!(parsed.executable.as_deref(), Some("Alook"));
         assert_eq!(parsed.short_version.as_deref(), Some("0.1.96"));
+
+        let temp = tempfile::tempdir().unwrap();
+        let target_dir = temp.path().join("Applications");
+        let source = temp.path().join("Source.app");
+        let dest = target_dir.join(APP_BUNDLE_NAME);
+        fs::create_dir_all(source.join("Contents/MacOS")).unwrap();
+        fs::write(source.join("Contents/Info.plist"), &binary_bytes).unwrap();
+        fs::write(source.join("Contents/MacOS/Alook"), b"new-bin").unwrap();
+
+        let foreign_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.other.alook</string>
+  <key>CFBundleExecutable</key><string>Other</string>
+</dict></plist>"#;
+        let foreign_obj = unsafe {
+            NSPropertyListSerialization::propertyListWithData_options_format_error(
+                &NSData::with_bytes(foreign_xml),
+                NSPropertyListMutabilityOptions::Immutable,
+                std::ptr::null_mut(),
+            )
+        }
+        .unwrap();
+        let foreign_bplist = unsafe {
+            NSPropertyListSerialization::dataWithPropertyList_format_options_error(
+                &foreign_obj,
+                NSPropertyListFormat::BinaryFormat_v1_0,
+                0,
+            )
+        }
+        .unwrap()
+        .to_vec();
+        assert!(foreign_bplist.starts_with(b"bplist"));
+        fs::create_dir_all(dest.join("Contents/MacOS")).unwrap();
+        fs::write(dest.join("Contents/Info.plist"), &foreign_bplist).unwrap();
+        fs::write(dest.join("Contents/MacOS/Other"), b"keep-me").unwrap();
+
+        let rejected = install_bundle_atomically(
+            &source,
+            &target_dir,
+            APP_BUNDLE_NAME,
+            copy_bundle_with_ditto,
+            |stage| {
+                verify_staged_bundle(stage, "ai.alook.desktop", parse_bundle_info_bytes)
+                    .map(|_| ())
+            },
+            |existing| {
+                verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_bundle_info_bytes)
+                    .map(|_| ())
+            },
+        );
+        assert!(rejected.is_err());
+        assert_eq!(fs::read(dest.join("Contents/MacOS/Other")).unwrap(), b"keep-me");
+
+        fs::write(dest.join("Contents/Info.plist"), &binary_bytes).unwrap();
+        let replaced = install_bundle_atomically(
+            &source,
+            &target_dir,
+            APP_BUNDLE_NAME,
+            copy_bundle_with_ditto,
+            |stage| {
+                verify_staged_bundle(stage, "ai.alook.desktop", parse_bundle_info_bytes)
+                    .map(|_| ())
+            },
+            |existing| {
+                verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_bundle_info_bytes)
+                    .map(|_| ())
+            },
+        );
+        assert!(replaced.is_ok());
+        assert_eq!(fs::read(dest.join("Contents/MacOS/Alook")).unwrap(), b"new-bin");
     }
 
     #[test]
@@ -712,6 +791,10 @@ mod tests {
                 verify_staged_bundle(stage, "ai.alook.desktop", parse_bundle_info_bytes)?;
                 clear_quarantine_best_effort(stage);
                 Ok(())
+            },
+            |existing| {
+                verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_bundle_info_bytes)
+                    .map(|_| ())
             },
         )
         .unwrap();
@@ -988,6 +1071,10 @@ mod tests {
                 verify_staged_bundle(stage, "ai.alook.desktop", parse_bundle_info_bytes)?;
                 clear_quarantine_best_effort(stage);
                 Ok(())
+            },
+            |existing| {
+                verify_replaceable_dest_bundle(existing, "ai.alook.desktop", parse_bundle_info_bytes)
+                    .map(|_| ())
             },
         )
         .unwrap();

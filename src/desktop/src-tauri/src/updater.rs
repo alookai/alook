@@ -194,11 +194,12 @@ fn should_trigger_wake_or_reconnect(
 
 fn can_install_silently_on_quit(
     target_os: &str,
+    windows_is_nsis: bool,
     macos_bundle_writable: bool,
     linux_is_appimage: bool,
 ) -> bool {
     match target_os {
-        "windows" => true,
+        "windows" => windows_is_nsis,
         "macos" => macos_bundle_writable,
         "linux" => linux_is_appimage,
         _ => false,
@@ -239,7 +240,11 @@ fn is_macos_bundle_writable(bundle: &Path) -> bool {
 fn current_platform_allows_silent_quit_install() -> bool {
     #[cfg(target_os = "windows")]
     {
-        can_install_silently_on_quit("windows", false, false)
+        let is_nsis = matches!(
+            tauri::utils::platform::bundle_type(),
+            Some(tauri::utils::config::BundleType::Nsis)
+        );
+        can_install_silently_on_quit("windows", is_nsis, false, false)
     }
     #[cfg(target_os = "macos")]
     {
@@ -247,16 +252,16 @@ fn current_platform_allows_silent_quit_install() -> bool {
             .ok()
             .and_then(|exe| macos_app_bundle_path(&exe))
             .is_some_and(|bundle| is_macos_bundle_writable(&bundle));
-        can_install_silently_on_quit("macos", writable, false)
+        can_install_silently_on_quit("macos", false, writable, false)
     }
     #[cfg(target_os = "linux")]
     {
         let is_appimage = std::env::var_os("APPIMAGE").is_some_and(|value| !value.is_empty());
-        can_install_silently_on_quit("linux", false, is_appimage)
+        can_install_silently_on_quit("linux", false, false, is_appimage)
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
-        can_install_silently_on_quit(std::env::consts::OS, false, false)
+        can_install_silently_on_quit(std::env::consts::OS, false, false, false)
     }
 }
 
