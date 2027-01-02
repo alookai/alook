@@ -509,13 +509,35 @@ describe("reply-delay reminder end-to-end (live CredentialProxy HTTP + createDae
     await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(0));
     await prevClosed;
 
-    // 4. local commit --reset via CredentialProxy
+    // 4. local commit --reset via CredentialProxy (non-pooled http.request closes TCP deterministically on Windows)
     await arm("commit --reset");
     prevClosed = h.mainSessions.at(-1)!.closed;
-    const commitRes = await h.proxy("POST", LOCAL_MEMORY_COMMIT_PATH, { log: "distilled", reset: true }, {
-      connection: "close",
+    const commitStatus = await new Promise<number>((resolve, reject) => {
+      const payload = JSON.stringify({ log: "distilled", reset: true });
+      const u = new URL(LOCAL_MEMORY_COMMIT_PATH, h.daemon.proxyUrl);
+      const req = http.request(
+        {
+          hostname: u.hostname,
+          port: u.port,
+          path: u.pathname,
+          method: "POST",
+          agent: false,
+          headers: {
+            authorization: `Bearer ${h.getMainVoucher()}`,
+            "content-type": "application/json",
+            "content-length": String(Buffer.byteLength(payload)),
+            connection: "close",
+          },
+        },
+        (res) => {
+          res.resume();
+          res.once("end", () => resolve(res.statusCode ?? 0));
+        },
+      );
+      req.once("error", reject);
+      req.end(payload);
     });
-    expect(commitRes.status).toBe(200);
+    expect(commitStatus).toBe(200);
     await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(0));
     await prevClosed;
 
