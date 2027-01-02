@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { CancelledError } from "@tanstack/react-query"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
@@ -6,8 +6,16 @@ import {
   captureMachinesPublication,
   firstOnlineMachineWithoutHealthyRuntime,
   hasHealthyRuntime,
+  lastBotAgentStorageKey,
   needsAgentOnOnlineMachines,
+  pickPreferredRuntimeSelection,
+  preferredHealthyRuntimeId,
   publishMachines,
+  readLastBotAgentPreferences,
+  resolveSavedRuntimeCombo,
+  saveLastBotAgentSelection,
+  selectRuntimeWithSavedCombo,
+  type BotRuntimeOption,
 } from "./machines"
 import { retireCommunityAccount } from "../account-cache-lifecycle"
 import type { MachinesResponse } from "@/hooks/community/use-machines"
@@ -158,5 +166,155 @@ describe("healthy runtime and needs-agent machine helpers", () => {
       "m-online-empty",
     )
     expect(firstOnlineMachineWithoutHealthyRuntime([offlineEmpty, onlineHealthy])).toBeNull()
+  })
+})
+
+function stubLocalStorage(overrides?: Partial<Storage>) {
+  const store = new Map<string, string>()
+  const storage: Storage = {
+    get length() { return store.size },
+    clear: () => store.clear(),
+    key: (index) => [...store.keys()][index] ?? null,
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => { store.set(key, String(value)) },
+    removeItem: (key) => { store.delete(key) },
+    ...overrides,
+  }
+  vi.stubGlobal("window", { localStorage: storage })
+  return { store, storage }
+}
+
+describe("last selected bot agent preferences", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("is SSR-safe when window is undefined and ignores blank account/runtime ids", () => {
+    expect(readLastBotAgentPreferences("acct-1")).toEqual({})
+    expect(() => saveLastBotAgentSelection("acct-1", "codex-cli", { model: "gpt-5.4" })).not.toThrow()
+
+    const { store } = stubLocalStorage()
+    expect(readLastBotAgentPreferences("")).toEqual({})
+    saveLastBotAgentSelection("", "codex-cli", { model: "gpt-5.4" })
+    saveLastBotAgentSelection("acct-1", "   ", { model: "gpt-5.4" })
+    expect(store.size).toBe(0)
+  })
+
+  it("persists per-agent combos per account, preserves sibling runtimes, and isolates accounts", () => {
+    stubLocalStorage()
+    expect(lastBotAgentStorageKey("acct/a b")).toBe("community:lastBotAgent:acct%2Fa%20b")
+
+    saveLastBotAgentSelection("acct-a", "codex-cli", { model: " gpt-5.4 ", reasoningEffort: "high" })
+    saveLastBotAgentSelection("acct-a", "claude", { model: "claude-opus-4-5", reasoningEffort: "medium" })
+    saveLastBotAgentSelection("acct-b", "claude", { model: "claude-sonnet-4-5", reasoningEffort: "low" })
+
+    expect(readLastBotAgentPreferences("acct-a")).toEqual({
+      lastRuntime: "claude",
+      byRuntime: {
+        "codex-cli": { model: "gpt-5.4", reasoningEffort: "high" },
+        claude: { model: "claude-opus-4-5", reasoningEffort: "medium" },
+      },
+    })
+    expect(readLastBotAgentPreferences("acct-b")).toEqual({
+      lastRuntime: "claude",
+      byRuntime: {
+        claude: { model: "claude-sonnet-4-5", reasoningEffort: "low" },
+      },
+    })
+  })
+
+  it("tolerates malformed JSON, non-object entries, and storage read/write throws", () => {
+    const { store } = stubLocalStorage()
+    const key = lastBotAgentStorageKey("acct-1")
+    store.set(key, "{not-json")
+    expect(readLastBotAgentPreferences("acct-1")).toEqual({})
+
+    store.set(key, JSON.stringify(["unexpected-array"]))
+    expect(readLastBotAgentPreferences("acct-1")).toEqual({})
+
+    store.set(key, JSON.stringify({
+      lastRuntime: "   ",
+      byRuntime: {
+        "": { model: "x" },
+        bad: "not-an-object",
+        good: { model: "gpt-5.4", reasoningEffort: "  " },
+      },
+    }))
+    expect(readLastBotAgentPreferences("acct-1")).toEqual({
+      byRuntime: { good: { model: "gpt-5.4", reasoningEffort: null } },
+    })
+
+    stubLocalStorage({
+      getItem: () => { throw new Error("blocked") },
+      setItem: () => { throw new Error("quota") },
+    })
+    expect(readLastBotAgentPreferences("acct-1")).toEqual({})
+    expect(() => saveLastBotAgentSelection("acct-1", "claude", { model: null })).not.toThrow()
+  })
+
+  it("picks preferred healthy runtime and validates saved model/effort against catalog", () => {
+    stubLocalStorage()
+    const options: BotRuntimeOption[] = [
+      {
+        id: "claude",
+        unhealthy: false,
+        reasoning: {
+          catalogOrigin: "native_report",
+          updateMode: "live_next_turn",
+          models: [
+            { id: "claude-opus-4-5", supportedReasoningEfforts: [{ value: "medium" }] },
+          ],
+        },
+      },
+      { id: "codex-cli", unhealthy: false },
+      { id: "cursor", unhealthy: true },
+    ]
+
+    expect(preferredHealthyRuntimeId(options, "codex-cli")).toBe("codex-cli")
+    expect(preferredHealthyRuntimeId(options, "cursor")).toBe("claude")
+    expect(preferredHealthyRuntimeId(options, "missing")).toBe("claude")
+    expect(preferredHealthyRuntimeId([{ id: "cursor", unhealthy: true }], "cursor")).toBe("")
+
+    expect(resolveSavedRuntimeCombo(options, "claude", {})).toEqual({
+      model: null,
+      reasoningEffort: null,
+    })
+    expect(resolveSavedRuntimeCombo(options, "claude", {
+      byRuntime: { claude: { model: "claude-opus-4-5", reasoningEffort: "xhigh" } },
+    })).toEqual({
+      model: "claude-opus-4-5",
+      reasoningEffort: null,
+    })
+    expect(resolveSavedRuntimeCombo(options, "claude", {
+      byRuntime: { claude: { model: "--bad model", reasoningEffort: "medium" } },
+    })).toEqual({
+      model: null,
+      reasoningEffort: "medium",
+    })
+    expect(resolveSavedRuntimeCombo(options, "codex-cli", {
+      byRuntime: { "codex-cli": { model: "gpt-5.4", reasoningEffort: null } },
+    })).toEqual({
+      model: "gpt-5.4",
+      reasoningEffort: null,
+    })
+
+    saveLastBotAgentSelection("acct-1", "claude", { model: "claude-opus-4-5", reasoningEffort: "medium" })
+    expect(pickPreferredRuntimeSelection("acct-1", options)).toEqual({
+      runtime: "claude",
+      model: "claude-opus-4-5",
+      reasoningEffort: "medium",
+    })
+    expect(pickPreferredRuntimeSelection("acct-1", [{ id: "cursor", unhealthy: true }])).toEqual({
+      runtime: "",
+      model: null,
+      reasoningEffort: null,
+    })
+
+    saveLastBotAgentSelection("acct-1", "codex-cli", { model: "gpt-5.4", reasoningEffort: "high" })
+    expect(selectRuntimeWithSavedCombo("acct-1", options, "claude")).toEqual({
+      model: "claude-opus-4-5",
+      reasoningEffort: "medium",
+    })
+    expect(readLastBotAgentPreferences("acct-1").lastRuntime).toBe("claude")
   })
 })

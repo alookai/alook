@@ -68,6 +68,7 @@ type PreAuthClearedKey = Extract<(typeof LOCAL_STORAGE_EXEMPTIONS)[number], { ki
 
 export const ACCOUNT_SCOPED_PREFIXES = [
   "community:lastChannel:",
+  "community:lastBotAgent:",
   "community:lastRoute:",
   "community:recentRoutes:",
   "community:collapsedCategories:",

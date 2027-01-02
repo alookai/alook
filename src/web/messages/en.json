@@ -2105,6 +2105,7 @@
   "community_bots_runtime_codex_auto": "Codex (automatic)",
   "community_bots_runtime_cursor_builtin": "Cursor (Built-in)",
   "community_bots_runtime_empty_hint": "No AI agents found on this machine. Install Claude Code, Codex, Cursor, or OpenCode, then restart Alook.",
+  "community_bots_runtime_hidden_unavailable": "{count} unavailable on this machine",
   "community_bots_runtime_install_brew": "Installed via Homebrew",
   "community_bots_runtime_install_native": "Installed natively",
   "community_bots_runtime_install_npm": "Installed via npm",

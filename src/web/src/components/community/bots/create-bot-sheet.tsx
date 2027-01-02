@@ -18,7 +18,15 @@ import {
 } from "#paraglide/messages/community_channels_dm_mention_creating"
 import { community_social_profile_open_dm } from "#paraglide/messages/community_social_profile_open_dm"
 import { BotMachineField } from "./bot-machine-field"
-import { normalizeRuntimes, firstHealthyRuntimeId, type MachineSummary } from "@/lib/community/bots/machines"
+import {
+  normalizeRuntimes,
+  pickPreferredRuntimeSelection,
+  readLastBotAgentPreferences,
+  saveLastBotAgentSelection,
+  selectRuntimeWithSavedCombo,
+  type MachineSummary,
+} from "@/lib/community/bots/machines"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 
 import { createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useQueryClient } from "@tanstack/react-query"
@@ -75,6 +83,8 @@ type CreateBotBaseline = {
   avatarImage: string
   machineId: string
   runtime: string
+  model: string | null
+  reasoningEffort: ReasoningEffort | null
 }
 
 /** First online (selectable) machine id, or "" if none. */
@@ -109,6 +119,7 @@ export function CreateBotSheet({
 }) {
   const source = useCommunityViewSource("create-bot", open)
   const client = useQueryClient()
+  const accountId = useOptionalCommunityDbRegistry()?.accountId ?? ""
   const uiHandlers = useUiHandlers()
   const handleOpenChange = (next: boolean) => { if (!next) source.retire(); onOpenChange(next) }
   const { machines } = useMachines()
@@ -129,6 +140,7 @@ export function CreateBotSheet({
     image: INITIAL_AVATAR,
   }))
   const [baseline, setBaseline] = useAtom(useCreateAtom<CreateBotBaseline | null>(null))
+  const [lastUsedRuntime, setLastUsedRuntime] = useAtom(useCreateAtom<string | null>(null))
   const [submitting, setSubmitting] = useAtom(useCreateAtom(false))
   const submittingRef = useRef(false)
   useAvatarDraftPreview(avatarDraft)
@@ -164,6 +176,7 @@ export function CreateBotSheet({
     setReasoningEffort(null)
     setAllowRemoteMachines(true)
     setFieldErrors({})
+    setLastUsedRuntime(readLastBotAgentPreferences(accountId).lastRuntime ?? null)
     setBaseline({
       signal: source.signal,
       name: initialName,
@@ -172,25 +185,14 @@ export function CreateBotSheet({
       avatarImage: initialAvatarImage,
       machineId: "",
       runtime: "",
+      model: null,
+      reasoningEffort: null,
     })
   }, [
-    open,
-    avatarSeed,
-    initialTemplateId,
-    initialization,
-    source.signal,
-    setName,
-    setAvatarDraft,
-    setTemplateId,
-    setAppliedTemplateDescription,
-    setDescription,
-    setMachineId,
-    setRuntime,
-    setModel,
-    setReasoningEffort,
-    setAllowRemoteMachines,
-    setFieldErrors,
-    setBaseline,
+    open, accountId, avatarSeed, initialTemplateId, initialization, source.signal, setName,
+    setAvatarDraft, setTemplateId, setAppliedTemplateDescription, setDescription, setMachineId,
+    setRuntime, setModel, setReasoningEffort, setAllowRemoteMachines, setFieldErrors,
+    setLastUsedRuntime, setBaseline,
   ])
 
   // Auto-select sensible defaults once machine data arrives. useMachines()
@@ -212,17 +214,22 @@ export function CreateBotSheet({
       return
     }
     if (runtime === "") {
-      const next = firstHealthyRuntimeId(runtimeOptions)
-      if (next) {
-        setRuntime(next)
+      const picked = pickPreferredRuntimeSelection(accountId, runtimeOptions)
+      if (picked.runtime) {
+        setRuntime(picked.runtime)
+        setModel(picked.model)
+        setReasoningEffort(picked.reasoningEffort)
         setBaseline((current) =>
           current && current.signal === source.signal && current.runtime === ""
-            ? { ...current, runtime: next }
+            ? { ...current, runtime: picked.runtime, model: picked.model, reasoningEffort: picked.reasoningEffort }
             : current,
         )
       }
     }
-  }, [open, machines, runtimeOptions, machineId, runtime, source.signal, setMachineId, setRuntime, setBaseline])
+  }, [
+    open, accountId, machines, runtimeOptions, machineId, runtime, source.signal,
+    setMachineId, setRuntime, setModel, setReasoningEffort, setBaseline,
+  ])
 
   const selectedTemplate = findBotRoleUiMeta(templateId)
   const hasOnlineMachine = machines.some((m) => isPresenceOnline(m.status))
@@ -240,8 +247,8 @@ export function CreateBotSheet({
       templateId !== baseline.templateId ||
       machineId !== baseline.machineId ||
       runtime !== baseline.runtime ||
-      model !== null ||
-      reasoningEffort !== null ||
+      model !== baseline.model ||
+      reasoningEffort !== baseline.reasoningEffort ||
       !allowRemoteMachines ||
       avatarDraft.kind !== "procedural" ||
       avatarDraft.image !== baseline.avatarImage
@@ -288,18 +295,34 @@ export function CreateBotSheet({
 
   function selectMachine(id: string) {
     setMachineId(id)
-    const nextMachine = machines.find((m) => m.id === id)
-    setRuntime(firstHealthyRuntimeId(normalizeRuntimes(nextMachine)))
-    // A model id is runtime-specific; a machine switch can change the runtime,
-    // so drop any selected model back to Default.
-    setModel(null)
-    setReasoningEffort(null)
+    const picked = pickPreferredRuntimeSelection(accountId, normalizeRuntimes(machines.find((m) => m.id === id)))
+    setRuntime(picked.runtime)
+    setModel(picked.model)
+    setReasoningEffort(picked.reasoningEffort)
     setFieldErrors((prev) => ({ ...prev, machineId: undefined, model: undefined }))
   }
 
   function selectRuntime(id: string) {
+    const combo = selectRuntimeWithSavedCombo(accountId, runtimeOptions, id)
     setRuntime(id)
-    setFieldErrors((prev) => ({ ...prev, runtime: undefined }))
+    setModel(combo.model)
+    setReasoningEffort(combo.reasoningEffort)
+    setFieldErrors((prev) => ({ ...prev, runtime: undefined, model: undefined }))
+  }
+
+  function handleModelChange(nextModel: string | null) {
+    setModel(nextModel)
+    setFieldErrors((prev) => ({ ...prev, model: undefined }))
+    if (runtime) {
+      saveLastBotAgentSelection(accountId, runtime, { model: nextModel, reasoningEffort })
+    }
+  }
+
+  function handleReasoningEffortChange(nextEffort: ReasoningEffort | null) {
+    setReasoningEffort(nextEffort)
+    if (runtime) {
+      saveLastBotAgentSelection(accountId, runtime, { model, reasoningEffort: nextEffort })
+    }
   }
 
   async function submit() {
@@ -337,6 +360,7 @@ export function CreateBotSheet({
         ...(memoryMd !== undefined ? { memoryMd } : {}),
       })
       assert()
+      saveLastBotAgentSelection(accountId, runtime, { model, reasoningEffort })
       if (selectedTemplate && memoryMd !== undefined) {
         trackAnalyticsEvent({
           kind: "feature",
@@ -479,9 +503,11 @@ export function CreateBotSheet({
                 model={model}
                 daemonVersion={selectedMachine?.daemonVersion}
                 reasoningEffort={reasoningEffort}
+                lastUsedRuntime={lastUsedRuntime}
                 onRuntimeChange={selectRuntime}
-                onModelChange={(next) => { setModel(next); setFieldErrors((prev) => ({ ...prev, model: undefined })) }}
-                onReasoningEffortChange={setReasoningEffort}
+                resetModelOnRuntimeChange={false}
+                onModelChange={handleModelChange}
+                onReasoningEffortChange={handleReasoningEffortChange}
                 radioName="bot-runtime"
                 runtimeError={fieldErrors.runtime}
                 modelError={fieldErrors.model ?? liveModelFormatError}

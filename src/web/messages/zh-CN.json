@@ -2105,6 +2105,7 @@
   "community_bots_runtime_codex_auto": "Codex（自动）",
   "community_bots_runtime_cursor_builtin": "Cursor（内置）",
   "community_bots_runtime_empty_hint": "此设备上未检测到 AI Agent。请安装 Claude Code、Codex、Cursor 或 OpenCode，然后重启 Alook。",
+  "community_bots_runtime_hidden_unavailable": "{count} 个在此电脑上暂不可用",
   "community_bots_runtime_install_brew": "通过 Homebrew 安装",
   "community_bots_runtime_install_native": "原生安装",
   "community_bots_runtime_install_npm": "通过 npm 安装",

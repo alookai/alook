@@ -49,7 +49,13 @@ import { BotFormFields, BotRemoteMachinesField } from "./bot-form-fields"
 import { BotRuntimeFields } from "./bot-runtime-fields"
 import { validateBotModel } from "./bot-form-validation"
 import { randomBotName } from "@/lib/community/bots/bot-random-name"
-import { normalizeRuntimes } from "@/lib/community/bots/machines"
+import {
+  normalizeRuntimes,
+  readLastBotAgentPreferences,
+  saveLastBotAgentSelection,
+  selectRuntimeWithSavedCombo,
+} from "@/lib/community/bots/machines"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { isPresenceOnline, requiresExplicitModel, validateRuntimeModelFormat, type ReasoningEffort } from "@alook/shared"
 
 function draftFromBot(bot: BotSummary): AvatarDraft {
@@ -111,6 +117,7 @@ export function EditBotSheet({
   const uiHandlers = useUiHandlers()
   const source = useCommunityViewSource("edit-bot:" + (bot?.id ?? "none"), open && !!bot)
   const client = useQueryClient()
+  const accountId = useOptionalCommunityDbRegistry()?.accountId ?? ""
   const handleOpenChange = (next: boolean) => { if (!next) source.retire(); onOpenChange(next) }
   const [name, setName] = useAtom(useCreateAtom(bot?.name ?? ""))
   const [description, setDescription] = useAtom(useCreateAtom(bot?.description ?? ""))
@@ -119,6 +126,7 @@ export function EditBotSheet({
   const [runtime, setRuntime] = useAtom(useCreateAtom(bot?.runtime ?? ""))
   const [allowRemoteMachines, setAllowRemoteMachines] = useAtom(useCreateAtom(bot?.allowRemoteMachines ?? true))
   const [confirmProviderSwitch, setConfirmProviderSwitch] = useAtom(useCreateAtom(false))
+  const [lastUsedRuntime, setLastUsedRuntime] = useAtom(useCreateAtom<string | null>(null))
   const [nameError, setNameError] = useAtom(useCreateAtom<string | undefined>(undefined))
   const [modelError, setModelError] = useAtom(useCreateAtom<string | undefined>(undefined))
   const [avatarDraft, setAvatarDraft] = useAtom(useCreateAtom<AvatarDraft>(((): AvatarDraft =>
@@ -192,7 +200,12 @@ export function EditBotSheet({
     setNameError(undefined)
     setModelError(undefined)
     setConfirmProviderSwitch(false)
-  }, [open, bot, initialization, setName, setDescription, setModel, setReasoningEffort, setRuntime, setAllowRemoteMachines, setAvatarDraft, setBaseline, setNameError, setModelError, setConfirmProviderSwitch])
+    setLastUsedRuntime(readLastBotAgentPreferences(accountId).lastRuntime ?? null)
+  }, [
+    open, bot, accountId, initialization, setName, setDescription, setModel, setReasoningEffort,
+    setRuntime, setAllowRemoteMachines, setAvatarDraft, setBaseline, setNameError, setModelError,
+    setConfirmProviderSwitch, setLastUsedRuntime,
+  ])
 
   const isSubmitting = update.isPending || uploadBotAvatar.isPending
   const dirty = Boolean(
@@ -262,6 +275,9 @@ export function EditBotSheet({
         ...(remoteMachinesChanged ? { allowRemoteMachines } : {}),
       })
       assert()
+      if (runtimeChanged || modelChanged || reasoningEffortChanged) {
+        saveLastBotAgentSelection(accountId, runtime, { model, reasoningEffort })
+      }
       let avatarFailed = false
       if (avatarDraft.kind === "photo" && avatarDraft.file) {
         try {
@@ -405,15 +421,24 @@ export function EditBotSheet({
                 model={model}
                 daemonVersion={selectedMachine?.daemonVersion}
                 reasoningEffort={reasoningEffort}
+                lastUsedRuntime={lastUsedRuntime}
+                resetModelOnRuntimeChange={false}
                 onRuntimeChange={(next) => {
+                  const combo = selectRuntimeWithSavedCombo(accountId, runtimeOptions, next)
                   setRuntime(next)
+                  setModel(combo.model)
+                  setReasoningEffort(combo.reasoningEffort)
                   setModelError(undefined)
                 }}
                 onModelChange={(next) => {
                   setModel(next)
                   setModelError(undefined)
+                  if (runtime) saveLastBotAgentSelection(accountId, runtime, { model: next, reasoningEffort })
                 }}
-                onReasoningEffortChange={setReasoningEffort}
+                onReasoningEffortChange={(next) => {
+                  setReasoningEffort(next)
+                  if (runtime) saveLastBotAgentSelection(accountId, runtime, { model, reasoningEffort: next })
+                }}
                 modelError={modelError ?? liveModelFormatError}
                 onOpenMachines={() => handleOpenMachines()}
               />

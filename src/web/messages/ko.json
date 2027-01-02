@@ -2105,6 +2105,7 @@
   "community_bots_runtime_codex_auto": "Codex (자동)",
   "community_bots_runtime_cursor_builtin": "Cursor (내장)",
   "community_bots_runtime_empty_hint": "이 머신에서 AI 에이전트를 찾지 못했어요. Claude Code, Codex, Cursor 또는 OpenCode를 설치한 뒤 Alook을 다시 시작해 주세요.",
+  "community_bots_runtime_hidden_unavailable": "이 컴퓨터에서 {count}개는 사용할 수 없어요",
   "community_bots_runtime_install_brew": "Homebrew로 설치됨",
   "community_bots_runtime_install_native": "네이티브로 설치됨",
   "community_bots_runtime_install_npm": "npm으로 설치됨",
