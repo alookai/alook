@@ -154,7 +154,7 @@ export async function resolveOrHydrateCanonicalMessageSignSpec(
   const warm = resolveCanonicalMessageSignSpec(registry, channelId, viewerId, reply)
   if (warm || !registry) return warm
   const ch = registry.collections.channels.get(channelId)
-  const mayNeedDmHydration = options?.isDmScope === false
+  const mayNeedDmHydration = options?.isDmScope === false || ch?.type === "group_dm"
     ? false
     : Boolean(
         options?.isDmScope === true

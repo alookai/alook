@@ -3,14 +3,14 @@ import { describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
 import { useSlidingListIndicator } from "./use-sliding-list-indicator"
 
-function Harness({ activeId }: { activeId: string | undefined }) {
+function Harness({ activeId, indicatorKey = "k1" }: { activeId: string | undefined; indicatorKey?: string }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const indicatorRef = useRef<HTMLDivElement | null>(null)
   const itemNodesRef = useRef(new Map<string, HTMLElement>())
-  useSlidingListIndicator(containerRef, indicatorRef, itemNodesRef, activeId, "list")
+  useSlidingListIndicator(containerRef, indicatorRef, itemNodesRef, activeId, indicatorKey)
   return (
     <div ref={containerRef} data-testid="container">
-      <div ref={indicatorRef} data-testid="indicator" />
+      <div key={indicatorKey} ref={indicatorRef} data-testid="indicator" />
       {["a", "b", "c", "d"].map((id, idx) => (
         <div
           key={id}
@@ -93,8 +93,9 @@ describe("useSlidingListIndicator", () => {
       expect(removeAttrSpy).toHaveBeenCalledWith("data-visible")
       expect(indicator).not.toHaveAttribute("data-visible")
 
-      // Re-acquiring a valid item restores data-visible, and clearing activeId resets it immediately.
-      view.rerender(<Harness activeId="a" />)
+      // Re-acquiring a valid item restores data-visible, and remounting the indicator element
+      // while activeId stays unchanged still applies data-visible and styles to the new DOM node.
+      view.rerender(<Harness activeId="a" indicatorKey="k1" />)
       if (rafQueue.length > 0) {
         await act(async () => {
           rafQueue.shift()!(performance.now())
@@ -102,8 +103,22 @@ describe("useSlidingListIndicator", () => {
         })
       }
       expect(indicator).toHaveAttribute("data-visible", "true")
-      view.rerender(<Harness activeId={undefined} />)
-      expect(indicator).not.toHaveAttribute("data-visible")
+
+      view.rerender(<Harness activeId="a" indicatorKey="k2" />)
+      if (rafQueue.length > 0) {
+        await act(async () => {
+          rafQueue.shift()!(performance.now())
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+      }
+      const remountedIndicator = view.getByTestId("indicator")
+      expect(remountedIndicator).not.toBe(indicator)
+      expect(remountedIndicator).toHaveAttribute("data-visible", "true")
+      expect(remountedIndicator.style.transform).toBe("translate3d(0, 0px, 0)")
+      expect(remountedIndicator.style.height).toBe("40px")
+
+      view.rerender(<Harness activeId={undefined} indicatorKey="k2" />)
+      expect(remountedIndicator).not.toHaveAttribute("data-visible")
     } finally {
       globalThis.requestAnimationFrame = origRaf
       globalThis.cancelAnimationFrame = origCancelRaf

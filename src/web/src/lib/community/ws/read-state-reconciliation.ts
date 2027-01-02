@@ -18,6 +18,7 @@ import {
   getOfflineAwareErrorBackoffInterval,
   isConversationAccessError,
   resetOfflineAwareErrorBackoff,
+  subscribeOnlineErrorRecovery,
 } from "@/lib/community/navigation/conversation-read"
 import {
   dismissDesktopSystemNotificationConversation,
@@ -226,19 +227,11 @@ const isPollableReadStateError = (error: unknown) =>
 export function useAccountReadState(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient()
   const enabled = options?.enabled ?? true
-  useEffect(() => {
-    if (!enabled || typeof window === "undefined") return
-    const handleOnline = () => {
-      const key = communityKeys.accountReadStateSnapshot()
-      const cached = queryClient.getQueryCache().find({ queryKey: key, exact: true })
-      resetOfflineAwareErrorBackoff(cached)
-      if (cached && cached.state.status === "error" && isPollableReadStateError(cached.state.error)) {
-        void queryClient.refetchQueries({ queryKey: key, exact: true }, { cancelRefetch: false })
-      }
-    }
-    window.addEventListener("online", handleOnline)
-    return () => window.removeEventListener("online", handleOnline)
-  }, [enabled, queryClient])
+  useEffect(() => (
+    enabled
+      ? subscribeOnlineErrorRecovery(queryClient, communityKeys.accountReadStateSnapshot(), isPollableReadStateError)
+      : undefined
+  ), [enabled, queryClient])
   return useQuery({
     ...accountReadStateOptions(queryClient),
     enabled,

@@ -3059,8 +3059,109 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
       expect(
         await resolveOrHydrateCanonicalMessageSignSpec(capturedQc, canonicalRegistry, "dm_cold_err", "u_me"),
       ).toBeNull()
+
+      // Group DM already cached skips GET /api/community/dms even when isDmScope=true and protection is active
+      await writeCommunityCollectionRows(
+        canonicalRegistry,
+        "channels",
+        [canonicalChannelRow(channelResourceFixture({ id: "gdm_1", serverId: null, type: "group_dm", name: "Group" }))],
+        (row) => row.id,
+      )
+      apiFetchMock.mockClear()
+      expect(
+        await resolveOrHydrateCanonicalMessageSignSpec(
+          capturedQc,
+          canonicalRegistry,
+          "gdm_1",
+          "u_me",
+          { replyToId: "m_missing_reply" },
+          { isDmScope: true },
+        ),
+      ).toBeNull()
+      expect(apiFetchMock).not.toHaveBeenCalled()
     } finally {
       setAccountProtectionEnabled("u_me", false)
     }
+  })
+
+  it("patches openerSeq onto an existing thread row when WS child_create beats useCreateThread HTTP response", async () => {
+    const { useCreateThread } = await loadMod()
+    const { projectCommunityWsEventToDb } = await import("@/lib/community-db/sync")
+    const { resolveCanonicalMessageSignSpec } = await import("@/lib/community/messages/owner-message-sign-context")
+    const { writeCommunityCollectionRows } = await import("@/lib/community-db/write")
+    const { canonicalChannelMembershipRow, canonicalChannelRow } = await import("@/lib/community-db/schema")
+    const { profileResourceFixture } = await import("@/test/community-resource-fixtures")
+
+    await writeCommunityCollectionRows(
+      canonicalRegistry,
+      "profiles",
+      [
+        profileResourceFixture({ id: "u_me", name: "Gus", discriminator: "1813" }),
+        profileResourceFixture({ id: "u_dm_bot", name: "Alli", discriminator: "6011", kind: "bot" }),
+      ],
+      (row) => row.id,
+    )
+    await writeCommunityCollectionRows(
+      canonicalRegistry,
+      "channels",
+      [canonicalChannelRow(channelResourceFixture({ id: "dm_ws_race", serverId: null, type: "dm", name: null }))],
+      (row) => row.id,
+    )
+    await writeCommunityCollectionRows(
+      canonicalRegistry,
+      "channelMemberships",
+      [
+        canonicalChannelMembershipRow("dm_ws_race", "u_me", "access", { source: "added" }),
+        canonicalChannelMembershipRow("dm_ws_race", "u_dm_bot", "access", { source: "added" }),
+      ],
+      (row) => row.id,
+    )
+
+    let releaseCreate!: (value: unknown) => void
+    apiFetchMock.mockImplementationOnce(() => new Promise((resolve) => { releaseCreate = resolve }))
+
+    mountHook(() => useCreateThread())
+    const pending = startMutation({
+      serverId: null,
+      channelId: "dm_ws_race",
+      messageId: "m_dm_root_1",
+      name: "Sidechat",
+    })
+    await waitFor(() => expect(releaseCreate).toBeDefined())
+
+    const threadResource = channelResourceFixture({
+      id: "th_ws_race",
+      serverId: null,
+      type: "thread",
+      name: "Sidechat",
+      parentChannelId: "dm_ws_race",
+      parentMessageId: "m_dm_root_1",
+    })
+
+    // WS community:channel.child_create arrives BEFORE HTTP response (carries no openerSeq under v26)
+    await act(async () => {
+      projectCommunityWsEventToDb(capturedQc, {
+        type: "community:channel.child_create",
+        serverId: null,
+        parentChannelId: "dm_ws_race",
+        parentMessageId: "m_dm_root_1",
+        channel: threadResource,
+      } as never)
+    })
+    expect(canonicalRegistry.collections.channels.get("th_ws_race")?.openerSeq).toBeUndefined()
+
+    // Now HTTP response lands with top-level openerSeq: 1
+    await act(async () => {
+      releaseCreate({ ...threadResource, openerSeq: 1 })
+      await pending
+    })
+
+    expect(canonicalRegistry.collections.channels.get("th_ws_race")?.openerSeq).toBe(1)
+    expect(resolveCanonicalMessageSignSpec(canonicalRegistry, "th_ws_race", "u_me")).toEqual({
+      kind: "message",
+      conversationRef: "/.dm/Gus#1813/#1",
+      replyToRef: null,
+      dmRecipientHandle: "alli#6011",
+    })
   })
 })

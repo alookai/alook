@@ -460,17 +460,12 @@ export async function readCommunityConversationEntry(
   const needsOpenerFetch = Boolean(!archivedPost && channel.parentChannelId && channel.parentMessageId)
   const needsThreadPin = channel.type === "thread" && Boolean(channel.serverId)
   const needsPinnedMessageIds = Boolean(channel.serverId && channel.type !== "forum")
-  const isDirectDm = target.access.surface === "dm"
-  const dmPeerId = target.access.surface === "dm"
-    ? target.access.dm.otherUserId
-    : target.target.kind === "thread"
-      ? target.target.dmOtherUserId
-      : undefined
+  const dmPeerId = target.access.surface === "dm" ? target.access.dm.otherUserId : undefined
 
   const resolveCanSendPromise = () =>
     canSendFromAccess !== undefined
       ? Promise.resolve(canSendFromAccess)
-      : isDirectDm && dmPeerId
+      : dmPeerId
         ? queries.communityFriendship.areFriends(db, viewerId, dmPeerId)
         : target.access.surface === "channel" && target.access.channel.serverId
           ? canCommunicateInServerChannel(db, target.access.channel, viewerId)

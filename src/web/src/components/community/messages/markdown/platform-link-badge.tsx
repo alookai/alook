@@ -80,12 +80,7 @@ export function PlatformLinkBadge({
     }
 
     const kind: PlatformBrandIconKind = isBuiltinPlatformKind(platform.kind) ? "github" : platform.kind
-    return (
-      <platformBrandIconLazy.Component
-        kind={kind}
-        loadControl={{ active: true }}
-      />
-    )
+    return <platformBrandIconLazy.Component kind={kind} />
   })()
 
   const platformAriaLabel = visibleLabel && visibleLabel !== href

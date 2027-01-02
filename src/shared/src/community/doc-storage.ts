@@ -30,10 +30,7 @@ import {
   isSafePageAssetPath,
   skillAssetBasename,
 } from "./skill-markdown"
-import { docAstKey, readDocAstFromR2, writeDocAstToR2, type StoredDocAst } from "./doc-ast-cache"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
-
-export { docAstKey, readDocAstFromR2, type StoredDocAst }
 
 export function isDocBackedPageType(type: string): type is AlookDocPageKind {
   return (ALOOK_DOC_PAGE_KINDS as readonly string[]).includes(type)
@@ -257,17 +254,9 @@ export async function writeDocToR2(
       },
     )
     if (!written) return docConflict()
-    const etag = normalizeDocEtag(written.etag || written.httpEtag || customMetadata.sha256!)
-    await writeDocAstToR2(env.COMMUNITY_MEDIA, {
-      pageId: input.pageId,
-      ownerUserId: input.ownerUserId,
-      markdown: input.markdown,
-      etag,
-      docKind,
-    })
     return {
       ok: true,
-      etag,
+      etag: normalizeDocEtag(written.etag || written.httpEtag || customMetadata.sha256!),
       ...(excerpt ? { excerpt } : {}),
       updatedAt,
       updatedBy: customMetadata.updatedBy!,
@@ -282,8 +271,7 @@ export async function writeDocToR2(
 }
 
 export async function deleteDocFromR2(env: DocStorageEnv, pageId: string): Promise<void> {
-  if (!env.COMMUNITY_MEDIA) return
-  await env.COMMUNITY_MEDIA.delete([docContentKey(pageId), docAstKey(pageId)])
+  if (env.COMMUNITY_MEDIA) await env.COMMUNITY_MEDIA.delete(docContentKey(pageId))
 }
 
 export const pageAssetKey = (pageId: string, name: string): string => `pages/${pageId}/assets/${name}`

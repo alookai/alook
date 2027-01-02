@@ -168,38 +168,9 @@ function publishConversationEntryResult(
     registry.runtime.ws.actions.rememberChannelAccess(channel.serverId, channel.id, parent ?? undefined)
     void publishCommunityChannelMetadata(client, { metadata: channel, proof })
     if (entry.parent) void publishCommunityChannelMetadata(client, { metadata: entry.parent, proof })
-    if (entry.peer) {
-      const peerMemberRows = (targetChannelId: string, creatorId: string | null) =>
-        [entry.viewerId, entry.peer!.id].map((userId) => ({
-          channelId: targetChannelId,
-          userId,
-          relation: "access" as const,
-          source: "added" as const,
-          isCreator: creatorId === userId,
-          role: null,
-          memberId: null,
-        }))
-      void publishCommunityChannelMembersSnapshot(
-        client,
-        null,
-        channel.id,
-        "access",
-        peerMemberRows(channel.id, channel.creatorId),
-        proof,
-        [entry.peer],
-      )
-      if (channel.type === "thread" && entry.parent?.type === "dm") {
-        void publishCommunityChannelMembersSnapshot(
-          client,
-          null,
-          entry.parent.id,
-          "access",
-          peerMemberRows(entry.parent.id, entry.parent.creatorId),
-          proof,
-          [entry.peer],
-        )
-      }
-    }
+    if (entry.peer) void publishCommunityChannelMembersSnapshot(client, null, channel.id, "access", [entry.viewerId, entry.peer.id].map((userId) => ({
+      channelId: channel.id, userId, relation: "access", source: "added", isCreator: channel.creatorId === userId, role: null, memberId: null,
+    })), proof, [entry.peer])
     void publishCommunityMessages(client, { channelId: channel.id, messages: entry.messages, relatedMessages: entry.relatedMessages?.filter(message => message.channelId === channel.id), profiles: entry.profiles, refs: entry.refs, proof })
     observeDesktopOnboardingSetupReplies(channel.id, entry.messages)
     if (entry.opener) {

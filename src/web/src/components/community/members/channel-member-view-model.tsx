@@ -662,39 +662,37 @@ export function useChannelMemberViewModel({
       const candidates = (participantMembersData && parentMembersData ? parentMembersData.members : [])
         .filter((member) => !participantIds.has(member.userId) && member.userId !== currentUser.id)
         .map((member) => ({ userId: member.userId, name: member.name ?? null, avatar: member.avatar }))
-      return createElement(addMembersDialogLazy.Component, {
-        loadControl: overlayLoad(closeManageMembers),
-        scopeId: `${serverId}:${channelId}:notify`,
-        title: community_members_add_people_title({
-          channelName: currentChannelMeta?.name ?? channelName,
-        }),
-        subtitle: community_members_dialog_notify_subtitle(),
-        candidates,
-        hiddenBotIds,
-        hiddenBotScope,
-        hasMore: Boolean(parentChannelMembersHook.hasMore),
-        loadingMore: Boolean(parentChannelMembersHook.loadingMore),
-        onLoadMore: parentChannelMembersHook.loadMore,
-        onSearch: parentChannelMembersHook.hasMore || parentChannelMembersHook.isSearching
-          ? parentChannelMembersHook.searchMembers
-          : undefined,
-        queryState: {
-          resolved: participantCandidatesResolved,
-          actionable: channelMembersHook.observed && parentChannelMembersHook.observed,
-          loading: participantCandidatesLoading,
-          error: participantCandidatesError,
-          errorCause: channelMembersHook.error ?? parentChannelMembersHook.error,
-          retrying: participantCandidatesRetrying,
-          retry: retryParticipantCandidates,
-        },
-        onAdd: (userId, caller) => {
-          if (!channelMembersHook.isCurrentRead() || !parentChannelMembersHook.isCurrentRead()) {
-            throw new DOMException("Participant candidates changed", "AbortError")
-          }
-          return addThreadParticipantMut.mutateAsync({ userId, assertActive: originalView(caller) })
-        },
-        onClose: closeManageMembers,
-      })
+      return (
+        <addMembersDialogLazy.Component
+          loadControl={overlayLoad(closeManageMembers)}
+          scopeId={`${serverId}:${channelId}:notify`}
+          title={community_members_add_people_title({
+            channelName: currentChannelMeta?.name ?? channelName,
+          })}
+          subtitle={community_members_dialog_notify_subtitle()}
+          candidates={candidates}
+          hiddenBotIds={hiddenBotIds}
+          hiddenBotScope={hiddenBotScope}
+          hasMore={Boolean(parentChannelMembersHook.hasMore)}
+          loadingMore={Boolean(parentChannelMembersHook.loadingMore)}
+          onLoadMore={parentChannelMembersHook.loadMore}
+          onSearch={parentChannelMembersHook.hasMore || parentChannelMembersHook.isSearching ? parentChannelMembersHook.searchMembers : undefined}
+          queryState={{
+            resolved: participantCandidatesResolved,
+            actionable: channelMembersHook.observed && parentChannelMembersHook.observed,
+            loading: participantCandidatesLoading,
+            error: participantCandidatesError,
+            errorCause: channelMembersHook.error ?? parentChannelMembersHook.error,
+            retrying: participantCandidatesRetrying,
+            retry: retryParticipantCandidates,
+          }}
+          onAdd={(userId, caller) => {
+            if (!channelMembersHook.isCurrentRead() || !parentChannelMembersHook.isCurrentRead()) throw new DOMException("Participant candidates changed", "AbortError")
+            return addThreadParticipantMut.mutateAsync({ userId, assertActive: originalView(caller) })
+          }}
+          onClose={closeManageMembers}
+        />
+      )
     }
     const candidates = addableMembers.map((member) => ({
       userId: member.userId,
@@ -707,19 +705,20 @@ export function useChannelMemberViewModel({
     }))
     return (
       <>
-        {createElement(addMembersDialogLazy.Component, {
-          loadControl: overlayLoad(closeManageMembers),
-          scopeId: `${serverId}:${channelId}:access`,
-          title: community_members_add_to_channel_title({ channelName }),
-          subtitle: community_members_dialog_access_subtitle(),
-          candidates,
-          hiddenBotIds,
-          hiddenBotScope,
-          emptyDescription:
+        <addMembersDialogLazy.Component
+          loadControl={overlayLoad(closeManageMembers)}
+          scopeId={`${serverId}:${channelId}:access`}
+          title={community_members_add_to_channel_title({ channelName })}
+          subtitle={community_members_dialog_access_subtitle()}
+          candidates={candidates}
+          hiddenBotIds={hiddenBotIds}
+          hiddenBotScope={hiddenBotScope}
+          emptyDescription={
             canInviteToServer
               ? community_members_add_empty_invite_desc()
-              : community_members_add_empty_all_in_desc(),
-          emptyAction:
+              : community_members_add_empty_all_in_desc()
+          }
+          emptyAction={
             canInviteToServer ? (
               <Button
                 type="button"
@@ -734,14 +733,13 @@ export function useChannelMemberViewModel({
                 <UserPlus aria-hidden="true" className="size-4" />
                 {home_demo_invite_server_aria()}
               </Button>
-            ) : undefined,
-          hasMore: Boolean(addableChannelMembers.hasMore),
-          loadingMore: Boolean(addableChannelMembers.loadingMore),
-          onLoadMore: addableChannelMembers.loadMore,
-          onSearch: addableChannelMembers.hasMore || addableChannelMembers.isSearching
-            ? addableChannelMembers.searchMembers
-            : undefined,
-          queryState: {
+            ) : undefined
+          }
+          hasMore={Boolean(addableChannelMembers.hasMore)}
+          loadingMore={Boolean(addableChannelMembers.loadingMore)}
+          onLoadMore={addableChannelMembers.loadMore}
+          onSearch={addableChannelMembers.hasMore || addableChannelMembers.isSearching ? addableChannelMembers.searchMembers : undefined}
+          queryState={{
             resolved: addableMembersData !== undefined,
             actionable: addableChannelMembers.observed,
             loading: addableMembersLoading,
@@ -749,13 +747,13 @@ export function useChannelMemberViewModel({
             errorCause: addableChannelMembers.error,
             retrying: addableMembersFetching,
             retry: () => { void refetchAddableMembers() },
-          },
-          onAdd: (userId, caller) => {
+          }}
+          onAdd={(userId, caller) => {
             if (!addableChannelMembers.isCurrentRead()) throw new DOMException("Member candidates changed", "AbortError")
             return addChannelMemberMut.mutateAsync({ userId, assertActive: originalView(caller) })
-          },
-          onClose: closeManageMembers,
-        })}
+          }}
+          onClose={closeManageMembers}
+        />
         {inviteDialogNode}
       </>
     )

@@ -13,6 +13,7 @@ export function useSlidingListIndicator(
   layoutKey: unknown,
 ): void {
   const placedRef = useRef(false)
+  const lastElRef = useRef<HTMLElement | null>(null)
   const lastYRef = useRef<number | null>(null)
   const lastHeightRef = useRef<number | null>(null)
   const latestActiveIdRef = useRef(activeId)
@@ -32,6 +33,7 @@ export function useSlidingListIndicator(
       cancelPendingRef.current = null
       if (placedRef.current) indicator?.removeAttribute("data-visible")
       placedRef.current = false
+      lastElRef.current = null
       lastYRef.current = null
       lastHeightRef.current = null
       return
@@ -45,6 +47,7 @@ export function useSlidingListIndicator(
       if (!el || !root || !node) {
         if (placedRef.current) el?.removeAttribute("data-visible")
         placedRef.current = false
+        lastElRef.current = null
         lastYRef.current = null
         lastHeightRef.current = null
         return
@@ -54,21 +57,22 @@ export function useSlidingListIndicator(
         y += cursor.offsetTop
       }
       const h = node.offsetHeight
-      const isInitial = !placedRef.current
+      const isInitial = !placedRef.current || lastElRef.current !== el
       if (isInitial || el.hasAttribute("data-instant")) {
         el.toggleAttribute("data-instant", isInitial)
       }
-      if (lastYRef.current !== y) {
+      if (isInitial || lastYRef.current !== y) {
         el.style.transform = `translate3d(0, ${y}px, 0)`
         lastYRef.current = y
       }
-      if (lastHeightRef.current !== h) {
+      if (isInitial || lastHeightRef.current !== h) {
         el.style.height = `${h}px`
         lastHeightRef.current = h
       }
       if (isInitial) {
         el.setAttribute("data-visible", "true")
         placedRef.current = true
+        lastElRef.current = el
       }
     }
 

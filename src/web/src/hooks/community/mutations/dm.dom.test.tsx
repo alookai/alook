@@ -103,6 +103,64 @@ describe("DM open completion", () => {
       view.unmount()
     }
   })
+
+  it("fences seeded DM and peer access memberships against stale in-flight authoritative ingestDms", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer")
+    const { writeCommunityCollectionRows } = await import("@/lib/community-db/write")
+    const { profileResourceFixture } = await import("@/test/community-resource-fixtures")
+    const { resolveCanonicalMessageSignSpec } = await import("@/lib/community/messages/owner-message-sign-context")
+    const { publishCommunityLiveSnapshot } = await import("@/lib/community-db/sync")
+    await writeCommunityCollectionRows(
+      registry,
+      "profiles",
+      [
+        profileResourceFixture({ id: "viewer", name: "Gus", discriminator: "1813" }),
+        profileResourceFixture({ id: "bot-peer", name: "Butler", discriminator: "6524", kind: "bot" }),
+      ],
+      (row) => row.id,
+    )
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(CommunityTestProvider, { client, registry, userId: "viewer" }, children)
+
+    // Capture a stale snapshot token BEFORE useCreateOrGetDm runs (simulating an in-flight GET /api/community/dms)
+    const staleToken = captureCommunityLiveSnapshotToken(client)
+    api.mockResolvedValueOnce({
+      conversation: {
+        id: "dm-raced-bot",
+        createdAt: "2027-01-02T00:00:00.000Z",
+        lastMessageAt: null,
+      },
+    })
+
+    const view = renderHook(() => useCreateOrGetDm(), { wrapper })
+    try {
+      await act(async () => {
+        await view.result.current.mutateAsync({ userId: "bot-peer" })
+      })
+      expect(registry.runtime.ws.get().channelAccessScopes.get("dm-raced-bot")).toBeDefined()
+
+      // Older authoritative dms() response lands WITHOUT dm-raced-bot
+      await act(async () => {
+        await publishCommunityLiveSnapshot(client, {
+          snapshot: { kind: "dms", data: { conversations: [] } },
+          proof: { kind: "structural", token: staleToken, signal: undefined },
+        })
+      })
+
+      // Event-fenced DM channel, peer membership, and signing metadata must survive intact
+      expect(registry.collections.channels.get("dm-raced-bot")).toMatchObject({ id: "dm-raced-bot", type: "dm" })
+      expect(registry.collections.channelMemberships.get("dm-raced-bot:viewer:access")).toBeDefined()
+      expect(registry.collections.channelMemberships.get("dm-raced-bot:bot-peer:access")).toBeDefined()
+      expect(resolveCanonicalMessageSignSpec(registry, "dm-raced-bot", "viewer")).toEqual({
+        kind: "message",
+        conversationRef: "/.dm/Gus#1813",
+        replyToRef: null,
+        dmRecipientHandle: "butler#6524",
+      })
+    } finally {
+      view.unmount()
+    }
+  })
 })
 
 describe("DM pin optimistic publication", () => {

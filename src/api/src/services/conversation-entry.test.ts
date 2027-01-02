@@ -333,7 +333,7 @@ describe("readCommunityConversationEntry — fallback & shared window finalizati
     expect(res.entry.relatedMessages?.some((m) => m.id === "m_parent_ref")).toBe(true)
   })
 
-  it("hydrates entry.peer for DM sidechat threads without querying areFriends on both fallback and batch paths", async () => {
+  it("keeps entry.peer strictly null for DM sidechat threads under v26 rolling compatibility", async () => {
     const dmThreadTarget = {
       isDm: false,
       target: { channelId: "dm_th_1", kind: "thread" as const, dmOtherUserId: "u_alice" },
@@ -375,7 +375,6 @@ describe("readCommunityConversationEntry — fallback & shared window finalizati
       },
     } as never
 
-    const areFriendsSpy = vi.spyOn(queries.communityFriendship, "areFriends")
     vi.spyOn(queries.communityReadState, "getChannelReadStateSnapshot").mockResolvedValue({
       readState: { lastReadMessageId: null, lastReadAt: null, lastReadSeq: 0 },
       revision: 1,
@@ -396,9 +395,7 @@ describe("readCommunityConversationEntry — fallback & shared window finalizati
     })
     expect(fallbackRes.ok).toBe(true)
     if (!fallbackRes.ok) return
-    expect(fallbackRes.entry.peer).toMatchObject({ id: "u_alice", name: "Alice", discriminator: "0001" })
-    expect(fallbackRes.entry.access.canSend).toBe(true)
-    expect(areFriendsSpy).not.toHaveBeenCalled()
+    expect(fallbackRes.entry.peer).toBeNull()
 
     const batchDb = { select: vi.fn(), batch: vi.fn() } as unknown as Database
     vi.spyOn(queries.communityBatchEntryReads, "batchReadEntryCore").mockResolvedValue({
@@ -411,7 +408,7 @@ describe("readCommunityConversationEntry — fallback & shared window finalizati
       openerReactionsByMessage: {},
       threadPinnedAt: null,
       pinnedMessageIds: [],
-      peerProfile: ALICE_PROFILE,
+      peerProfile: null,
     } as never)
     vi.spyOn(queries.communityBatchEntryReads, "batchEnrichEntryMessages").mockResolvedValue({
       attachments: [],
@@ -432,7 +429,6 @@ describe("readCommunityConversationEntry — fallback & shared window finalizati
     })
     expect(batchRes.ok).toBe(true)
     if (!batchRes.ok) return
-    expect(batchRes.entry.peer).toMatchObject({ id: "u_alice", name: "Alice", discriminator: "0001" })
-    expect(areFriendsSpy).not.toHaveBeenCalled()
+    expect(batchRes.entry.peer).toBeNull()
   })
 })

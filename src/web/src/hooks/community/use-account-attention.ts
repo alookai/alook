@@ -14,6 +14,7 @@ import {
   conversationReadRetryPolicy,
   getOfflineAwareErrorBackoffInterval,
   resetOfflineAwareErrorBackoff,
+  subscribeOnlineErrorRecovery,
 } from "@/lib/community/navigation/conversation-read"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
@@ -271,19 +272,11 @@ export function useAccountAttention(options?: {
   const onlineAccount = useCommunityOnlineAccount()
   const observeProjection = options?.observeProjection ?? true
   const enabled = (options?.enabled ?? true) && onlineAccount
-  useEffect(() => {
-    if (!enabled || typeof window === "undefined") return
-    const handleOnline = () => {
-      const key = communityKeys.accountAttention()
-      const cached = queryClient.getQueryCache().find({ queryKey: key, exact: true })
-      resetOfflineAwareErrorBackoff(cached)
-      if (cached && cached.state.status === "error" && isPollableAttentionError(cached.state.error)) {
-        void queryClient.refetchQueries({ queryKey: key, exact: true }, { cancelRefetch: false })
-      }
-    }
-    window.addEventListener("online", handleOnline)
-    return () => window.removeEventListener("online", handleOnline)
-  }, [enabled, queryClient])
+  useEffect(() => (
+    enabled
+      ? subscribeOnlineErrorRecovery(queryClient, communityKeys.accountAttention(), isPollableAttentionError)
+      : undefined
+  ), [enabled, queryClient])
   const scopes = useAttentionScopes(observeProjection)
   const items = useAttentionItems(observeProjection)
   const query = useQuery({

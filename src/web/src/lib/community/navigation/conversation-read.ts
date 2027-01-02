@@ -122,6 +122,33 @@ export function getOfflineAwareErrorBackoffInterval(
   return Math.min(OFFLINE_ERROR_BACKOFF_BASE_MS * 2 ** exponent, OFFLINE_ERROR_BACKOFF_MAX_MS)
 }
 
+export function subscribeOnlineErrorRecovery(
+  queryClient: {
+    getQueryCache: () => {
+      find: (filter: { queryKey: readonly unknown[]; exact: true }) =>
+        | { state: { status: string; error: unknown } }
+        | undefined
+    }
+    refetchQueries: (
+      filter: { queryKey: readonly unknown[]; exact: true },
+      options: { cancelRefetch: false },
+    ) => Promise<unknown>
+  },
+  queryKey: readonly unknown[],
+  shouldPollError: (error: unknown) => boolean,
+): (() => void) | undefined {
+  if (typeof window === "undefined") return undefined
+  const handleOnline = () => {
+    const cached = queryClient.getQueryCache().find({ queryKey, exact: true })
+    resetOfflineAwareErrorBackoff(cached)
+    if (cached && cached.state.status === "error" && shouldPollError(cached.state.error)) {
+      void queryClient.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
+    }
+  }
+  window.addEventListener("online", handleOnline)
+  return () => window.removeEventListener("online", handleOnline)
+}
+
 export function conversationReadRetryPolicy(
   policy: boolean | number | ((failureCount: number, error: Error) => boolean) = 3,
 ) {
