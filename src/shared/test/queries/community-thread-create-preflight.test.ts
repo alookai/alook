@@ -154,6 +154,7 @@ describe("batchReadThreadCreatePreflight (real migrated SQLite)", () => {
         channelId: legacyMessage.channelId,
         authorId: legacyMessage.authorId,
         content: legacyMessage.content,
+        seq: legacyMessage.seq,
         deletedAt: legacyMessage.deletedAt,
       });
       if (legacyMessage.deletedAt) continue;

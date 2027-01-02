@@ -183,7 +183,11 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
               if (!res.ok) return Response.json({ error: res.error }, { status: res.status })
               const channel = communityChannelResourceFromStorage(res.value.channel)
               return Response.json(
-                res.value.ref ? { ...channel, ref: res.value.ref } : channel,
+                {
+                  ...channel,
+                  openerSeq: res.value.openerSeq,
+                  ...(res.value.ref ? { ref: res.value.ref } : {}),
+                },
                 { status: 201 },
               )
             }
@@ -205,9 +209,15 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
             if (!result.ok) {
               return Response.json({ error: result.error }, { status: result.status })
             }
-            return Response.json(communityChannelResourceFromStorage(result.value), {
-              status: 201,
-            })
+            return Response.json(
+              {
+                ...communityChannelResourceFromStorage(result.value),
+                ...(result.value.openerSeq !== undefined
+                  ? { openerSeq: result.value.openerSeq }
+                  : {}),
+              },
+              { status: 201 },
+            )
           }
           default:
             return apiErrorResponse(
