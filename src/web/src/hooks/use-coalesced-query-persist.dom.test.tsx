@@ -2,7 +2,7 @@ import { StrictMode } from "react"
 import { QueryClient } from "@tanstack/react-query"
 import type { Persister } from "@tanstack/react-query-persist-client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render, screen, waitFor } from "@/test/react-dom-harness"
+import { act, render, screen } from "@/test/react-dom-harness"
 
 const mocks = vi.hoisted(() => ({
   persistQueryClientRestore: vi.fn<(...args: unknown[]) => Promise<void>>(),
@@ -37,11 +37,14 @@ function createDeferred<T = void>(): Deferred<T> {
   return { promise, resolve, reject }
 }
 
-async function flushMicrotasks(): Promise<void> {
+const SETTLE_MICROTASK_TICKS = 6
+
+async function settleAndFlush(settle?: () => void): Promise<void> {
   await act(async () => {
-    await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
+    settle?.()
+    for (let i = 0; i < SETTLE_MICROTASK_TICKS; i += 1) {
+      await Promise.resolve()
+    }
   })
 }
 
@@ -116,8 +119,7 @@ describe("useCoalescedQueryPersist unmount & StrictMode lifecycle", () => {
     expect(mocks.persistQueryClientRestore).toHaveBeenCalledTimes(1)
 
     view.unmount()
-    restore.resolve()
-    await flushMicrotasks()
+    await settleAndFlush(() => restore.resolve())
 
     expect(onSuccess).not.toHaveBeenCalled()
     expect(onError).not.toHaveBeenCalled()
@@ -147,8 +149,7 @@ describe("useCoalescedQueryPersist unmount & StrictMode lifecycle", () => {
         />,
       )
       view.unmount()
-      restore.reject(new Error("idb read failed"))
-      await flushMicrotasks()
+      await settleAndFlush(() => restore.reject(new Error("idb read failed")))
 
       expect(onSuccess).not.toHaveBeenCalled()
       expect(onError).not.toHaveBeenCalled()
@@ -175,11 +176,10 @@ describe("useCoalescedQueryPersist unmount & StrictMode lifecycle", () => {
         onRenderRestoring={(val) => seenOk.push(val)}
       />,
     )
-    restoreOk.resolve()
-    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1))
+    await settleAndFlush(() => restoreOk.resolve())
+    expect(onSuccess).toHaveBeenCalledTimes(1)
     okView.unmount()
-    successGate.resolve()
-    await flushMicrotasks()
+    await settleAndFlush(() => successGate.resolve())
 
     expect(seenOk).toEqual([true])
     expect(mocks.subscribeCoalescedQueryPersist).not.toHaveBeenCalled()
@@ -199,11 +199,10 @@ describe("useCoalescedQueryPersist unmount & StrictMode lifecycle", () => {
         onRenderRestoring={(val) => seenErr.push(val)}
       />,
     )
-    restoreErr.reject(new Error("corrupt store"))
-    await waitFor(() => expect(onError).toHaveBeenCalledTimes(1))
+    await settleAndFlush(() => restoreErr.reject(new Error("corrupt store")))
+    expect(onError).toHaveBeenCalledTimes(1)
     errView.unmount()
-    errorGate.resolve()
-    await flushMicrotasks()
+    await settleAndFlush(() => errorGate.resolve())
 
     expect(seenErr).toEqual([true])
     expect(mocks.subscribeCoalescedQueryPersist).not.toHaveBeenCalled()
@@ -228,10 +227,8 @@ describe("useCoalescedQueryPersist unmount & StrictMode lifecycle", () => {
     expect(screen.getByTestId("restoring-state").textContent).toBe("restoring")
     expect(mocks.persistQueryClientRestore).toHaveBeenCalledTimes(1)
 
-    restore.resolve()
-    await waitFor(() => {
-      expect(screen.getByTestId("restoring-state").textContent).toBe("ready")
-    })
+    await settleAndFlush(() => restore.resolve())
+    expect(screen.getByTestId("restoring-state").textContent).toBe("ready")
     expect(mocks.persistQueryClientRestore).toHaveBeenCalledTimes(1)
     expect(onSuccess).toHaveBeenCalledTimes(1)
     expect(onError).not.toHaveBeenCalled()
@@ -256,10 +253,8 @@ describe("useCoalescedQueryPersist unmount & StrictMode lifecycle", () => {
         onError={onError}
       />,
     )
-    restore.reject(new Error("storage unavailable"))
-    await waitFor(() => {
-      expect(screen.getByTestId("restoring-state").textContent).toBe("ready")
-    })
+    await settleAndFlush(() => restore.reject(new Error("storage unavailable")))
+    expect(screen.getByTestId("restoring-state").textContent).toBe("ready")
 
     expect(onSuccess).not.toHaveBeenCalled()
     expect(onError).toHaveBeenCalledTimes(1)
