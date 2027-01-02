@@ -91,8 +91,8 @@ export function RemoteBotApprovalAlert({
               {countdown}
             </span>
           </span>
-          <span className="block min-w-0 rounded-md bg-background/85 px-2.5 py-2 dark:bg-background/50">
-            <code translate="no" className="block font-mono text-xs leading-relaxed text-foreground select-all">
+          <span className="block min-w-0 rounded-md bg-background/80 px-2.5 py-2">
+            <code translate="no" className="block font-mono text-xs leading-relaxed text-foreground select-text">
               {renderCommandTokens(state.command)}
             </code>
           </span>
