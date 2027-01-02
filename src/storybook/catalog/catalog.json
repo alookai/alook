@@ -8888,8 +8888,6 @@
         "ForwardedMessagesSheet",
         "LazyDesktopOnboardingGate",
         "LazyDesktopOnboardingPrompt",
-        "LazyWebDesktopDownloadGate",
-        "LazyWebDesktopDownloadPrompt",
         "ShareInTargetPickerDialog",
         "ShellFrameOverlays"
       ],

@@ -380,8 +380,6 @@ describe("MessageList inline owner security block notice & details dialog", () =
     )
     try {
       await flushPeerUpdates()
-      await act(async () => { await vi.dynamicImportSettled() })
-      await flushPeerUpdates()
       expect(view.getByText("Not delivered to your bots")).toBeTruthy()
       fireEvent.click(view.getByRole("button", { name: "Retry" }))
       expect(onResendMessageText).toHaveBeenCalledWith("Deploy the release notes")
