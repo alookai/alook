@@ -265,12 +265,16 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Writes native OAuth handoff/failure state to D1 inside GET callback",
   "src/api/src/routes/native-oauth-web.ts:GET:/start":
     "Writes native OAuth attempt claim/failure state to D1 inside GET start",
+  "src/api/src/routes/pages-assets.ts:GET:/:id/assets":
+    "Reads getDb() first and uses getPrimaryDb() only as a conditional miss-fallback inside resolveDocAccess",
+  "src/api/src/routes/pages-assets.ts:GET:/:id/assets/*":
+    "Reads getDb() first and uses getPrimaryDb() only as a conditional miss-fallback inside resolveDocAccess",
   "src/api/src/routes/pages-interactive.ts:GET:/:id/kv":
     "Reads getPrimaryDb() for bot ?meta=1 PII scan (fresh archive/title after write); else getDb() with miss-fallback",
   "src/api/src/routes/pages-interactive.ts:GET:/:id/state":
     "Temporary 1-release bot PII compat shim; reads getPrimaryDb() directly for fresh archive/title after write",
-  "src/api/src/routes/pages.ts:GET:/:id/assets/:name":
-    "Reads getDb() first and uses getPrimaryDb() only as a conditional miss-fallback inside resolveDocAccess",
+  "src/api/src/routes/pages-writers.ts:GET:/:id/writers":
+    "Owner/household Page writer ACL listing must read primary so granted/revoked writers are immediately consistent",
   "src/api/src/routes/pages.ts:GET:/:id/cover":
     "Reads getDb() first and uses getPrimaryDb() only as a conditional miss-fallback for newly published covers",
   "src/api/src/routes/pages.ts:GET:/:id/doc":

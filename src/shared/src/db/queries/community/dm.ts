@@ -353,3 +353,33 @@ export async function resolveOwnerDmOrThreadTarget(
     .limit(1);
   return child?.id ?? null;
 }
+
+export async function hasSharedDmOrGroupDm(
+  db: Database,
+  scopeUserIds: readonly string[],
+  targetUserId: string,
+): Promise<boolean> {
+  const uniqueScopeIds = [...new Set(scopeUserIds.filter((id) => id.length > 0 && id !== targetUserId))];
+  if (uniqueScopeIds.length === 0 || !targetUserId) return false;
+  const scopeIds = jsonTextSet(db, uniqueScopeIds).as("shared_dm_scope");
+  const m1 = alias(communityChannelMember, "shared_dm_m1");
+  const m2 = alias(communityChannelMember, "shared_dm_m2");
+  const [row] = await db
+    .select({ channelId: m1.channelId })
+    .from(scopeIds)
+    .crossJoin(m1)
+    .innerJoin(
+      m2,
+      and(eq(m2.channelId, m1.channelId), eq(m2.userId, targetUserId), eq(m2.relation, "access")),
+    )
+    .innerJoin(
+      communityChannel,
+      and(
+        eq(communityChannel.id, m1.channelId),
+        or(eq(communityChannel.type, "dm"), eq(communityChannel.type, "group_dm")),
+      ),
+    )
+    .where(and(eq(m1.userId, scopeIds.value), eq(m1.relation, "access")))
+    .limit(1);
+  return Boolean(row);
+}

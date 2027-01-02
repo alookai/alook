@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto"
 import {
   ALOOK_DOC_MAX_BYTES,
-  deriveDocTitle,
   extractDocExcerpt,
   extractForwardedMessageFromEmbeds,
   formatAccessDeniedError,
@@ -17,12 +16,21 @@ import {
 } from "./permissions"
 
 import { encodeDashboardCardExcerpt, parseDashboardContent } from "./dashboard"
-import { ALOOK_DOC_PAGE_KINDS, isStaticHtmlPageType, type AlookDocPageKind } from "./page"
-import { isSafeSlideAssetName } from "./slide-markdown"
+import {
+  ALOOK_DOC_PAGE_KINDS,
+  isStaticHtmlPageType,
+  PAGE_BUNDLE_POLICIES,
+  type AlookDocPageKind,
+  type AlookPageAssetItem,
+} from "./page"
+import {
+  deriveDocPageTitle,
+  extractSkillExcerpt,
+  inferSkillAssetContentType,
+  isSafePageAssetPath,
+  skillAssetBasename,
+} from "./skill-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
-
-export const PAGE_ASSET_MAX_BYTES = 5 * 1024 * 1024
-export const SLIDES_MAX_ASSETS = 200
 
 export function isDocBackedPageType(type: string): type is AlookDocPageKind {
   return (ALOOK_DOC_PAGE_KINDS as readonly string[]).includes(type)
@@ -80,7 +88,20 @@ export interface DocStorageBucket {
     prefix?: string
     cursor?: string
     limit?: number
-  }): Promise<{ objects: Array<{ key: string }>; truncated: boolean; cursor?: string }>
+    include?: Array<"httpMetadata" | "customMetadata">
+  }): Promise<{
+    objects: Array<{
+      key: string
+      size?: number
+      etag?: string
+      httpEtag?: string
+      uploaded?: Date
+      httpMetadata?: { contentType?: string }
+      customMetadata?: Record<string, string>
+    }>
+    truncated: boolean
+    cursor?: string
+  }>
 }
 
 export interface DocStorageEnv {
@@ -113,31 +134,38 @@ export function matchesIfNoneMatch(header: string | null | undefined, etag: stri
   })
 }
 
-export function buildSlideCompositeEtag(docEtag: string, themeHash?: string | null): string {
-  return themeHash ? `${docEtag}:${themeHash.slice(0, 16)}` : docEtag
-}
-
-export function buildDashboardCompositeEtag(docEtag: string, title: string): string {
-  return `${docEtag}:${createHash("sha256").update(title).digest("hex").slice(0, 12)}`
+export function buildBundleCompositeEtag(
+  docEtag: string,
+  opts?: {
+    title?: string | null
+    themeHash?: string | null
+    assets?: readonly Pick<AlookPageAssetItem, "path" | "size" | "etag" | "updatedAt">[] | null
+  },
+): string {
+  let etag = docEtag
+  if (opts?.themeHash) etag = `${etag}:${opts.themeHash.slice(0, 16)}`
+  if (opts?.title) {
+    etag = `${etag}:${createHash("sha256").update(opts.title).digest("hex").slice(0, 12)}`
+  }
+  if (opts?.assets && opts.assets.length > 0) {
+    const payload = opts.assets
+      .map((a) => `${a.path}:${a.size}:${a.etag ?? a.updatedAt}`)
+      .join("\n")
+    etag = `${etag}:${createHash("sha256").update(payload).digest("hex").slice(0, 12)}`
+  }
+  return etag
 }
 
 function computeDocSha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex")
 }
 
-export async function readDocFromR2(
-  env: DocStorageEnv,
-  pageId: string,
-): Promise<StoredDocContent | null> {
-  if (!env.COMMUNITY_MEDIA) return null
-  const object = await env.COMMUNITY_MEDIA.get(docContentKey(pageId))
-  if (!object) return null
-  const markdown = await object.text()
-  const etag = normalizeDocEtag(object.etag || object.httpEtag || "")
-  const meta = object.customMetadata ?? {}
+function extractDocMetadata(
+  obj: { etag?: string; httpEtag?: string; customMetadata?: Record<string, string> },
+) {
+  const meta = obj.customMetadata ?? {}
   return {
-    markdown,
-    etag,
+    etag: normalizeDocEtag(obj.etag || obj.httpEtag || ""),
     ...(meta.title ? { title: meta.title } : {}),
     ...(meta.excerpt ? { excerpt: meta.excerpt } : {}),
     ...(meta.updatedAt ? { updatedAt: meta.updatedAt } : {}),
@@ -145,21 +173,18 @@ export async function readDocFromR2(
   }
 }
 
+export async function readDocFromR2(env: DocStorageEnv, pageId: string): Promise<StoredDocContent | null> {
+  const object = env.COMMUNITY_MEDIA ? await env.COMMUNITY_MEDIA.get(docContentKey(pageId)) : null
+  if (!object) return null
+  return { markdown: await object.text(), ...extractDocMetadata(object) }
+}
+
 export async function headDocMetadataFromR2(
   env: DocStorageEnv,
   pageId: string,
 ): Promise<{ etag: string; excerpt?: string; title?: string; updatedAt?: string; updatedBy?: string } | null> {
-  if (!env.COMMUNITY_MEDIA) return null
-  const head = await env.COMMUNITY_MEDIA.head(docContentKey(pageId))
-  if (!head) return null
-  const meta = head.customMetadata ?? {}
-  return {
-    etag: normalizeDocEtag(head.etag || head.httpEtag || ""),
-    ...(meta.excerpt ? { excerpt: meta.excerpt } : {}),
-    ...(meta.title ? { title: meta.title } : {}),
-    ...(meta.updatedAt ? { updatedAt: meta.updatedAt } : {}),
-    ...(meta.updatedBy ? { updatedBy: meta.updatedBy } : {}),
-  }
+  const head = env.COMMUNITY_MEDIA ? await env.COMMUNITY_MEDIA.head(docContentKey(pageId)) : null
+  return head ? extractDocMetadata(head) : null
 }
 
 export async function writeDocToR2(
@@ -184,20 +209,19 @@ export async function writeDocToR2(
   if (bytes.byteLength > ALOOK_DOC_MAX_BYTES) {
     return { ok: false, status: 400, error: "Doc exceeds 512 KiB limit" }
   }
-  const isDashboard = input.type === "dashboard"
-  let resolvedTitle: string
+  const docKind: AlookDocPageKind = input.type ?? "docs"
+  const isDashboard = docKind === "dashboard"
   let excerpt: string | undefined
   if (isDashboard) {
     const parsed = parseDashboardContent(input.markdown)
     if (!parsed.ok) {
       return { ok: false, status: 400, error: parsed.error }
     }
-    resolvedTitle = (input.title.trim() || "Untitled dashboard").slice(0, 256)
     excerpt = encodeDashboardCardExcerpt(parsed.data)
   } else {
-    resolvedTitle = input.title.trim() || deriveDocTitle(input.markdown)
-    excerpt = extractDocExcerpt(input.markdown)
+    excerpt = docKind === "skill" ? extractSkillExcerpt(input.markdown) : extractDocExcerpt(input.markdown)
   }
+  const resolvedTitle = deriveDocPageTitle(docKind, input.markdown, input.title)
   const updatedAt = new Date().toISOString()
   const contentType = isDashboard
     ? "application/json; charset=utf-8"
@@ -210,11 +234,14 @@ export async function writeDocToR2(
     sha256: computeDocSha256(bytes),
     ...(excerpt ? { excerpt } : {}),
   }
+  const docConflict = async () => ({
+    ok: false as const,
+    status: 409 as const,
+    error: "Doc was modified by another writer",
+    current: await readDocFromR2(env, input.pageId),
+  })
   const expectedEtag = input.ifMatch !== undefined ? normalizeDocEtag(input.ifMatch) : undefined
-  if (input.ifMatch !== undefined && !expectedEtag) {
-    const current = await readDocFromR2(env, input.pageId)
-    return { ok: false, status: 409, error: "Doc was modified by another writer", current }
-  }
+  if (input.ifMatch !== undefined && !expectedEtag) return docConflict()
 
   try {
     const written = await env.COMMUNITY_MEDIA.put(
@@ -226,10 +253,7 @@ export async function writeDocToR2(
         ...(expectedEtag ? { onlyIf: { etagMatches: expectedEtag } } : {}),
       },
     )
-    if (!written) {
-      const current = await readDocFromR2(env, input.pageId)
-      return { ok: false, status: 409, error: "Doc was modified by another writer", current }
-    }
+    if (!written) return docConflict()
     return {
       ok: true,
       etag: normalizeDocEtag(written.etag || written.httpEtag || customMetadata.sha256!),
@@ -239,25 +263,23 @@ export async function writeDocToR2(
       title: resolvedTitle,
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : ""
-    if (expectedEtag && /precondition|412|etag/i.test(message)) {
-      const current = await readDocFromR2(env, input.pageId)
-      return { ok: false, status: 409, error: "Doc was modified by another writer", current }
+    if (expectedEtag && /precondition|412|etag/i.test(error instanceof Error ? error.message : "")) {
+      return docConflict()
     }
     return { ok: false, status: 503, error: "Doc save failed; retry" }
   }
 }
 
-export async function deleteDocFromR2(
-  env: DocStorageEnv,
-  pageId: string,
-): Promise<void> {
-  if (!env.COMMUNITY_MEDIA) return
-  await env.COMMUNITY_MEDIA.delete(docContentKey(pageId))
+export async function deleteDocFromR2(env: DocStorageEnv, pageId: string): Promise<void> {
+  if (env.COMMUNITY_MEDIA) await env.COMMUNITY_MEDIA.delete(docContentKey(pageId))
 }
 
-export function pageAssetKey(pageId: string, name: string): string {
-  return `pages/${pageId}/assets/${name}`
+export const pageAssetKey = (pageId: string, name: string): string => `pages/${pageId}/assets/${name}`
+
+function r2ObjectEtag(
+  obj: { customMetadata?: Record<string, string>; etag?: string; httpEtag?: string } | null,
+): string {
+  return obj ? normalizeDocEtag(obj.customMetadata?.sha256 || obj.etag || obj.httpEtag || "") : ""
 }
 
 function notModifiedAsset(contentType: string | undefined, etag: string): StoredPageAsset {
@@ -278,7 +300,7 @@ async function readConditionalR2Blob(
   if (inm && typeof bucket.head === "function") {
     const head = await bucket.head(key)
     if (!head) return null
-    const headEtag = normalizeDocEtag(head.customMetadata?.sha256 || head.etag || head.httpEtag || "")
+    const headEtag = r2ObjectEtag(head)
     if (headEtag && matchesIfNoneMatch(inm, headEtag)) {
       return notModifiedAsset(head.httpMetadata?.contentType, headEtag)
     }
@@ -287,7 +309,7 @@ async function readConditionalR2Blob(
     ? await bucket.get(key, { onlyIf: new Headers({ "if-none-match": inm }) }).catch(() => bucket.get(key))
     : await bucket.get(key)
   if (!object) return null
-  const etag = normalizeDocEtag(object.customMetadata?.sha256 || object.etag || object.httpEtag || "")
+  const etag = r2ObjectEtag(object)
   if (inm && !object.body && !object.arrayBuffer) {
     return notModifiedAsset(object.httpMetadata?.contentType, etag)
   }
@@ -306,8 +328,12 @@ export async function readPageAssetFromR2(
   pageId: string,
   name: string,
   ifNoneMatch?: string | null,
+  kind: AlookDocPageKind = "slides",
 ): Promise<StoredPageAsset | null> {
-  if (!env.COMMUNITY_MEDIA || !isSafeSlideAssetName(name)) return null
+  const policy = PAGE_BUNDLE_POLICIES[kind]
+  if (!env.COMMUNITY_MEDIA || !policy.supportsFiles || !isSafePageAssetPath(name, policy.entryFileName)) {
+    return null
+  }
   return readConditionalR2Blob(env.COMMUNITY_MEDIA, pageAssetKey(pageId, name), ifNoneMatch)
 }
 
@@ -316,8 +342,12 @@ export async function readPageCoverFromR2(
   coverKey: string,
   ifNoneMatch?: string | null,
 ): Promise<StoredPageAsset | null> {
-  if (!env.COMMUNITY_MEDIA) return null
-  return readConditionalR2Blob(env.COMMUNITY_MEDIA, coverKey, ifNoneMatch)
+  return env.COMMUNITY_MEDIA ? readConditionalR2Blob(env.COMMUNITY_MEDIA, coverKey, ifNoneMatch) : null
+}
+
+async function assetConflictResult(bucket: DocStorageBucket, key: string) {
+  const currentEtag = r2ObjectEtag(await bucket.head(key)) || null
+  return { ok: false as const, status: 409 as const, error: "Asset was modified by another writer", currentEtag }
 }
 
 export async function writePageAssetToR2(
@@ -328,32 +358,121 @@ export async function writePageAssetToR2(
     name: string
     bytes: Uint8Array
     contentType: string
+    kind?: AlookDocPageKind
+    ifMatch?: string
   },
-): Promise<{ ok: true; name: string; etag: string } | { ok: false; status: 400 | 503; error: string }> {
-  if (!env.COMMUNITY_MEDIA) {
-    return { ok: false, status: 503, error: "Page asset storage unavailable" }
+): Promise<
+  | { ok: true; name: string; etag: string }
+  | { ok: false; status: 400 | 409 | 503; error: string; currentEtag?: string | null }
+> {
+  const bucket = env.COMMUNITY_MEDIA
+  if (!bucket) return { ok: false, status: 503, error: "Page asset storage unavailable" }
+  const policy = PAGE_BUNDLE_POLICIES[input.kind ?? "slides"]
+  if (!policy.supportsFiles || !isSafePageAssetPath(input.name, policy.entryFileName)) {
+    return { ok: false, status: 400, error: "Invalid page asset path" }
   }
-  if (!isSafeSlideAssetName(input.name)) {
-    return { ok: false, status: 400, error: "Invalid asset filename" }
+  if (input.bytes.byteLength > policy.maxAssetBytes) {
+    const maxMiB = Math.round(policy.maxAssetBytes / (1024 * 1024))
+    return { ok: false, status: 400, error: `Asset exceeds ${maxMiB} MiB limit` }
   }
-  if (input.bytes.byteLength === 0 || input.bytes.byteLength > PAGE_ASSET_MAX_BYTES) {
-    return { ok: false, status: 400, error: "Asset must be between 1 byte and 5 MiB" }
+  const key = pageAssetKey(input.pageId, input.name)
+  let r2OnlyIf: { etagMatches: string } | undefined
+  if (input.ifMatch !== undefined) {
+    const expected = normalizeDocEtag(input.ifMatch)
+    const head = await bucket.head(key)
+    const currentEtag = r2ObjectEtag(head) || null
+    if (!expected || !currentEtag || currentEtag !== expected) {
+      return { ok: false, status: 409, error: "Asset was modified by another writer", currentEtag }
+    }
+    const rawR2Etag = normalizeDocEtag(head?.etag || head?.httpEtag || "")
+    if (rawR2Etag) r2OnlyIf = { etagMatches: rawR2Etag }
   }
   const sha256 = computeDocSha256(input.bytes)
-  await env.COMMUNITY_MEDIA.put(pageAssetKey(input.pageId, input.name), input.bytes, {
-    httpMetadata: { contentType: input.contentType },
-    customMetadata: { ownerId: input.ownerUserId, sha256 },
-  })
+  try {
+    const written = await bucket.put(key, input.bytes, {
+      httpMetadata: { contentType: input.contentType },
+      customMetadata: { ownerId: input.ownerUserId, sha256 },
+      ...(r2OnlyIf ? { onlyIf: r2OnlyIf } : {}),
+    })
+    if (r2OnlyIf && !written) return assetConflictResult(bucket, key)
+  } catch (error) {
+    if (r2OnlyIf && /precondition|412|etag/i.test(error instanceof Error ? error.message : "")) {
+      return assetConflictResult(bucket, key)
+    }
+    if (!r2OnlyIf) throw error
+    return { ok: false, status: 503, error: "Asset save failed; retry" }
+  }
   return { ok: true, name: input.name, etag: sha256 }
 }
 
-export function pageThemeCssKey(pageId: string): string {
-  return `pages/${pageId}/theme.css`
+export async function listPageAssetsFromR2(
+  env: DocStorageEnv,
+  pageId: string,
+  kind: AlookDocPageKind = "skill",
+  maxItems?: number,
+): Promise<{ assets: AlookPageAssetItem[]; truncated: boolean }> {
+  const bucket = env.COMMUNITY_MEDIA
+  const policy = PAGE_BUNDLE_POLICIES[kind]
+  if (!bucket?.list || !policy.supportsFiles) return { assets: [], truncated: false }
+  const limit = maxItems ?? policy.maxAssets
+  const prefix = `pages/${pageId}/assets/`
+  const assets: AlookPageAssetItem[] = []
+  let truncated = false
+  let cursor: string | undefined
+  for (let page = 0; page < 10; page += 1) {
+    const listing = await bucket.list({
+      prefix,
+      limit: Math.min(limit + 10, 500),
+      include: ["httpMetadata", "customMetadata"],
+      ...(cursor ? { cursor } : {}),
+    })
+    for (const obj of listing.objects) {
+      if (!obj.key.startsWith(prefix)) continue
+      const relPath = obj.key.slice(prefix.length)
+      if (!isSafePageAssetPath(relPath, policy.entryFileName)) continue
+      if (assets.length >= limit) {
+        truncated = true
+        break
+      }
+      const etag = r2ObjectEtag(obj)
+      assets.push({
+        path: relPath,
+        name: skillAssetBasename(relPath),
+        size: typeof obj.size === "number" ? obj.size : 0,
+        contentType: obj.httpMetadata?.contentType || inferSkillAssetContentType(relPath),
+        ...(etag ? { etag } : {}),
+        updatedAt: obj.uploaded instanceof Date ? obj.uploaded.toISOString() : "",
+      })
+    }
+    if (truncated) break
+    if (!listing.truncated || !listing.cursor) break
+    cursor = listing.cursor
+    if (page === 9) truncated = true
+  }
+  assets.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  return { assets, truncated }
 }
 
+export async function deletePageAssetFromR2(
+  env: DocStorageEnv,
+  pageId: string,
+  relPath: string,
+  kind: AlookDocPageKind = "skill",
+): Promise<boolean> {
+  const policy = PAGE_BUNDLE_POLICIES[kind]
+  if (!env.COMMUNITY_MEDIA || !policy.supportsFiles || !isSafePageAssetPath(relPath, policy.entryFileName)) {
+    return false
+  }
+  const key = pageAssetKey(pageId, relPath)
+  if (!(await env.COMMUNITY_MEDIA.head(key))) return false
+  await env.COMMUNITY_MEDIA.delete(key)
+  return true
+}
+
+export const pageThemeCssKey = (pageId: string): string => `pages/${pageId}/theme.css`
+
 export async function readPageThemeCssFromR2(env: DocStorageEnv, pageId: string): Promise<string | null> {
-  if (!env.COMMUNITY_MEDIA) return null
-  const object = await env.COMMUNITY_MEDIA.get(pageThemeCssKey(pageId))
+  const object = env.COMMUNITY_MEDIA ? await env.COMMUNITY_MEDIA.get(pageThemeCssKey(pageId)) : null
   return object ? await object.text() : null
 }
 
@@ -361,10 +480,8 @@ export async function headPageThemeCssFromR2(
   env: DocStorageEnv,
   pageId: string,
 ): Promise<{ sha256: string } | null> {
-  if (!env.COMMUNITY_MEDIA) return null
-  const head = await env.COMMUNITY_MEDIA.head(pageThemeCssKey(pageId))
-  if (!head) return null
-  const sha256 = head.customMetadata?.sha256 || normalizeDocEtag(head.etag || head.httpEtag || "")
+  const head = env.COMMUNITY_MEDIA ? await env.COMMUNITY_MEDIA.head(pageThemeCssKey(pageId)) : null
+  const sha256 = r2ObjectEtag(head)
   return sha256 ? { sha256 } : null
 }
 
@@ -387,10 +504,7 @@ export async function writePageThemeCssToR2(
   return { ok: true, sha256 }
 }
 
-export async function deletePageAssetsFromR2(
-  env: DocStorageEnv,
-  pageId: string,
-): Promise<void> {
+export async function deletePageAssetsFromR2(env: DocStorageEnv, pageId: string): Promise<void> {
   const bucket = env.COMMUNITY_MEDIA
   if (!bucket) return
   await bucket.delete(pageThemeCssKey(pageId)).catch(() => {})
@@ -400,9 +514,7 @@ export async function deletePageAssetsFromR2(
   for (let page = 0; page < 50; page++) {
     const listing = await bucket.list({ prefix, limit: 500, ...(cursor ? { cursor } : {}) })
     const keys = listing.objects.map((obj) => obj.key)
-    if (keys.length > 0) {
-      await bucket.delete(keys)
-    }
+    if (keys.length > 0) await bucket.delete(keys)
     if (!listing.truncated || !listing.cursor) break
     cursor = listing.cursor
   }
@@ -420,27 +532,26 @@ function getDefaultEdgeCache(): Cache | null {
   return cachesObj?.default ?? null
 }
 
+async function matchEdgeCache(key: Request): Promise<Response | null> {
+  const cache = getDefaultEdgeCache()
+  if (!cache) return null
+  try {
+    const hit = await cache.match(key)
+    if (!hit) return null
+    const headers = new Headers(hit.headers)
+    headers.set("Cache-Control", "private, no-cache")
+    return new Response(hit.body, { status: hit.status, statusText: hit.statusText, headers })
+  } catch {
+    return null
+  }
+}
+
 export async function matchPublicDocEdgeCache(
   cacheOrigin: string | null,
   token: string,
   variant?: string,
 ): Promise<Response | null> {
-  if (!cacheOrigin) return null
-  const cache = getDefaultEdgeCache()
-  if (!cache) return null
-  try {
-    const hit = await cache.match(publicDocEdgeCacheKey(cacheOrigin, token, variant))
-    if (!hit) return null
-    const headers = new Headers(hit.headers)
-    headers.set("Cache-Control", "private, no-cache")
-    return new Response(hit.body, {
-      status: hit.status,
-      statusText: hit.statusText,
-      headers,
-    })
-  } catch {
-    return null
-  }
+  return cacheOrigin ? matchEdgeCache(publicDocEdgeCacheKey(cacheOrigin, token, variant)) : null
 }
 
 export async function putPublicDocEdgeCache(
@@ -449,20 +560,15 @@ export async function putPublicDocEdgeCache(
   response: Response,
   variant?: string,
 ): Promise<void> {
-  if (!cacheOrigin) return
-  const cache = getDefaultEdgeCache()
-  if (!cache) return
+  const cache = cacheOrigin ? getDefaultEdgeCache() : null
+  if (!cache || !cacheOrigin) return
   try {
     const cloned = response.clone()
     const headers = new Headers(cloned.headers)
     headers.set("Cache-Control", "public, max-age=300")
     await cache.put(
       publicDocEdgeCacheKey(cacheOrigin, token, variant),
-      new Response(cloned.body, {
-        status: cloned.status,
-        statusText: cloned.statusText,
-        headers,
-      }),
+      new Response(cloned.body, { status: cloned.status, statusText: cloned.statusText, headers }),
     )
   } catch {
     // Best-effort edge cache populate
@@ -511,22 +617,7 @@ export async function matchPublicSlideAssetEdgeCache(
   token: string,
   name: string,
 ): Promise<Response | null> {
-  if (!cacheOrigin) return null
-  const cache = getDefaultEdgeCache()
-  if (!cache) return null
-  try {
-    const hit = await cache.match(publicSlideAssetEdgeCacheKey(cacheOrigin, token, name))
-    if (!hit) return null
-    const headers = new Headers(hit.headers)
-    headers.set("Cache-Control", "private, no-cache")
-    return new Response(hit.body, {
-      status: hit.status,
-      statusText: hit.statusText,
-      headers,
-    })
-  } catch {
-    return null
-  }
+  return cacheOrigin ? matchEdgeCache(publicSlideAssetEdgeCacheKey(cacheOrigin, token, name)) : null
 }
 
 export async function putPublicSlideAssetEdgeCache(
@@ -670,8 +761,8 @@ export async function authorizeHouseholdBotPageMutation(
   return { ok: true }
 }
 
-export async function resolvePageDelegation<
-  TPage extends { id: string; ownerUserId: string; botId: string | null },
+export async function resolvePageAccess<
+  TPage extends { id: string; ownerUserId: string; botId: string | null; type?: string },
 >(
   db: Database,
   page: TPage,
@@ -702,20 +793,36 @@ export async function resolvePageDelegation<
     return authz.ok ? makeResult(true, false) : makeResult(false, false, [], authz.error)
   }
   if (!viewerId) return makeResult(false, false)
+  const isWriter = await queries.communityPage.isExplicitPageWriter(db, page.id, viewerId)
+  if (!isWriter) return makeResult(false, false)
+  if (actor.kind === "bot") {
+    const authz = await authorizeHouseholdBotPageMutation(db, page.id, viewerId)
+    if (!authz.ok) return makeResult(false, false, [], authz.error)
+  }
+  if (page.type !== undefined && !isStaticHtmlPageType(page.type)) return makeResult(true, false)
 
   const candidates = linked
-    ? [{ channelId: linked.channelId, serverId: linked.channelServerId, type: linked.channelType, embeds: linked.sourceMessageEmbeds, authorId: linked.sourceAuthorId, authorIsBot: linked.sourceAuthorIsBot, authorOwnerUserId: linked.sourceAuthorOwnerUserId }]
+    ? [{
+        channelId: linked.channelId, serverId: linked.channelServerId, type: linked.channelType,
+        embeds: linked.sourceMessageEmbeds, authorId: linked.sourceAuthorId,
+        authorIsBot: linked.sourceAuthorIsBot, authorOwnerUserId: linked.sourceAuthorOwnerUserId,
+      }]
     : (await queries.communityPage.listReadablePageChannels(db, page.id, viewerId)).map((e) => ({
-        channelId: e.channelId, serverId: e.channelServerId, type: e.channelType, embeds: e.messageEmbeds, authorId: e.authorId, authorIsBot: e.authorIsBot, authorOwnerUserId: e.authorOwnerUserId,
+        channelId: e.channelId, serverId: e.channelServerId, type: e.channelType,
+        embeds: e.messageEmbeds, authorId: e.authorId,
+        authorIsBot: e.authorIsBot, authorOwnerUserId: e.authorOwnerUserId,
       }))
   const eligible = new Map<string, { serverId: string | null; type: string }>()
   for (const c of candidates) {
-    if (!isForwardedMessageEmbeds(c.embeds) && isOwnerHouseholdAuthor(page.ownerUserId, c.authorId, c.authorIsBot, c.authorOwnerUserId)) {
+    if (
+      !isForwardedMessageEmbeds(c.embeds)
+      && isOwnerHouseholdAuthor(page.ownerUserId, c.authorId, c.authorIsBot, c.authorOwnerUserId)
+    ) {
       eligible.set(c.channelId, { serverId: c.serverId, type: c.type })
     }
   }
   const eligibleEntries = [...eligible.entries()]
-  if (eligibleEntries.length === 0) return makeResult(false, false)
+  if (eligibleEntries.length === 0) return makeResult(true, false)
   const accessByChannel = await requireMessageSurfaceCommunicationAccessBatch(
     db,
     eligibleEntries.map(([channelId]) => channelId),
@@ -727,7 +834,7 @@ export async function resolvePageDelegation<
       return Boolean(res?.ok && !isArchivedSurface(res.value))
     })
     .map(([channelId, meta]) => ({ channelId, scope: pageChannelVisibilityScope(viewerId, meta) }))
-  return makeResult(writableChannels.length > 0, false, writableChannels)
+  return makeResult(true, false, writableChannels)
 }
 
 export async function resolvePageCreatorBot(
@@ -837,7 +944,7 @@ export async function resolvePageInteractiveAccess(
 ) {
   const resolved = await findReadablePageForActor(db, pageId, actor, sourceMessageId, fallbackDb)
   if (!resolved || !isStaticHtmlPageType(resolved.page.type)) return null
-  return resolvePageDelegation(resolved.activeDb, resolved.page, resolved.linked, actor)
+  return resolvePageAccess(resolved.activeDb, resolved.page, resolved.linked, actor)
 }
 
 export async function resolveDocAccess(
@@ -849,13 +956,10 @@ export async function resolveDocAccess(
 ) {
   const resolved = await findReadablePageForActor(db, pageId, actor, sourceMessageId, fallbackDb)
   if (!resolved || !isDocBackedPageType(resolved.page.type)) return null
-  const access = await resolvePageDelegation(resolved.activeDb, resolved.page, resolved.linked, actor)
+  const access = await resolvePageAccess(resolved.activeDb, resolved.page, resolved.linked, actor)
   return {
     page: access.page,
-    canEdit:
-      resolved.page.type === "dashboard"
-        ? resolved.isHousehold && access.canWrite
-        : access.canWrite,
+    canEdit: access.canWrite,
     canManageShare: access.canManageShare,
     ...(access.writeDeniedError ? { writeDeniedError: access.writeDeniedError } : {}),
   }

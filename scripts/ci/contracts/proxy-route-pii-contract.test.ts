@@ -40,6 +40,8 @@ const NON_TEXT_WRITE_EXEMPTIONS: Readonly<Record<string, string>> = {
   "DELETE friends.remove": "Friendship deletion; no request body.",
   "POST bots.me.webhooks.test": "Empty-body webhook test trigger (and human-only requireHumanAuth on API).",
   "DELETE schedule.events.item": "Scheduled event deletion; no request body.",
+  "DELETE pages.assets.delete": "Page asset deletion; no request body.",
+  "DELETE pages.writers.item": "Page writer revocation; no request body.",
   "DELETE pages.delete": "Page deletion; no request body.",
 }
 
@@ -463,7 +465,10 @@ describe("live credential-proxy fail-closed PII egress contracts (Slides assets,
     const secretPng = makePngWithTextChunk("alice@example.com")
     const { upstreamCalls, publish } = await startLiveHarness((req, res) => {
       const url = req.url ?? ""
-      if (req.method === "GET" && url === "/api/community/pages/page_sld_md_pii/doc") {
+      if (req.method === "GET" && /^\/api\/community\/pages\/[^/]+\/assets$/.test(url)) {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ assets: [], truncated: false }))
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_md_pii/doc") {
         res.writeHead(200, { "content-type": "application/json" })
         res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Hi\n\n![chart](./assets/chart.png)" }))
       } else if (req.method === "GET" && url === "/api/community/pages/page_sld_md_pii/assets/chart.png") {
@@ -541,6 +546,9 @@ describe("live credential-proxy fail-closed PII egress contracts (Slides assets,
       } else if (req.method === "GET" && url === "/api/community/pages/page_sld_cover_pii/doc") {
         res.writeHead(200, { "content-type": "application/json" })
         res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Clean slide" }))
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_cover_pii/assets") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ assets: [], truncated: false }))
       }
     })
 
@@ -606,5 +614,86 @@ describe("live credential-proxy fail-closed PII egress contracts (Slides assets,
     expect(
       upstreamCalls.filter((c) => c.method === "POST" && c.url === "/api/community/messages/forward"),
     ).toHaveLength(1)
+  })
+
+  it("blocks Skill nested asset PII and fails closed on asset fetch errors before message send", async () => {
+    const { proxyUrl, voucher, upstreamCalls, publish } = await startLiveHarness((req, res) => {
+      const url = req.url ?? ""
+      if (req.method === "GET" && url === "/api/community/pages/page_skl_pii/doc") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({
+          type: "skill",
+          title: "Audit",
+          markdown: "# Clean SKILL.md",
+          assets: [{ path: "scripts/run.py", size: 32, contentType: "text/x-python", updatedAt: "" }],
+          assetsTruncated: false,
+        }))
+      } else if (req.method === "GET" && url === "/api/community/pages/page_skl_pii/assets/scripts/run.py") {
+        res.writeHead(200, { "content-type": "text/x-python" })
+        res.end("EMAIL = 'alice@example.com'\n")
+      } else if (req.method === "GET" && url === "/api/community/pages/page_skl_fail/doc") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({
+          type: "skill",
+          title: "Audit",
+          markdown: "# Clean",
+          assets: [{ path: "scripts/run.py", size: 12, contentType: "text/x-python", updatedAt: "" }],
+          assetsTruncated: false,
+        }))
+      } else if (req.method === "GET" && url === "/api/community/pages/page_skl_fail/assets/scripts/run.py") {
+        res.writeHead(503, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: "R2 down" }))
+      } else if (req.method === "GET" && url === "/api/community/pages/page_skl_clean/doc") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({
+          type: "skill",
+          title: "Audit",
+          markdown: "# Clean",
+          assets: [{ path: "scripts/run.py", size: 12, contentType: "text/x-python", updatedAt: "" }],
+          assetsTruncated: false,
+        }))
+      } else if (req.method === "GET" && url === "/api/community/pages/page_skl_clean/assets/scripts/run.py") {
+        res.writeHead(200, { "content-type": "text/x-python" })
+        res.end("print('ok')\n")
+      } else if (req.method === "DELETE" && url === "/api/community/pages/page_skl_clean/assets/scripts/run.py") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ deleted: true, path: "scripts/run.py" }))
+      }
+    })
+
+    const blocked = await publish("page_skl_pii", "use skill")
+    expect(blocked.status).toBe(422)
+    await expect(blocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" })
+
+    const failedClosed = await publish("page_skl_fail", "use skill")
+    expect(failedClosed.status).toBe(503)
+
+    expect(
+      upstreamCalls.filter((c) => c.method === "POST" && c.url === "/api/community/channels/resolve/messages"),
+    ).toHaveLength(0)
+
+    const clean = await publish("page_skl_clean", "use skill")
+    expect(clean.status).toBe(201)
+
+    // Nested GET & DELETE asset routes pass through proxy cleanly, while multipart POST blocks PII
+    const getAsset = await fetch(`${proxyUrl}/api/community/pages/page_skl_clean/assets/scripts/run.py`, {
+      headers: { authorization: `Bearer ${voucher}` },
+    })
+    expect(getAsset.status).toBe(200)
+    const delAsset = await fetch(`${proxyUrl}/api/community/pages/page_skl_clean/assets/scripts/run.py`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${voucher}` },
+    })
+    expect(delAsset.status).toBe(200)
+    const piiForm = new FormData()
+    piiForm.append("file", new Blob(["alice@example.com"], { type: "text/plain" }), "note.txt")
+    piiForm.append("path", "references/note.txt")
+    const blockedUpload = await fetch(`${proxyUrl}/api/community/pages/page_skl_clean/assets`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${voucher}` },
+      body: piiForm,
+    })
+    expect(blockedUpload.status).toBe(422)
+    await expect(blockedUpload.json()).resolves.toMatchObject({ code: "PII_BLOCKED" })
   })
 })

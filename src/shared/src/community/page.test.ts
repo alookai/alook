@@ -142,8 +142,13 @@ it("enforces doc-storage bounds, theme.css head/clear, ETag matching, and pagina
   expect(ds.matchesIfNoneMatch('"abc", W/"def"', "def")).toBe(true);
   expect(ds.matchesIfNoneMatch("*", "def")).toBe(true);
   expect(ds.matchesIfNoneMatch('"other"', "def")).toBe(false);
-  expect(ds.buildSlideCompositeEtag("e1", "1234567890abcdef9999")).toBe("e1:1234567890abcdef");
-  expect(ds.buildSlideCompositeEtag("e1", null)).toBe("e1");
+  expect(ds.buildBundleCompositeEtag("e1", { themeHash: "1234567890abcdef9999" }))
+    .toBe("e1:1234567890abcdef");
+  expect(ds.buildBundleCompositeEtag("e1", { themeHash: null })).toBe("e1");
+  expect(ds.buildBundleCompositeEtag("e1", { assets: [] })).toBe("e1");
+  expect(ds.buildBundleCompositeEtag("e1", {
+    assets: [{ path: "a.py", size: 3, etag: "h1", updatedAt: "now" }],
+  })).toMatch(/^e1:[a-f0-9]{12}$/);
 
   // Missing COMMUNITY_MEDIA -> 503
   expect(await ds.writePageAssetToR2({}, { pageId: "p1", ownerUserId: "u1", name: "a.png", bytes: new Uint8Array([1]), contentType: "image/png" }))
@@ -167,12 +172,19 @@ it("enforces doc-storage bounds, theme.css head/clear, ETag matching, and pagina
   };
   const env = { COMMUNITY_MEDIA: bucket };
 
-  expect(await ds.writePageAssetToR2(env, { pageId: "p1", ownerUserId: "u1", name: "../bad.png", bytes: new Uint8Array([1]), contentType: "image/png" }))
-    .toMatchObject({ ok: false, status: 400 });
-  expect(await ds.writePageAssetToR2(env, { pageId: "p1", ownerUserId: "u1", name: "a.png", bytes: new Uint8Array(0), contentType: "image/png" }))
-    .toMatchObject({ ok: false, status: 400 });
-  expect(await ds.writePageAssetToR2(env, { pageId: "p1", ownerUserId: "u1", name: "a.png", bytes: new Uint8Array(ds.PAGE_ASSET_MAX_BYTES + 1), contentType: "image/png" }))
-    .toMatchObject({ ok: false, status: 400 });
+  expect(await ds.writePageAssetToR2(env, {
+    pageId: "p1", ownerUserId: "u1", name: "../bad.png",
+    bytes: new Uint8Array([1]), contentType: "image/png",
+  })).toMatchObject({ ok: false, status: 400 });
+  expect(await ds.writePageAssetToR2(env, {
+    pageId: "p1", ownerUserId: "u1", name: "a.png",
+    bytes: new Uint8Array([1]), contentType: "image/png", kind: "dashboard",
+  })).toMatchObject({ ok: false, status: 400 });
+  const { PAGE_BUNDLE_POLICIES } = await import("./page");
+  expect(await ds.writePageAssetToR2(env, {
+    pageId: "p1", ownerUserId: "u1", name: "a.png",
+    bytes: new Uint8Array(PAGE_BUNDLE_POLICIES.slides.maxAssetBytes + 1), contentType: "image/png",
+  })).toMatchObject({ ok: false, status: 400 });
   expect(await ds.writePageThemeCssToR2(env, { pageId: "p1", ownerUserId: "u1", css: "a".repeat(SLIDE_THEME_CSS_MAX_BYTES + 1) }))
     .toMatchObject({ ok: false, status: 400 });
 
@@ -183,4 +195,195 @@ it("enforces doc-storage bounds, theme.css head/clear, ETag matching, and pagina
   await ds.deletePageAssetsFromR2(env, "p1");
   expect(deleted).toContain("pages/p1/assets/a.png");
   expect(deleted).toContain("pages/p1/assets/b.png");
+});
+
+it("supports skill doc frontmatter storage, nested asset CRUD, and forward label", async () => {
+  const ds = await import("./doc-storage");
+  const { formatForwardedMessageAgentText } = await import("./forward");
+  const { PAGE_BUNDLE_POLICIES } = await import("./page");
+
+  const objects = new Map<string, {
+    bytes: Uint8Array;
+    httpMetadata?: { contentType?: string };
+    customMetadata?: Record<string, string>;
+    uploaded: Date;
+  }>();
+  const bucket: import("./doc-storage").DocStorageBucket = {
+    async get(key) {
+      const obj = objects.get(key);
+      if (!obj) return null;
+      return {
+        text: async () => new TextDecoder().decode(obj.bytes),
+        arrayBuffer: async () => obj.bytes.slice().buffer,
+        size: obj.bytes.byteLength,
+        etag: obj.customMetadata?.sha256 ?? "e1",
+        httpMetadata: obj.httpMetadata,
+        customMetadata: obj.customMetadata,
+      };
+    },
+    async head(key) {
+      const obj = objects.get(key);
+      if (!obj) return null;
+      return {
+        etag: obj.customMetadata?.sha256 ?? "e1",
+        httpMetadata: obj.httpMetadata,
+        customMetadata: obj.customMetadata,
+      };
+    },
+    async put(key, value, opts) {
+      objects.set(key, {
+        bytes: new Uint8Array(value),
+        httpMetadata: opts?.httpMetadata,
+        customMetadata: opts?.customMetadata,
+        uploaded: new Date("2027-01-01T00:00:00.000Z"),
+      });
+      return { etag: opts?.customMetadata?.sha256 ?? "e1" };
+    },
+    async delete(k) {
+      for (const key of Array.isArray(k) ? k : [k]) objects.delete(key);
+    },
+    async list(opts) {
+      const prefix = opts?.prefix ?? "";
+      const matched = [...objects.entries()]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([key, obj]) => ({
+          key,
+          size: obj.bytes.byteLength,
+          uploaded: obj.uploaded,
+          httpMetadata: obj.httpMetadata,
+        }));
+      return { objects: matched, truncated: false };
+    },
+  };
+  const env = { COMMUNITY_MEDIA: bucket };
+
+  const written = await ds.writeDocToR2(env, {
+    pageId: "skl_1",
+    ownerUserId: "u1",
+    markdown: "---\nname: Code Review\ndescription: Checks diffs carefully.\n---\n# Body",
+    title: "",
+    updatedBy: "bot_1",
+    type: "skill",
+  });
+  expect(written).toMatchObject({ ok: true, title: "Code Review", excerpt: "Checks diffs carefully." });
+
+  expect(await ds.writePageAssetToR2(env, {
+    pageId: "skl_1",
+    ownerUserId: "u1",
+    name: "../bad.py",
+    bytes: new Uint8Array([1]),
+    contentType: "text/x-python",
+    kind: "skill",
+  })).toMatchObject({ ok: false, status: 400 });
+  expect(await ds.writePageAssetToR2(env, {
+    pageId: "skl_1",
+    ownerUserId: "u1",
+    name: "scripts/big.bin",
+    bytes: new Uint8Array(PAGE_BUNDLE_POLICIES.skill.maxAssetBytes + 1),
+    contentType: "application/octet-stream",
+    kind: "skill",
+  })).toMatchObject({ ok: false, status: 400 });
+  expect(await ds.writePageAssetToR2(env, {
+    pageId: "skl_1",
+    ownerUserId: "u1",
+    name: "scripts/__init__.py",
+    bytes: new Uint8Array(0),
+    contentType: "text/x-python; charset=utf-8",
+    kind: "skill",
+  })).toMatchObject({ ok: true, name: "scripts/__init__.py" });
+  expect(await ds.writePageAssetToR2(env, {
+    pageId: "skl_1",
+    ownerUserId: "u1",
+    name: "assets/schema.json",
+    bytes: new TextEncoder().encode("{}"),
+    contentType: "application/json; charset=utf-8",
+    kind: "skill",
+  })).toMatchObject({ ok: true, name: "assets/schema.json" });
+
+  expect(await ds.readPageAssetFromR2(env, "skl_1", "assets/schema.json", null, "skill"))
+    .toMatchObject({ contentType: "application/json; charset=utf-8", size: 2 });
+  expect(await ds.readPageAssetFromR2(env, "skl_1", "assets/schema.json", null, "dashboard")).toBeNull();
+  expect(await ds.readPageAssetFromR2(env, "skl_1", "slides.md", null, "slides")).toBeNull();
+
+  const savedAsset = await ds.writePageAssetToR2(env, {
+    pageId: "skl_1",
+    ownerUserId: "u1",
+    name: "assets/schema.json",
+    bytes: new TextEncoder().encode('{"v":1}'),
+    contentType: "application/json; charset=utf-8",
+    kind: "skill",
+  });
+  expect(savedAsset).toMatchObject({ ok: true });
+  const etag1 = savedAsset.ok ? savedAsset.etag : "";
+  expect(await ds.writePageAssetToR2(env, {
+    pageId: "skl_1",
+    ownerUserId: "u1",
+    name: "assets/schema.json",
+    bytes: new TextEncoder().encode('{"v":2}'),
+    contentType: "application/json; charset=utf-8",
+    kind: "skill",
+    ifMatch: "wrong-etag",
+  })).toMatchObject({ ok: false, status: 409, currentEtag: etag1 });
+  expect(await ds.writePageAssetToR2(env, {
+    pageId: "skl_1",
+    ownerUserId: "u1",
+    name: "assets/schema.json",
+    bytes: new TextEncoder().encode('{"v":2}'),
+    contentType: "application/json; charset=utf-8",
+    kind: "skill",
+    ifMatch: etag1,
+  })).toMatchObject({ ok: true });
+
+  // Concurrent R2 precondition race (put returns null or throws 412) returns 409 with latest ETag
+  const raceHead = { etag: "r2_v2", customMetadata: { sha256: etag1 } };
+  const nullPutBucket: import("./doc-storage").DocStorageBucket = {
+    async get() { return null; },
+    async head() { return raceHead; },
+    async put() { return null; },
+    async delete() {},
+  };
+  expect(await ds.writePageAssetToR2({ COMMUNITY_MEDIA: nullPutBucket }, {
+    pageId: "skl_1", ownerUserId: "u1", name: "a.txt",
+    bytes: new Uint8Array([1]), contentType: "text/plain", kind: "skill", ifMatch: etag1,
+  })).toMatchObject({ ok: false, status: 409, currentEtag: etag1 });
+  const precondThrowBucket: import("./doc-storage").DocStorageBucket = {
+    ...nullPutBucket,
+    async put() { throw new Error("412 precondition failed"); },
+  };
+  expect(await ds.writePageAssetToR2({ COMMUNITY_MEDIA: precondThrowBucket }, {
+    pageId: "skl_1", ownerUserId: "u1", name: "a.txt",
+    bytes: new Uint8Array([1]), contentType: "text/plain", kind: "skill", ifMatch: etag1,
+  })).toMatchObject({ ok: false, status: 409, currentEtag: etag1 });
+  const genericThrowBucket: import("./doc-storage").DocStorageBucket = {
+    ...nullPutBucket,
+    async put() { throw new Error("transient io failure"); },
+  };
+  expect(await ds.writePageAssetToR2({ COMMUNITY_MEDIA: genericThrowBucket }, {
+    pageId: "skl_1", ownerUserId: "u1", name: "a.txt",
+    bytes: new Uint8Array([1]), contentType: "text/plain", kind: "skill", ifMatch: etag1,
+  })).toMatchObject({ ok: false, status: 503 });
+
+  const listed = await ds.listPageAssetsFromR2(env, "skl_1", "skill");
+  expect(listed.truncated).toBe(false);
+  expect(listed.assets.map((a) => a.path)).toEqual(["assets/schema.json", "scripts/__init__.py"]);
+  expect(listed.assets[0]).toMatchObject({ name: "schema.json" });
+  const capped = await ds.listPageAssetsFromR2(env, "skl_1", "skill", 1);
+  expect(capped.truncated).toBe(true);
+  expect(capped.assets).toHaveLength(1);
+  expect(await ds.deletePageAssetFromR2(env, "skl_1", "scripts/__init__.py")).toBe(true);
+  expect(await ds.deletePageAssetFromR2(env, "skl_1", "scripts/__init__.py")).toBe(false);
+  expect(await ds.deletePageAssetFromR2(env, "skl_1", "SKILL.md")).toBe(false);
+
+  const fwdText = formatForwardedMessageAgentText({
+    kind: "forwarded_message",
+    sourceKind: "channel",
+    sourceLabel: "/srv#1/general",
+    items: [{
+      authorName: "Alice",
+      content: "",
+      createdAt: "2027-01-01T00:00:00.000Z",
+      pages: [{ kind: "alook_page", id: "skl_1", type: "skill", title: "Code Review" }],
+    }],
+  }, "");
+  expect(fwdText).toContain("[Skill: Code Review]");
 });

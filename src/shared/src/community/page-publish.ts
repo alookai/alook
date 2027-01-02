@@ -2,8 +2,8 @@ import { createHash } from "node:crypto"
 import {
   ALOOK_DOC_MAX_BYTES,
   AlookPageEmbedSchema,
-  deriveDocTitle,
   isStaticHtmlPageType,
+  PAGE_BUNDLE_POLICIES,
   type AlookDocPageKind,
   type AlookStaticHtmlPageKind,
 } from "../index"
@@ -14,7 +14,6 @@ import {
   deletePageAssetsFromR2,
   headDocMetadataFromR2,
   isDocBackedPageType,
-  PAGE_ASSET_MAX_BYTES,
   writeDocToR2,
   writePageAssetToR2,
   writePageThemeCssToR2,
@@ -24,14 +23,19 @@ import {
 import { sniffStickerImage } from "./meme"
 import { fetchPageHost, pageHostOrigin, type PageHostEnv } from "./page-viewer"
 import { extractPageZipEntry, readPageZipEntries } from "./page-zip"
+import {
+  deriveDocPageTitle,
+  isSafePageAssetPath,
+  PAGE_ZIP_MAX_BYTES,
+  PAGE_ZIP_MAX_UNPACKED_BYTES,
+  resolveSafePageAssetMime,
+} from "./skill-markdown"
 import { isSafeSlideAssetName } from "./slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
 
 const PAGE_LIMIT_HINT = "Delete an existing Page before creating a new one (run `alook page list` then `alook page delete --id <page_id>`)."
 const ATTACHMENT_REUPLOAD_HINT = "1:1 DM attachments cannot be forwarded outward by reference; if intended, run `message attachment download --id <id>` and re-upload with `message attachment upload --file <path>` (automatically scanned by the local PII filter)."
 const SLIDES_ZIP_MAX_ASSETS = 40
-const SLIDES_ZIP_MAX_BYTES = 16 * 1024 * 1024
-const SLIDES_ZIP_MAX_UNPACKED_BYTES = 32 * 1024 * 1024
 // Match Cloudflare Workers' 6 simultaneous outbound connections limit per invocation.
 const SLIDES_R2_WRITE_CONCURRENCY = 6
 
@@ -304,6 +308,9 @@ export async function registerPageArchive(
   const { identity, id } = pageIdFromAttachment(ownerUserId, attachmentId)
   const existing = await queries.communityPage.getReadableResource(db, id, botId)
   if (existing) {
+    if (!isStaticHtmlPageType(existing.type) || (options?.type && existing.type !== options.type)) {
+      return fail(409, "Attachment is already registered as a different Page type")
+    }
     return {
       ok: true as const,
       page: { kind: "alook_page" as const, id: existing.id, type: existing.type, title: existing.title },
@@ -504,14 +511,25 @@ function decodeStrictUtf8(buf: Buffer, name: string): { ok: true; text: string }
   }
 }
 
-function extractSlidesZip(bytes: Uint8Array): { markdown: string; themeCss?: string; assets: Array<{ name: string; bytes: Uint8Array; contentType: string }> } | { error: string } {
+function extractDocBackedZip(
+  bytes: Uint8Array,
+  kind: "slides" | "skill",
+): {
+  markdown: string
+  themeCss?: string
+  assets: Array<{ name: string; bytes: Uint8Array; contentType: string }>
+} | { error: string } {
+  const isSkill = kind === "skill"
+  const policy = PAGE_BUNDLE_POLICIES[kind]
+  const label = isSkill ? "Skill" : "Slides"
+  const maxAssets = isSkill ? policy.maxAssets : SLIDES_ZIP_MAX_ASSETS
   let files
   try {
     files = readPageZipEntries(bytes).files
   } catch {
-    return { error: "Invalid Slides ZIP archive" }
+    return { error: `Invalid ${label} ZIP archive` }
   }
-  if (files.length === 0 || files.length > SLIDES_ZIP_MAX_ASSETS + 5) return { error: "Invalid Slides ZIP entries" }
+  if (files.length === 0 || files.length > maxAssets + 5) return { error: `Invalid ${label} ZIP entries` }
 
   let markdown: string | null = null
   let themeCss: string | undefined
@@ -520,14 +538,23 @@ function extractSlidesZip(bytes: Uint8Array): { markdown: string; themeCss?: str
   const seen = new Set<string>()
   for (const entry of files) {
     const rel = entry.path
-    if (!rel || rel.startsWith("/") || rel.includes("\\") || rel.includes("..")) return { error: `Unsafe Slides archive path: ${rel}` }
-    const isMd = rel === "slides.md"
-    const isThemeCss = rel === "theme.css"
-    const assetName = /^assets\/([^/]+)$/.exec(rel)?.[1]
-    if (!isMd && !isThemeCss && !assetName) return { error: `Unsupported Slides archive entry: ${rel}` }
-    if (isMd && markdown !== null) return { error: "Duplicate slides.md in Slides archive" }
+    if (!rel || rel.startsWith("/") || rel.includes("\\") || rel.includes("..")) {
+      return { error: `Unsafe ${label} archive path: ${rel}` }
+    }
+    const isMd = isSkill ? rel.toLowerCase() === "skill.md" : rel === "slides.md"
+    const isThemeCss = !isSkill && rel === "theme.css"
+    const slideAsset = !isSkill ? /^assets\/([^/]+)$/.exec(rel)?.[1] : undefined
+    const assetName = isSkill ? (isMd ? undefined : rel) : slideAsset
+    if (!isMd && !isThemeCss && !assetName) return { error: `Unsupported ${label} archive entry: ${rel}` }
+    if (isMd && markdown !== null) {
+      return { error: `Duplicate ${isSkill ? "SKILL.md" : "slides.md"} in ${label} archive` }
+    }
     if (isThemeCss && themeCss !== undefined) return { error: "Duplicate theme.css in Slides archive" }
-    const maxLen = isMd ? ALOOK_DOC_MAX_BYTES : isThemeCss ? SLIDE_THEME_CSS_MAX_BYTES : PAGE_ASSET_MAX_BYTES
+    const maxLen = isMd
+      ? ALOOK_DOC_MAX_BYTES
+      : isThemeCss
+        ? SLIDE_THEME_CSS_MAX_BYTES
+        : policy.maxAssetBytes
     let raw: Buffer
     try {
       raw = extractPageZipEntry(bytes, entry, maxLen)
@@ -535,23 +562,35 @@ function extractSlidesZip(bytes: Uint8Array): { markdown: string; themeCss?: str
       return { error: `Failed to unpack ${rel}` }
     }
     totalUnpacked += raw.length
-    if (totalUnpacked > SLIDES_ZIP_MAX_UNPACKED_BYTES) return { error: "Slides archive unpacked size exceeds 32 MiB limit" }
+    if (totalUnpacked > PAGE_ZIP_MAX_UNPACKED_BYTES) {
+      return { error: `${label} archive unpacked size exceeds 32 MiB limit` }
+    }
     if (isMd || isThemeCss) {
+      if (isSkill && isMd && raw.length === 0) return { error: "SKILL.md cannot be empty" }
       const decoded = decodeStrictUtf8(raw, rel)
       if (!decoded.ok) return { error: decoded.error }
       if (isMd) markdown = decoded.text
       else themeCss = decoded.text
     } else if (assetName) {
-      if (!isSafeSlideAssetName(assetName) || seen.has(assetName.toLowerCase())) return { error: `Invalid or duplicate slide asset: ${assetName}` }
-      if (assets.length >= SLIDES_ZIP_MAX_ASSETS) return { error: `Slides archive exceeds ${SLIDES_ZIP_MAX_ASSETS} assets` }
+      const valid = isSkill
+        ? isSafePageAssetPath(assetName, policy.entryFileName)
+        : isSafeSlideAssetName(assetName)
+      if (!valid || seen.has(assetName.toLowerCase())) {
+        return { error: `Invalid or duplicate ${label.toLowerCase()} asset: ${assetName}` }
+      }
+      if (assets.length >= maxAssets) return { error: `${label} archive exceeds ${maxAssets} assets` }
       const data = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
-      const sniffed = sniffStickerImage(data)
-      if (!sniffed) return { error: `Slide asset must be PNG, JPEG, WebP, or GIF: ${assetName}` }
+      const contentType = isSkill
+        ? resolveSafePageAssetMime(assetName, data)
+        : sniffStickerImage(data)?.contentType
+      if (!contentType) return { error: `Slide asset must be PNG, JPEG, WebP, or GIF: ${assetName}` }
       seen.add(assetName.toLowerCase())
-      assets.push({ name: assetName, bytes: data, contentType: sniffed.contentType })
+      assets.push({ name: assetName, bytes: data, contentType })
     }
   }
-  return markdown ? { markdown, ...(themeCss ? { themeCss } : {}), assets } : { error: "Slides ZIP archive requires root slides.md" }
+  return markdown
+    ? { markdown, ...(themeCss ? { themeCss } : {}), assets }
+    : { error: `${label} ZIP archive requires root ${isSkill ? "SKILL.md" : "slides.md"}` }
 }
 
 function isJsonAttachment(attachment: { contentType: string | null; filename: string }): boolean {
@@ -580,6 +619,11 @@ const DOC_KIND_META: Record<AlookDocPageKind, {
     label: "Dashboard", source: "Dashboard JSON file", missing: "Dashboard source file", fallback: "Untitled dashboard", prefix: "dsh",
     invalid: "A UTF-8 Dashboard JSON file (<= 512 KiB) uploaded by this bot is required",
   },
+  skill: {
+    label: "Skill", source: "Skill source file", missing: "Skill source file",
+    fallback: "Untitled skill", prefix: "skl",
+    invalid: "A UTF-8 SKILL.md file (<= 512 KiB) or Skill ZIP archive (<= 16 MiB) uploaded by this bot is required",
+  },
 }
 
 export async function registerDocBackedAttachment(
@@ -595,7 +639,10 @@ export async function registerDocBackedAttachment(
   const kindMeta = DOC_KIND_META[kind]
   const { identity, id } = pageIdFromAttachment(ownerUserId, attachmentId)
   const existing = await queries.communityPage.getReadableResource(db, id, botId)
-  if (existing && existing.type === kind) {
+  if (existing) {
+    if (existing.type !== kind) {
+      return fail(409, "Attachment is already registered as a different Page type")
+    }
     const meta = await headDocMetadataFromR2(env, existing.id)
     return {
       ok: true as const,
@@ -615,9 +662,9 @@ export async function registerDocBackedAttachment(
       ATTACHMENT_REUPLOAD_HINT,
     )
   }
-  const isZip = kind === "slides" && attachment.contentType === "application/zip"
+  const isZip = (kind === "slides" || kind === "skill") && attachment.contentType === "application/zip"
   const isValid = kind === "dashboard" ? isJsonAttachment(attachment) : isMarkdownAttachment(attachment)
-  const maxBytes = isZip ? SLIDES_ZIP_MAX_BYTES : ALOOK_DOC_MAX_BYTES
+  const maxBytes = isZip ? PAGE_ZIP_MAX_BYTES : ALOOK_DOC_MAX_BYTES
   if ((!isValid && !isZip) || !attachment.size || attachment.size > maxBytes) return fail(400, kindMeta.invalid)
   const cap = await checkPageCapacity(db, ownerUserId)
   if (!cap.ok) return cap.failure
@@ -630,7 +677,10 @@ export async function registerDocBackedAttachment(
   let themeCss: string | undefined
   let assets: Array<{ name: string; bytes: Uint8Array; contentType: string }> = []
   if (isZip) {
-    const extracted = extractSlidesZip(new Uint8Array(await object.arrayBuffer()))
+    const extracted = extractDocBackedZip(
+      new Uint8Array(await object.arrayBuffer()),
+      kind === "skill" ? "skill" : "slides",
+    )
     if ("error" in extracted) return fail(400, extracted.error)
     markdown = extracted.markdown
     themeCss = extracted.themeCss
@@ -640,16 +690,16 @@ export async function registerDocBackedAttachment(
   }
   const cleanup = async () => {
     await deleteDocFromR2(env, id).catch(() => {})
-    if (kind === "slides") await deletePageAssetsFromR2(env, id).catch(() => {})
+    if (PAGE_BUNDLE_POLICIES[kind].supportsFiles) await deletePageAssetsFromR2(env, id).catch(() => {})
   }
   const fallbackName = attachment.filename.replace(/\.(?:md|zip|json)$/i, "").trim() || kindMeta.fallback
-  const resolvedTitle = kind === "dashboard"
-    ? (title?.trim() || fallbackName)
-    : (title?.trim() || deriveDocTitle(markdown, fallbackName))
+  const resolvedTitle = deriveDocPageTitle(kind, markdown, title, fallbackName)
   const docWriteRef: { value: Awaited<ReturnType<typeof writeDocToR2>> | null } = { value: null }
   const writeTasks: Array<() => Promise<R2WriteOutcome>> = [
     ...assets.map((asset) => () =>
-      writePageAssetToR2(env, { pageId: id, ownerUserId, name: asset.name, bytes: asset.bytes, contentType: asset.contentType }),
+      writePageAssetToR2(env, {
+        pageId: id, ownerUserId, name: asset.name, bytes: asset.bytes, contentType: asset.contentType, kind,
+      }),
     ),
     ...(themeCss
       ? [() => writePageThemeCssToR2(env, { pageId: id, ownerUserId, css: themeCss })]
@@ -695,6 +745,7 @@ export async function registerDocBackedAttachment(
       archiveAttachmentId: attachmentId,
       type: kind,
       title: embed.data.title,
+      excerpt: written.excerpt ?? "",
       createdAt: written.updatedAt,
     })
   } catch (error) {
@@ -726,15 +777,19 @@ export async function preparePagePublication(
     }
   }
   const { page } = result
-  const docMeta = isDocBackedPageType(page.type) && env
+  const storedExcerpt = page.excerpt !== null && page.excerpt !== undefined
+    ? (page.excerpt || undefined)
+    : undefined
+  const docMeta = isDocBackedPageType(page.type) && page.excerpt == null && env
     ? await headDocMetadataFromR2(env, page.id)
     : null
+  const excerpt = storedExcerpt ?? docMeta?.excerpt
   const embed = {
     kind: "alook_page" as const,
     id: page.id,
     type: page.type,
     title: page.title,
-    ...(docMeta?.excerpt ? { excerpt: docMeta.excerpt } : {}),
+    ...(excerpt ? { excerpt } : {}),
   }
   return {
     ok: true as const,

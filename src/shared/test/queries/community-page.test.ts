@@ -1,4 +1,6 @@
+import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { communityPageWriter } from "../../src/db/page-schema";
 import { createMigratedDb } from "../helpers/migrated-db";
 import { assertNoBusinessTableScans, type BoundQuery, queryPlan } from "../helpers/query-plan";
 import {
@@ -22,6 +24,7 @@ import {
 } from "../../src/community/page-viewer";
 import { dispatchBotPrivateInboxEvent } from "../../src/community/bot-private-inbox-dispatch";
 import { enqueuePrivateInboxEvent } from "../../src/db/queries/community/bot-private-inbox";
+import { hasSharedDmOrGroupDm } from "../../src/db/queries/community/dm";
 import {
   canHumanSharePageToChannel,
   createPage,
@@ -31,11 +34,15 @@ import {
   getReadableAndOwnedPage,
   getReadablePage,
   getReadableResource,
+  grantPageWriter,
+  isExplicitPageWriter,
   listByMessageIds,
   listOwnedPages,
+  listPageWriters,
   listReadablePageChannels,
   pageBindingStatement,
   publicShareTokenHash,
+  revokePageWriter,
   setPagePublicShareToken,
   updateOwnedStaticPage,
   updatePageTitle,
@@ -400,8 +407,8 @@ describe("Page ownership, bindings, and public share", () => {
       { channelId: "dm", channelType: "dm", channelServerId: null, messageEmbeds: null, authorId: "bot", authorIsBot: true, authorOwnerUserId: "owner" },
     ]));
     expect(await listReadablePageChannels(store.db, "doc-1", "outsider")).toEqual([]);
-    expect(await updatePageTitle(store.db, "doc-1", "Renamed Spec")).toEqual({
-      id: "doc-1", title: "Renamed Spec", publicShareToken: null,
+    expect(await updatePageTitle(store.db, "doc-1", "Renamed Spec", "Short summary")).toEqual({
+      id: "doc-1", title: "Renamed Spec", excerpt: "Short summary", publicShareToken: null,
     });
     expect(await updatePageTitle(store.db, "html-1", "Ignored")).toBeNull();
     const multiLinked = await getReadableAndOwnedPage(store.db, "doc-1", "reader");
@@ -649,11 +656,25 @@ describe("Page ownership, bindings, and public share", () => {
     await pageBindingStatement(store.db, binding("doc-authz", "ext-repub-msg", "ext-bot"));
 
     reads = [];
-    const directMemberScoped = await resolveDocAccess(store.db, "doc-authz", { kind: "human", userId: "reader" }, "public-message");
-    expect(directMemberScoped).toMatchObject({ canEdit: true, canManageShare: false });
+    // Unified permission model: external channel readers are read-only by default until explicitly granted.
+    const directMemberScoped = await resolveDocAccess(
+      store.db, "doc-authz", { kind: "human", userId: "reader" }, "public-message",
+    );
+    expect(directMemberScoped).toMatchObject({ canEdit: false, canManageShare: false });
 
     const directMemberUnscoped = await resolveDocAccess(store.db, "doc-authz", { kind: "human", userId: "reader" });
-    expect(directMemberUnscoped).toMatchObject({ canEdit: true, canManageShare: false });
+    expect(directMemberUnscoped).toMatchObject({ canEdit: false, canManageShare: false });
+
+    // Granting explicit writer access unlocks canEdit for exact userId only (never inherited by other users/bots).
+    expect(await grantPageWriter(store.db, { pageId: "doc-authz", userId: "reader", grantedBy: "owner" }))
+      .toEqual({ ok: true, created: true });
+    expect(await resolveDocAccess(store.db, "doc-authz", { kind: "human", userId: "reader" }, "public-message"))
+      .toMatchObject({ canEdit: true, canManageShare: false });
+    expect(await resolveDocAccess(store.db, "doc-authz", { kind: "human", userId: "reader" }))
+      .toMatchObject({ canEdit: true, canManageShare: false });
+    expect(await revokePageWriter(store.db, "doc-authz", "reader")).toBe(true);
+    expect(await resolveDocAccess(store.db, "doc-authz", { kind: "human", userId: "reader" }))
+      .toMatchObject({ canEdit: false, canManageShare: false });
 
     const targetForwardedScoped = await resolveDocAccess(store.db, "doc-authz", { kind: "human", userId: "target-human" }, "ext-fwd-msg");
     expect(targetForwardedScoped).toMatchObject({ canEdit: false, canManageShare: false });
@@ -697,9 +718,14 @@ describe("Page ownership, bindings, and public share", () => {
     await pageBindingStatement(store.db, binding("interactive-1", "public-message", "bot"));
     await pageBindingStatement(store.db, binding("interactive-1", "private-message", "bot"));
 
-    // resolvePageInteractiveAccess matrix (authenticated readers can collaborate; outsiders denied)
-    expect(await resolvePageInteractiveAccess(store.db, "interactive-1", { kind: "human", userId: "reader" }, "public-message"))
-      .toMatchObject({ canWrite: true });
+    // resolvePageInteractiveAccess matrix (readers default read-only; explicit writers canWrite; outsiders denied)
+    expect(await resolvePageInteractiveAccess(
+      store.db, "interactive-1", { kind: "human", userId: "reader" }, "public-message",
+    )).toMatchObject({ canWrite: false });
+    await grantPageWriter(store.db, { pageId: "interactive-1", userId: "reader", grantedBy: "owner" });
+    expect(await resolvePageInteractiveAccess(
+      store.db, "interactive-1", { kind: "human", userId: "reader" }, "public-message",
+    )).toMatchObject({ canWrite: true });
     expect(await resolvePageInteractiveAccess(store.db, "interactive-1", { kind: "human", userId: "owner" }))
       .toMatchObject({ canWrite: true });
     expect(await resolvePageInteractiveAccess(store.db, "interactive-1", { kind: "bot", userId: "bot", ownerUserId: "owner" }))
@@ -766,6 +792,7 @@ describe("Page ownership, bindings, and public share", () => {
   it("enforces Hide My Bots (server & Group DM), forwarded/read-only delegation, foreign bot, and blocked user guards against real SQLite", async () => {
     const page = await resource("acl-page-1");
     await pageBindingStatement(store.db, binding("acl-page-1", "public-message", "bot"));
+    await grantPageWriter(store.db, { pageId: page.id, userId: "reader", grantedBy: "owner" });
 
     // 1. Server with hide_my_bots=1 hides creator bot from non-owner, while owner still sees it
     store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'server' AND user_id IN ('owner', 'bot')").run();
@@ -795,7 +822,7 @@ describe("Page ownership, bindings, and public share", () => {
     expect(gdmAccess).toMatchObject({ canWrite: true });
     expect(await resolvePageCreatorBot(store.db, gdmAccess!, "reader")).toBeNull();
 
-    // 4. Forwarded Page message yields canWrite: false and creatorBot: null
+    // 4. Forwarded Page message yields empty writableChannels and creatorBot: null even for explicit writers
     const fwdEmbedJson = JSON.stringify([{
       kind: "forwarded_message",
       sourceKind: "channel",
@@ -808,10 +835,10 @@ describe("Page ownership, bindings, and public share", () => {
     ).run(fwdEmbedJson);
     await pageBindingStatement(store.db, binding(page.id, "fwd-msg", "bot"));
     const fwdAccess = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "reader" }, "fwd-msg");
-    expect(fwdAccess).toMatchObject({ canWrite: false });
+    expect(fwdAccess?.writableChannels).toEqual([]);
     expect(await resolvePageCreatorBot(store.db, fwdAccess!, "reader")).toBeNull();
 
-    // 5. Read-only posting_policy='admins_only' channel yields canWrite: false for regular member
+    // 5. Read-only posting_policy='admins_only' channel yields empty writableChannels and creatorBot: null
     store.sqlite.exec(`
       INSERT INTO community_channel (id,server_id,type,name,posting_policy,created_at)
       VALUES ('ann-ch','server','text','announcements','admins_only','now');
@@ -820,7 +847,7 @@ describe("Page ownership, bindings, and public share", () => {
     `);
     await pageBindingStatement(store.db, binding(page.id, "ann-msg", "owner"));
     const annAccess = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "reader" }, "ann-msg");
-    expect(annAccess).toMatchObject({ canWrite: false });
+    expect(annAccess?.writableChannels).toEqual([]);
     expect(await resolvePageCreatorBot(store.db, annAccess!, "reader")).toBeNull();
 
     // 6. Foreign bot (bot.ownerUserId !== page.ownerUserId) is rejected
@@ -851,6 +878,7 @@ describe("Page ownership, bindings, and public share", () => {
     await createPage(store.db, { id: "priv-bot-page", artifactId: "art_pb", archiveAttachmentId: privBotArchive.id, ownerUserId: "owner", botId: "sibling-bot", type: "page", title: "Private Bot Page", createdAt: "now" });
     store.sqlite.prepare("INSERT INTO community_message (id,channel_id,author_id,content,type,seq,created_at) VALUES ('owner-pub-msg','public','owner','shared','default',9,'now')").run();
     await pageBindingStatement(store.db, binding("priv-bot-page", "owner-pub-msg", "owner"));
+    await grantPageWriter(store.db, { pageId: "priv-bot-page", userId: "reader", grantedBy: "owner" });
     const nonMemberAccess = await resolvePageInteractiveAccess(store.db, "priv-bot-page", { kind: "human", userId: "reader" }, "owner-pub-msg");
     expect(nonMemberAccess).toMatchObject({ canWrite: true });
     expect(await resolvePageCreatorBot(store.db, nonMemberAccess!, "reader")).toBeNull();
@@ -859,6 +887,7 @@ describe("Page ownership, bindings, and public share", () => {
 
     // Private-channel excluded bot: bot is in server, NOT in private-channel access roster
     const page = await resource("iso-page");
+    await grantPageWriter(store.db, { pageId: page.id, userId: "reader", grantedBy: "owner" });
     await pageBindingStatement(store.db, binding(page.id, "public-message", "bot"));
     store.sqlite.prepare("INSERT INTO community_message (id,channel_id,author_id,content,type,seq,created_at) VALUES ('priv-owner-msg','private-channel','owner','secret','default',2,'now')").run();
     await pageBindingStatement(store.db, binding(page.id, "priv-owner-msg", "owner"));
@@ -1001,6 +1030,7 @@ describe("Page ownership, bindings, and public share", () => {
         ('srv_3', 'owner', 'owner', 'owner-ban', '${now}');
     `);
 
+    await grantPageWriter(store.db, { pageId: page.id, userId: "reader", grantedBy: "owner" });
     reads = [];
     const access = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "reader" });
     expect(access).not.toBeNull();
@@ -1089,8 +1119,96 @@ describe("Page ownership, bindings, and public share", () => {
       ownerUserId: "owner", botId: "bot", type: "dashboard", title: "Original Dashboard", createdAt: "now",
     });
     expect(await updatePageTitle(store.db, "page-dash-rename", "Renamed Dashboard"))
-      .toEqual({ id: "page-dash-rename", title: "Renamed Dashboard", publicShareToken: null });
+      .toEqual({ id: "page-dash-rename", title: "Renamed Dashboard", excerpt: null, publicShareToken: null });
     expect((await getOwnedPage(store.db, "page-dash-rename", "owner"))?.title).toBe("Renamed Dashboard");
+  });
+
+  it("supports type filter on listOwnedPages, updatePageTitle for skill, and household resolveDocAccess", async () => {
+    const skArc1 = await createAttachment(store.db, {
+      uploaderId: "bot", r2Key: "attachments/sk1.md", filename: "SKILL.md", contentType: "text/markdown", size: 64,
+    });
+    const skArc2 = await createAttachment(store.db, {
+      uploaderId: "bot", r2Key: "attachments/sk2.md", filename: "SKILL.md", contentType: "text/markdown", size: 64,
+    });
+    const docArc = await createAttachment(store.db, {
+      uploaderId: "bot", r2Key: "attachments/d1.md", filename: "doc.md", contentType: "text/markdown", size: 64,
+    });
+    await createPage(store.db, {
+      id: "page-skill-1", artifactId: "skl_1", archiveAttachmentId: skArc1.id,
+      ownerUserId: "owner", botId: "bot", type: "skill", title: "Skill One", createdAt: "2027-01-01T00:00:01.000Z",
+    });
+    await createPage(store.db, {
+      id: "page-skill-2", artifactId: "skl_2", archiveAttachmentId: skArc2.id,
+      ownerUserId: "owner", botId: "bot", type: "skill", title: "Skill Two", createdAt: "2027-01-01T00:00:02.000Z",
+    });
+    await createPage(store.db, {
+      id: "page-doc-filter", artifactId: "doc_f1", archiveAttachmentId: docArc.id,
+      ownerUserId: "owner", botId: "bot", type: "docs", title: "Plain Doc", createdAt: "2027-01-01T00:00:03.000Z",
+    });
+    await pageBindingStatement(store.db, binding("page-skill-1", "public-message", "bot"));
+    await pageBindingStatement(store.db, binding("page-doc-filter", "public-message", "bot"));
+
+    reads = [];
+    const page1 = await listOwnedPages(store.db, "owner", { type: "skill", limit: 1 });
+    expect(page1.total).toBe(2);
+    expect(page1.pages.map((p) => p.id)).toEqual(["page-skill-2"]);
+    expect(page1.nextCursor).toBeDefined();
+    const page2 = await listOwnedPages(store.db, "owner", { type: "skill", limit: 1, cursor: page1.nextCursor });
+    expect(page2.pages.map((p) => p.id)).toEqual(["page-skill-1"]);
+    expect(page2.nextCursor).toBeUndefined();
+
+    expect(await updatePageTitle(store.db, "page-skill-1", "Renamed Skill", "Skill summary"))
+      .toEqual({ id: "page-skill-1", title: "Renamed Skill", excerpt: "Skill summary", publicShareToken: null });
+    expect((await getOwnedPage(store.db, "page-skill-1", "owner"))?.title).toBe("Renamed Skill");
+    const listedWithExcerpt = await listOwnedPages(store.db, "owner", { type: "skill" });
+    expect(listedWithExcerpt.pages.find((p) => p.id === "page-skill-1")?.excerpt).toBe("Skill summary");
+
+    // Unified permission model: owner & household bot canEdit=true; external channel reader canEdit=false by default!
+    expect(await resolveDocAccess(store.db, "page-skill-1", { kind: "human", userId: "owner" }))
+      .toMatchObject({ canEdit: true, canManageShare: true });
+    expect(await resolveDocAccess(store.db, "page-skill-1", { kind: "bot", userId: "bot", ownerUserId: "owner" }))
+      .toMatchObject({ canEdit: true, canManageShare: false });
+    expect(await resolveDocAccess(store.db, "page-skill-1", { kind: "human", userId: "reader" }, "public-message"))
+      .toMatchObject({ canEdit: false, canManageShare: false });
+    expect(await resolveDocAccess(store.db, "page-doc-filter", { kind: "human", userId: "reader" }, "public-message"))
+      .toMatchObject({ canEdit: false, canManageShare: false });
+
+    // Explicit writer grant unlocks canEdit for exact userId across doc & skill, and lists/revokes with indexed plans
+    expect(await isExplicitPageWriter(store.db, "page-skill-1", "reader")).toBe(false);
+    expect(await grantPageWriter(store.db, { pageId: "page-skill-1", userId: "reader", grantedBy: "owner" }))
+      .toEqual({ ok: true, created: true });
+    expect(await grantPageWriter(store.db, { pageId: "page-skill-1", userId: "reader", grantedBy: "owner" }))
+      .toEqual({ ok: true, created: false });
+    expect(await grantPageWriter(store.db, {
+      pageId: "page-skill-1", userId: "reader", grantedBy: "owner", maxWriters: 1,
+    })).toEqual({ ok: true, created: false });
+    expect(await grantPageWriter(store.db, {
+      pageId: "page-skill-1", userId: "outsider", grantedBy: "owner", maxWriters: 1,
+    })).toEqual({ ok: false, code: "page_writer_limit_reached" });
+    // Soft-deleted writers MUST NOT consume cap slots
+    store.sqlite.prepare('UPDATE user SET "deletedAt"=? WHERE id=?').run("now", "reader");
+    expect(await grantPageWriter(store.db, {
+      pageId: "page-skill-1", userId: "outsider", grantedBy: "owner", maxWriters: 1,
+    })).toEqual({ ok: true, created: true });
+    expect(await revokePageWriter(store.db, "page-skill-1", "outsider")).toBe(true);
+    store.sqlite.prepare('UPDATE user SET "deletedAt"=NULL WHERE id=?').run("reader");
+    const writerCfg = getTableConfig(communityPageWriter);
+    expect(writerCfg.indexes.map((idx) => idx.config.name)).toEqual([
+      "idx_community_page_writer_page_created",
+      "idx_community_page_writer_user",
+      "idx_community_page_writer_granted_by",
+    ]);
+    expect(writerCfg.foreignKeys.map((fk) => fk.reference().foreignTable)).toHaveLength(3);
+    expect(await isExplicitPageWriter(store.db, "page-skill-1", "reader")).toBe(true);
+    expect(await listPageWriters(store.db, "page-skill-1")).toHaveLength(1);
+    expect(await resolveDocAccess(store.db, "page-skill-1", { kind: "human", userId: "reader" }, "public-message"))
+      .toMatchObject({ canEdit: true, canManageShare: false });
+    expect(await revokePageWriter(store.db, "page-skill-1", "reader")).toBe(true);
+    expect(await revokePageWriter(store.db, "page-skill-1", "reader")).toBe(false);
+    expect(await resolveDocAccess(store.db, "page-skill-1", { kind: "human", userId: "reader" }, "public-message"))
+      .toMatchObject({ canEdit: false, canManageShare: false });
+
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 
   it("enforces DM-only 2-branch bot Page DLP, household archive reads, and zero table scans", async () => {
@@ -1337,7 +1455,7 @@ describe("Page ownership, bindings, and public share", () => {
     await pageBindingStatement(store.db, binding(docPage.id, "m-wg-arch", "bot"));
     await pageBindingStatement(store.db, binding(docPage.id, "m-wg-th-arch", "bot"));
 
-    // 1. Archived channel & thread under archived parent: delegation blocks write + doc edit + viewer canWrite/canSend
+    // 1. Archived channel & thread under archived parent: external reader without grant has canWrite/canSend false
     for (const msgId of ["m-wg-arch", "m-wg-th-arch"]) {
       const acc = await resolvePageInteractiveAccess(
         store.db, appPage.id, { kind: "human", userId: "reader" }, msgId,
@@ -1349,6 +1467,8 @@ describe("Page ownership, bindings, and public share", () => {
       );
       expect(docAcc?.canEdit).toBe(false);
     }
+    // Grant explicit writer for creator-bot wake tests below
+    await grantPageWriter(store.db, { pageId: appPage.id, userId: "reader", grantedBy: "owner" });
     // Direct resolvePageCreatorBot with archived channel also fails closed
     expect(await resolvePageCreatorBot(store.db, {
       page: { botId: "bot", ownerUserId: "owner", type: "page" },
@@ -1404,7 +1524,7 @@ describe("Page ownership, bindings, and public share", () => {
       store.db, appPage.id, "reader", "https://alook.page", Date.now(), "m-wg-arch",
       { serviceKey: "k".repeat(32), pageHost: stubPageHost },
     );
-    expect(archViewer).toMatchObject({ canWrite: false, canSend: false, botName: null });
+    expect(archViewer).toMatchObject({ canWrite: true, canSend: false, botName: null });
     setBotMode("read_write");
 
     // 4. Notification level = 'nothing' (channel default, parent default, user parent, user server)
@@ -1526,6 +1646,22 @@ describe("Page ownership, bindings, and public share", () => {
     }
     expect(await proxyPageLiveKv({ ...baseEnv, ALOOK_PAGE_HOST: throwHost }, "art_1234567890", { method: "GET" }))
       .toBeNull();
+
+    // hasSharedDmOrGroupDm checks indexed DM / Group DM overlap without full scans (single & multi scope)
+    store.sqlite.exec(`
+      INSERT INTO community_channel (id, type, created_at) VALUES ('gdm_shared', 'group_dm', 'now');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('gdm_m1', 'gdm_shared', 'bot', 'access', 'now'),
+        ('gdm_m2', 'gdm_shared', 'outsider', 'access', 'now');
+    `);
+    reads = [];
+    expect(await hasSharedDmOrGroupDm(store.db, ["bot"], "reader")).toBe(true);
+    expect(await hasSharedDmOrGroupDm(store.db, ["owner"], "reader")).toBe(false);
+    expect(await hasSharedDmOrGroupDm(store.db, ["owner"], "outsider")).toBe(false);
+    expect(await hasSharedDmOrGroupDm(store.db, ["bot", "owner"], "outsider")).toBe(true);
+    expect(await hasSharedDmOrGroupDm(store.db, ["reader"], "outsider")).toBe(false);
+    expect(await hasSharedDmOrGroupDm(store.db, ["bot"], "bot")).toBe(false);
+    expect(await hasSharedDmOrGroupDm(store.db, [], "reader")).toBe(false);
     for (const q of reads) assertNoBusinessTableScans(store.sqlite, q);
   });
 });

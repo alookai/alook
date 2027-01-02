@@ -4,8 +4,10 @@ import {
   CommunityGroupDmReadItemSchema,
   CommunityMemberRelationSchema,
   CommunityResourceProfileSchema,
+  formatHandle,
   isHiddenServerBotRow,
   parseCommunityUserCardRead,
+  parseNameAndTag,
   projectActorFields,
   projectCliMember,
   projectCommunityResourceProfile,
@@ -13,6 +15,7 @@ import {
   projectServerActorBadge,
   scopeForChannel,
   type ActorVisibilityScope,
+  type AlookPageWriterSummary,
   type CommunityCliServerMember,
   type CommunityDmConversationItem,
   type CommunityGroupDmReadItem,
@@ -733,6 +736,70 @@ export function createActorEgress(db: Database, viewerId: string) {
           userImage: canonicalCommunityUserImage(row.userId, row.userImage, row.userAvatarVersion),
         }
       })
+    },
+    async projectPageWriters(
+      rows: readonly {
+        userId: string
+        name: string
+        discriminator: string
+        image: string | null
+        avatarVersion: number
+        isBot: boolean
+        ownerUserId: string | null
+        createdAt: string
+      }[],
+    ): Promise<AlookPageWriterSummary[]> {
+      const botCandidates = rows
+        .filter((r) => r.isBot)
+        .map((r) => ({ id: r.userId, isBot: true, ownerUserId: r.ownerUserId }))
+      const hiddenBotIds = botCandidates.length > 0
+        ? await resolveHidden({ kind: "viewer", viewerId }, botCandidates)
+        : new Set<string>()
+      return rows.map((r) => {
+        const projected = projectActorFields({
+          id: r.userId,
+          isBot: r.isBot,
+          revealBot: r.isBot && !hiddenBotIds.has(r.userId),
+          image: r.image,
+          avatarVersion: r.avatarVersion,
+          ownerUserId: r.ownerUserId,
+          viewerId,
+        })
+        return {
+          userId: r.userId,
+          handle: formatHandle(r.name, r.discriminator),
+          displayName: r.name,
+          avatarUrl: projected.avatar,
+          isBot: projected.isBot,
+          createdAt: r.createdAt,
+        }
+      })
+    },
+    async resolvePageWriterHandle(
+      rawHandle: string,
+      pageOwnerUserId: string,
+    ): Promise<{ id: string; ownerUserId: string | null } | null> {
+      const parsed = parseNameAndTag(rawHandle.trim().replace(/^@/, ""))
+      if (!parsed) return null
+      const [user] = await queries.user.getUsersByHandlesInternal(db, [parsed])
+      if (!user) return null
+      if (user.id === pageOwnerUserId || user.ownerUserId === pageOwnerUserId) {
+        return { id: user.id, ownerUserId: user.ownerUserId }
+      }
+      const scopeUserIds = viewerId === pageOwnerUserId ? [viewerId] : [viewerId, pageOwnerUserId]
+      const [friendRel, serverIdsByUser, sharedDm] = await Promise.all([
+        queries.communityFriendship.checkFriendshipRelationsBatch(db, user.id, scopeUserIds),
+        queries.communityMember.listServerIdsForUsers(db, [...scopeUserIds, user.id]),
+        queries.communityDm.hasSharedDmOrGroupDm(db, scopeUserIds, user.id),
+      ])
+      if (friendRel.blockedTargetIds.size > 0) return null
+      const targetServers = new Set(serverIdsByUser.get(user.id) ?? [])
+      const sharesServer = targetServers.size > 0
+        && scopeUserIds.some((id) => (serverIdsByUser.get(id) ?? []).some((srv) => targetServers.has(srv)))
+      if (friendRel.acceptedTargetIds.size === 0 && !sharesServer && !sharedDm) {
+        return null
+      }
+      return { id: user.id, ownerUserId: user.ownerUserId }
     },
   }
 }

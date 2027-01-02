@@ -455,6 +455,8 @@ describe("community contract and Zod v4 validation middleware", () => {
       for (const path of [
         "/api/community/pages/page_1/assets/0123456789abcdef.png",
         "/api/community/pages/page_1/assets/0123456789abcdef.png?sourceMessageId=msg_1",
+        "/api/community/pages/page_1/assets/scripts/run.py",
+        "/api/community/pages/page_1/assets/a/b/c/d.txt?sourceMessageId=msg_1",
         "/api/community/pages/page_1/cover",
         "/api/community/pages/page_1/cover?sourceMessageId=msg_1",
       ]) {
@@ -479,7 +481,13 @@ describe("community contract and Zod v4 validation middleware", () => {
       ["GET", "/api/community/pages/page_1/doc"],
       ["GET", "/api/community/pages/page_1/assets"],
       ["GET", "/api/community/pages/page_1/assets/"],
-      ["GET", "/api/community/pages/page_1/assets/nested/img.png"],
+      ["GET", "/api/community/pages/page_1/assets/.env"],
+      ["GET", "/api/community/pages/page_1/assets/scripts/.env"],
+      ["GET", "/api/community/pages/page_1/assets/a/b/c/d/e.txt"],
+      ["GET", "/api/community/pages/page_1/assets/scripts/"],
+      ["GET", "/api/community/pages/page_1/assets/foo..bar"],
+      ["GET", "/api/community/pages/page_1/assets/a/..%2Fb"],
+      ["GET", "/api/community/pages/page_1/assets/a%2Fb"],
       ["GET", "/api/community/pages//assets/0123456789abcdef.png"],
       ["GET", "/api/community/pages/page_1/assets/.."],
       ["GET", "/api/community/pages/page_1/../doc"],
@@ -527,7 +535,7 @@ describe("community contract and Zod v4 validation middleware", () => {
       "/api/community/invites/:token/avatars/:userId",
       "/api/community/invites/:token/icon",
       "/api/community/memes/builtin/:slug",
-      "/api/community/pages/:id/assets/:name",
+      "/api/community/pages/:id/assets/*",
       "/api/community/pages/:id/cover",
       "/api/community/servers/:id/icon",
       "/api/community/share-image/avatar/:userId",
@@ -537,7 +545,9 @@ describe("community contract and Zod v4 validation middleware", () => {
 
     const unexempted: string[] = []
     for (const routePath of discovered) {
-      const samplePath = routePath.replace(/:[^/]+/g, "sample_1")
+      const samplePath = routePath
+        .replace(/:[^/]+/g, "sample_1")
+        .replace(/\/\*$/, "/scripts/run.py")
       for (const method of ["GET", "HEAD"]) {
         const req = new Request(`https://alook.ai${samplePath}`, { method })
         if (!isCommunityMediaReadRequest(req) || rejectUnknownCommunityContract(req) !== null) {

@@ -601,7 +601,8 @@ describe("GET /p/:token public share route", () => {
     for (const invalidUrl of [
       "https://alook.ai/p/short",
       "https://alook.ai/p/not-a-43-char-token-at-all",
-      `https://alook.ai/p/${validToken}/assets/evil.svg`,
+      `https://alook.ai/p/${validToken}/assets/a/b/c/d/e.txt`,
+      `https://alook.ai/p/${validToken}/assets/.hidden`,
     ]) {
       const invalidRes = await app.request(invalidUrl, {}, makeEnv())
       expect(invalidRes.status).toBe(404)
@@ -1281,5 +1282,102 @@ describe("GET /p/:token public share route", () => {
     expect(stat.byId("s1")?.result).toMatchObject({ isLive: false, liveTicket: null })
     expect((stat.byId("s1")?.result as { vid?: string }).vid).toBeUndefined()
     expect(stat.byId("s2")).toMatchObject({ ok: false, error: { code: "NOT_LIVE" } })
+  })
+
+  it("renders public Skill HTML with file list and serves Skill assets with sandbox headers", async () => {
+    const skillToken = "K".repeat(43)
+    const skillMd = [
+      "---",
+      "name: Audit Skill",
+      "description: Checks diffs safely.",
+      "---",
+      "# Audit Skill",
+      "Run `scripts/check.py`.",
+    ].join("\n")
+    const svgBytes = new TextEncoder().encode("<svg onload=alert(1)/>")
+    const skillRow = {
+      id: "page_pub_skill",
+      artifactId: "skl_pub1",
+      ownerUserId: "owner",
+      publicShareToken: skillToken,
+      type: "skill",
+      title: "Audit Skill",
+      createdAt: "2027-01-01T00:00:00.000Z",
+    }
+    const mdRec = {
+      etag: "skl_etag_1",
+      httpEtag: '"skl_etag_1"',
+      customMetadata: { updatedAt: "2027-01-01T00:00:00.000Z" },
+      text: async () => skillMd,
+    }
+    const svgRec = {
+      etag: "svg_etag_1",
+      size: svgBytes.byteLength,
+      httpMetadata: { contentType: "image/svg+xml" },
+      customMetadata: { sha256: "svg_sha_1" },
+      arrayBuffer: async () => svgBytes.slice().buffer,
+    }
+    const docMdBytes = new TextEncoder().encode("# Helper Reference\n")
+    const docMdRec = {
+      etag: "docmd_etag_1",
+      size: docMdBytes.byteLength,
+      httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+      customMetadata: { sha256: "docmd_sha_1" },
+      arrayBuffer: async () => docMdBytes.slice().buffer,
+    }
+    const env = makeEnv({
+      ALOOK_PAGE_HOST: undefined,
+      COMMUNITY_MEDIA: {
+        head: vi.fn(async (key: string) =>
+          key === "docs/page_pub_skill/content.md" ? mdRec
+            : key === "pages/page_pub_skill/assets/assets/evil.svg" ? svgRec
+            : key === "pages/page_pub_skill/assets/document.md" ? docMdRec : null),
+        get: vi.fn(async (key: string) =>
+          key === "docs/page_pub_skill/content.md" ? mdRec
+            : key === "pages/page_pub_skill/assets/assets/evil.svg" ? svgRec
+            : key === "pages/page_pub_skill/assets/document.md" ? docMdRec : null),
+        list: vi.fn(async () => ({
+          objects: [{
+            key: "pages/page_pub_skill/assets/assets/evil.svg",
+            size: svgBytes.byteLength,
+            uploaded: new Date("2027-01-01T00:00:00.000Z"),
+            httpMetadata: { contentType: "image/svg+xml" },
+          }],
+          truncated: false,
+        })),
+      } as unknown as R2Bucket,
+    })
+
+    mocks.byToken.mockResolvedValue(skillRow)
+    const htmlRes = await app.request(`https://alook.page/p/${skillToken}`, {}, env)
+    expect(htmlRes.status).toBe(200)
+    const html = await htmlRes.text()
+    expect(html).toContain("Audit Skill")
+    expect(html).toContain("Checks diffs safely.")
+    expect(html).not.toContain("description: Checks diffs safely.")
+    expect(html).toContain(`/p/${skillToken}/assets/assets/evil.svg`)
+    expect(html).toContain("Attached Files (1)")
+
+    const etag = htmlRes.headers.get("etag")!
+    const notMod = await app.request(`https://alook.page/p/${skillToken}`, { headers: { "if-none-match": etag } }, env)
+    expect(notMod.status).toBe(304)
+
+    const assetRes = await app.request(`https://alook.page/p/${skillToken}/assets/assets/evil.svg`, {}, env)
+    expect(assetRes.status).toBe(200)
+    expect(assetRes.headers.get("content-disposition")).toContain('attachment; filename="evil.svg"')
+    expect(assetRes.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(assetRes.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'")
+
+    // Cross-type entry filename (document.md) is allowed on skill pages, while SKILL.md is rejected (404)
+    const docAssetRes = await app.request(`https://alook.page/p/${skillToken}/assets/document.md`, {}, env)
+    expect(docAssetRes.status).toBe(200)
+    expect(docAssetRes.headers.get("content-disposition")).toContain('attachment; filename="document.md"')
+    expect(docAssetRes.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'")
+    expect((await app.request(`https://alook.page/p/${skillToken}/assets/SKILL.md`, {}, env)).status).toBe(404)
+
+    // Slides tokens still reject .svg with 404
+    mocks.byToken.mockResolvedValueOnce({ ...skillRow, type: "slides" })
+    const slidesSvg = await app.request(`https://alook.page/p/${skillToken}/assets/evil.svg`, {}, env)
+    expect(slidesSvg.status).toBe(404)
   })
 })

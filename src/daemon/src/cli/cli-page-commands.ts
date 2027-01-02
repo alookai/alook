@@ -1,4 +1,18 @@
-import type { AlookDocPageKind, AlookDocPageResult } from "@alook/shared";
+import { lstat, readdir, readFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
+import type {
+  AlookDocPageKind,
+  AlookDocPageResult,
+  AlookPageType,
+} from "@alook/shared";
+import {
+  inferSkillAssetContentType,
+  isSafePageAssetPath,
+  PAGE_BUNDLE_POLICIES,
+  PAGE_ZIP_MAX_BYTES,
+  PAGE_ZIP_MAX_UNPACKED_BYTES,
+} from "@alook/shared/skill-markdown";
+import { isSafeSlideAssetName } from "@alook/shared/slide-markdown";
 import { Option, type Command } from "commander";
 import type { ServerApi } from "../server/contract.js";
 import type {
@@ -32,7 +46,6 @@ export function setLocalSlidesCoverCapturerForTesting(fn: LocalSlidesCoverCaptur
 }
 
 async function readValidatedSlideImage(filePath: string, cmd: string, label: string) {
-  const { lstat, readFile } = await import("node:fs/promises");
   const { sniffStickerImage } = await import("@alook/shared/community-meme");
   const info = await lstat(filePath);
   if (info.isSymbolicLink() || !info.isFile()) throw new CliError(`${cmd}: ${label} must be a regular image file`);
@@ -43,6 +56,28 @@ async function readValidatedSlideImage(filePath: string, cmd: string, label: str
   return { data, contentType: sniffed.contentType };
 }
 
+async function uploadAndCreateDocPage(
+  api: ServerApi,
+  agent: string,
+  file: { data: Uint8Array; filename: string; contentType: string },
+  type: AlookDocPageKind,
+  title?: string,
+) {
+  const uploaded = await api.attachmentUpload({ agentId: agent, file });
+  return withTransientMutationRetry(() => api.pageCreate({
+    archiveAttachmentId: uploaded.id,
+    type,
+    ...(title ? { title } : {}),
+  }));
+}
+
+const DOC_FILE_LABEL: Record<AlookDocPageKind, string> = {
+  dashboard: "dashboard JSON file",
+  slides: "slides Markdown file",
+  skill: "SKILL.md file",
+  docs: "Markdown file",
+};
+
 async function uploadDocBackedFile(
   api: ServerApi,
   agent: string,
@@ -50,10 +85,8 @@ async function uploadDocBackedFile(
   type: AlookDocPageKind,
   options: { title?: string } = {},
 ) {
-  const { readFile } = await import("node:fs/promises");
-  const { basename } = await import("node:path");
   const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
-  const label = type === "dashboard" ? "dashboard JSON file" : type === "slides" ? "slides Markdown file" : "Markdown file";
+  const label = DOC_FILE_LABEL[type];
   const bytes = new Uint8Array(await readFile(filePath));
   if (bytes.byteLength === 0) throw new CliError(`page upload: ${label} is empty`);
   if (bytes.byteLength > ALOOK_DOC_MAX_BYTES) throw new CliError(`page upload: ${label} exceeds 512 KiB limit`);
@@ -72,16 +105,7 @@ async function uploadDocBackedFile(
   const base = basename(filePath);
   const filename = base.toLowerCase().endsWith(ext) ? base : `${base}${ext}`;
   const contentType = type === "dashboard" ? "application/json" : "text/markdown";
-  const uploaded = await api.attachmentUpload({
-    agentId: agent,
-    file: { data: bytes, filename, contentType },
-  });
-  const title = options.title?.trim() || undefined;
-  return withTransientMutationRetry(() => api.pageCreate({
-    archiveAttachmentId: uploaded.id,
-    type,
-    ...(title ? { title } : {}),
-  }));
+  return uploadAndCreateDocPage(api, agent, { data: bytes, filename, contentType }, type, options.title?.trim());
 }
 
 async function resolveSlidesCover(
@@ -126,16 +150,49 @@ async function uploadCoverWithRollback(
   }
 }
 
+async function readRootMarkdown(dir: string, filename: string, flag: string, strictUtf8 = false) {
+  const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
+  const filePath = join(dir, filename);
+  const st = await lstat(filePath).catch(() => null);
+  if (!st || st.isSymbolicLink() || !st.isFile()) {
+    throw new CliError(`page upload: ${flag} directory requires root ${filename}`);
+  }
+  const bytes = new Uint8Array(await readFile(filePath));
+  if (bytes.byteLength === 0 || bytes.byteLength > ALOOK_DOC_MAX_BYTES) {
+    throw new CliError(`page upload: ${filename} must be 1 byte..512 KiB`);
+  }
+  try {
+    return { filePath, bytes, markdown: new TextDecoder("utf-8", { fatal: strictUtf8 }).decode(bytes) };
+  } catch {
+    throw new CliError(`page upload: ${filename} must be valid UTF-8`);
+  }
+}
+
+async function uploadDocZipArchive(
+  api: ServerApi,
+  agent: string,
+  entries: Array<{ path: string; data: Uint8Array }>,
+  type: "slides" | "skill",
+  title?: string,
+  maxBytes?: number,
+) {
+  const { createPageZip } = await import("./page-zip.js");
+  const zipBytes = createPageZip(entries, type);
+  if (maxBytes && zipBytes.byteLength > maxBytes) {
+    throw new CliError(`page upload: ${type} archive exceeds ${Math.round(maxBytes / (1024 * 1024))} MiB limit`);
+  }
+  return uploadAndCreateDocPage(
+    api, agent, { data: zipBytes, filename: `${type}.zip`, contentType: "application/zip" }, type, title,
+  );
+}
+
 async function uploadSlidesSource(
   api: ServerApi,
   agent: string,
   targetPath: string,
   options: { title?: string; coverFile?: string } = {},
 ) {
-  const { lstat, readdir, readFile } = await import("node:fs/promises");
-  const { join, resolve } = await import("node:path");
   const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
-  const { isSafeSlideAssetName } = await import("@alook/shared/slide-markdown");
   const title = options.title?.trim() || undefined;
   const full = resolve(targetPath);
   const stat = await lstat(full);
@@ -152,17 +209,7 @@ async function uploadSlidesSource(
   }
   if (!stat.isDirectory()) throw new CliError("page upload: --slides must be a Markdown file or directory");
 
-  const slidesPath = join(full, "slides.md");
-  const slidesStat = await lstat(slidesPath).catch(() => null);
-  if (!slidesStat || slidesStat.isSymbolicLink() || !slidesStat.isFile()) {
-    throw new CliError("page upload: --slides directory requires root slides.md");
-  }
-  const mdBytes = new Uint8Array(await readFile(slidesPath));
-  if (mdBytes.byteLength === 0 || mdBytes.byteLength > ALOOK_DOC_MAX_BYTES) {
-    throw new CliError("page upload: slides.md must be 1 byte..512 KiB");
-  }
-  const markdown = new TextDecoder("utf-8").decode(mdBytes);
-  const { createPageZip } = await import("./page-zip.js");
+  const { bytes: mdBytes, markdown } = await readRootMarkdown(full, "slides.md", "--slides");
   const { SLIDE_THEME_CSS_MAX_BYTES } = await import("@alook/shared/slide-theme-css");
   const entries: Array<{ path: string; data: Uint8Array }> = [{ path: "slides.md", data: mdBytes }];
   let themeCss: string | undefined;
@@ -198,31 +245,94 @@ async function uploadSlidesSource(
     }
   }
   const cover = await resolveSlidesCover({ markdown, themeCss, title, assetsDir: validatedAssetsDir }, options.coverFile);
-  const zipBytes = createPageZip(entries, "slides");
-  const uploaded = await api.attachmentUpload({
-    agentId: agent,
-    file: { data: zipBytes, filename: "slides.zip", contentType: "application/zip" },
-  });
-  const page = await withTransientMutationRetry(() => api.pageCreate({
-    archiveAttachmentId: uploaded.id,
-    type: "slides",
-    ...(title ? { title } : {}),
-  }));
+  const page = await uploadDocZipArchive(api, agent, entries, "slides", title);
   if (cover) await uploadCoverWithRollback(api, page.id, cover, { kind: "Slides" });
   return page;
 }
 
-async function uploadPageAssetFile(api: ServerApi, pageId: string, filePath: string) {
-  const { basename, resolve } = await import("node:path");
+const SKILL_IGNORED_NAMES = new Set(["node_modules", "__macosx", ".ds_store", "thumbs.db"]);
+
+async function uploadSkillSource(
+  api: ServerApi,
+  agent: string,
+  targetPath: string,
+  options: { title?: string } = {},
+) {
+  const title = options.title?.trim() || undefined;
+  const full = resolve(targetPath);
+  const stat = await lstat(full);
+  if (stat.isSymbolicLink()) throw new CliError("page upload: --skill source cannot be a symbolic link");
+  if (stat.isFile()) return uploadDocBackedFile(api, agent, full, "skill", { title });
+  if (!stat.isDirectory()) throw new CliError("page upload: --skill must be a SKILL.md file or directory");
+
+  const { filePath: skillMdPath, bytes: mdBytes } = await readRootMarkdown(full, "SKILL.md", "--skill", true);
+  const entries: Array<{ path: string; data: Uint8Array }> = [{ path: "SKILL.md", data: mdBytes }];
+  const seen = new Set<string>();
+  let totalUnpacked = mdBytes.byteLength;
+  const skillPolicy = PAGE_BUNDLE_POLICIES.skill;
+  const walk = async (dir: string, relPrefix: string, depth: number): Promise<void> => {
+    for (const name of (await readdir(dir)).sort()) {
+      if (name.startsWith(".") || SKILL_IGNORED_NAMES.has(name.toLowerCase())) continue;
+      const abs = join(dir, name);
+      const rel = relPrefix ? `${relPrefix}/${name}` : name;
+      if (rel.toLowerCase() === "skill.md") continue;
+      const st = await lstat(abs);
+      if (st.isSymbolicLink()) throw new CliError(`page upload: skill asset cannot be a symbolic link: ${rel}`);
+      if (st.isDirectory()) {
+        if (depth >= 4) throw new CliError(`page upload: skill directory exceeds max depth 4: ${rel}`);
+        await walk(abs, rel, depth + 1);
+        continue;
+      }
+      if (!st.isFile()) continue;
+      if (!isSafePageAssetPath(rel, skillPolicy.entryFileName)) {
+        throw new CliError(`page upload: invalid skill asset path: ${rel}`);
+      }
+      if (seen.has(rel.toLowerCase())) throw new CliError(`page upload: duplicate skill asset path: ${rel}`);
+      if (entries.length - 1 >= skillPolicy.maxAssets) {
+        throw new CliError(`page upload: skill directory exceeds ${skillPolicy.maxAssets} assets`);
+      }
+      if (st.size > skillPolicy.maxAssetBytes) {
+        throw new CliError(`page upload: skill asset exceeds 2 MiB limit: ${rel}`);
+      }
+      const data = new Uint8Array(await readFile(abs));
+      totalUnpacked += data.byteLength;
+      if (totalUnpacked > PAGE_ZIP_MAX_UNPACKED_BYTES) {
+        throw new CliError("page upload: skill directory unpacked size exceeds 32 MiB limit");
+      }
+      seen.add(rel.toLowerCase());
+      entries.push({ path: rel, data });
+    }
+  };
+  await walk(full, "", 1);
+  if (entries.length === 1) return uploadDocBackedFile(api, agent, skillMdPath, "skill", { title });
+  return uploadDocZipArchive(api, agent, entries, "skill", title, PAGE_ZIP_MAX_BYTES);
+}
+
+async function uploadPageAssetFile(
+  api: ServerApi,
+  pageId: string,
+  filePath: string,
+  assetPath?: string,
+  ifMatch?: string,
+) {
   if (!api.pageAssetUpload) throw new CliError("page asset upload: not supported by current API client");
   const full = resolve(filePath);
+  if (assetPath !== undefined) {
+    const relPath = assetPath.trim();
+    if (!isSafePageAssetPath(relPath)) throw new CliError(`page asset upload: invalid asset path: ${relPath}`);
+    const info = await lstat(full);
+    if (info.isSymbolicLink() || !info.isFile()) throw new CliError("page asset upload: --file must be a regular file");
+    if (info.size > 5 * 1024 * 1024) throw new CliError("page asset upload: asset must be at most 5 MiB");
+    const data = new Uint8Array(await readFile(full));
+    return withTransientMutationRetry(() => api.pageAssetUpload!({
+      id: pageId, data, contentType: inferSkillAssetContentType(relPath), filename: basename(full), path: relPath,
+      ...(ifMatch !== undefined ? { ifMatch } : {}),
+    }));
+  }
   const { data, contentType } = await readValidatedSlideImage(full, "page asset upload", "--file");
-  return withTransientMutationRetry(() => api.pageAssetUpload!({
-    id: pageId,
-    data,
-    contentType,
-    filename: basename(full),
-  }));
+  return withTransientMutationRetry(() =>
+    api.pageAssetUpload!({ id: pageId, data, contentType, filename: basename(full) }),
+  );
 }
 
 async function readMarkdownInput(opts: { file?: string; stdin?: boolean }, stdin: CliInputStream, commandName: string): Promise<string> {
@@ -331,6 +441,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     .option("--file <path>", "UTF-8 Markdown file (.md, <= 512 KiB) to create an Alook Doc")
     .option("--slides <path>", "UTF-8 slides.md (<= 512 KiB) or directory with slides.md + optional theme.css (<= 64 KiB) + assets/*")
     .option("--dashboard <path>", "UTF-8 Dashboard JSON file (<= 512 KiB) to create an Alook Dashboard")
+    .addOption(new Option("--skill <path>", "UTF-8 SKILL.md or Skill directory").hideHelp())
     .option("--type <type>", "artifact type for --dir uploads: page (default) or game")
     .option("--title <title>", "optional display title (defaults to Markdown H1, index.html <title>, or filename)")
     .option(
@@ -374,9 +485,10 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       const file = opts.file ? String(opts.file) : undefined;
       const slides = opts.slides ? String(opts.slides) : undefined;
       const dashboard = opts.dashboard ? String(opts.dashboard) : undefined;
-      const selected = [dir, file, slides, dashboard].filter(Boolean).length;
+      const skill = opts.skill ? String(opts.skill) : undefined;
+      const selected = [dir, file, slides, dashboard, skill].filter(Boolean).length;
       if (selected !== 1) {
-        throw new CliError("page upload: pass exactly one of --dir, --file, --slides, or --dashboard");
+        throw new CliError("page upload: pass exactly one of --dir, --file, --slides, --dashboard, or --skill");
       }
       if (!dir && !slides && opts.cover) {
         throw new CliError("page upload: --cover is only supported for --dir HTML Pages and --slides decks");
@@ -398,31 +510,132 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       const coverFile = opts.cover as string | undefined;
       const result = dashboard
         ? await uploadDocBackedFile(api, agent, dashboard, "dashboard", { title })
-        : slides
-          ? await uploadSlidesSource(api, agent, slides, { title, coverFile })
-          : file
-            ? await uploadDocBackedFile(api, agent, file, "docs", { title })
-            : await uploadPageDirectory(api, agent, dir!, {
-                id,
-                coverFile,
-                title,
-                type: dirType as "page" | "game" | undefined,
-                command: "page upload --id",
-              });
+        : skill
+          ? await uploadSkillSource(api, agent, skill, { title })
+          : slides
+            ? await uploadSlidesSource(api, agent, slides, { title, coverFile })
+            : file
+              ? await uploadDocBackedFile(api, agent, file, "docs", { title })
+              : await uploadPageDirectory(api, agent, dir!, {
+                  id,
+                  coverFile,
+                  title,
+                  type: dirType as "page" | "game" | undefined,
+                  command: "page upload --id",
+                });
       printEnvelope({ success: result });
     });
 
-  const assetCommand = silentCommand(pageCommand, "asset", "upload page-scoped images for Alook Slides (upload)");
-  silentCommand(assetCommand, "upload", "upload a PNG, JPEG, WebP, or GIF image (<= 5 MiB) to a Slides deck and return its relative ./assets/<name> path")
-    .option("--id <id>", "required Slides Page id")
-    .option("--file <path>", "required image file path (PNG, JPEG, WebP, or GIF, max 5 MiB)")
+  const reqOpt = (cmd: string, val: unknown, flag: string) => {
+    const s = typeof val === "string" ? val.trim() : "";
+    if (!s) throw new CliError(`${cmd}: ${flag} is required`);
+    return s;
+  };
+  const reqApi = <T>(cmd: string, fn: T | undefined): T => {
+    if (!fn) throw new CliError(`${cmd}: not supported by current API client`);
+    return fn;
+  };
+  const assetCommand = silentCommand(
+    pageCommand,
+    "asset",
+    "list, upload, download, or delete assets for Slides and Skills (list|upload|download|delete)",
+    { hidden: true },
+  );
+  silentCommand(assetCommand, "list", "list assets attached to a Skill or Slides Page")
+    .option("--id <id>", "required Page id")
     .action(async function (this: Command) {
-      const opts = this.opts();
-      const id = opts.id ? String(opts.id) : "";
-      const file = opts.file ? String(opts.file) : "";
-      if (!id) throw new CliError("page asset upload: --id is required");
-      if (!file) throw new CliError("page asset upload: --file is required");
-      printEnvelope({ success: await uploadPageAssetFile(getApi(), id, file) });
+      const id = reqOpt("page asset list", this.opts().id, "--id");
+      const fn = reqApi("page asset list", getApi().pageAssetList);
+      printEnvelope({ success: await fn({ id }) });
+    });
+  silentCommand(assetCommand, "upload", "upload a Page supporting file (--path <rel_path>) or Slides image")
+    .option("--id <id>", "required Page id")
+    .option("--file <path>", "required local file path")
+    .option("--path <rel_path>", "relative path inside a Page bundle (e.g. scripts/run.py); omit for Slides images")
+    .option("--if-match <etag>", "optional optimistic concurrency ETag for in-place asset update")
+    .action(async function (this: Command) {
+      const o = this.opts();
+      const id = reqOpt("page asset upload", o.id, "--id");
+      const file = reqOpt("page asset upload", o.file, "--file");
+      const assetPath = o.path !== undefined ? String(o.path) : undefined;
+      let ifMatch: string | undefined;
+      if (o.ifMatch !== undefined) {
+        ifMatch = String(o.ifMatch).trim();
+        if (!ifMatch) throw new CliError("page asset upload: --if-match cannot be empty");
+      }
+      printEnvelope({ success: await uploadPageAssetFile(getApi(), id, file, assetPath, ifMatch) });
+    });
+  const reqIdAndPath = (cmd: string, o: Record<string, unknown>) => {
+    const id = reqOpt(cmd, o.id, "--id");
+    const assetPath = reqOpt(cmd, o.path, "--path");
+    if (!isSafePageAssetPath(assetPath)) throw new CliError(`${cmd}: invalid asset path: ${assetPath}`);
+    return { id, assetPath };
+  };
+  silentCommand(assetCommand, "download", "download an attached Page asset to a local file")
+    .option("--id <id>", "required Page id")
+    .option("--path <rel_path>", "required relative asset path (e.g. scripts/run.py)")
+    .option("--out <path>", "required local destination file path")
+    .action(async function (this: Command) {
+      const o = this.opts();
+      const fn = reqApi("page asset download", getApi().pageAssetDownload);
+      const { id, assetPath } = reqIdAndPath("page asset download", o);
+      const destPath = reqOpt("page asset download", o.out, "--out");
+      printEnvelope({ success: await fn({ id, path: assetPath, destPath }) });
+    });
+  silentCommand(assetCommand, "delete", "delete a supporting asset from a Page")
+    .option("--id <id>", "required Page id")
+    .option("--path <rel_path>", "required relative asset path (e.g. scripts/run.py)")
+    .action(async function (this: Command) {
+      const fn = reqApi("page asset delete", getApi().pageAssetDelete);
+      const { id, assetPath } = reqIdAndPath("page asset delete", this.opts());
+      printEnvelope({ success: await fn({ id, path: assetPath }) });
+    });
+
+  const accessCommand = silentCommand(
+    pageCommand,
+    "access",
+    "list, grant, or revoke explicit external writer access for an Alook Page (list|grant|revoke)",
+    { hidden: true },
+  );
+  silentCommand(accessCommand, "list", "list explicit external writers for a Page")
+    .option("--id <id>", "required Page id")
+    .action(async function (this: Command) {
+      const id = reqOpt("page access list", this.opts().id, "--id");
+      const fn = reqApi("page access list", getApi().pageWriterList);
+      printEnvelope({ success: await fn({ id }) });
+    });
+  silentCommand(accessCommand, "grant", "grant write access on a Page to a specific handle (name#NNNN)")
+    .option("--id <id>", "required Page id")
+    .option("--handle <handle>", "required user or bot handle (name#NNNN)")
+    .action(async function (this: Command) {
+      const o = this.opts();
+      const id = reqOpt("page access grant", o.id, "--id");
+      const handle = reqOpt("page access grant", o.handle, "--handle");
+      const fn = reqApi("page access grant", getApi().pageWriterGrant);
+      printEnvelope({ success: await fn({ id, handle }) });
+    });
+  silentCommand(accessCommand, "revoke", "revoke write access on a Page by handle or user id")
+    .option("--id <id>", "required Page id")
+    .option("--handle <handle>", "user or bot handle (name#NNNN) to revoke")
+    .option("--user-id <userId>", "exact user id to revoke")
+    .action(async function (this: Command) {
+      const o = this.opts();
+      const id = reqOpt("page access revoke", o.id, "--id");
+      const handle = typeof o.handle === "string" && o.handle.trim() ? o.handle.trim().replace(/^@/, "") : undefined;
+      let userId = typeof o.userId === "string" && o.userId.trim() ? o.userId.trim() : undefined;
+      if (Boolean(handle) === Boolean(userId)) {
+        throw new CliError("page access revoke: pass exactly one of --handle <name#NNNN> or --user-id <id>");
+      }
+      const api = getApi();
+      const revoke = reqApi("page access revoke", api.pageWriterRevoke);
+      if (handle) {
+        const list = reqApi("page access revoke", api.pageWriterList);
+        const { writers } = await list({ id });
+        const match = writers.find((w) => w.handle.toLowerCase() === handle.toLowerCase());
+        if (!match) throw new CliError(`page access revoke: writer not found: ${handle}`);
+        userId = match.userId;
+      }
+      printEnvelope({ success: await revoke({ id, userId: userId! }) });
     });
 
   silentCommand(
@@ -432,11 +645,9 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   )
     .option("--id <id>", "required Page id")
     .action(async function (this: Command) {
-      const id = this.opts().id;
-      if (!id) throw new CliError("page read: --id is required");
-      const api = getApi();
-      if (!api.pageDocRead) throw new CliError("page read: not supported by current API client");
-      printEnvelope({ success: formatPageDocResult(await api.pageDocRead({ id: String(id) })) });
+      const id = reqOpt("page read", this.opts().id, "--id");
+      const pageDocRead = reqApi("page read", getApi().pageDocRead);
+      printEnvelope({ success: formatPageDocResult(await pageDocRead({ id })) });
     });
 
   silentCommand(
@@ -448,9 +659,12 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       + "Dashboard/HTML/Game title or derives Doc/Slides title from H1",
   )
     .option("--id <id>", "required Page id")
-    .option("--if-match <etag>", "required version lock from page read for Doc/Slides/Dashboard updates (prevents overwriting concurrent edits)")
-    .option("--file <path>", "UTF-8 file to write for Doc/Slides/Dashboard (mutually exclusive with --stdin and --dir)")
-    .option("--stdin", "read UTF-8 content from non-TTY stdin for Doc/Slides/Dashboard (mutually exclusive with --file and --dir)")
+    .option(
+      "--if-match <etag>",
+      "required version lock from page read for Doc/Slides/Dashboard updates",
+    )
+    .option("--file <path>", "UTF-8 file to write for Doc/Slides/Dashboard (mutually exclusive with --stdin/--dir)")
+    .option("--stdin", "read UTF-8 content from non-TTY stdin for Doc/Slides/Dashboard")
     .option(
       "--dir <directory>",
       "HTML/Game directory (root index.html) to update in place "
@@ -516,12 +730,31 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     "list Alook Pages (Docs, Slides, Dashboards, HTML, and Games) owned by this household, "
       + "including unused uploads; return the total and message counts",
   )
-    .option("--limit <n>", "page size, 1..100 (default 50)").option("--cursor <cursor>", "nextCursor from the previous result")
+    .option("--type <type>", "filter by page type (page|game|docs|slides|dashboard)")
+    .option("--limit <n>", "page size, 1..100 (default 50)")
+    .option("--cursor <cursor>", "nextCursor from the previous result")
     .action(async function (this: Command) {
       const opts = this.opts();
       const limit = opts.limit === undefined ? undefined : Number(opts.limit);
-      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) throw new CliError("page list: --limit must be an integer from 1 to 100");
-      printEnvelope({ success: await getApi().pageList({ ...(limit === undefined ? {} : { limit }), ...(opts.cursor ? { cursor: String(opts.cursor) } : {}) }) });
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) {
+        throw new CliError("page list: --limit must be an integer from 1 to 100");
+      }
+      let pageType: AlookPageType | undefined;
+      if (opts.type !== undefined) {
+        const { ALOOK_PAGE_TYPES } = await import("@alook/shared");
+        const raw = String(opts.type).trim();
+        if (!(ALOOK_PAGE_TYPES as readonly string[]).includes(raw)) {
+          throw new CliError(`page list: --type must be one of ${ALOOK_PAGE_TYPES.join(", ")}`);
+        }
+        pageType = raw as AlookPageType;
+      }
+      printEnvelope({
+        success: await getApi().pageList({
+          ...(pageType ? { type: pageType } : {}),
+          ...(limit === undefined ? {} : { limit }),
+          ...(opts.cursor ? { cursor: String(opts.cursor) } : {}),
+        }),
+      });
     });
 
   silentCommand(pageCommand, "delete", "permanently delete a Page, destroy its hosted static files and cover, and unlink all messages (deleting a message removes only that link)")
@@ -542,13 +775,9 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   );
 
   const requireKvTarget = (cmd: string, opts: { id?: unknown; key?: unknown }) => {
-    const id = String(opts.id ?? "").trim();
-    const key = String(opts.key ?? "").trim();
-    if (!id) throw new CliError(`${cmd}: --id is required`);
-    if (!key) throw new CliError(`${cmd}: --key is required`);
-    const api = getApi();
-    if (!api.pageKvWrite) throw new CliError(`${cmd}: not supported by current API client`);
-    return { id, key, pageKvWrite: api.pageKvWrite };
+    const id = reqOpt(cmd, opts.id, "--id");
+    const key = reqOpt(cmd, opts.key, "--key");
+    return { id, key, pageKvWrite: reqApi(cmd, getApi().pageKvWrite) };
   };
 
   silentCommand(kvCommand, "get", "read all live KV entries or one key of an Alook Page")
@@ -557,13 +786,11 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     .addHelpText("after", '\nReturns: {"success":{"entries":{...}}} or {"success":{"key":"<k>","value":...}}')
     .action(async function (this: Command) {
       const opts = this.opts();
-      const id = String(opts.id ?? "").trim();
-      if (!id) throw new CliError("page kv get: --id is required");
+      const id = reqOpt("page kv get", opts.id, "--id");
       const key = typeof opts.key === "string" ? opts.key.trim() : undefined;
       if (opts.key !== undefined && !key) throw new CliError("page kv get: --key must be non-empty");
-      const api = getApi();
-      if (!api.pageKvGet) throw new CliError("page kv get: not supported by current API client");
-      printEnvelope({ success: await api.pageKvGet({ id, ...(key !== undefined ? { key } : {}) }) });
+      const pageKvGet = reqApi("page kv get", getApi().pageKvGet);
+      printEnvelope({ success: await pageKvGet({ id, ...(key !== undefined ? { key } : {}) }) });
     });
 
   silentCommand(kvCommand, "set", "set a live KV key to a JSON value (<= 4 KiB)")

@@ -28,7 +28,7 @@ export type AlookDocUpdate = z.infer<typeof AlookDocUpdateSchema>;
 
 const ALOOK_STATIC_HTML_PAGE_KINDS = ["page", "game"] as const;
 export type AlookStaticHtmlPageKind = (typeof ALOOK_STATIC_HTML_PAGE_KINDS)[number];
-export const ALOOK_DOC_PAGE_KINDS = ["docs", "slides", "dashboard"] as const;
+export const ALOOK_DOC_PAGE_KINDS = ["docs", "slides", "dashboard", "skill"] as const;
 export type AlookDocPageKind = (typeof ALOOK_DOC_PAGE_KINDS)[number];
 export const ALOOK_PAGE_TYPES = [...ALOOK_STATIC_HTML_PAGE_KINDS, ...ALOOK_DOC_PAGE_KINDS] as const;
 export type AlookPageType = (typeof ALOOK_PAGE_TYPES)[number];
@@ -36,8 +36,72 @@ export const PageTypeSchema = z.enum(ALOOK_PAGE_TYPES);
 export function isStaticHtmlPageType(type: string): type is AlookStaticHtmlPageKind {
   return type === "page" || type === "game";
 }
+export interface PageBundlePolicy {
+  supportsFiles: boolean;
+  entryFileName: string;
+  maxAssets: number;
+  maxAssetBytes: number;
+  pruneOrphansOnCap: boolean;
+  hasFrontmatter: boolean;
+  supportsThemeCss: boolean;
+}
+export const PAGE_BUNDLE_POLICIES: Readonly<Record<AlookDocPageKind, PageBundlePolicy>> = {
+  docs: {
+    supportsFiles: true,
+    entryFileName: "document.md",
+    maxAssets: 40,
+    maxAssetBytes: 2 * 1024 * 1024,
+    pruneOrphansOnCap: false,
+    hasFrontmatter: false,
+    supportsThemeCss: false,
+  },
+  slides: {
+    supportsFiles: true,
+    entryFileName: "slides.md",
+    maxAssets: 200,
+    maxAssetBytes: 5 * 1024 * 1024,
+    pruneOrphansOnCap: true,
+    hasFrontmatter: false,
+    supportsThemeCss: true,
+  },
+  skill: {
+    supportsFiles: true,
+    entryFileName: "SKILL.md",
+    maxAssets: 40,
+    maxAssetBytes: 2 * 1024 * 1024,
+    pruneOrphansOnCap: false,
+    hasFrontmatter: true,
+    supportsThemeCss: false,
+  },
+  dashboard: {
+    supportsFiles: false,
+    entryFileName: "dashboard.json",
+    maxAssets: 0,
+    maxAssetBytes: 0,
+    pruneOrphansOnCap: false,
+    hasFrontmatter: false,
+    supportsThemeCss: false,
+  },
+};
+export type AlookPageAssetItem = {
+  path: string;
+  name?: string;
+  size: number;
+  contentType: string;
+  etag?: string;
+  updatedAt: string;
+};
+export type AlookPageWriterSummary = {
+  userId: string;
+  handle: string;
+  displayName: string;
+  avatarUrl: string | null;
+  isBot: boolean;
+  createdAt: string;
+};
 export type AlookDocPageResult = {
   id: string; type: AlookDocPageKind; title: string; markdown: string; themeCss?: string;
+  skillMeta?: { name?: string; description?: string }; assets?: AlookPageAssetItem[];
   etag: string; excerpt?: string; updatedAt: string; updatedBy?: string; canEdit: boolean; canManageShare: boolean;
 };
 
@@ -168,9 +232,37 @@ export const AlookPageKvWriteSchema = z.discriminatedUnion("op", [
 
 export type AlookPageKvWriteInput = z.infer<typeof AlookPageKvWriteSchema>;
 
+export type AlookPageListRequest = {
+  type?: AlookPageType; limit?: number; cursor?: string; includeExcerpt?: boolean;
+};
+export type AlookPageListResult = {
+  total: number;
+  pages: { id: string; type: string; title: string; excerpt?: string; createdAt: string; messageCount: number }[];
+  nextCursor?: string;
+};
+export type AlookPageAssetUploadRequest = {
+  id: string; data: Uint8Array; contentType: string; filename?: string; path?: string; ifMatch?: string;
+};
+export type AlookPageAssetUploadResult = {
+  path: string; name: string; contentType: string; size: number; etag?: string; url: string;
+};
+
 export interface PageKvServerApi {
   pageKvGet?(req: { id: string; key?: string }): Promise<Record<string, unknown>>;
   pageKvWrite?(req: { id: string } & AlookPageKvWriteInput): Promise<Record<string, unknown>>;
+  pageAssetList?(req: { id: string }): Promise<{ assets: AlookPageAssetItem[]; truncated?: boolean }>;
+  pageAssetUpload?(req: AlookPageAssetUploadRequest): Promise<AlookPageAssetUploadResult>;
+  pageAssetDownload?(
+    req: { id: string; path: string; destPath: string },
+  ): Promise<{ path: string; destPath: string; size: number; contentType: string }>;
+  pageAssetDelete?(req: { id: string; path: string }): Promise<{ deleted: true; path: string }>;
+  pageWriterList?(req: { id: string }): Promise<{ writers: AlookPageWriterSummary[] }>;
+  pageWriterGrant?(
+    req: { id: string; handle: string },
+  ): Promise<{ writer: AlookPageWriterSummary; writers: AlookPageWriterSummary[] }>;
+  pageWriterRevoke?(
+    req: { id: string; userId: string },
+  ): Promise<{ removed: boolean; writers: AlookPageWriterSummary[] }>;
 }
 
 export function buildAlookPageNotificationPrompt(input: {

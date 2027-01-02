@@ -1222,9 +1222,20 @@ describe("native model observations", () => {
           ('fr_req_acc', 'bot_del', 'peer_u', 'accepted', NULL, '${nowIso}', '${nowIso}'),
           ('fr_addr_pend', 'peer_u2', 'bot_del', 'pending', 'owner_1', '${nowIso}', '${nowIso}'),
           ('fr_keep', 'bot_keep', 'peer_u', 'accepted', NULL, '${nowIso}', '${nowIso}');
+        INSERT INTO community_attachment (
+          id, uploader_id, r2_key, filename, content_type, size, created_at
+        ) VALUES
+          ('att_pw', 'peer_u', 'attachments/pw.md', 'pw.md', 'text/markdown', 16, '${nowIso}');
+        INSERT INTO community_page (
+          id, artifact_id, archive_attachment_id, owner_user_id, bot_id, type, title, created_at
+        ) VALUES
+          ('pg_pw', 'art_pw', 'att_pw', 'peer_u', 'peer_u', 'docs', 'Shared Doc', '${nowIso}');
+        INSERT INTO community_page_writer (page_id, user_id, granted_by, created_at) VALUES
+          ('pg_pw', 'bot_del', 'peer_u', '${nowIso}'),
+          ('pg_pw', 'bot_keep', 'peer_u', '${nowIso}');
       `)
 
-      // Cross-owner call must return false and leave every friendship & channel membership untouched.
+      // Cross-owner call must return false and leave every friendship, membership & page writer untouched.
       expect(await q.softDeleteBot(db, "bot_del", "other_owner")).toBe(false)
       expect(
         sqlite.prepare("SELECT id FROM community_friendship ORDER BY id").all(),
@@ -1232,8 +1243,11 @@ describe("native model observations", () => {
       expect(
         sqlite.prepare("SELECT id FROM community_channel_member WHERE user_id = 'bot_del'").all(),
       ).toHaveLength(5)
+      expect(
+        sqlite.prepare("SELECT user_id FROM community_page_writer WHERE page_id = 'pg_pw' ORDER BY user_id").all(),
+      ).toEqual([{ user_id: "bot_del" }, { user_id: "bot_keep" }])
 
-      // Owner softDeleteBot removes all bot_del friendships & non-DM channel memberships, preserving 1:1 DM & sibling.
+      // Owner softDeleteBot removes bot_del friendships, non-DM memberships, and page writer grants.
       expect(await q.softDeleteBot(db, "bot_del", "owner_1")).toBe(true)
       expect(
         sqlite.prepare("SELECT id FROM community_friendship ORDER BY id").all(),
@@ -1244,6 +1258,9 @@ describe("native model observations", () => {
         { channel_id: "ch_dm", user_id: "bot_del" },
         { channel_id: "ch_thread", user_id: "bot_keep" },
       ])
+      expect(
+        sqlite.prepare("SELECT user_id FROM community_page_writer WHERE page_id = 'pg_pw' ORDER BY user_id").all(),
+      ).toEqual([{ user_id: "bot_keep" }])
     } finally { sqlite.close() }
   })
 

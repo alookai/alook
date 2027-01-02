@@ -1,9 +1,9 @@
-import { AlookPagePublicTokenSchema } from "@alook/shared"
+import { AlookPagePublicTokenSchema, PAGE_BUNDLE_POLICIES, type AlookDocPageKind } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import {
-  buildSlideCompositeEtag,
   headDocMetadataFromR2,
   headPageThemeCssFromR2,
+  listPageAssetsFromR2,
   matchesIfNoneMatch,
   matchPublicDocEdgeCache,
   matchPublicSlideAssetEdgeCache,
@@ -14,6 +14,7 @@ import {
   readPageThemeCssFromR2,
 } from "@alook/shared/doc-storage"
 import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer"
+import { encodeAssetPathSegments, isSafePageAssetPath } from "@alook/shared/skill-markdown"
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
 import { Hono } from "hono"
 import { getDb } from "../services/db"
@@ -33,7 +34,7 @@ import {
 import { checkRateLimit } from "../services/rate-limit"
 import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
 import type { AppEnv } from "../types"
-import { servePageAssetResponse } from "./pages"
+import { computeDocHttpEtag, extractSafeAssetSubpath, servePageAssetResponse } from "./pages-assets"
 import { tryGetExecutionCtx } from "./route-helpers"
 
 const PUBLIC_SHARE_PLAIN_NOT_FOUND_HEADERS = {
@@ -116,14 +117,18 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
     return publicShareRedirectResponse(`${appOrigin}/d/${parsed.data}`)
   }
 
-  if (page.type === "docs" || page.type === "slides") {
+  if (page.type === "docs" || page.type === "slides" || page.type === "skill") {
     if (!c.env.COMMUNITY_MEDIA) return renderPublicPageUnavailableResponse(503)
-    const [head, themeHead] = await Promise.all([
+    const docType = page.type as AlookDocPageKind
+    const policy = PAGE_BUNDLE_POLICIES[docType]
+    const [head, themeHead, assetListing] = await Promise.all([
       headDocMetadataFromR2(c.env, page.id),
-      page.type === "slides" ? headPageThemeCssFromR2(c.env, page.id) : Promise.resolve(null),
+      policy.supportsThemeCss ? headPageThemeCssFromR2(c.env, page.id) : Promise.resolve(null),
+      policy.supportsFiles ? listPageAssetsFromR2(c.env, page.id, docType) : Promise.resolve(null),
     ])
     if (!head) return renderPublicPageUnavailableResponse(404)
-    const compositeEtag = page.type === "slides" ? buildSlideCompositeEtag(head.etag, themeHead?.sha256) : head.etag
+    const bundleAssets = assetListing?.assets ?? null
+    const compositeEtag = computeDocHttpEtag(docType, head.etag, page.title, themeHead?.sha256, bundleAssets)
     if (matchesIfNoneMatch(c.req.header("if-none-match"), compositeEtag)) {
       return new Response(null, {
         status: 304,
@@ -142,7 +147,7 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
       themeHead ? readPageThemeCssFromR2(c.env, page.id) : Promise.resolve(null),
     ])
     if (!stored) return renderPublicPageUnavailableResponse(404)
-    const storedEtag = page.type === "slides" ? buildSlideCompositeEtag(stored.etag, themeHead?.sha256) : stored.etag
+    const storedEtag = computeDocHttpEtag(docType, stored.etag, page.title, themeHead?.sha256, bundleAssets)
     const response = page.type === "slides"
       ? renderPublicSlidesResponse({
           token: parsed.data,
@@ -155,7 +160,10 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
           title: page.title,
           markdown: stored.markdown,
           updatedAt: stored.updatedAt ?? page.createdAt,
-          etag: stored.etag,
+          etag: storedEtag,
+          ...(page.type === "skill"
+            ? { kind: "skill" as const, publicToken: parsed.data, assets: bundleAssets ?? [] }
+            : {}),
         })
     await putPublicDocEdgeCache(
       cacheOrigin,
@@ -192,43 +200,46 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
     isLive: result.isLive,
     liveTicket: result.liveTicket,
   })
-}).get("/:token/assets/:name", async (c) => {
+}).get("/:token/assets/*", async (c) => {
   const token = c.req.param("token")
-  const name = c.req.param("name")
+  const assetPath = extractSafeAssetSubpath(c.req.url)
   const parsed = AlookPagePublicTokenSchema.safeParse(token)
+  const pathLooksSafe = Boolean(assetPath && isSafePageAssetPath(assetPath))
   const redirectOrigin = resolveExternalPublicShareOrigin(
     c.env.ALOOK_PUBLIC_SHARE_ORIGIN,
     c.req.url,
   )
   if (redirectOrigin) {
-    if (!parsed.success || !isSafeSlideAssetName(name)) {
+    if (!parsed.success || !pathLooksSafe || !assetPath) {
       return new Response("Not found\n", {
         status: 404,
         headers: PUBLIC_SHARE_PLAIN_NOT_FOUND_HEADERS,
       })
     }
     return publicShareRedirectResponse(
-      `${redirectOrigin}/${parsed.data}/assets/${encodeURIComponent(name)}`,
+      `${redirectOrigin}/${parsed.data}/assets/${encodeAssetPathSegments(assetPath)}`,
     )
   }
   const notFound = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "private, no-store" } })
-  if (!parsed.success || !isSafeSlideAssetName(name)) return notFound()
+  if (!parsed.success || !pathLooksSafe || !assetPath) return notFound()
   const cacheOrigin = resolveCanonicalEdgeCacheOrigin(c.env, { requestUrl: c.req.url })
-  const cachedAsset = await matchPublicSlideAssetEdgeCache(cacheOrigin, parsed.data, name)
-  if (cachedAsset) {
-    const cachedEtag = cachedAsset.headers.get("etag")
-    if (cachedEtag && matchesIfNoneMatch(c.req.header("if-none-match"), normalizeDocEtag(cachedEtag))) {
-      await cachedAsset.body?.cancel().catch(() => {})
-      return new Response(null, {
-        status: 304,
-        headers: {
-          "Cache-Control": "private, no-cache",
-          ETag: cachedEtag,
-          "X-Content-Type-Options": "nosniff",
-        },
-      })
+  if (isSafeSlideAssetName(assetPath)) {
+    const cachedAsset = await matchPublicSlideAssetEdgeCache(cacheOrigin, parsed.data, assetPath)
+    if (cachedAsset) {
+      const cachedEtag = cachedAsset.headers.get("etag")
+      if (cachedEtag && matchesIfNoneMatch(c.req.header("if-none-match"), normalizeDocEtag(cachedEtag))) {
+        await cachedAsset.body?.cancel().catch(() => {})
+        return new Response(null, {
+          status: 304,
+          headers: {
+            "Cache-Control": "private, no-cache",
+            ETag: cachedEtag,
+            "X-Content-Type-Options": "nosniff",
+          },
+        })
+      }
+      return cachedAsset
     }
-    return cachedAsset
   }
   const rateKey = await publicPageOpenRateKey(c.req.raw, isProductionMode(c.env))
   const rate = await checkRateLimit(c.env, "community:publicPageAsset", rateKey)
@@ -240,21 +251,31 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   }
   const db = getDb(c.env.DB)
   const page = await queries.communityPage.getPageByPublicShareToken(db, parsed.data)
-  if (!page || !page.publicShareToken || page.type !== "slides") return notFound()
+  const docType = page?.type as AlookDocPageKind | undefined
+  const policy = docType && docType in PAGE_BUNDLE_POLICIES ? PAGE_BUNDLE_POLICIES[docType] : undefined
+  if (!page || !page.publicShareToken || !docType || !policy?.supportsFiles) return notFound()
+  if (!isSafePageAssetPath(assetPath, policy.entryFileName)) return notFound()
   const response = await servePageAssetResponse(
     c.req.raw,
     c.env,
     page.id,
-    name,
-    "private, no-cache",
+    assetPath,
     notFound,
+    { kind: docType },
   )
-  const cacheWrite = putPublicSlideAssetEdgeCache(cacheOrigin, parsed.data, name, response)
-  const executionCtx = tryGetExecutionCtx(c)
-  if (executionCtx) {
-    executionCtx.waitUntil(cacheWrite)
-  } else {
-    await cacheWrite
+  if (
+    policy.pruneOrphansOnCap
+    && isSafeSlideAssetName(assetPath)
+    && response.status === 200
+    && !response.headers.has("content-disposition")
+  ) {
+    const cacheWrite = putPublicSlideAssetEdgeCache(cacheOrigin, parsed.data, assetPath, response)
+    const executionCtx = tryGetExecutionCtx(c)
+    if (executionCtx) {
+      executionCtx.waitUntil(cacheWrite)
+    } else {
+      await cacheWrite
+    }
   }
   return response
 })

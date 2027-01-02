@@ -1603,7 +1603,14 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
           { sourceRefId: "msg_1", dedupeKey },
         )).event
 
-      // Positive control: active writable channel dispatches the queued page event
+      // Default read-only: ungranted external member cannot wake creator bot
+      const ungrantedEv = await enqueuePageEv("pg-ungranted-1")
+      expect((await dispatchBotPrivateInboxEvent(db, pushOk, ungrantedEv)).outcome).toBe("blocked_access")
+
+      // Explicit writer grant unlocks interactive page dispatch on active writable channel
+      sqlite.prepare(
+        "INSERT INTO community_page_writer (page_id, user_id, granted_by, created_at) VALUES (?, ?, ?, ?)",
+      ).run("pg_reverify", "reader_1", "owner_1", NOW_ISO)
       const okEv = await enqueuePageEv("pg-ok-1")
       expect((await dispatchBotPrivateInboxEvent(db, pushOk, okEv)).outcome).toBe("dispatched")
 

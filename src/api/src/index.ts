@@ -10,6 +10,7 @@ import {
   ALOOK_PUBLIC_FAVICON_ICO_BASE64,
   ALOOK_PUBLIC_LOGO_SVG,
 } from "@alook/shared/public-share-constants"
+import { PAGE_ASSET_PATH_PATTERN } from "@alook/shared/skill-markdown"
 import {
   resolveWorkerSecrets,
   SecretResolutionError,
@@ -37,8 +38,12 @@ const PUBLIC_SHARE_HOSTS = new Set(["alook.page", "alook.page.localhost"])
 const PUBLIC_SHARE_FAVICON_ICO = new Uint8Array(
   Buffer.from(ALOOK_PUBLIC_FAVICON_ICO_BASE64, "base64"),
 )
-const PUBLIC_SHARE_ROOT_TOKEN_PATH = /^\/([A-Za-z0-9_-]{43})(?:\/assets\/([A-Za-z0-9._-]+))?$/
-const PUBLIC_SHARE_PREFIX_TOKEN_PATH = /^\/p\/([A-Za-z0-9_-]{43})(?:\/assets\/[A-Za-z0-9._-]+)?$/
+const PUBLIC_SHARE_ROOT_TOKEN_PATH = new RegExp(
+  `^\\/([A-Za-z0-9_-]{43})(?:\\/assets\\/(${PAGE_ASSET_PATH_PATTERN}))?$`,
+)
+const PUBLIC_SHARE_PREFIX_TOKEN_PATH = new RegExp(
+  `^\\/p\\/([A-Za-z0-9_-]{43})(?:\\/assets\\/${PAGE_ASSET_PATH_PATTERN})?$`,
+)
 const PUBLIC_SHARE_API_PREFIX = "/api/public/pages/"
 const MAIN_SITE_ORIGIN = "https://alook.ai/"
 const WS_TOKEN_PATH = "/api/ws/token"

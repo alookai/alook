@@ -4,7 +4,7 @@ import {
 } from "drizzle-orm";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
-import { communityMessagePage, communityPage } from "../../page-schema";
+import { communityMessagePage, communityPage, communityPageWriter } from "../../page-schema";
 import { communityChannel, communityMessage, communityServerMember } from "../../community-schema";
 import { ALOOK_FORWARD_EMBED_KIND } from "../../../community/forward";
 import { user } from "../../schema";
@@ -108,8 +108,12 @@ export async function createPage(db: Database, data: {
   botId: string;
   type: string;
   title: string;
+  excerpt?: string | null;
   createdAt: string;
 }) {
+  const normalizedExcerpt = data.excerpt === undefined || data.excerpt === null
+    ? null
+    : data.excerpt.slice(0, 240);
   const [row] = await db.insert(communityPage).select(db.select({
     id: sql<string>`${data.id}`.as("id"),
     artifactId: sql<string>`${data.artifactId}`.as("artifact_id"),
@@ -119,6 +123,7 @@ export async function createPage(db: Database, data: {
     publicShareToken: sql<string | null>`NULL`.as("public_share_token"),
     type: sql<string>`${data.type}`.as("type"),
     title: sql<string>`${data.title}`.as("title"),
+    excerpt: sql<string | null>`${normalizedExcerpt}`.as("excerpt"),
     createdAt: sql<string>`${data.createdAt}`.as("created_at"),
   }).from(user).where(and(
     eq(user.id, data.botId),
@@ -416,15 +421,24 @@ export async function deleteOwnedPage(db: Database, id: string, ownerUserId: str
   return row ?? null;
 }
 
-export async function listOwnedPages(db: Database, ownerUserId: string, options: { limit?: number; cursor?: { createdAt: string; id: string } } = {}) {
+export async function listOwnedPages(
+  db: Database,
+  ownerUserId: string,
+  options: { type?: string; limit?: number; cursor?: { createdAt: string; id: string } } = {},
+) {
   const limit = Math.max(1, Math.min(options.limit ?? 50, 100));
-  const owned = and(eq(communityPage.ownerUserId, ownerUserId), activeActor(db, ownerUserId));
+  const owned = and(
+    eq(communityPage.ownerUserId, ownerUserId),
+    ...(options.type ? [eq(communityPage.type, options.type)] : []),
+    activeActor(db, ownerUserId),
+  );
   const [summary] = await db.select({ total: count() }).from(communityPage).where(owned);
   const cursor = options.cursor;
   const rows = await db.select({
     id: communityPage.id,
     type: communityPage.type,
     title: communityPage.title,
+    excerpt: communityPage.excerpt,
     botId: communityPage.botId,
     publicShareToken: communityPage.publicShareToken,
     createdAt: communityPage.createdAt,
@@ -442,6 +456,7 @@ export async function listOwnedPages(db: Database, ownerUserId: string, options:
       id: row.id,
       type: row.type,
       title: row.title,
+      ...(row.excerpt !== null ? { excerpt: row.excerpt } : {}),
       botId: row.botId,
       publicAccess: row.publicShareToken !== null,
       createdAt: row.createdAt,
@@ -518,23 +533,110 @@ export async function isPageBoundToReadOnlyServerForBot(
   return Boolean(row);
 }
 
-export async function updatePageTitle(db: Database, id: string, title: string) {
+export async function updatePageTitle(
+  db: Database,
+  id: string,
+  title: string,
+  excerpt?: string | null,
+) {
   const [row] = await db.update(communityPage)
-    .set({ title })
+    .set({
+      title,
+      ...(excerpt !== undefined ? { excerpt: excerpt === null ? null : excerpt.slice(0, 240) } : {}),
+    })
     .where(and(
       eq(communityPage.id, id),
       or(
         eq(communityPage.type, "docs"),
         eq(communityPage.type, "slides"),
         eq(communityPage.type, "dashboard"),
+        eq(communityPage.type, "skill"),
       ),
     ))
     .returning({
       id: communityPage.id,
       title: communityPage.title,
+      excerpt: communityPage.excerpt,
       publicShareToken: communityPage.publicShareToken,
     });
   return row ?? null;
+}
+
+export const PAGE_MAX_WRITERS = 50;
+
+export async function isExplicitPageWriter(db: Database, pageId: string, userId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ userId: communityPageWriter.userId })
+    .from(communityPageWriter)
+    .innerJoin(user, and(eq(user.id, communityPageWriter.userId), isNull(user.deletedAt)))
+    .where(and(eq(communityPageWriter.pageId, pageId), eq(communityPageWriter.userId, userId)))
+    .limit(1);
+  return Boolean(row);
+}
+
+export async function listPageWriters(db: Database, pageId: string) {
+  return db
+    .select({
+      userId: communityPageWriter.userId,
+      createdAt: communityPageWriter.createdAt,
+      name: user.name,
+      discriminator: user.discriminator,
+      image: user.image,
+      avatarVersion: user.avatarVersion,
+      isBot: user.isBot,
+      ownerUserId: user.ownerUserId,
+    })
+    .from(communityPageWriter)
+    .innerJoin(user, and(eq(user.id, communityPageWriter.userId), isNull(user.deletedAt)))
+    .where(eq(communityPageWriter.pageId, pageId))
+    .orderBy(asc(communityPageWriter.createdAt), asc(communityPageWriter.userId))
+    .limit(PAGE_MAX_WRITERS);
+}
+
+export async function grantPageWriter(
+  db: Database,
+  data: { pageId: string; userId: string; grantedBy: string; createdAt?: string; maxWriters?: number },
+): Promise<{ ok: true; created: boolean } | { ok: false; code: "page_writer_limit_reached" }> {
+  const cap = data.maxWriters ?? PAGE_MAX_WRITERS;
+  const createdAt = data.createdAt ?? new Date().toISOString();
+  const activeCountSql = sql<number>`(
+    SELECT count(*)
+    FROM ${communityPageWriter} w
+    INNER JOIN ${user} u ON u.id = w.user_id AND u."deletedAt" IS NULL
+    WHERE w.page_id = ${data.pageId}
+  )`;
+  const [inserted] = await db
+    .insert(communityPageWriter)
+    .select(
+      db
+        .select({
+          pageId: sql<string>`${data.pageId}`.as("page_id"),
+          userId: user.id,
+          grantedBy: sql<string | null>`${data.grantedBy}`.as("granted_by"),
+          createdAt: sql<string>`${createdAt}`.as("created_at"),
+        })
+        .from(user)
+        .where(and(
+          eq(user.id, data.userId),
+          isNull(user.deletedAt),
+          sql`${activeCountSql} < ${cap}`,
+        )),
+    )
+    .onConflictDoNothing({ target: [communityPageWriter.pageId, communityPageWriter.userId] })
+    .returning({ userId: communityPageWriter.userId });
+  if (inserted) return { ok: true, created: true };
+  if (await isExplicitPageWriter(db, data.pageId, data.userId)) {
+    return { ok: true, created: false };
+  }
+  return { ok: false, code: "page_writer_limit_reached" };
+}
+
+export async function revokePageWriter(db: Database, pageId: string, userId: string): Promise<boolean> {
+  const [removed] = await db
+    .delete(communityPageWriter)
+    .where(and(eq(communityPageWriter.pageId, pageId), eq(communityPageWriter.userId, userId)))
+    .returning({ userId: communityPageWriter.userId });
+  return Boolean(removed);
 }
 
 export async function setPagePublicShareToken(db: Database, id: string, ownerUserId: string, token: string | null) {

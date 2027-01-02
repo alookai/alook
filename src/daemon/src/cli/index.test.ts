@@ -3046,7 +3046,11 @@ describe("platform feedback stdin", () => {
   });
 });
 
-function makePageSpies(id: string, type: "page" | "docs" | "slides" = "page", title = "Test") {
+function makePageSpies(
+  id: string,
+  type: "page" | "game" | "docs" | "slides" | "dashboard" | "skill" = "page",
+  title = "Test",
+) {
   return {
     upload: vi.fn(async () => ({ id: "archive-id", filename: "page.zip", contentType: "application/zip", size: 17 })),
     pageCreate: vi.fn(async () => ({ kind: "alook_page" as const, id, type, title })),
@@ -3331,6 +3335,200 @@ it("uploads Alook Slides via page upload --slides (auto-capturing Slide 1 cover,
   } finally {
     setLocalSlidesCoverCapturerForTesting(null);
   }
+});
+
+it("supports Alook Skill upload, list --type, read with assets, and page asset CRUD", async () => {
+  const upload = vi.fn(async () => ({
+    id: "att_skill_1",
+    filename: "skill.zip",
+    contentType: "application/zip",
+    size: 128,
+  }));
+  const { pageCreate } = makePageSpies("page_skill_1", "skill", "Audit Skill");
+  const pageList = vi.fn(async () => ({
+    total: 1,
+    pages: [{
+      id: "page_skill_1",
+      type: "skill",
+      title: "Audit Skill",
+      createdAt: "2027-01-01T00:00:00.000Z",
+      messageCount: 0,
+    }],
+  }));
+  const sampleAsset = {
+    path: "scripts/run.py",
+    size: 12,
+    contentType: "text/x-python; charset=utf-8",
+    updatedAt: "2027-01-01T00:00:00.000Z",
+  };
+  const pageDocRead = vi.fn(async () => ({
+    id: "page_skill_1",
+    type: "skill" as const,
+    title: "Audit Skill",
+    markdown: "---\nname: Audit Skill\n---\n# Body",
+    skillMeta: { name: "Audit Skill" },
+    assets: [sampleAsset],
+    etag: "etag_skl_1",
+    updatedAt: "2027-01-01T00:00:00.000Z",
+    canEdit: true,
+    canManageShare: false,
+  }));
+  const pageAssetList = vi.fn(async () => ({ assets: [sampleAsset] }));
+  const pageAssetUpload = vi.fn(async () => ({
+    path: "scripts/run.py",
+    name: "run.py",
+    contentType: "text/x-python; charset=utf-8",
+    size: 12,
+    url: "/api/community/pages/page_skill_1/assets/scripts/run.py",
+  }));
+  const pageAssetDownload = vi.fn(async (req: { path: string; destPath: string }) => ({
+    path: req.path,
+    destPath: req.destPath,
+    size: 12,
+    contentType: "text/x-python; charset=utf-8",
+  }));
+  const pageAssetDelete = vi.fn(async (req: { path: string }) => ({ deleted: true as const, path: req.path }));
+
+  await withTempDir("alook-skill-cli-", async (folder) => {
+    const skillMd = join(folder, "SKILL.md");
+    await fsp.writeFile(skillMd, "---\nname: Audit Skill\ndescription: Checks diffs.\n---\n# Audit Skill\n");
+
+    const apiOverrides = {
+      attachmentUpload: upload,
+      pageCreate,
+      pageList,
+      pageDocRead,
+      pageAssetList,
+      pageAssetUpload,
+      pageAssetDownload,
+      pageAssetDelete,
+    };
+
+    // 1. Single SKILL.md upload
+    expect((await runCliWithCode(["page", "upload", "--skill", skillMd], apiOverrides)).code).toBe(0);
+    expect(pageCreate).toHaveBeenCalledWith({ archiveAttachmentId: "att_skill_1", type: "skill" });
+
+    // 2. Directory upload with nested assets zips and uploads as application/zip
+    const skillDir = join(folder, "my-skill");
+    await fsp.mkdir(join(skillDir, "scripts"), { recursive: true });
+    await fsp.writeFile(join(skillDir, "SKILL.md"), "---\nname: Audit Skill\n---\n# Dir Skill\n");
+    await fsp.writeFile(join(skillDir, "scripts", "run.py"), "print('ok')\n");
+    expect((await runCliWithCode(["page", "upload", "--skill", skillDir, "--title", "Custom Skill"])).code).toBe(0);
+    expect(upload).toHaveBeenLastCalledWith(expect.objectContaining({
+      file: expect.objectContaining({ filename: "skill.zip", contentType: "application/zip" }),
+    }));
+    expect(pageCreate).toHaveBeenLastCalledWith({
+      archiveAttachmentId: "att_skill_1",
+      type: "skill",
+      title: "Custom Skill",
+    });
+
+    // 3. page list --type skill & invalid --type
+    expect((await runCliWithCode(["page", "list", "--type", "skill", "--limit", "25"])).code).toBe(0);
+    expect(pageList).toHaveBeenCalledWith({ type: "skill", limit: 25 });
+    expect((await runCli(["page", "list", "--type", "bogus"])).error).toContain("--type must be one of");
+
+    // 4. page read returns content + assets in 1 roundtrip
+    const readRes = await runCliWithCode(["page", "read", "--id", "page_skill_1"]);
+    expect(readRes.code).toBe(0);
+    expect(readRes.env).toMatchObject({
+      success: { id: "page_skill_1", type: "skill", assets: [{ path: "scripts/run.py" }] },
+    });
+
+    // 5. page asset list / upload (--path) / download (--out) / delete
+    const listAssetsRes = await runCliWithCode(["page", "asset", "list", "--id", "page_skill_1"]);
+    expect(listAssetsRes.code).toBe(0);
+    expect(pageAssetList).toHaveBeenCalledWith({ id: "page_skill_1" });
+
+    const pyFile = join(skillDir, "scripts", "run.py");
+    const upAssetRes = await runCliWithCode([
+      "page", "asset", "upload", "--id", "page_skill_1", "--file", pyFile, "--path", "scripts/run.py",
+    ]);
+    expect(upAssetRes.code).toBe(0);
+    expect(pageAssetUpload).toHaveBeenCalledWith(expect.objectContaining({
+      id: "page_skill_1",
+      path: "scripts/run.py",
+      contentType: "text/x-python; charset=utf-8",
+    }));
+
+    const outPath = join(folder, "downloaded.py");
+    const dlRes = await runCliWithCode([
+      "page", "asset", "download", "--id", "page_skill_1", "--path", "scripts/run.py", "--out", outPath,
+    ]);
+    expect(dlRes.code).toBe(0);
+    expect(pageAssetDownload).toHaveBeenCalledWith({ id: "page_skill_1", path: "scripts/run.py", destPath: outPath });
+
+    const delRes = await runCliWithCode([
+      "page", "asset", "delete", "--id", "page_skill_1", "--path", "scripts/run.py",
+    ]);
+    expect(delRes.code).toBe(0);
+    expect(pageAssetDelete).toHaveBeenCalledWith({ id: "page_skill_1", path: "scripts/run.py" });
+
+    // Dot-segment traversal fails locally before any API call
+    pageAssetDelete.mockClear();
+    pageAssetDownload.mockClear();
+    expect((await runCli([
+      "page", "asset", "delete", "--id", "page_skill_1", "--path", "../../pg_other",
+    ])).error).toContain("invalid asset path");
+    expect((await runCli([
+      "page", "asset", "download", "--id", "page_skill_1", "--path", "../../pg_other/doc", "--out", outPath,
+    ])).error).toContain("invalid asset path");
+    expect(pageAssetDelete).not.toHaveBeenCalled();
+    expect(pageAssetDownload).not.toHaveBeenCalled();
+
+    // 6. Error paths: missing SKILL.md, --cover with --skill, invalid asset path
+    const emptyDir = join(folder, "empty-skill");
+    await fsp.mkdir(emptyDir, { recursive: true });
+    expect((await runCli(["page", "upload", "--skill", emptyDir])).error).toContain("SKILL.md");
+    expect((await runCli(["page", "upload", "--skill", skillMd, "--cover", pyFile])).error).toContain("--cover");
+    const badAsset = await runCli([
+      "page", "asset", "upload", "--id", "page_skill_1", "--file", pyFile, "--path", "../bad.py",
+    ]);
+    expect(badAsset.error).toContain("invalid asset path");
+
+    // 7. Hidden `page access list|grant|revoke` commands
+    const pageWriterList = vi.fn().mockResolvedValue({
+      writers: [{
+        userId: "user_bob", handle: "bob#0042", displayName: "bob",
+        avatarUrl: null, isBot: false, createdAt: "2027-01-01T00:00:00.000Z",
+      }],
+    });
+    const pageWriterGrant = vi.fn().mockResolvedValue({
+      writer: {
+        userId: "user_bob", handle: "bob#0042", displayName: "bob",
+        avatarUrl: null, isBot: false, createdAt: "2027-01-01T00:00:00.000Z",
+      },
+      writers: [],
+    });
+    const pageWriterRevoke = vi.fn().mockResolvedValue({ removed: true, writers: [] });
+    const accessOverrides = { pageWriterList, pageWriterGrant, pageWriterRevoke };
+
+    expect((await runCliWithCode(["page", "access", "list", "--id", "page_skill_1"], accessOverrides)).code).toBe(0);
+    expect(pageWriterList).toHaveBeenCalledWith({ id: "page_skill_1" });
+
+    expect((await runCliWithCode(
+      ["page", "access", "grant", "--id", "page_skill_1", "--handle", "bob#0042"], accessOverrides,
+    )).code).toBe(0);
+    expect(pageWriterGrant).toHaveBeenCalledWith({ id: "page_skill_1", handle: "bob#0042" });
+
+    expect((await runCliWithCode(
+      ["page", "access", "revoke", "--id", "page_skill_1", "--handle", "@bob#0042"], accessOverrides,
+    )).code).toBe(0);
+    expect(pageWriterRevoke).toHaveBeenCalledWith({ id: "page_skill_1", userId: "user_bob" });
+
+    expect((await runCliWithCode(
+      ["page", "access", "revoke", "--id", "page_skill_1", "--user-id", "user_bob"], accessOverrides,
+    )).code).toBe(0);
+    expect((await runCli(
+      ["page", "access", "revoke", "--id", "page_skill_1", "--handle", "ghost#9999"], accessOverrides,
+    )).error).toContain("writer not found");
+
+    // Live `page -h` hides unfinished `asset`, `access`, and `--skill`
+    const helpOut = (await runHelp(["page", "-h"])).out;
+    expect(helpOut).not.toContain("access");
+    expect(helpOut).not.toContain("asset");
+    expect((await runHelp(["page", "upload", "-h"])).out).not.toContain("--skill");
+  });
 });
 
 it("uploads required cover only during page upload and rejects removed cover commands/flags", async () => {

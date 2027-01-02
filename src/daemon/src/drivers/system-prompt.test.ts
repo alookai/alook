@@ -409,7 +409,8 @@ describe("buildCliSystemPrompt", () => {
       "friends.list:GET", "friends.blocked:GET", "friends.request:POST", "friends.remove:DELETE",
       "bots.me.webhooks.list:GET", "bots.me.webhooks.deliveries:GET", "bots.me.webhooks.test:POST", "bots.me.webhooks.imQr:GET",
       "bots.triggerRequests:POST", "platform.feedback:POST",
-      "schedule.events.item:PATCH", "schedule.events.item:DELETE", "pages.delete:DELETE",
+      "schedule.events.item:PATCH", "schedule.events.item:DELETE",
+      "pages.writers.collection:POST", "pages.writers.item:DELETE", "pages.delete:DELETE",
     ]);
     for (const [id, method] of [
       ["pages.collection", "POST"],

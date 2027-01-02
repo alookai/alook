@@ -30,13 +30,20 @@ const q = vi.hoisted(() => ({
   },
   user: {
     getUsersByIdsInternal: vi.fn(),
+    getUsersByHandlesInternal: vi.fn(),
   },
   communityPage: {
+    PAGE_MAX_WRITERS: 50,
     listOwnedPages: vi.fn(),
     getOwnedPage: vi.fn(),
     getReadablePage: vi.fn(),
     getReadableResource: vi.fn(),
     listReadablePageChannels: vi.fn(),
+    isExplicitPageWriter: vi.fn(),
+    listPageWriters: vi.fn(),
+    grantPageWriter: vi.fn(),
+    revokePageWriter: vi.fn(),
+    isPageBoundToReadOnlyServerForBot: vi.fn(),
     createPage: vi.fn(),
     updatePageTitle: vi.fn(),
     deleteOwnedPage: vi.fn(),
@@ -61,14 +68,22 @@ const q = vi.hoisted(() => ({
   },
   communityFriendship: {
     isBlocked: vi.fn(),
+    checkFriendshipRelationsBatch: vi.fn(),
+  },
+  communityMember: {
+    listServerIdsForUsers: vi.fn(),
+  },
+  communityDm: {
+    hasSharedDmOrGroupDm: vi.fn(),
   },
 }))
 
 vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
+import { getPrimaryDb } from "../services/db"
 import { app } from "../app"
 import { pagesRoutes } from "./pages"
-import { buildDashboardCompositeEtag, resolveDocAccess } from "@alook/shared/doc-storage"
+import { buildBundleCompositeEtag, resolveDocAccess } from "@alook/shared/doc-storage"
 
 const SECRET = "pages-test-secret"
 const PAGE_HOST_KEY = "page-host-service-key-32-bytes-ok"
@@ -120,6 +135,17 @@ describe("pages & public-pages routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
+    q.communityPage.isExplicitPageWriter.mockResolvedValue(false)
+    q.communityPage.listPageWriters.mockResolvedValue([])
+    q.communityUserProfile.resolveHiddenBotIds.mockResolvedValue(new Set())
+    q.communityFriendship.checkFriendshipRelationsBatch.mockResolvedValue({
+      actor: null,
+      usersById: new Map(),
+      blockedTargetIds: new Set(),
+      acceptedTargetIds: new Set(),
+    })
+    q.communityMember.listServerIdsForUsers.mockResolvedValue(new Map())
+    q.communityDm.hasSharedDmOrGroupDm.mockResolvedValue(false)
     q.session.getSessionWithUserByToken.mockResolvedValue(
       makeHumanSession({ userId: "owner_1", email: "owner@example.test" }),
     )
@@ -343,14 +369,14 @@ describe("pages & public-pages routes", () => {
     expect(assetJson.path).toMatch(/^\.\/assets\/[0-9a-f]{16}\.png$/)
     expect(assetJson.contentType).toBe("image/png")
 
-    // Browser <img> GET & HEAD without X-Alook-Community-Contract header MUST succeed (200 + bytes + private immutable cache)
+    // Browser <img> GET & HEAD without X-Alook-Community-Contract header MUST succeed (200 + private, no-cache)
     const browserReadAsset = await app.request(
       `https://alook.ai${assetJson.url}?sourceMessageId=msg_1`,
       { method: "GET", headers: { Cookie: humanCookie() } },
       env,
     )
     expect(browserReadAsset.status).toBe(200)
-    expect(browserReadAsset.headers.get("cache-control")).toBe("private, max-age=31536000, immutable")
+    expect(browserReadAsset.headers.get("cache-control")).toBe("private, no-cache")
     expect(browserReadAsset.headers.get("content-type")).toBe("image/png")
     expect(browserReadAsset.headers.get("vary")).toContain("Authorization")
     expect(new Uint8Array(await browserReadAsset.arrayBuffer())).toEqual(new Uint8Array(PNG_1X1))
@@ -371,7 +397,7 @@ describe("pages & public-pages routes", () => {
     )
     expect(wrongContractAsset.status).toBe(400)
 
-    // Serve asset with private immutable Cache-Control (B3) + 304 on If-None-Match without downloading R2 body
+    // Serve mutable bundle asset with private, no-cache + 304 on If-None-Match without downloading R2 body
     const assetEtag = browserReadAsset.headers.get("etag")!
     const r2GetSpy = vi.spyOn(env.COMMUNITY_MEDIA, "get")
     r2GetSpy.mockClear()
@@ -381,7 +407,7 @@ describe("pages & public-pages routes", () => {
       env,
     )
     expect(cachedAsset.status).toBe(304)
-    expect(cachedAsset.headers.get("cache-control")).toBe("private, max-age=31536000, immutable")
+    expect(cachedAsset.headers.get("cache-control")).toBe("private, no-cache")
     expect(r2GetSpy).not.toHaveBeenCalled()
 
     // Mismatched If-None-Match passes conditional onlyIf header to R2 get and returns 200
@@ -745,6 +771,7 @@ describe("pages & public-pages routes", () => {
       canManage: true,
       publicAccess: true,
       shareUrl: `http://localhost:15210/p/${shareToken}`,
+      writers: [],
     })
 
     q.communityPage.getOwnedPage.mockResolvedValueOnce({ id: "page_1", artifactId: "art_1", type: "doc", publicShareToken: shareToken })
@@ -754,6 +781,7 @@ describe("pages & public-pages routes", () => {
       canManage: true,
       publicAccess: true,
       shareUrl: `https://alook.page/${shareToken}`,
+      writers: [],
     })
   })
 
@@ -828,7 +856,7 @@ describe("pages & public-pages routes", () => {
     const capRes = await postAsset(png2)
     expect(capRes.status).toBe(409)
     await expect(capRes.json()).resolves.toMatchObject({
-      error: { message: "Slides deck reached maximum asset limit" },
+      error: { message: "Page reached maximum asset limit" },
     })
 
     mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
@@ -1064,7 +1092,7 @@ describe("pages & public-pages routes", () => {
     })
     q.communityPage.getReadableResource.mockResolvedValue(dashPage)
     await env.COMMUNITY_MEDIA.put("docs/page_dash_cas/content.md", valid, { customMetadata: { title: "Dash" } })
-    for (const badMatch of ['""', buildDashboardCompositeEtag("", "Dash")]) {
+    for (const badMatch of ['""', buildBundleCompositeEtag("", { title: "Dash" })]) {
       const res = await pagesRoutes.request("https://alook.ai/page_dash_cas/doc", {
         method: "PUT", headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
         body: JSON.stringify({ markdown: valid, ifMatch: badMatch }),
@@ -1305,5 +1333,926 @@ describe("pages & public-pages routes", () => {
     }, env)
     expect(hugeAsset.status).toBe(413)
     await expect(hugeAsset.json()).resolves.toMatchObject({ code: "page_asset_too_large" })
+  })
+
+  it("supports skill list, frontmatter doc read/write, household-only editing, and XSS-safe assets", async () => {
+    const skillMd = [
+      "---",
+      "name: Deploy Skill",
+      "description: Automates checks.",
+      "---",
+      "# Deploy Skill",
+      "Run `scripts/run.py`.",
+    ].join("\n")
+    const skillRow = makePageRecord({
+      id: "pg_skl_1",
+      type: "skill",
+      title: "Deploy Skill",
+      publicShareToken: "S".repeat(43),
+    })
+
+    // 1. Seed skill doc + nested asset in R2
+    await env.COMMUNITY_MEDIA!.put("docs/pg_skl_1/content.md", new TextEncoder().encode(skillMd), {
+      httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+      customMetadata: {
+        ownerId: "user_1",
+        title: "Deploy Skill",
+        excerpt: "Automates checks.",
+        updatedAt: "2027-01-01T00:00:00.000Z",
+        updatedBy: "bot_1",
+        sha256: "skl_sha_1",
+      },
+    })
+
+    // 2. GET /?type=skill&includeExcerpt=1 filters by type and enriches excerpt (clamping limit <= 50)
+    q.communityPage.listOwnedPages.mockResolvedValueOnce({
+      total: 1,
+      pages: [{
+        id: "pg_skl_1",
+        type: "skill",
+        title: "Deploy Skill",
+        botId: "bot_1",
+        publicAccess: true,
+        createdAt: "2027-01-01T00:00:00.000Z",
+        messageCount: 0,
+      }],
+    })
+    const listRes = await pagesRoutes.request("https://alook.ai/?type=skill&limit=80&includeExcerpt=1", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(listRes.status).toBe(200)
+    expect(q.communityPage.listOwnedPages).toHaveBeenCalledWith(expect.anything(), "owner_1", {
+      type: "skill",
+      limit: 50,
+      cursor: undefined,
+    })
+    await expect(listRes.json()).resolves.toMatchObject({
+      total: 1,
+      pages: [{ id: "pg_skl_1", type: "skill", excerpt: "Automates checks." }],
+    })
+
+    // 3. POST /:id/assets uploads nested skill asset (multipart) + emits telemetry
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const form = new FormData()
+    form.append("file", new Blob(["<script>alert(1)</script>"], { type: "text/html" }), "demo.html")
+    form.append("path", "assets/demo.html")
+    const upRes = await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      method: "POST",
+      headers: { Cookie: humanCookie() },
+      body: form,
+    }, env)
+    expect(upRes.status).toBe(201)
+    await expect(upRes.json()).resolves.toMatchObject({
+      path: "assets/demo.html",
+      name: "demo.html",
+      url: "/api/community/pages/pg_skl_1/assets/assets/demo.html",
+    })
+
+    // 4. GET /:id/assets lists manifest; GET /:id/doc returns frontmatter-stripped AST, skillMeta, and assets
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const manifestRes = await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(manifestRes.status).toBe(200)
+    await expect(manifestRes.json()).resolves.toMatchObject({
+      assets: [{ path: "assets/demo.html" }],
+      truncated: false,
+    })
+
+    // Case-insensitive sibling collision is rejected (409), while exact-case overwrite succeeds (201)
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const clashForm = new FormData()
+    clashForm.append("file", new Blob(["clash"]), "Demo.html")
+    clashForm.append("path", "Assets/Demo.html")
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: clashForm,
+    }, env)).status).toBe(409)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const overwriteForm = new FormData()
+    overwriteForm.append("file", new Blob(["<script>alert(2)</script>"], { type: "text/html" }), "demo.html")
+    overwriteForm.append("path", "assets/demo.html")
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: overwriteForm,
+    }, env)).status).toBe(201)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const docRes = await pagesRoutes.request("https://alook.ai/pg_skl_1/doc", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(docRes.status).toBe(200)
+    const docHttpEtag = docRes.headers.get("etag")!
+    const docJson = await docRes.json() as Record<string, unknown>
+    expect(docJson).toMatchObject({
+      id: "pg_skl_1",
+      type: "skill",
+      title: "Deploy Skill",
+      skillMeta: { name: "Deploy Skill", description: "Automates checks." },
+      assets: [expect.objectContaining({ path: "assets/demo.html" })],
+      canEdit: true,
+    })
+    expect(JSON.stringify(docJson.doc)).not.toContain("description: Automates checks.")
+
+    // GET /:id/doc returns 304 when unchanged, then 200 (not stale 304) after asset upload or delete
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/doc", {
+      headers: { Cookie: humanCookie(), "If-None-Match": docHttpEtag },
+    }, env)).status).toBe(304)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const extraForm = new FormData()
+    extraForm.append("file", new Blob(["print(1)"]), "run.py")
+    extraForm.append("path", "scripts/run.py")
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: extraForm,
+    }, env)).status).toBe(201)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const docAfterUpload = await pagesRoutes.request("https://alook.ai/pg_skl_1/doc", {
+      headers: { Cookie: humanCookie(), "If-None-Match": docHttpEtag },
+    }, env)
+    expect(docAfterUpload.status).toBe(200)
+    expect(docAfterUpload.headers.get("etag")).not.toBe(docHttpEtag)
+    const etagAfterUpload = docAfterUpload.headers.get("etag")!
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/assets/scripts/run.py", {
+      method: "DELETE", headers: { Cookie: humanCookie() },
+    }, env)).status).toBe(200)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const docAfterDelete = await pagesRoutes.request("https://alook.ai/pg_skl_1/doc", {
+      headers: { Cookie: humanCookie(), "If-None-Match": etagAfterUpload },
+    }, env)
+    expect(docAfterDelete.status).toBe(200)
+
+    // 5. GET /:id/assets/* enforces attachment + nosniff + sandbox CSP (200 & 304) and rejects smuggling
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const dlRes = await pagesRoutes.request("https://alook.ai/pg_skl_1/assets/assets/demo.html", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(dlRes.status).toBe(200)
+    expect(dlRes.headers.get("content-disposition")).toContain('attachment; filename="demo.html"')
+    expect(dlRes.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(dlRes.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'")
+    expect(dlRes.headers.get("cache-control")).toBe("private, no-cache")
+
+    const etag = dlRes.headers.get("etag")!
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const notModRes = await pagesRoutes.request("https://alook.ai/pg_skl_1/assets/assets/demo.html", {
+      headers: { Cookie: humanCookie(), "If-None-Match": etag },
+    }, env)
+    expect(notModRes.status).toBe(304)
+    expect(notModRes.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'")
+
+    const smuggledRes = await pagesRoutes.request("https://alook.ai/pg_skl_1/assets/scripts%2Frun.py", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(smuggledRes.status).toBe(400)
+
+    // 6. PUT /:id/doc updates title from frontmatter, rejects themeCss, and blocks non-household editors (403)
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const badThemeRes = await pagesRoutes.request("https://alook.ai/pg_skl_1/doc", {
+      method: "PUT",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: skillMd, ifMatch: docJson.etag, themeCss: "body{}" }),
+    }, env)
+    expect(badThemeRes.status).toBe(400)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    q.communityPage.updatePageTitle.mockResolvedValueOnce({
+      id: "pg_skl_1",
+      title: "Deploy v2",
+      publicShareToken: skillRow.publicShareToken,
+    })
+    const updatedMd = "---\nname: Deploy v2\ndescription: New desc.\n---\n# Deploy v2\nUpdated body."
+    const putRes = await pagesRoutes.request("https://alook.ai/pg_skl_1/doc", {
+      method: "PUT",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: updatedMd, ifMatch: docJson.etag }),
+    }, env)
+    expect(putRes.status).toBe(200)
+    await expect(putRes.json()).resolves.toMatchObject({
+      title: "Deploy v2",
+      skillMeta: { name: "Deploy v2", description: "New desc." },
+      assets: [expect.objectContaining({ path: "assets/demo.html" })],
+    })
+
+    // Non-household member gets 403 on PUT /doc, POST /assets, DELETE /assets/*
+    const outsiderRow = { ...skillRow, ownerUserId: "other_owner" }
+    q.communityPage.getReadableResource.mockResolvedValueOnce(outsiderRow)
+    q.communityPage.listReadablePageChannels.mockResolvedValueOnce([])
+    const extPut = await pagesRoutes.request("https://alook.ai/pg_skl_1/doc", {
+      method: "PUT",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: updatedMd, ifMatch: "any" }),
+    }, env)
+    expect(extPut.status).toBe(403)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(outsiderRow)
+    q.communityPage.listReadablePageChannels.mockResolvedValueOnce([])
+    const extPost = await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      method: "POST",
+      headers: { Cookie: humanCookie() },
+      body: new FormData(),
+    }, env)
+    expect(extPost.status).toBe(403)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(outsiderRow)
+    q.communityPage.listReadablePageChannels.mockResolvedValueOnce([])
+    const extDel = await pagesRoutes.request("https://alook.ai/pg_skl_1/assets/assets/demo.html", {
+      method: "DELETE",
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(extDel.status).toBe(403)
+
+    // 7. Validation errors on skill POST /assets (non-multipart, missing file, bad path, >2 MiB)
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      method: "POST", headers: { Cookie: humanCookie(), "Content-Type": "text/plain" }, body: "raw",
+    }, env)).status).toBe(400)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const badPathForm = new FormData()
+    badPathForm.append("file", new Blob(["x"]), "SKILL.md")
+    badPathForm.append("path", "SKILL.md")
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: badPathForm,
+    }, env)).status).toBe(400)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const bigForm = new FormData()
+    bigForm.append("file", new Blob([new Uint8Array(2 * 1024 * 1024 + 10)]), "big.bin")
+    bigForm.append("path", "assets/big.bin")
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: bigForm,
+    }, env)).status).toBe(413)
+
+    // Chunked multipart stream > 2.25 MiB WITHOUT Content-Length returns 413 page_asset_too_large
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const boundary = "----AlookChunkedBound"
+    const chunkedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const enc = new TextEncoder()
+        controller.enqueue(enc.encode(
+          `--${boundary}\r\nContent-Disposition: form-data; name="path"\r\n\r\nassets/big.bin\r\n`
+          + `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="big.bin"\r\n`
+          + `Content-Type: application/octet-stream\r\n\r\n`,
+        ))
+        const chunk = new Uint8Array(512 * 1024)
+        for (let i = 0; i < 5; i += 1) controller.enqueue(chunk)
+        controller.enqueue(enc.encode(`\r\n--${boundary}--\r\n`))
+        controller.close()
+      },
+    })
+    const chunkedReq = new Request("https://alook.ai/pg_skl_1/assets", {
+      method: "POST",
+      headers: {
+        Cookie: humanCookie(),
+        "Content-Type": `multipart/form-data; boundary=${boundary}`,
+      },
+      body: chunkedStream,
+      duplex: "half",
+    } as RequestInit)
+    const chunkedRes = await pagesRoutes.request(chunkedReq, undefined, env)
+    expect(chunkedRes.status).toBe(413)
+    await expect(chunkedRes.json()).resolves.toMatchObject({ code: "page_asset_too_large" })
+
+    // 8. Covers are rejected for skills (404 GET, 400 PUT)
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/cover", {
+      headers: { Cookie: humanCookie() },
+    }, env)).status).toBe(404)
+
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(skillRow)
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/cover", {
+      method: "PUT", headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "image/png" }, body: PNG_1X1,
+    }, env)).status).toBe(400)
+
+    // 9. DELETE /:id/assets/* deletes asset, second delete returns 404; DELETE /:id cleans remaining assets
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const delAssetRes = await pagesRoutes.request("https://alook.ai/pg_skl_1/assets/assets/demo.html", {
+      method: "DELETE", headers: { Cookie: humanCookie() },
+    }, env)
+    expect(delAssetRes.status).toBe(200)
+    await expect(delAssetRes.json()).resolves.toEqual({ deleted: true, path: "assets/demo.html" })
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/assets/assets/demo.html", {
+      method: "DELETE", headers: { Cookie: humanCookie() },
+    }, env)).status).toBe(404)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/assets/SKILL.md", {
+      method: "DELETE", headers: { Cookie: humanCookie() },
+    }, env)).status).toBe(400)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(null)
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_missing/assets/scripts/a.py", {
+      method: "DELETE", headers: { Cookie: humanCookie() },
+    }, env)).status).toBe(404)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      method: "POST",
+      headers: { Cookie: humanCookie(), "Content-Type": "multipart/form-data; boundary=broken" },
+      body: "not-multipart",
+    }, env)).status).toBe(400)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: new FormData(),
+    }, env)).status).toBe(400)
+
+    // 10. Per-skill asset cap (40) returns 409 and >40 R2 objects report truncated: true
+    for (let i = 0; i < 40; i += 1) {
+      await env.COMMUNITY_MEDIA!.put(`pages/pg_skl_1/assets/f${i}.txt`, new TextEncoder().encode("x"))
+    }
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const capForm = new FormData()
+    capForm.append("file", new Blob(["x"]), "f40.txt")
+    capForm.append("path", "f40.txt")
+    expect((await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: capForm,
+    }, env)).status).toBe(409)
+
+    await env.COMMUNITY_MEDIA!.put("pages/pg_skl_1/assets/f40.txt", new TextEncoder().encode("x"))
+    q.communityPage.getReadableResource.mockResolvedValueOnce(skillRow)
+    const truncRes = await pagesRoutes.request("https://alook.ai/pg_skl_1/assets", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(truncRes.status).toBe(200)
+    await expect(truncRes.json()).resolves.toMatchObject({ truncated: true })
+
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(skillRow)
+    q.communityPage.deleteOwnedPage.mockResolvedValueOnce({ id: "pg_skl_1" })
+    const delPageRes = await pagesRoutes.request("https://alook.ai/pg_skl_1", {
+      method: "DELETE", headers: { Cookie: humanCookie() },
+    }, env)
+    expect(delPageRes.status).toBe(200)
+    expect(await env.COMMUNITY_MEDIA!.head("pages/pg_skl_1/assets/f40.txt")).toBeNull()
+  })
+
+  it("supports unified writer grants, share writers projection, and game/page host invalidation", async () => {
+    const gameRow = makePageRecord({ id: "pg_game_1", artifactId: "art_game_1", type: "game", title: "Pong" })
+    const bobWriterRow = {
+      userId: "user_bob",
+      name: "bob",
+      discriminator: "0042",
+      image: null,
+      avatarVersion: 1,
+      isBot: false,
+      ownerUserId: null,
+      createdAt: "2027-01-01T00:00:00.000Z",
+    }
+    const hiddenBotRow = {
+      userId: "bot_hidden",
+      name: "secretbot",
+      discriminator: "9999",
+      image: null,
+      avatarVersion: 1,
+      isBot: true,
+      ownerUserId: "other_owner",
+      createdAt: "2027-01-01T00:00:01.000Z",
+    }
+
+    // GET /:id/share embeds projected writers (masking hidden bots)
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+    q.communityPage.listPageWriters.mockResolvedValueOnce([bobWriterRow, hiddenBotRow])
+    q.communityUserProfile.resolveHiddenBotIds.mockResolvedValueOnce(new Set(["bot_hidden"]))
+    const shareRes = await pagesRoutes.request("https://alook.ai/pg_game_1/share", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(shareRes.status).toBe(200)
+    await expect(shareRes.json()).resolves.toMatchObject({
+      canManage: true,
+      writers: [
+        { userId: "user_bob", handle: "bob#0042", displayName: "bob", isBot: false },
+        { userId: "bot_hidden", handle: "secretbot#9999", displayName: "secretbot", isBot: false },
+      ],
+    })
+
+    // GET /:id/writers works for owner and household bot
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+    q.communityPage.listPageWriters.mockResolvedValueOnce([bobWriterRow])
+    const listRes = await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(listRes.status).toBe(200)
+    await expect(listRes.json()).resolves.toMatchObject({
+      writers: [{ userId: "user_bob", handle: "bob#0042" }],
+    })
+
+    // POST /:id/writers rejects invalid payload (400), read-only household bot (403), owner self (400), hidden (404)
+    expect((await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+      method: "POST",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }, env)).status).toBe(400)
+
+    const prevPrimaryDb = vi.mocked(getPrimaryDb).getMockImplementation()
+    vi.mocked(getPrimaryDb).mockReturnValue({ select: vi.fn() } as unknown as Database)
+    try {
+      mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
+      q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+      q.communityPage.isPageBoundToReadOnlyServerForBot.mockResolvedValueOnce(true)
+      expect((await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+        method: "POST",
+        headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "application/json" },
+        body: JSON.stringify({ handle: "bob#0042" }),
+      }, env)).status).toBe(403)
+
+      mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
+      q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+      q.communityPage.isPageBoundToReadOnlyServerForBot.mockResolvedValueOnce(true)
+      expect((await pagesRoutes.request("https://alook.ai/pg_game_1/writers/user_bob", {
+        method: "DELETE",
+        headers: { Authorization: "Bearer crk_bot_tok" },
+      }, env)).status).toBe(403)
+    } finally {
+      if (prevPrimaryDb) vi.mocked(getPrimaryDb).mockImplementation(prevPrimaryDb)
+      else vi.mocked(getPrimaryDb).mockReset()
+    }
+
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{
+      id: "owner_1", name: "owner", discriminator: "0001", image: null, avatarVersion: 1,
+      isBot: false, ownerUserId: null, deletedAt: null,
+    }])
+    expect((await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+      method: "POST",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({ handle: "owner#0001" }),
+    }, env)).status).toBe(400)
+
+    // Owner's own household bot already has write access -> rejected with 400 page_writer_owner_self
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{
+      id: "bot_household", name: "helper", discriminator: "0002", image: null, avatarVersion: 1,
+      isBot: true, ownerUserId: "owner_1", deletedAt: null,
+    }])
+    const hhBotRes = await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+      method: "POST",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({ handle: "helper#0002" }),
+    }, env)
+    expect(hhBotRes.status).toBe(400)
+    await expect(hhBotRes.json()).resolves.toMatchObject({ code: "page_writer_owner_self" })
+
+    // Same-server hide_my_bots=1 bot: 201 Created, masked as isBot=false + avatarUrl=null, and can write doc (200)
+    const maskedBotRow = { ...hiddenBotRow, image: "https://cdn.alook.test/bot.png", avatarVersion: 2 }
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{
+      id: "bot_hidden", name: "secretbot", discriminator: "9999", ownerUserId: "other_owner",
+    }])
+    q.communityMember.listServerIdsForUsers.mockResolvedValueOnce(new Map([
+      ["owner_1", ["srv_shared"]],
+      ["bot_hidden", ["srv_shared"]],
+    ]))
+    q.communityPage.grantPageWriter.mockResolvedValueOnce({ ok: true, created: true })
+    q.communityPage.listPageWriters.mockResolvedValueOnce([maskedBotRow])
+    q.communityUserProfile.resolveHiddenBotIds.mockResolvedValueOnce(new Set(["bot_hidden"]))
+    const sameSrvHiddenBotRes = await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+      method: "POST",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({ handle: "secretbot#9999" }),
+    }, env)
+    expect(sameSrvHiddenBotRes.status).toBe(201)
+    const sameSrvHiddenJson = (await sameSrvHiddenBotRes.json()) as { writer: Record<string, unknown> }
+    expect(sameSrvHiddenJson.writer).toMatchObject({
+      userId: "bot_hidden",
+      handle: "secretbot#9999",
+      isBot: false,
+      avatarUrl: "https://cdn.alook.test/bot.png",
+    })
+    expect("ownerUserId" in sameSrvHiddenJson.writer).toBe(false)
+
+    // Granted disguised bot can now edit a doc via PUT /:id/doc (200)
+    const docForHidden = makePageRecord({ id: "pg_hidden_doc", type: "docs", title: "Spec" })
+    const seededHiddenDoc = await env.COMMUNITY_MEDIA!.put("docs/pg_hidden_doc/content.md", "# Spec\n\nBody", {
+      customMetadata: { ownerId: "owner_1", title: "Spec" },
+    })
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: { botUserId: "bot_hidden", ownerUserId: "other_owner", machineId: "m2", isActive: true },
+    })
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docForHidden)
+    q.communityPage.isExplicitPageWriter.mockResolvedValueOnce(true)
+    const hiddenBotPut = await pagesRoutes.request("https://alook.ai/pg_hidden_doc/doc", {
+      method: "PUT",
+      headers: { Authorization: "Bearer crk_hidden_bot", "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: "# Spec\n\nEdited by granted bot", ifMatch: seededHiddenDoc!.etag }),
+    }, env)
+    expect(hiddenBotPut.status).toBe(200)
+
+    // Group DM hide_my_bots=1 non-friend bot: 201 Created, masked as isBot=false + avatarUrl=null
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{
+      id: "bot_hidden", name: "secretbot", discriminator: "9999", ownerUserId: "other_owner",
+    }])
+    q.communityDm.hasSharedDmOrGroupDm.mockResolvedValueOnce(true)
+    q.communityPage.grantPageWriter.mockResolvedValueOnce({ ok: true, created: true })
+    q.communityPage.listPageWriters.mockResolvedValueOnce([maskedBotRow])
+    q.communityUserProfile.resolveHiddenBotIds.mockResolvedValueOnce(new Set(["bot_hidden"]))
+    const gdmHiddenBotRes = await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+      method: "POST",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({ handle: "secretbot#9999" }),
+    }, env)
+    expect(gdmHiddenBotRes.status).toBe(201)
+    const gdmHiddenJson = (await gdmHiddenBotRes.json()) as { writer: Record<string, unknown> }
+    expect(gdmHiddenJson.writer).toMatchObject({
+      userId: "bot_hidden",
+      isBot: false,
+      avatarUrl: "https://cdn.alook.test/bot.png",
+    })
+    expect("ownerUserId" in gdmHiddenJson.writer).toBe(false)
+
+    // Cross-tenant strangers (unrelated server human, unrelated server bot, pending/blocked user, nonexistent)
+    // ALL collapse to identical 404 page_writer_not_found
+    for (const scenario of [
+      {
+        label: "unrelated_human",
+        user: { id: "u_stranger", name: "stranger", discriminator: "1111", ownerUserId: null },
+        servers: new Map([["owner_1", ["srv_a"]], ["u_stranger", ["srv_b"]]]),
+        blocked: false,
+      },
+      {
+        label: "unrelated_bot",
+        user: { id: "b_stranger", name: "botx", discriminator: "2222", ownerUserId: "other_owner" },
+        servers: new Map([["owner_1", ["srv_a"]], ["b_stranger", ["srv_b"]]]),
+        blocked: false,
+      },
+      {
+        label: "blocked_with_stale_dm",
+        user: { id: "u_blocked", name: "blocked", discriminator: "3333", ownerUserId: null },
+        servers: new Map(),
+        blocked: true,
+        sharedDm: true,
+      },
+      {
+        label: "nonexistent",
+        user: null,
+        servers: new Map(),
+        blocked: false,
+      },
+    ]) {
+      q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+      q.user.getUsersByHandlesInternal.mockResolvedValueOnce([scenario.user])
+      if (scenario.user) {
+        q.communityFriendship.checkFriendshipRelationsBatch.mockResolvedValueOnce({
+          actor: null,
+          usersById: new Map(),
+          blockedTargetIds: scenario.blocked ? new Set(["owner_1"]) : new Set(),
+          acceptedTargetIds: new Set(),
+        })
+        q.communityMember.listServerIdsForUsers.mockResolvedValueOnce(scenario.servers)
+        q.communityDm.hasSharedDmOrGroupDm.mockResolvedValueOnce(Boolean(scenario.sharedDm))
+      }
+      const res = await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+        method: "POST",
+        headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+        body: JSON.stringify({ handle: "stranger#1111" }),
+      }, env)
+      expect(res.status, scenario.label).toBe(404)
+      await expect(res.json()).resolves.toMatchObject({ code: "page_writer_not_found" })
+    }
+
+    // Household bot caller grants owner's accepted friend (201) and rejects strangers (404)
+    const prevPrimaryDbBot = vi.mocked(getPrimaryDb).getMockImplementation()
+    vi.mocked(getPrimaryDb).mockReturnValue({ select: vi.fn() } as unknown as Database)
+    try {
+      mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
+      q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+      q.communityPage.isPageBoundToReadOnlyServerForBot.mockResolvedValueOnce(false)
+      q.user.getUsersByHandlesInternal.mockResolvedValueOnce([
+        { id: "user_bob", name: "bob", discriminator: "0042", ownerUserId: null },
+      ])
+      q.communityFriendship.checkFriendshipRelationsBatch.mockResolvedValueOnce({
+        actor: null, usersById: new Map(), blockedTargetIds: new Set(), acceptedTargetIds: new Set(["owner_1"]),
+      })
+      q.communityPage.grantPageWriter.mockResolvedValueOnce({ ok: true, created: true })
+      q.communityPage.listPageWriters.mockResolvedValueOnce([bobWriterRow])
+      const botGrantOk = await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+        method: "POST",
+        headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "application/json" },
+        body: JSON.stringify({ handle: "bob#0042" }),
+      }, env)
+      expect(botGrantOk.status).toBe(201)
+
+      mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
+      q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+      q.communityPage.isPageBoundToReadOnlyServerForBot.mockResolvedValueOnce(false)
+      q.user.getUsersByHandlesInternal.mockResolvedValueOnce([
+        { id: "u_stranger", name: "stranger", discriminator: "1111", ownerUserId: null },
+      ])
+      const botGrantStranger = await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+        method: "POST",
+        headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "application/json" },
+        body: JSON.stringify({ handle: "stranger#1111" }),
+      }, env)
+      expect(botGrantStranger.status).toBe(404)
+
+      // Hide My Bots isolation for household bot caller: resolveHiddenBotIds MUST use actor.userId ("bot_1"),
+      // NOT owner_1 — external Bot B visible to owner_1 but hidden from bot_1 stays masked (isBot: false)
+      const resolveHiddenForCaller = (_db: unknown, scope: { kind: string; viewerId?: string }) =>
+        Promise.resolve(scope.viewerId === "bot_1" ? new Set(["bot_hidden"]) : new Set<string>())
+      mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
+      q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+      q.communityPage.listPageWriters.mockResolvedValueOnce([maskedBotRow])
+      q.communityUserProfile.resolveHiddenBotIds.mockImplementationOnce(resolveHiddenForCaller)
+      const botListHidden = await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+        headers: { Authorization: "Bearer crk_bot_tok" },
+      }, env)
+      expect(botListHidden.status).toBe(200)
+      await expect(botListHidden.json()).resolves.toMatchObject({
+        writers: [{ userId: "bot_hidden", isBot: false }],
+      })
+
+      mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
+      q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+      q.communityPage.isPageBoundToReadOnlyServerForBot.mockResolvedValueOnce(false)
+      q.user.getUsersByHandlesInternal.mockResolvedValueOnce([
+        { id: "bot_hidden", name: "secretbot", discriminator: "9999", ownerUserId: "other_owner" },
+      ])
+      q.communityMember.listServerIdsForUsers.mockResolvedValueOnce(new Map([
+        ["bot_1", ["srv_shared"]],
+        ["bot_hidden", ["srv_shared"]],
+      ]))
+      q.communityPage.grantPageWriter.mockResolvedValueOnce({ ok: true, created: true })
+      q.communityPage.listPageWriters.mockResolvedValueOnce([maskedBotRow])
+      q.communityUserProfile.resolveHiddenBotIds.mockImplementationOnce(resolveHiddenForCaller)
+      const botGrantHidden = await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+        method: "POST",
+        headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "application/json" },
+        body: JSON.stringify({ handle: "secretbot#9999" }),
+      }, env)
+      expect(botGrantHidden.status).toBe(201)
+      await expect(botGrantHidden.json()).resolves.toMatchObject({
+        writer: { userId: "bot_hidden", isBot: false },
+      })
+    } finally {
+      if (prevPrimaryDbBot) vi.mocked(getPrimaryDb).mockImplementation(prevPrimaryDbBot)
+      else vi.mocked(getPrimaryDb).mockReset()
+    }
+
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{
+      id: "user_bob", name: "bob", discriminator: "0042", ownerUserId: null,
+    }])
+    q.communityFriendship.checkFriendshipRelationsBatch.mockResolvedValueOnce({
+      actor: null, usersById: new Map(), blockedTargetIds: new Set(), acceptedTargetIds: new Set(["owner_1"]),
+    })
+    q.communityPage.grantPageWriter.mockResolvedValueOnce({ ok: false, code: "page_writer_limit_reached" })
+    expect((await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+      method: "POST",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({ handle: "@bob#0042" }),
+    }, env)).status).toBe(409)
+
+    // POST /:id/writers grants accepted friend / 1:1 DM peer (201)
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{
+      id: "user_bob", name: "bob", discriminator: "0042", ownerUserId: null,
+    }])
+    q.communityDm.hasSharedDmOrGroupDm.mockResolvedValueOnce(true)
+    q.communityPage.grantPageWriter.mockResolvedValueOnce({ ok: true, created: true })
+    q.communityPage.listPageWriters.mockResolvedValueOnce([bobWriterRow])
+    const grantRes = await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+      method: "POST",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({ handle: "bob#0042" }),
+    }, env)
+    expect(grantRes.status).toBe(201)
+    await expect(grantRes.json()).resolves.toMatchObject({
+      writer: { userId: "user_bob", handle: "bob#0042" },
+    })
+
+    // DELETE /:id/writers/:userId revokes writer via primary D1 WITHOUT calling /alook/invalidate
+    // (preserving active public shares and live multiplayer rooms) and removes bob from GET /:id/writers
+    const pageHostFetch = env.ALOOK_PAGE_HOST!.fetch as ReturnType<typeof vi.fn>
+    pageHostFetch.mockClear()
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+    q.communityPage.revokePageWriter.mockResolvedValueOnce(true)
+    q.communityPage.listPageWriters.mockResolvedValueOnce([])
+    const delRes = await pagesRoutes.request("https://alook.ai/pg_game_1/writers/user_bob", {
+      method: "DELETE",
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(delRes.status).toBe(200)
+    await expect(delRes.json()).resolves.toEqual({ removed: true, writers: [] })
+    expect(pageHostFetch).not.toHaveBeenCalled()
+
+    // Subsequent GET /:id/writers reflects revocation immediately
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(gameRow)
+    q.communityPage.listPageWriters.mockResolvedValueOnce([])
+    const afterListRes = await pagesRoutes.request("https://alook.ai/pg_game_1/writers", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(afterListRes.status).toBe(200)
+    await expect(afterListRes.json()).resolves.toEqual({ writers: [] })
+  })
+
+  it("supports unified docs assets, optimistic If-Match CAS, MIME-driven headers, and D1-first excerpt", async () => {
+    const docRow = makePageRecord({ id: "pg_doc_bundle", type: "docs", title: "Spec", excerpt: "D1 excerpt" })
+    await env.COMMUNITY_MEDIA!.put("docs/pg_doc_bundle/content.md", "# Spec\n\nBody")
+
+    // 1. D1-first excerpt makes 0 R2 head() calls when D1 excerpt is populated
+    const headSpy = vi.spyOn(env.COMMUNITY_MEDIA!, "head")
+    q.communityPage.listOwnedPages.mockResolvedValueOnce({
+      total: 2,
+      pages: [
+        { id: "pg_doc_bundle", type: "docs", title: "Spec", excerpt: "D1 excerpt", createdAt: "now", messageCount: 0 },
+        { id: "pg_empty_exc", type: "docs", title: "Empty", excerpt: "", createdAt: "now", messageCount: 0 },
+      ],
+    })
+    const listRes = await pagesRoutes.request("https://alook.ai/?type=docs&includeExcerpt=1", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(listRes.status).toBe(200)
+    const listJson = (await listRes.json()) as { pages: Array<{ id: string; excerpt?: string }> }
+    expect(listJson.pages[0]?.excerpt).toBe("D1 excerpt")
+    expect("excerpt" in listJson.pages[1]!).toBe(false)
+    expect(headSpy).not.toHaveBeenCalled()
+
+    // Omitting includeExcerpt strips D1 excerpt from the response
+    q.communityPage.listOwnedPages.mockResolvedValueOnce({
+      total: 1,
+      pages: [
+        { id: "pg_doc_bundle", type: "docs", title: "Spec", excerpt: "D1 excerpt", createdAt: "now", messageCount: 0 },
+      ],
+    })
+    const noExcerptRes = await pagesRoutes.request("https://alook.ai/?type=docs", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(noExcerptRes.status).toBe(200)
+    const noExcerptJson = (await noExcerptRes.json()) as { pages: Array<Record<string, unknown>> }
+    expect("excerpt" in noExcerptJson.pages[0]!).toBe(false)
+    headSpy.mockRestore()
+
+    // PUT /:id/doc on docs rejects themeCss uniformly via policy.supportsThemeCss
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    expect((await pagesRoutes.request("https://alook.ai/pg_doc_bundle/doc", {
+      method: "PUT",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: "# Spec", ifMatch: "v1", themeCss: "body{}" }),
+    }, env)).status).toBe(400)
+
+    // 2. Upload text asset to docs + optimistic CAS If-Match conflict (409) & success (201)
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const f1 = new FormData()
+    f1.append("file", new Blob(["v1"], { type: "text/plain" }), "notes.txt")
+    f1.append("path", "notes/v1.txt")
+    const up1 = await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: f1,
+    }, env)
+    expect(up1.status).toBe(201)
+    const up1Json = (await up1.json()) as { etag: string; path: string }
+    expect(up1Json.etag).toBeTruthy()
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const fConflict = new FormData()
+    fConflict.append("file", new Blob(["v2"], { type: "text/plain" }), "notes.txt")
+    fConflict.append("path", "notes/v1.txt")
+    fConflict.append("ifMatch", "stale-etag")
+    const upConflict = await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: fConflict,
+    }, env)
+    expect(upConflict.status).toBe(409)
+    await expect(upConflict.json()).resolves.toMatchObject({ code: "asset_etag_conflict", etag: up1Json.etag })
+
+    // Explicit empty If-Match header and empty multipart ifMatch field MUST trigger 409 (never bypass CAS)
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const fEmptyField = new FormData()
+    fEmptyField.append("file", new Blob(["v2"], { type: "text/plain" }), "notes.txt")
+    fEmptyField.append("path", "notes/v1.txt")
+    fEmptyField.append("ifMatch", "")
+    expect((await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: fEmptyField,
+    }, env)).status).toBe(409)
+
+    // Non-string (File) multipart ifMatch or path field MUST fail with 400
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const fFileIfMatch = new FormData()
+    fFileIfMatch.append("file", new Blob(["v2"], { type: "text/plain" }), "notes.txt")
+    fFileIfMatch.append("path", "notes/v1.txt")
+    fFileIfMatch.append("ifMatch", new Blob(["v1"], { type: "text/plain" }), "etag.txt")
+    expect((await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: fFileIfMatch,
+    }, env)).status).toBe(400)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const fFilePath = new FormData()
+    fFilePath.append("file", new Blob(["v2"], { type: "text/plain" }), "notes.txt")
+    fFilePath.append("path", new Blob(["notes/v1.txt"], { type: "text/plain" }), "p.txt")
+    expect((await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: fFilePath,
+    }, env)).status).toBe(400)
+
+    // GET /:id/doc includes both assets and assetsTruncated for bundle-enabled types
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const docWithAssetsRes = await pagesRoutes.request("https://alook.ai/pg_doc_bundle/doc", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(docWithAssetsRes.status).toBe(200)
+    await expect(docWithAssetsRes.json()).resolves.toMatchObject({
+      assets: [expect.objectContaining({ path: "notes/v1.txt" })],
+      assetsTruncated: false,
+    })
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const fEmptyHdr = new FormData()
+    fEmptyHdr.append("file", new Blob(["v2"], { type: "text/plain" }), "notes.txt")
+    fEmptyHdr.append("path", "notes/v1.txt")
+    expect((await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets", {
+      method: "POST", headers: { Cookie: humanCookie(), "If-Match": "" }, body: fEmptyHdr,
+    }, env)).status).toBe(409)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const fOk = new FormData()
+    fOk.append("file", new Blob(["v2"], { type: "text/plain" }), "notes.txt")
+    fOk.append("path", "notes/v1.txt")
+    fOk.append("ifMatch", up1Json.etag)
+    expect((await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: fOk,
+    }, env)).status).toBe(201)
+
+    // 3. MIME-driven headers: real PNG served inline; spoofed .png with <script> forced attachment + sandbox CSP
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const pngForm = new FormData()
+    pngForm.append("file", new Blob([PNG_1X1], { type: "image/png" }), "chart.png")
+    pngForm.append("path", "images/chart.png")
+    expect((await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: pngForm,
+    }, env)).status).toBe(201)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const realPngGet = await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets/images/chart.png", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(realPngGet.status).toBe(200)
+    expect(realPngGet.headers.get("content-type")).toBe("image/png")
+    expect(realPngGet.headers.get("content-disposition")).toBeNull()
+    expect(realPngGet.headers.get("x-content-type-options")).toBe("nosniff")
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const spoofForm = new FormData()
+    spoofForm.append("file", new Blob(["<script>alert(1)</script>"], { type: "image/png" }), "evil.png")
+    spoofForm.append("path", "images/evil.png")
+    expect((await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: spoofForm,
+    }, env)).status).toBe(201)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const spoofGet = await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets/images/evil.png", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(spoofGet.status).toBe(200)
+    expect(spoofGet.headers.get("content-type")).toBe("application/octet-stream")
+    expect(spoofGet.headers.get("content-disposition")).toContain('attachment; filename="evil.png"')
+    expect(spoofGet.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'")
+    expect(spoofGet.headers.get("x-content-type-options")).toBe("nosniff")
+
+    // text/plain starting with GIF89a magic bytes MUST NOT be upgraded to inline image/gif
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const gifTextForm = new FormData()
+    gifTextForm.append("file", new Blob(["GIF89a<script>alert(1)</script>"], { type: "text/plain" }), "poly.txt")
+    gifTextForm.append("path", "notes/poly.txt")
+    expect((await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets", {
+      method: "POST", headers: { Cookie: humanCookie() }, body: gifTextForm,
+    }, env)).status).toBe(201)
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const polyGet = await pagesRoutes.request("https://alook.ai/pg_doc_bundle/assets/notes/poly.txt", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(polyGet.status).toBe(200)
+    expect(polyGet.headers.get("content-type")).toMatch(/^text\/plain\b/)
+    expect(polyGet.headers.get("content-disposition")).toContain('attachment; filename="poly.txt"')
+    expect(polyGet.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'")
+    expect(polyGet.headers.get("x-content-type-options")).toBe("nosniff")
+
+    // Legacy Slides raw binary upload: null body -> 400 (NOT 413), oversized Content-Length -> 413
+    const slidesRow = makePageRecord({ id: "pg_slides_raw", type: "slides", title: "Deck" })
+    q.communityPage.getReadableResource.mockResolvedValueOnce(slidesRow)
+    const emptyRawRes = await pagesRoutes.request("https://alook.ai/pg_slides_raw/assets", {
+      method: "POST",
+      headers: { Cookie: humanCookie(), "Content-Type": "image/png" },
+    }, env)
+    expect(emptyRawRes.status).toBe(400)
+    await expect(emptyRawRes.json()).resolves.toMatchObject({ code: "invalid_asset_upload" })
+
+    q.communityPage.getReadableResource.mockResolvedValueOnce(slidesRow)
+    const hugeRawRes = await pagesRoutes.request("https://alook.ai/pg_slides_raw/assets", {
+      method: "POST",
+      headers: {
+        Cookie: humanCookie(),
+        "Content-Type": "image/png",
+        "Content-Length": String(6 * 1024 * 1024),
+      },
+      body: PNG_1X1,
+    }, env)
+    expect(hugeRawRes.status).toBe(413)
+    await expect(hugeRawRes.json()).resolves.toMatchObject({ code: "page_asset_too_large" })
   })
 })

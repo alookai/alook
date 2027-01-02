@@ -1,9 +1,16 @@
 import {
   ALOOK_DOC_MAX_BYTES,
+  PAGE_BUNDLE_POLICIES,
   PAGE_COVER_MAX_BYTES,
   parseForwardMessageRefs,
+  type AlookDocPageKind,
+  type PageBundlePolicy,
 } from "@alook/shared";
 import { parseSlideAssetPath, parseSlideBlocks, parseSlidesDeck } from "@alook/shared/slide-markdown";
+import {
+  encodeAssetPathSegments,
+  isSafePageAssetPath,
+} from "@alook/shared/skill-markdown";
 import { scopeSlideThemeCss } from "@alook/shared/slide-theme-css";
 import type * as http from "http";
 import type * as https from "https";
@@ -37,8 +44,7 @@ const DEFAULT_UPSTREAM_FETCH_MAX_BYTES = 2 * 1024 * 1024;
 const DOC_SCAN_MAX_BYTES = 2 * ALOOK_DOC_MAX_BYTES + 256 * 1024;
 const KV_SCAN_MAX_BYTES = 512 * 1024 + 16 * 1024;
 const FORWARD_MESSAGE_SCAN_MAX_BYTES = 256 * 1024;
-const SLIDE_ASSET_SCAN_MAX_BYTES = 5 * 1024 * 1024;
-const SLIDE_ASSET_SCAN_MAX_COUNT = 200;
+const SLIDE_ASSET_SCAN_MAX_COUNT = PAGE_BUNDLE_POLICIES.slides.maxAssets;
 const SLIDE_ASSETS_TOTAL_SCAN_MAX_BYTES = 50 * 1024 * 1024;
 const SLIDE_ASSET_FETCH_CONCURRENCY = 4;
 const SLIDE_ASSET_SCAN_BASE = "/__alook_scan_slide_asset__";
@@ -424,10 +430,16 @@ const scanPageCover = (
     budget,
   );
 
-async function scanSlidesAssets(
-  p: PageGateParams, base: string, names: readonly string[], deadlineMs: number, budget: { totalBytes: number },
+async function scanPageAssets(
+  p: PageGateParams,
+  base: string,
+  paths: readonly string[],
+  maxBytes: number,
+  kindLabel: string,
+  deadlineMs: number,
+  budget: { totalBytes: number },
 ): Promise<ReferencedPageGateResult> {
-  if (names.length === 0) return { ok: true };
+  if (paths.length === 0) return { ok: true };
   const ac = new AbortController();
   const workerParams: PageGateParams = {
     ...p, signal: p.signal ? AbortSignal.any([p.signal, ac.signal]) : ac.signal,
@@ -441,22 +453,22 @@ async function scanSlidesAssets(
     }
   };
   await Promise.all(
-    Array.from({ length: Math.min(SLIDE_ASSET_FETCH_CONCURRENCY, names.length) }, async () => {
+    Array.from({ length: Math.min(SLIDE_ASSET_FETCH_CONCURRENCY, paths.length) }, async () => {
       while (!failure) {
         const idx = nextIdx++;
-        if (idx >= names.length) return;
+        if (idx >= paths.length) return;
         if (Date.now() > deadlineMs) {
           failWith({ ok: false, kind: "pii", error: new PiiError("PII_PLUGIN_TIMEOUT") });
           return;
         }
-        const name = names[idx]!;
+        const relPath = paths[idx]!;
         const scanRes = await fetchAndScanPageMedia(
           workerParams,
           {
-            pathname: `${base}/assets/${encodeURIComponent(name)}`,
-            maxBytes: SLIDE_ASSET_SCAN_MAX_BYTES,
-            label: `Slides asset (${p.pageId}/${name})`,
-            filename: name,
+            pathname: `${base}/assets/${encodeAssetPathSegments(relPath)}`,
+            maxBytes,
+            label: `${kindLabel} asset (${p.pageId}/${relPath})`,
+            filename: relPath,
             allow404: false,
           },
           deadlineMs,
@@ -467,6 +479,63 @@ async function scanSlidesAssets(
     }),
   );
   return failure ?? { ok: true };
+}
+
+async function scanPageBundleAssets(
+  p: PageGateParams,
+  base: string,
+  kind: AlookDocPageKind,
+  policy: PageBundlePolicy,
+  rawAssets: unknown,
+  truncated: unknown,
+  deadlineMs: number,
+  budget: { totalBytes: number },
+  extraNames: readonly string[] = [],
+): Promise<ReferencedPageGateResult> {
+  const label = kind === "slides" ? "Slides" : kind === "skill" ? "Skill" : "Doc";
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  if (rawAssets === undefined) {
+    // Live v27.1.101 servers omit `assets` from GET /:id/doc (and lack GET /:id/assets).
+    // Fail closed for `skill` (requires manifest); fall back to markdown-extracted refs for slides / empty for docs.
+    if (kind === "skill") {
+      return unscannablePage(`${label} Page "${p.pageId}" asset manifest is unavailable for local PII verification.`);
+    }
+  } else {
+    if (!Array.isArray(rawAssets)) {
+      return failFetch(502, `${label} assets (${p.pageId}) returned invalid manifest`);
+    }
+    if (truncated === true || rawAssets.length > policy.maxAssets) {
+      return unscannablePage(`${label} Page "${p.pageId}" exceeds ${policy.maxAssets} asset limit.`);
+    }
+    for (const item of rawAssets) {
+      const relPath = item && typeof item === "object" && !Array.isArray(item)
+        ? (item as { path?: unknown }).path
+        : undefined;
+      if (
+        typeof relPath !== "string"
+        || !isSafePageAssetPath(relPath, policy.entryFileName)
+        || seen.has(relPath)
+      ) {
+        return unscannablePage(`${label} Page "${p.pageId}" contains an invalid asset manifest entry.`);
+      }
+      seen.add(relPath);
+      paths.push(relPath);
+    }
+  }
+  for (const name of extraNames) {
+    if (!seen.has(name)) {
+      seen.add(name);
+      paths.push(name);
+    }
+  }
+  if (paths.length === 0) return { ok: true };
+  try {
+    await checkTextsForPii(p.piiProxy!, p.reg.agentId, paths);
+  } catch (error) {
+    return { ok: false, kind: "pii", error };
+  }
+  return scanPageAssets(p, base, paths, policy.maxAssetBytes, label, deadlineMs, budget);
 }
 
 export async function resolveAndScanReferencedPage(p: PageGateParams): Promise<ReferencedPageGateResult> {
@@ -480,7 +549,7 @@ export async function resolveAndScanReferencedPage(p: PageGateParams): Promise<R
   const base = `/api/community/pages/${encodeURIComponent(pageId)}`;
   const docRes = await fetchPageJson(p, `${base}/doc`, DOC_SCAN_MAX_BYTES, `Page doc (${pageId})`);
   if (docRes.ok) {
-    const { type, title, markdown, themeCss, excerpt } = docRes.data;
+    const { type, title, markdown, themeCss, excerpt, assets, assetsTruncated } = docRes.data;
     if (typeof markdown !== "string") return failFetch(502, `Page doc (${pageId}) missing markdown`);
     const fields = [markdown, title, themeCss, excerpt].filter(
       (v): v is string => typeof v === "string" && v.length > 0,
@@ -490,15 +559,28 @@ export async function resolveAndScanReferencedPage(p: PageGateParams): Promise<R
     } catch (error) {
       return { ok: false, kind: "pii", error };
     }
-    if (type === "slides") {
-      const extracted = extractSlidesAssetNames(pageId, markdown, themeCss);
-      if (!extracted.ok) return extracted;
-      const deadlineMs = Date.now() + PII_ATTACHMENT_SCAN_TIMEOUT_MS;
-      const budget = { totalBytes: 0 };
-      const assetsRes = await scanSlidesAssets(p, base, extracted.names, deadlineMs, budget);
+    if (typeof type !== "string" || !(type in PAGE_BUNDLE_POLICIES)) {
+      return unscannablePage(`Unsupported doc Page type for "${pageId}".`);
+    }
+    const docType = type as AlookDocPageKind;
+    const policy = PAGE_BUNDLE_POLICIES[docType];
+    const deadlineMs = Date.now() + PII_ATTACHMENT_SCAN_TIMEOUT_MS;
+    const budget = { totalBytes: 0 };
+    if (policy.supportsFiles) {
+      let extraNames: string[] = [];
+      if (docType === "slides") {
+        const extracted = extractSlidesAssetNames(pageId, markdown, themeCss);
+        if (!extracted.ok) return extracted;
+        extraNames = extracted.names;
+      }
+      const assetsRes = await scanPageBundleAssets(
+        p, base, docType, policy, assets, assetsTruncated, deadlineMs, budget, extraNames,
+      );
       if (!assetsRes.ok) return assetsRes;
-      const coverRes = await scanPageCover(p, base, deadlineMs, budget);
-      if (!coverRes.ok) return coverRes;
+      if (docType === "slides") {
+        const coverRes = await scanPageCover(p, base, deadlineMs, budget);
+        if (!coverRes.ok) return coverRes;
+      }
     }
     return { ok: true };
   }

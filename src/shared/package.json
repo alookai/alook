@@ -81,6 +81,7 @@
     "./doc-markdown-ast": "./src/community/doc-markdown-ast.ts",
     "./dashboard": "./src/community/dashboard.ts",
     "./doc-markdown": "./src/community/doc-markdown.ts",
+    "./skill-markdown": "./src/community/skill-markdown.ts",
     "./slide-markdown": "./src/community/slide-markdown.ts",
     "./slide-html": "./src/community/slide-html.ts",
     "./slide-theme-css": "./src/community/slide-theme-css.ts",

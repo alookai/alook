@@ -113,13 +113,22 @@ export function communityWriteDb() {
   sqlite.exec(
     `CREATE TABLE IF NOT EXISTS community_page (`
     + `id TEXT PRIMARY KEY, archive_attachment_id TEXT, owner_user_id TEXT, `
-    + `bot_id TEXT, type TEXT NOT NULL DEFAULT 'page');`
+    + `bot_id TEXT, type TEXT NOT NULL DEFAULT 'page', excerpt TEXT);`
     + `CREATE UNIQUE INDEX IF NOT EXISTS uq_community_page_archive`
     + ` ON community_page(archive_attachment_id);`
     + `CREATE TABLE IF NOT EXISTS community_message_page (`
     + `message_id TEXT NOT NULL, page_id TEXT NOT NULL, PRIMARY KEY (message_id, page_id));`
     + `CREATE INDEX IF NOT EXISTS idx_community_message_page_page`
-    + ` ON community_message_page(page_id, message_id);`,
+    + ` ON community_message_page(page_id, message_id);`
+    + `CREATE TABLE IF NOT EXISTS community_page_writer (`
+    + `page_id TEXT NOT NULL, user_id TEXT NOT NULL, granted_by TEXT, created_at TEXT NOT NULL, `
+    + `PRIMARY KEY (page_id, user_id));`
+    + `CREATE INDEX IF NOT EXISTS idx_community_page_writer_page_created`
+    + ` ON community_page_writer(page_id, created_at, user_id);`
+    + `CREATE INDEX IF NOT EXISTS idx_community_page_writer_user`
+    + ` ON community_page_writer(user_id, page_id);`
+    + `CREATE INDEX IF NOT EXISTS idx_community_page_writer_granted_by`
+    + ` ON community_page_writer(granted_by) WHERE granted_by IS NOT NULL;`,
   );
   sqlite.exec(readFileSync(fileURLToPath(new URL("../../../web/migrations/0159_community_user_meme.sql", import.meta.url).href), "utf8"));
   sqlite.exec(readFileSync(fileURLToPath(new URL("../../../web/migrations/0162_community_member_hide_my_bots.sql", import.meta.url).href), "utf8"));

@@ -58,7 +58,7 @@ export async function readMultipartFileUpload(
   let formData: FormData
   let rawBytes = 0
   try {
-    const parsed = await readUploadFormDataWithMeta(request, options.maxBytes)
+    const parsed = await readBoundedFormData(request, options.maxBytes)
     formData = parsed.formData
     rawBytes = parsed.rawBytes
   } catch (error) {
@@ -100,7 +100,7 @@ function mimeAllowed(contentType: string, allowed: readonly string[]): boolean {
   )
 }
 
-async function readUploadFormDataWithMeta(
+export async function readBoundedFormData(
   request: Request,
   maxBytesOverride?: number,
 ): Promise<ApiReadUploadFormDataResult> {

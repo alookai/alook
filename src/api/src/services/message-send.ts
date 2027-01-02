@@ -608,15 +608,19 @@ export async function handleHumanSend(
         )
       }
     }
-    const docMeta = isDocBackedPageType(readablePage.type)
+    const storedExcerpt = readablePage.excerpt !== null && readablePage.excerpt !== undefined
+      ? (readablePage.excerpt || undefined)
+      : undefined
+    const docMeta = isDocBackedPageType(readablePage.type) && readablePage.excerpt == null
       ? await headDocMetadataFromR2(env, readablePage.id).catch(() => null)
       : null
+    const excerpt = storedExcerpt ?? docMeta?.excerpt
     const pageEmbed = {
       kind: ALOOK_PAGE_EMBED_KIND,
       id: readablePage.id,
       type: readablePage.type,
       title: readablePage.title,
-      ...(docMeta?.excerpt ? { excerpt: docMeta.excerpt } : {}),
+      ...(excerpt ? { excerpt } : {}),
     }
     pageEmbeds = appendOwnerMessageAuthEmbed([pageEmbed], parsedOwnerMessageAuth)
     pageExtraStatements = (messageId: string) => [

@@ -176,6 +176,19 @@ describe("alook-api Hono app and worker entry", () => {
       )
       expect(prefixAsset.status).toBe(200)
 
+      for (const nestedUrl of [
+        `https://alook.page/${validToken}/assets/scripts/run.py`,
+        `https://alook.page/p/${validToken}/assets/scripts/run.py`,
+        `https://alook.page/${validToken}/assets/a/b/c/d.txt`,
+      ]) {
+        const res = await worker.fetch!(
+          new Request(nestedUrl) as WorkerRequest,
+          {} as ApiEnv,
+          {} as ExecutionContext,
+        )
+        expect(res.status, nestedUrl).toBe(200)
+      }
+
       const publicViewerApi = await worker.fetch!(
         new Request(`https://alook.page/api/public/pages/${validToken}/viewer-token`, {
           method: "POST",
@@ -191,16 +204,31 @@ describe("alook-api Hono app and worker entry", () => {
         `https://alook.page/p/${validToken}`,
         `https://alook.page/p/${validToken}/assets/hero.png`,
         `https://alook.page/p/${validToken}/assets/hero.png`,
+        `https://alook.page/p/${validToken}/assets/scripts/run.py`,
+        `https://alook.page/p/${validToken}/assets/scripts/run.py`,
+        `https://alook.page/p/${validToken}/assets/a/b/c/d.txt`,
         `https://alook.page/api/public/pages/${validToken}/viewer-token`,
       ])
 
-      for (const path of ["/", "/sign-in", "/c/demo", "/short", "/p/short"]) {
+      for (const path of [
+        "/",
+        "/sign-in",
+        "/c/demo",
+        "/short",
+        "/p/short",
+        `/${validToken}/assets/.hidden`,
+        `/p/${validToken}/assets/scripts/.env`,
+        `/${validToken}/assets/..`,
+        `/p/${validToken}/assets/foo..bar`,
+        `/${validToken}/assets/a/b/c/d/e.txt`,
+        `/p/${validToken}/assets/scripts/`,
+      ]) {
         const redirect = await worker.fetch!(
           new Request(`https://alook.page${path}`) as WorkerRequest,
           {} as ApiEnv,
           {} as ExecutionContext,
         )
-        expect(redirect.status).toBe(302)
+        expect(redirect.status, path).toBe(302)
         expect(redirect.headers.get("location")).toBe("https://alook.ai/")
       }
     } finally {

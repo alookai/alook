@@ -235,7 +235,9 @@ export function formatForwardedMessageAgentText(
     const parts: string[] = [];
     if (item.pages?.length) {
       for (const page of item.pages) {
-        const labels = { docs: "Doc", slides: "Slides", dashboard: "Dashboard", game: "Game" } as const;
+        const labels = {
+          docs: "Doc", slides: "Slides", dashboard: "Dashboard", game: "Game", skill: "Skill",
+        } as const;
         const label = labels[page.type as keyof typeof labels] ?? "Page";
         parts.push(`[${label}: ${page.title}]`);
       }

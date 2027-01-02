@@ -73,6 +73,9 @@ const UNSCOPED_HANDLE_LOOKUP_SYMBOLS = new Set([
 const SCOPED_HANDLE_LOOKUP_ALLOWLIST_FILES = new Set([
   "src/api/src/routes/friends/mutations.ts",
   "src/api/src/routes/messages/mark-blocked-by.ts",
+  // resolvePageWriterHandle enforces relationship scope (accepted friend, shared server, or shared DM/Group DM)
+  // without consulting isBotHidden so disguised bots stay indistinguishable from humans and strangers collapse to 404.
+  "src/api/src/services/actor-egress.ts",
   "src/api/src/services/resolve-ref.ts",
 ])
 

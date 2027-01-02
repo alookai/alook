@@ -3104,4 +3104,198 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     })).status).toBe(200);
     expect(patchBodies[0]).toEqual({ ack: true, ackResult: "done" });
   });
+
+  it("scans bundle assets inline from /doc with v27.1.101 fallback and fails closed on PII/errors", async () => {
+    const assetListCalls: string[] = [];
+    const server = await startTestServer((req, res) => {
+      const url = req.url ?? "";
+      if (url.endsWith("/assets")) {
+        assetListCalls.push(url);
+        sendJson(res, { error: "not found" }, 404);
+        return;
+      }
+      if (url === "/api/community/pages/page_doc_unknown/doc") {
+        sendJson(res, { type: "unknown_future_doc", title: "Future", markdown: "# Clean" });
+        return;
+      }
+      // Live v27.1.101 servers omit `assets` on GET /:id/doc for docs and slides
+      if (url === "/api/community/pages/page_doc_v27/doc") {
+        sendJson(res, { type: "docs", title: "Legacy Doc", markdown: "# Clean Legacy Doc" });
+        return;
+      }
+      if (url === "/api/community/pages/page_slides_v27/doc") {
+        sendJson(res, { type: "slides", title: "Legacy Deck", markdown: "# Slide\n\n![ok](./assets/ok.png)" });
+        return;
+      }
+      if (url === "/api/community/pages/page_slides_v27/assets/ok.png") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("clean-image-bytes");
+        return;
+      }
+      if (url === "/api/community/pages/page_doc_bundle_pii/doc") {
+        sendJson(res, {
+          type: "docs",
+          title: "Doc",
+          markdown: "# Clean Doc",
+          assets: [{ path: "notes/secret.txt", size: 12, contentType: "text/plain", updatedAt: "" }],
+          assetsTruncated: false,
+        });
+        return;
+      }
+      if (url === "/api/community/pages/page_doc_bundle_pii/assets/notes/secret.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("SECRET_DATA");
+        return;
+      }
+      if (url === "/api/community/pages/page_slides_clean/doc") {
+        sendJson(res, {
+          type: "slides",
+          title: "Deck",
+          markdown: "# Slide\n\n![ok](./assets/ok.png)",
+          assets: [],
+          assetsTruncated: false,
+        });
+        return;
+      }
+      if (url === "/api/community/pages/page_slides_clean/assets/ok.png") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("clean-image-bytes");
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_missing_manifest/doc") {
+        sendJson(res, { type: "skill", title: "Skill", markdown: "# Clean SKILL" });
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_empty/doc") {
+        sendJson(res, { type: "skill", title: "Skill", markdown: "# Clean SKILL", assets: [], assetsTruncated: false });
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_clean/doc") {
+        sendJson(res, {
+          type: "skill",
+          title: "Skill",
+          markdown: "# Clean SKILL",
+          assets: [{ path: "scripts/run.py", size: 8, contentType: "text/x-python", updatedAt: "" }],
+          assetsTruncated: false,
+        });
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_clean/assets/scripts/run.py") {
+        res.writeHead(200, { "content-type": "text/x-python" });
+        res.end("print(1)");
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_body_pii/doc") {
+        sendJson(res, {
+          type: "skill",
+          title: "Skill",
+          markdown: "# Clean SKILL",
+          assets: [{ path: "scripts/run.py", size: 12, contentType: "text/x-python", updatedAt: "" }],
+          assetsTruncated: false,
+        });
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_body_pii/assets/scripts/run.py") {
+        res.writeHead(200, { "content-type": "text/x-python" });
+        res.end("SECRET_DATA");
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_path_pii/doc") {
+        sendJson(res, {
+          type: "skill",
+          title: "Skill",
+          markdown: "# Clean SKILL",
+          assets: [{ path: "scripts/SECRET_DATA.py", size: 4, contentType: "text/x-python", updatedAt: "" }],
+          assetsTruncated: false,
+        });
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_bad_manifest/doc") {
+        sendJson(res, { type: "skill", title: "Skill", markdown: "# Clean SKILL", assets: "not-array" });
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_too_many/doc") {
+        sendJson(res, {
+          type: "skill",
+          title: "Skill",
+          markdown: "# Clean SKILL",
+          assets: Array.from({ length: 41 }, (_, i) => ({ path: `a/f${i}.txt` })),
+          assetsTruncated: false,
+        });
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_truncated/doc") {
+        sendJson(res, {
+          type: "skill",
+          title: "Skill",
+          markdown: "# Clean SKILL",
+          assets: [{ path: "scripts/run.py" }],
+          assetsTruncated: true,
+        });
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_bad_path/doc") {
+        sendJson(res, {
+          type: "skill",
+          title: "Skill",
+          markdown: "# Clean SKILL",
+          assets: [{ path: "../evil.py" }],
+          assetsTruncated: false,
+        });
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_503/doc") {
+        sendJson(res, {
+          type: "skill",
+          title: "Skill",
+          markdown: "# Clean SKILL",
+          assets: [{ path: "scripts/run.py" }],
+          assetsTruncated: false,
+        });
+        return;
+      }
+      if (url === "/api/community/pages/page_sk_503/assets/scripts/run.py") {
+        sendJson(res, { error: "down" }, 503);
+        return;
+      }
+      if (req.method === "POST" && url === "/api/community/channels/resolve/messages") {
+        sendJson(res, { state: "sent", message: { seq: "#1" } }, 201);
+        return;
+      }
+      sendJson(res, { error: "not found" }, 404);
+    });
+
+    const { proxy, reg } = await createTestProxy({
+      server,
+      agentId: "agent-skill-pii",
+      launchId: "l1",
+      proxyOptions: { pii: makeSecretPii("SECRET_DATA") as never },
+    });
+    const sendSkill = (pageId: string) =>
+      proxyRequest(proxy.url, reg.voucher, SEND_PATH, {
+        body: {
+          channel: "/srv#1234/general",
+          content: { text: "run" },
+          page: { id: pageId },
+          nonce: `n_${pageId}`,
+        },
+      });
+
+    expect(await sendSkill("page_doc_v27")).toMatchObject({ status: 201 });
+    expect(await sendSkill("page_slides_v27")).toMatchObject({ status: 201 });
+    expect(await sendSkill("page_sk_missing_manifest")).toMatchObject({ status: 422 });
+    expect(await sendSkill("page_sk_empty")).toMatchObject({ status: 201 });
+    expect(await sendSkill("page_sk_clean")).toMatchObject({ status: 201 });
+    expect(await sendSkill("page_sk_body_pii")).toMatchObject({ status: 422 });
+    expect(await sendSkill("page_sk_path_pii")).toMatchObject({ status: 422 });
+    expect(await sendSkill("page_sk_bad_manifest")).toMatchObject({ status: 502 });
+    expect(await sendSkill("page_sk_too_many")).toMatchObject({ status: 422 });
+    expect(await sendSkill("page_sk_truncated")).toMatchObject({ status: 422 });
+    expect(await sendSkill("page_sk_bad_path")).toMatchObject({ status: 422 });
+    expect(await sendSkill("page_doc_unknown")).toMatchObject({ status: 422 });
+    expect(await sendSkill("page_doc_bundle_pii")).toMatchObject({ status: 422 });
+    expect(await sendSkill("page_slides_clean")).toMatchObject({ status: 201 });
+    expect(await sendSkill("page_sk_503")).toMatchObject({ status: 503 });
+    expect(assetListCalls).toEqual([]);
+  });
 });

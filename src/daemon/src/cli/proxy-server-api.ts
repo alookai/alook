@@ -92,6 +92,7 @@ import type {
   LeaveServerResult,
 } from "../server/contract.js";
 import { isLocalRef, parseRef } from "../server/contract.js";
+import { encodeAssetPathSegments } from "@alook/shared/skill-markdown";
 import { formatHandle, parseNameAndTag } from "@alook/shared/lib/discriminator";
 
 export interface ProxyServerApiConfig {
@@ -576,6 +577,32 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     return requestJson<InboxSnapshot>(communityProxyRoutes.inboxSnapshot, "GET", "inboxSnapshot");
   }
 
+  function writeAtomicDownloadedFile(destPath: string, buf: Buffer, label: string): void {
+    const destDir = path.dirname(destPath);
+    fs.mkdirSync(destDir, { recursive: true, mode: 0o700 });
+    const realDestDir = fs.realpathSync(destDir);
+    if (!fs.statSync(realDestDir).isDirectory()) {
+      throw new Error(`${label}: destination parent is not a directory: ${destDir}`);
+    }
+    const realDestPath = path.join(realDestDir, path.basename(destPath));
+    try {
+      if (fs.lstatSync(realDestPath).isSymbolicLink()) {
+        throw new Error(`${label}: refusing symlinked destination file: ${destPath}`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+    const tmp = `${realDestPath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+    try {
+      fs.writeFileSync(tmp, buf, { mode: 0o600, flag: "wx" });
+      if (process.platform !== "win32") fs.chmodSync(tmp, 0o600);
+      fs.renameSync(tmp, realDestPath);
+    } catch (err) {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+      throw err;
+    }
+  }
+
   async function callDownload(req: AttachmentDownloadRequest): Promise<AgentAttachmentDownloadResult> {
     // The stored attachment's channel authorizes access; the path channel is a placeholder.
     const res = await fetchImpl(
@@ -588,11 +615,6 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       },
     );
     if (!res.ok) {
-      // Error responses ARE JSON. Streaming success responses are binary.
-      // Route through the shared helper so empty/HTML-502/read-fail all
-      // surface as the same "upstream ..." message the other calls use.
-      // parseJsonResponse ALWAYS throws when `!res.ok` (empty→non-JSON msg,
-      // parse-fail→non-JSON msg, structured JSON→Error carrying .code/.hint).
       await parseJsonResponse<never>(res, "attachmentDownload");
       throw new Error("unreachable: parseJsonResponse must throw on !res.ok");
     }
@@ -601,32 +623,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     const contentType = res.headers.get("content-type") || "application/octet-stream";
     const size = Number(res.headers.get("content-length") ?? "0");
     const buf = Buffer.from(await res.arrayBuffer());
-    const destDir = path.dirname(req.destPath);
-    fs.mkdirSync(destDir, { recursive: true, mode: 0o700 });
-    const realDestDir = fs.realpathSync(destDir);
-    if (!fs.statSync(realDestDir).isDirectory()) {
-      throw new Error(`attachmentDownload: destination parent is not a directory: ${destDir}`);
-    }
-    const realDestPath = path.join(realDestDir, path.basename(req.destPath));
-    try {
-      const destStat = fs.lstatSync(realDestPath);
-      if (destStat.isSymbolicLink()) {
-        throw new Error(`attachmentDownload: refusing symlinked destination file: ${req.destPath}`);
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    }
-    const tmp = `${realDestPath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
-    try {
-      fs.writeFileSync(tmp, buf, { mode: 0o600, flag: "wx" });
-      if (process.platform !== "win32") {
-        fs.chmodSync(tmp, 0o600);
-      }
-      fs.renameSync(tmp, realDestPath);
-    } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {  }
-      throw err;
-    }
+    writeAtomicDownloadedFile(req.destPath, buf, "attachmentDownload");
     return { path: req.destPath, filename, contentType, size: size || buf.byteLength };
   }
 
@@ -870,9 +867,12 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     mailSend: callMailSend,
     pageList: async (req) => {
       const query = new URLSearchParams();
+      if (req.type) query.set("type", req.type);
       if (req.limit !== undefined) query.set("limit", String(req.limit));
       if (req.cursor) query.set("cursor", req.cursor);
-      return platformCall(`/pages?${query}`) as ReturnType<ServerApi["pageList"]>;
+      if (req.includeExcerpt) query.set("includeExcerpt", "1");
+      const qs = query.toString();
+      return platformCall(qs ? `/pages?${qs}` : "/pages") as ReturnType<ServerApi["pageList"]>;
     },
     pageDelete: (req) => platformCall(`/pages/${encodeURIComponent(req.id)}`, "DELETE") as ReturnType<ServerApi["pageDelete"]>,
     pageCover: async (req) => {
@@ -899,14 +899,49 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       ...(req.title ? { title: req.title } : {}),
       ...(req.themeCss !== undefined ? { themeCss: req.themeCss } : {}),
     }) as ReturnType<NonNullable<ServerApi["pageDocWrite"]>>,
+    pageAssetList: (req) => platformCall(`/pages/${encodeURIComponent(req.id)}/assets`, "GET") as
+      ReturnType<NonNullable<ServerApi["pageAssetList"]>>,
     pageAssetUpload: async (req) => {
-      const response = await fetchImpl(`${base}/api/community/pages/${encodeURIComponent(req.id)}/assets`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${config.voucher}`, "content-type": req.contentType },
-        body: new Uint8Array(req.data),
-      });
-      return parseJsonResponse<{ path: string; name: string; contentType: string; size: number; url: string }>(response, "pageAssetUpload");
+      const url = `${base}/api/community/pages/${encodeURIComponent(req.id)}/assets`;
+      const headers: Record<string, string> = { authorization: `Bearer ${config.voucher}` };
+      let body: FormData | Uint8Array;
+      if (req.path !== undefined) {
+        const form = new FormData();
+        form.append("file", new Blob([new Uint8Array(req.data)], { type: req.contentType }), req.filename ?? "file");
+        form.append("path", req.path);
+        if (req.ifMatch !== undefined) form.append("ifMatch", req.ifMatch);
+        body = form;
+      } else {
+        headers["content-type"] = req.contentType;
+        body = new Uint8Array(req.data);
+      }
+      return parseJsonResponse<
+        { path: string; name: string; contentType: string; size: number; etag?: string; url: string }
+      >(await fetchImpl(url, { method: "POST", headers, body }), "pageAssetUpload");
     },
+    pageAssetDownload: async (req) => {
+      const segs = encodeAssetPathSegments(req.path);
+      const url = `${base}/api/community/pages/${encodeURIComponent(req.id)}/assets/${segs}`;
+      const res = await fetchImpl(url, { method: "GET", headers: { authorization: `Bearer ${config.voucher}` } });
+      if (!res.ok) await parseJsonResponse<never>(res, "pageAssetDownload");
+      const buf = Buffer.from(await res.arrayBuffer());
+      writeAtomicDownloadedFile(req.destPath, buf, "pageAssetDownload");
+      return {
+        path: req.path, destPath: req.destPath, size: buf.byteLength,
+        contentType: res.headers.get("content-type") || "application/octet-stream",
+      };
+    },
+    pageAssetDelete: async (req) => platformCall(
+      `/pages/${encodeURIComponent(req.id)}/assets/${encodeAssetPathSegments(req.path)}`, "DELETE",
+    ) as ReturnType<NonNullable<ServerApi["pageAssetDelete"]>>,
+    pageWriterList: (req) => platformCall(`/pages/${encodeURIComponent(req.id)}/writers`, "GET") as
+      ReturnType<NonNullable<ServerApi["pageWriterList"]>>,
+    pageWriterGrant: (req) => platformCall(
+      `/pages/${encodeURIComponent(req.id)}/writers`, "POST", { handle: req.handle },
+    ) as ReturnType<NonNullable<ServerApi["pageWriterGrant"]>>,
+    pageWriterRevoke: (req) => platformCall(
+      `/pages/${encodeURIComponent(req.id)}/writers/${encodeURIComponent(req.userId)}`, "DELETE",
+    ) as ReturnType<NonNullable<ServerApi["pageWriterRevoke"]>>,
     pageKvGet: (req) => {
       const q = req.key !== undefined ? `?key=${encodeURIComponent(req.key)}` : "";
       return platformCall(`/pages/${encodeURIComponent(req.id)}/kv${q}`, "GET") as ReturnType<

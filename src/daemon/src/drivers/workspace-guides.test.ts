@@ -204,18 +204,27 @@ describe("syncWorkspaceGuides", () => {
     const capabilitiesLine = mainPrompt.split("\n").find((l) => l.includes("-> `@alook-rich-format.md`")) ?? "";
     const boundMessagingLine = boundClone.split("\n").find((l) => l.startsWith("- **Messaging**:")) ?? "";
 
-    const kindChecks: Record<AlookDocPageKind, { labelPattern: RegExp; uploadFlag: string }> = {
+    // PR 1 keeps `skill` hidden from live CLI `-h` and prompts until PR 2 (Web) + PR 3 (prompts + QA) land.
+    const kindChecks: Record<
+      AlookDocPageKind,
+      { labelPattern: RegExp; uploadFlag: string; hiddenUntilUiLaunch?: boolean }
+    > = {
       docs: { labelPattern: /\bdocs?\b/i, uploadFlag: "--file" },
       slides: { labelPattern: /\bslides\b/i, uploadFlag: "--slides" },
       dashboard: { labelPattern: /\bdashboards?\b/i, uploadFlag: "--dashboard" },
+      skill: { labelPattern: /\bskills?\b/i, uploadFlag: "--skill", hiddenUntilUiLaunch: true },
     };
     for (const kind of ALOOK_DOC_PAGE_KINDS) {
       const check = kindChecks[kind];
+      if (check.hiddenUntilUiLaunch) {
+        expect(uploadHelp, `unreleased ${kind} must stay hidden from page upload -h`).not.toContain(check.uploadFlag);
+        continue;
+      }
+      expect(uploadHelp, `page upload -h must document ${kind}`).toContain(check.uploadFlag);
       expect(pageSurfaceLine, `system-prompt Alook Page sentence must mention ${kind}`).toMatch(check.labelPattern);
       expect(capabilitiesLine, `system-prompt capabilities row must mention ${kind}`).toMatch(check.labelPattern);
       expect(boundMessagingLine, `bound clone messaging must mention ${kind}`).toMatch(check.labelPattern);
       expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT, `alook-rich-format.md must document ${kind}`).toContain(`page upload ${check.uploadFlag}`);
-      expect(uploadHelp, `page upload -h must document ${kind}`).toContain(check.uploadFlag);
     }
     expect(boundMessagingLine).toContain("@alook-rich-format.md");
     expect(unboundClone).not.toContain("alook-rich-format.md");
