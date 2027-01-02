@@ -791,16 +791,23 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
   it("extracts leading H1 in linear time and respects CommonMark indented-code and hashtag edges", async () => {
     const edgeAssets: bundleApi.PageBundleAssetItem[] = [
       { path: "references/redos.md", size: 80_020, contentType: "text/markdown" },
+      { path: "references/redos-cr.md", size: 80_020, contentType: "text/markdown" },
       { path: "references/indented.md", size: 40, contentType: "text/markdown" },
+      { path: "references/subhead.md", size: 40, contentType: "text/markdown" },
+      { path: "references/blank-lead.md", size: 48, contentType: "text/markdown" },
       { path: "references/hashtag.md", size: 32, contentType: "text/markdown" },
       { path: "references/hashes-only.md", size: 24, contentType: "text/markdown" },
       { path: "references/fsharp.md", size: 32, contentType: "text/markdown" },
       { path: "references/crlf.md", size: 40, contentType: "text/markdown" },
     ]
     const redosMd = `# a${" ".repeat(80_000)}x\nBody`
+    const redosCrMd = `# ${" ".repeat(80_000)}\r`
     const edgePreviews: Record<string, string> = {
       "references/redos.md": redosMd,
+      "references/redos-cr.md": redosCrMd,
       "references/indented.md": "    # not-a-heading\n    code()",
+      "references/subhead.md": "## Level Two\n\nSub body.",
+      "references/blank-lead.md": "  \r\n\n   # After Blanks\nLead body.",
       "references/hashtag.md": "# #hashtag\n\nTagged body.",
       "references/hashes-only.md": "# ###\n\nBody after empty heading.",
       "references/fsharp.md": "# F#\n\nFunctional notes.",
@@ -826,11 +833,18 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
     await waitFor(() => {
       expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Body")
     })
-    const elapsedMs = performance.now() - startMs
-    expect(elapsedMs).toBeLessThan(200)
+    expect(performance.now() - startMs).toBeLessThan(200)
     expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toMatch(/^a +x$/)
 
-    // 4-space indented code block must NOT be promoted as H1
+    // Bare-\r 80 KB whitespace heading must also finish in linear time (< 200ms) and not promote
+    const crStartMs = performance.now()
+    fireEvent.click(within(rail).getByRole("button", { name: "redos-cr.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("redos-cr.md")
+    })
+    expect(performance.now() - crStartMs).toBeLessThan(200)
+
+    // 4-space indented code block and ## H2 must NOT be promoted as H1
     fireEvent.click(within(rail).getByRole("button", { name: "indented.md" }))
     await waitFor(() => {
       expect(container.querySelector('[data-slot="skill-file-preview"] pre code')?.textContent).toContain(
@@ -838,6 +852,19 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       )
     })
     expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("indented.md")
+
+    fireEvent.click(within(rail).getByRole("button", { name: "subhead.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-file-preview"] h2')?.textContent).toBe("Level Two")
+    })
+    expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("subhead.md")
+
+    // Leading blank lines + up to 3 spaces promote cleanly
+    fireEvent.click(within(rail).getByRole("button", { name: "blank-lead.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("After Blanks")
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Lead body.")
+    })
 
     // # #hashtag promotes to "#hashtag"
     fireEvent.click(within(rail).getByRole("button", { name: "hashtag.md" }))

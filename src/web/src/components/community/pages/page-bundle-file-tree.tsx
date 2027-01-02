@@ -250,7 +250,6 @@ export function PageBundleMobileFileDrawer({
 }
 
 const MARKDOWN_EXTS = new Set(["md", "markdown", "mdx"])
-const LEADING_H1_LINE_RE = /^(?:[ \t]*\r?\n)* {0,3}#[ \t]+([^\r\n]+)(?:(?:\r?\n)+|$)/
 const CODE_LANG_RE = /language-([^\s]+)/
 const BUNDLE_MD_REMARK_PLUGINS: PluggableList = [remarkGfm]
 const BUNDLE_MD_REHYPE_PLUGINS: PluggableList = [[rehypeSanitize, defaultSchema]]
@@ -263,18 +262,46 @@ function classifyBundlePreviewKind(asset: AlookSkillAssetItem): "markdown" | "te
   return "code"
 }
 
+function isLineBreak(ch: string | undefined): boolean {
+  return ch === "\n" || ch === "\r"
+}
+
 function splitMarkdownAssetHeading(markdown: string): { heading: string | null; body: string } {
   const body = parseSkillFrontmatter(markdown).bodyMarkdown
-  const match = LEADING_H1_LINE_RE.exec(body)
-  if (!match) return { heading: null, body }
-  let heading = match[1]!.trimEnd()
+  const len = body.length
+  let pos = 0
+
+  while (pos < len) {
+    let scan = pos
+    while (scan < len && (body[scan] === " " || body[scan] === "\t")) scan += 1
+    if (scan >= len || !isLineBreak(body[scan])) break
+    pos = scan + 1
+  }
+
+  let spaces = 0
+  while (pos < len && body[pos] === " " && spaces < 4) {
+    pos += 1
+    spaces += 1
+  }
+  if (spaces >= 4 || body[pos] !== "#") return { heading: null, body }
+  pos += 1
+
+  const afterHash = pos
+  while (pos < len && (body[pos] === " " || body[pos] === "\t")) pos += 1
+  if (pos === afterHash) return { heading: null, body }
+
+  const lineStart = pos
+  while (pos < len && !isLineBreak(body[pos])) pos += 1
+  let heading = body.slice(lineStart, pos).trimEnd()
   let end = heading.length
   while (end > 0 && heading[end - 1] === "#") end -= 1
   if (end === 0 || heading[end - 1] === " " || heading[end - 1] === "\t") {
     heading = heading.slice(0, end).trimEnd()
   }
   if (!heading) return { heading: null, body }
-  return { heading, body: body.slice(match[0].length) }
+
+  while (pos < len && isLineBreak(body[pos])) pos += 1
+  return { heading, body: body.slice(pos) }
 }
 
 function extractReactText(node: ReactNode): string {
