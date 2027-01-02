@@ -59,6 +59,7 @@ function writePrivateContentViaTemp(
   filePath: string,
   content: string | Buffer,
   commit: (tempPath: string, targetPath: string) => void,
+  consumesTemp: boolean,
 ): void {
   const dir = path.dirname(filePath);
   ensurePrivateDir(dir);
@@ -69,6 +70,7 @@ function writePrivateContentViaTemp(
   const openFlags =
     fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0);
   let fd: number | null = fs.openSync(tempPath, openFlags, 0o600);
+  let tempConsumed = false;
   try {
     if (!fs.fstatSync(fd).isFile()) throw new Error(`Refusing non-regular temp file: ${tempPath}`);
     if (Buffer.isBuffer(content)) fs.writeFileSync(fd, content);
@@ -78,25 +80,28 @@ function writePrivateContentViaTemp(
     fd = null;
     if (process.platform !== "win32") fs.chmodSync(tempPath, 0o600);
     commit(tempPath, filePath);
+    tempConsumed = consumesTemp;
     syncDirectory(dir);
   } finally {
     if (fd !== null) {
       try { fs.closeSync(fd); } catch {  }
     }
-    try { fs.unlinkSync(tempPath); } catch {  }
+    if (!tempConsumed) {
+      try { fs.unlinkSync(tempPath); } catch {  }
+    }
   }
 }
 
 export function writePrivateBytesExclusive(filePath: string, data: Buffer): void {
-  writePrivateContentViaTemp(filePath, data, fs.linkSync);
+  writePrivateContentViaTemp(filePath, data, fs.linkSync, false);
 }
 
 export function writePrivateTextAtomic(filePath: string, content: string): void {
-  writePrivateContentViaTemp(filePath, content, fs.renameSync);
+  writePrivateContentViaTemp(filePath, content, fs.renameSync, true);
 }
 
 export function writePrivateJsonAtomic(filePath: string, value: object): void {
-  writePrivateContentViaTemp(filePath, JSON.stringify(value), fs.renameSync);
+  writePrivateContentViaTemp(filePath, JSON.stringify(value), fs.renameSync, true);
 }
 
 export function writePrivateTextExclusive(filePath: string, content: string): void {
@@ -112,7 +117,7 @@ export function writePrivateTextExclusive(filePath: string, content: string): vo
 }
 
 export function writePrivateJsonExclusive(filePath: string, value: object): void {
-  writePrivateContentViaTemp(filePath, JSON.stringify(value), fs.linkSync);
+  writePrivateContentViaTemp(filePath, JSON.stringify(value), fs.linkSync, false);
 }
 
 export type PrivateFileReadResult =
