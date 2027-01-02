@@ -215,7 +215,10 @@ describe("Gmail OAuth REST API (HTTPS 443) local E2E prototype", () => {
         const port = typeof addr === "object" && addr ? addr.port : 0;
         resolve({
           baseUrl: `http://127.0.0.1:${port}`,
-          close: () => new Promise<void>((r) => server.close(() => r())),
+          close: () => {
+            server.closeAllConnections?.();
+            return new Promise<void>((r) => server.close(() => r()));
+          },
         });
       });
     });

@@ -2,11 +2,12 @@ import * as fs from "fs";
 import * as path from "path";
 import { createLineStdoutHandler, runBoundedDiscoveryProcess, type DiscoveryProcessControl } from "../../internal/discovery-process.js";
 import type {
-  BackendAdapter, EncodeMessageOptions, AdapterLaunchContext, AdapterEvent, LaneInterruptInput, RuntimeLane,
-  RuntimeLaneOpenOptions, SpawnedProcess, SpawnedProcessHandle,
+  BackendAdapter, EncodeMessageOptions, AdapterLaunchContext, AdapterEvent, LaneInterruptInput, ProbeResult,
+  RuntimeLane, RuntimeLaneOpenOptions, SpawnedProcess, SpawnedProcessHandle,
 } from "../../internal/adapter.js";
 import type {
   AgentDriverError,
+  ModelDiscoveryError,
   RuntimeSettingsUpdate,
   RuntimeSettingsUpdateResult,
   RuntimeReasoningCatalog,
@@ -22,6 +23,11 @@ import { spawnAgentProcess, supervisedProcessTimeoutMs } from "../../internal/ki
 import { jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
 import { scrubDriverErrorMessage } from "../../internal/errors.js";
 import {
+  classifyDiscoveryProcessError,
+  makeModelDiscoveryError,
+  MODEL_DISCOVERY_PROBE_TIMEOUT_MS,
+} from "../../internal/model-discovery-error.js";
+import {
   normalizeRuntimeModelId,
   RUNTIME_MODEL_CATALOG_MAX,
 } from "../../internal/model-catalog.js";
@@ -29,7 +35,7 @@ import { resolveCodexCommand, type CodexBackendId } from "./command.js";
 import { discoverCodexRecentContext } from "./recent-context.js";
 
 const SETTINGS_UPDATE_TIMEOUT_MS = 5_000;
-const MODEL_LIST_TIMEOUT_MS = 10_000;
+const MODEL_LIST_TIMEOUT_MS = MODEL_DISCOVERY_PROBE_TIMEOUT_MS;
 const MODEL_LIST_OUTPUT_MAX_BYTES = 1024 * 1024;
 const MODEL_LIST_MAX = RUNTIME_MODEL_CATALOG_MAX;
 const MODEL_EFFORT_MAX = 16;
@@ -267,7 +273,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
     return this.codexHomeRoot;
   }
 
-  async probe(command?: string, includeModels = true) {
+  async probe(command?: string, includeModels = true): Promise<ProbeResult> {
     // probeCliRuntime spawns `--version` — a missing vendored binary (npm
     // package resolves but the aarch64 blob is absent) fails there even
     // though resolveCommandOnPath returned a JS wrapper; probing the resolved
@@ -277,13 +283,18 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
     const result = await probeCliRuntimeAsync("codex", {}, selected);
     if (result.status !== "healthy") return result;
     if (!includeModels) return result;
+    const catalog = await this.probeReasoningCatalog(selected);
     return {
       ...result,
-      reasoning: await this.probeReasoningCatalog(selected),
+      reasoning: catalog.reasoning,
+      ...(catalog.modelDiscoveryError ? { modelDiscoveryError: catalog.modelDiscoveryError } : {}),
     };
   }
 
-  private async probeReasoningCatalog(command?: string): Promise<RuntimeReasoningCatalog | undefined> {
+  private async probeReasoningCatalog(command?: string): Promise<{
+    readonly reasoning?: RuntimeReasoningCatalog;
+    readonly modelDiscoveryError?: ModelDiscoveryError;
+  }> {
     const spec = resolveSpawnSpec("codex", ["app-server", "--listen", "stdio://"], command);
     let proc: SpawnedProcess["process"];
     try {
@@ -293,16 +304,22 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
         shell: spec.shell,
       });
     } catch {
-      return undefined;
+      return { modelDiscoveryError: makeModelDiscoveryError("codex_model", "spawn_error") };
     }
-    let control: DiscoveryProcessControl<RuntimeReasoningCatalog | undefined>;
+    type CodexCatalogResult = {
+      readonly reasoning?: RuntimeReasoningCatalog;
+      readonly modelDiscoveryError?: ModelDiscoveryError;
+    };
+    let control: DiscoveryProcessControl<CodexCatalogResult>;
     let nextId = 0;
     let initializeId = 0;
     let listId = 0;
     const models: RuntimeReasoningCatalog["models"][number][] = [];
     const seenModels = new Set<string>();
     let defaultModelId: string | undefined;
-    const finish = (catalog?: RuntimeReasoningCatalog) => control.finish(catalog);
+    const finish = (outcome: CodexCatalogResult) => control.finish(outcome);
+    const fail = (reason: "protocol_error" | "parse_empty") =>
+      finish({ modelDiscoveryError: makeModelDiscoveryError("codex_model", reason) });
     const requestModelPage = (cursor?: string) => {
       listId = ++nextId;
       control.write(jsonRpcRequest(
@@ -354,45 +371,57 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
         return;
       }
       if (message.id === initializeId) {
-        if (message.error) return finish();
+        if (message.error) return fail("protocol_error");
         requestModelPage();
         return;
       }
       if (message.id !== listId) return;
-      if (message.error || !message.result || typeof message.result !== "object") return finish();
+      if (message.error || !message.result || typeof message.result !== "object") {
+        return fail("protocol_error");
+      }
       const result = message.result as Record<string, unknown>;
-      for (const model of Array.isArray(result.data) ? result.data : []) {
+      if (!Array.isArray(result.data)) return fail("protocol_error");
+      for (const model of result.data) {
         consumeModel(model);
         if (models.length >= MODEL_LIST_MAX) break;
       }
       const cursor = typeof result.nextCursor === "string" ? result.nextCursor : undefined;
       if (cursor && models.length < MODEL_LIST_MAX) return requestModelPage(cursor);
-      if (models.length === 0) return finish();
+      if (models.length === 0) return fail("parse_empty");
       finish({
-        updateMode: "live_next_turn",
-        ...(defaultModelId ? { defaultModelId } : {}),
-        models,
+        reasoning: {
+          updateMode: "live_next_turn",
+          ...(defaultModelId ? { defaultModelId } : {}),
+          models,
+        },
       });
     };
     try {
-      return await runBoundedDiscoveryProcess<RuntimeReasoningCatalog | undefined>({
+      return await runBoundedDiscoveryProcess<CodexCatalogResult>({
         process: proc,
         label: "Codex",
         timeoutMs: supervisedProcessTimeoutMs(MODEL_LIST_TIMEOUT_MS),
-        outputMaxBytes: MODEL_LIST_OUTPUT_MAX_BYTES, stderr: "ignore", exitEvent: "exit",
+        outputMaxBytes: MODEL_LIST_OUTPUT_MAX_BYTES,
+        stderr: "ignore",
+        exitEvent: "exit",
         onStdout: createLineStdoutHandler(onLine),
-        onExit: () => finish(),
+        onExit: () => fail("protocol_error"),
         onStart: (transport) => {
           control = transport;
           initializeId = ++nextId;
           control.write(jsonRpcRequest(
             "initialize",
-            { clientInfo: { name: "alook-agent-driver-probe", version: "0.1.24" }, capabilities: { experimentalApi: true } },
+            {
+              clientInfo: { name: "alook-agent-driver-probe", version: "0.1.24" },
+              capabilities: { experimentalApi: true },
+            },
             initializeId,
           ) + "\n");
         },
       });
-    } catch { return undefined; }
+    } catch (error) {
+      return { modelDiscoveryError: classifyDiscoveryProcessError("codex_model", error) };
+    }
   }
 
   async openLane(ctx: AdapterLaunchContext, options?: RuntimeLaneOpenOptions): Promise<RuntimeLane> {

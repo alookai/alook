@@ -5,13 +5,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import {
   AUTH_WAKE_COOLDOWN_CEILING_MS,
+  DIRECT_WAKE_PROBE_INTERVAL_MS,
   isCustomEndpointConfig,
   RESET_HINT_BUFFER_MS,
+  SERVER_OVERLOADED_BACKOFF_MS,
   SPAWN_FAILURE_BACKOFF_MS,
   SPAWN_RAPID_FAILURE_WINDOW_MS,
   WAKE_COOLDOWN_BACKOFF_MS,
   WakeCooldownController,
 } from "./wake-cooldown.js";
+import { OpTelemetryBuffer } from "../telemetry/op-telemetry-buffer.js";
 import { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
 import { RunningLivenessReminder } from "./running-liveness-reminder.js";
 import { LocalTriggerManager } from "../triggers/manager.js";
@@ -680,11 +683,16 @@ describe("Daemon background-wake cooldown gates", () => {
     expect(cooldown.canRunBackgroundWake("bot_generic", "local_trigger")).toBe(true);
 
     // agent_cli_missing arms per-agent background-wake cooldown and clears on observeTurnSuccess
-    const cliCooldownOps: Array<{ name: string; errorCode?: string }> = [];
+    const cliCooldownOps: Array<{ name: string; surface?: string; outcome?: string; errorCode?: string }> = [];
     const cliCooldown = new WakeCooldownController({
       resolveScope: () => ({ backendId: "codex-cli", accountId: null, hasCustomEndpoint: false }),
       onOpTelemetry: (ev) => {
-        cliCooldownOps.push({ name: ev.name, errorCode: ev.errorCode });
+        cliCooldownOps.push({
+          name: ev.name,
+          surface: ev.surface,
+          outcome: ev.outcome,
+          errorCode: ev.errorCode,
+        });
       },
       now: () => nowMs,
     });
@@ -709,7 +717,11 @@ describe("Daemon background-wake cooldown gates", () => {
     expect(cliCooldown.canRunBackgroundWake("bot_cli", "cloud_schedule")).toBe(false);
     expect(cliCooldown.canRunBackgroundWake("bot_cli", "local_trigger")).toBe(false);
     expect(cliCooldown.canRunBackgroundWake("bot_other", "cloud_schedule")).toBe(true);
-    expect(cliCooldownOps).toEqual([{ name: "daemon.wake_cooldown", errorCode: "agent_cli_missing" }]);
+    expect(cliCooldownOps).toEqual([
+      { name: "daemon.wake_cooldown", surface: "codex-cli", outcome: "error", errorCode: "agent_cli_missing" },
+      { name: "daemon.wake_cooldown", surface: "cloud_schedule", outcome: "cancelled", errorCode: "spawn_failure" },
+      { name: "daemon.wake_cooldown", surface: "local_trigger", outcome: "cancelled", errorCode: "spawn_failure" },
+    ]);
     cliCooldown.observeTurnSuccess("bot_cli");
     expect(cliCooldown.canRunBackgroundWake("bot_cli", "cloud_schedule")).toBe(true);
 
@@ -1478,7 +1490,7 @@ describe("Daemon background-wake cooldown gates", () => {
 
   it("arms rapid spawn_failure cooldown for runtime_exit/pre_handshake_exit/handshake_timeout", () => {
     let nowMs = 5_000_000;
-    const ops: Array<{ name: string; surface?: string; target?: string; errorCode?: string }> = [];
+    const ops: Array<{ name: string; surface?: string; target?: string; outcome?: string; errorCode?: string }> = [];
     const cooldown = new WakeCooldownController({
       resolveScope: () => ({ backendId: "codex-cli", accountId: null, hasCustomEndpoint: false }),
       onOpTelemetry: (e) => { ops.push(e); },
@@ -1504,7 +1516,8 @@ describe("Daemon background-wake cooldown gates", () => {
       expect(armed?.code).toBe(code);
       expect(cooldown.canRunBackgroundWake(agentId, "follow_watchdog")).toBe(false);
     }
-    expect(ops.filter((e) => e.name === "daemon.wake_cooldown")).toHaveLength(3);
+    expect(ops.filter((e) => e.name === "daemon.wake_cooldown" && e.outcome === "error")).toHaveLength(3);
+    expect(ops.filter((e) => e.name === "daemon.wake_cooldown" && e.outcome === "cancelled")).toHaveLength(3);
   });
 
   it("suppresses duplicate bot_turn session_closed op on spawn failure and uses timeout on stall", async () => {
@@ -1644,5 +1657,410 @@ describe("Daemon background-wake cooldown gates", () => {
     } finally {
       await mgr.stopAll().catch(() => {});
     }
+  });
+
+  it(
+    "paces direct wakes after confirmed cooldown, preserves urgency, resets expired counts, and excludes spawn_failure",
+    async () => {
+    let nowMs = Date.parse("2026-04-01T12:00:00.000Z");
+    const resetAtIso = "2026-04-01T15:00:00.000Z";
+    const replayed: Array<Parameters<WakeCooldownController["deferAmbientWake"]>[0]> = [];
+    const timers: Array<{ id: number; atMs: number; cb: () => void; cleared: boolean }> = [];
+    let nextTimerId = 1;
+    const buffer = new OpTelemetryBuffer();
+    const cooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "codex-cli", accountId: "acct_1", hasCustomEndpoint: false }),
+      onOpTelemetry: (ev) => buffer.record(ev),
+      now: () => nowMs,
+      setTimer: (cb, delayMs) => {
+        const entry = { id: nextTimerId++, atMs: nowMs + delayMs, cb, cleared: false };
+        timers.push(entry);
+        return entry as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimer: (timer) => {
+        (timer as unknown as { cleared: boolean }).cleared = true;
+      },
+      onReplayDeferredWake: (cmd) => {
+        replayed.push(cmd);
+      },
+    });
+
+    const deliver = vi.fn(() => true);
+    const manager = {
+      register: vi.fn(),
+      deliver,
+      resetSession: vi.fn().mockResolvedValue(undefined),
+      switchModel: vi.fn().mockResolvedValue(undefined),
+      updateRuntimeConfig: vi.fn().mockResolvedValue("applied"),
+      stop: vi.fn().mockResolvedValue(undefined),
+      interrupt: vi.fn().mockResolvedValue(undefined),
+      hasLiveSession: vi.fn().mockReturnValue(false),
+    };
+    let onCmd!: (cmd: unknown) => void | Promise<void>;
+    const reportWakeAck = vi.fn().mockResolvedValue(undefined);
+    const releaseInFlight = vi.fn();
+    const channel = {
+      onCommand: (cb: (cmd: unknown) => void | Promise<void>) => { onCmd = cb; },
+      onOpen: () => {},
+      onReconnect: () => {},
+      sendReady: () => {},
+      reportReady: vi.fn().mockResolvedValue(undefined),
+      reportWakeAck,
+      releaseInFlight,
+    };
+    const router = new AgentRouter({
+      manager: manager as never,
+      channel: channel as never,
+      runtimeReport: [{ id: "codex-cli", status: "healthy", version: "1.0.0" }],
+      machineService: new LocalMachineService({
+        runtimeReport: [{ id: "codex-cli", status: "healthy", version: "1.0.0" }],
+      }),
+      deferWakeIfCooledDown: (cmd, wakeOpts) => cooldown.deferWake(cmd, wakeOpts),
+      scheduleReadyResend: (fn) => fn(),
+    });
+    await router.start();
+
+    const baseConfig = { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: "default" };
+    // Failure #1 arms cooldown with consecutiveFailures === 1.
+    const first = cooldown.observeRuntimeError({
+      agentId: "bot_a",
+      backendId: "codex-cli",
+      code: "codex.usage_limit_exceeded",
+      message: "Usage limit exceeded",
+      resetsAt: resetAtIso,
+    });
+    expect(first?.consecutiveFailures).toBe(1);
+
+    // Direct probe #1 while consecutiveFailures < 2 passes through and records lastDirectProbeAt.
+    nowMs += 10_000;
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_a",
+      launchId: "dir_probe_1",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/.group/g1", latestSeq: 1, direct: true },
+    });
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(cooldown.getActiveCooldown("bot_a")?.lastDirectProbeAt).toBe(nowMs);
+
+    // Failure #2 during active cooldown confirms cooldown (consecutiveFailures === 2) and preserves lastDirectProbeAt.
+    const probeAt = nowMs;
+    nowMs += 2_000;
+    const second = cooldown.observeRuntimeError({
+      agentId: "bot_a",
+      backendId: "codex-cli",
+      code: "codex.usage_limit_exceeded",
+      message: "Still limited",
+      resetsAt: resetAtIso,
+    });
+    expect(second?.consecutiveFailures).toBe(2);
+    expect(second?.lastDirectProbeAt).toBe(probeAt);
+
+    // Direct wakes inside the 5m probe interval are paced & deferred (both bot_a and sibling bot_b on shared pool).
+    nowMs += 1_000;
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_a",
+      launchId: "dir_paced_1",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/.group/g1", latestSeq: 2, direct: true },
+    });
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_b",
+      launchId: "dir_paced_2",
+      config: baseConfig,
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/srv#1/tasks",
+        latestSeq: 5,
+        direct: false,
+        taskAutoUnblocked: { taskSeq: 5, remainingBlocked: false },
+      },
+    });
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(releaseInFlight).toHaveBeenCalledWith("bot_a", "dir_paced_1", false);
+    expect(releaseInFlight).toHaveBeenCalledWith("bot_b", "dir_paced_2", false);
+    expect(reportWakeAck).toHaveBeenCalledWith({ agentId: "bot_a", launchId: "dir_paced_1", status: "ok" });
+    expect(reportWakeAck).toHaveBeenCalledWith({ agentId: "bot_b", launchId: "dir_paced_2", status: "ok" });
+
+    // Subsequent ambient wakes coalesced into deferredWakes preserve direct: true and taskAutoUnblocked monotonically.
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_a",
+      launchId: "amb_after_dir",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 9, direct: false },
+    });
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_b",
+      launchId: "amb_after_task",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 10, direct: false },
+    });
+
+    // After DIRECT_WAKE_PROBE_INTERVAL_MS (5m), exactly 1 direct probe is allowed through; next is paced again.
+    nowMs = probeAt + DIRECT_WAKE_PROBE_INTERVAL_MS;
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_a",
+      launchId: "dir_probe_2",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/.group/g1", latestSeq: 11, direct: true },
+    });
+    expect(deliver).toHaveBeenCalledTimes(2);
+    expect(cooldown.getActiveCooldown("bot_a")?.lastDirectProbeAt).toBe(nowMs);
+
+    nowMs += 1_000;
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_a",
+      launchId: "dir_paced_3",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/.group/g1", latestSeq: 12, direct: true },
+    });
+    expect(deliver).toHaveBeenCalledTimes(2);
+
+    // Expiry replays deferred wakes with monotonic urgency intact.
+    nowMs = Date.parse(resetAtIso) + RESET_HINT_BUFFER_MS;
+    for (const t of timers.filter((item) => !item.cleared)) t.cb();
+    expect(replayed).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        agentId: "bot_a",
+        unreadNotice: expect.objectContaining({ channel: "/.group/g1", latestSeq: 12, direct: true }),
+      }),
+      expect.objectContaining({
+        agentId: "bot_b",
+        unreadNotice: expect.objectContaining({
+          channel: "/srv#1/tasks",
+          latestSeq: 5,
+          taskAutoUnblocked: { taskSeq: 5, remainingBlocked: false },
+        }),
+      }),
+    ]));
+
+    // Verify monotonic direct: true preservation when ambient wake supersedes a deferred direct wake.
+    cooldown.observeRuntimeError({
+      agentId: "bot_a",
+      backendId: "codex-cli",
+      code: "codex.usage_limit_exceeded",
+      message: "Again 1",
+    });
+    cooldown.observeRuntimeError({
+      agentId: "bot_a",
+      backendId: "codex-cli",
+      code: "codex.usage_limit_exceeded",
+      message: "Again 2",
+    });
+    // First probe after expiry resets consecutiveFailures -> wait: first failure was 1, second made it 2.
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_a",
+      launchId: "dir_probe_fresh",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/.group/g1", latestSeq: 20, direct: true },
+    });
+    expect(deliver).toHaveBeenCalledTimes(3);
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_a",
+      launchId: "dir_paced_mono",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/.group/g1", latestSeq: 21, direct: true },
+    });
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_a",
+      launchId: "amb_mono",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 22, direct: false },
+    });
+    cooldown.observeTurnSuccess("bot_a");
+    expect(replayed.at(-1)?.unreadNotice).toMatchObject({
+      channel: "/srv#1/general",
+      latestSeq: 22,
+      direct: true,
+    });
+
+    // Expired entry hours later resets both consecutiveFailures and fallback backoff step cleanly.
+    const armedBeforeGap = cooldown.observeRuntimeError({
+      agentId: "bot_a",
+      backendId: "codex-cli",
+      code: "codex.rate_limited",
+      message: "429",
+    });
+    expect(armedBeforeGap?.consecutiveFailures).toBe(1);
+    cooldown.observeRuntimeError({
+      agentId: "bot_a",
+      backendId: "codex-cli",
+      code: "codex.rate_limited",
+      message: "429 again",
+    });
+    nowMs += 3 * 60 * 60_000;
+    const freshAfterGap = cooldown.observeRuntimeError({
+      agentId: "bot_a",
+      backendId: "codex-cli",
+      code: "codex.rate_limited",
+      message: "429 hours later",
+    });
+    expect(freshAfterGap?.consecutiveFailures).toBe(1);
+    expect(freshAfterGap?.untilMs).toBe(nowMs + WAKE_COOLDOWN_BACKOFF_MS[0]);
+    expect(freshAfterGap?.lastDirectProbeAt).toBeUndefined();
+
+    // spawn_failure cooldowns never pace direct wakes (even after consecutiveFailures >= 2).
+    cooldown.observeTurnSuccess("bot_a");
+    for (let i = 0; i < 3; i += 1) {
+      cooldown.observeRuntimeError({
+        agentId: "bot_spawn",
+        backendId: "codex-cli",
+        code: "failed_to_start",
+        errno: "EPERM",
+        message: "spawn EPERM",
+      });
+    }
+    expect(cooldown.getActiveCooldown("bot_spawn")?.consecutiveFailures).toBe(3);
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_spawn",
+      launchId: "dir_spawn_1",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/.dm/alice#1234", latestSeq: 1, direct: true },
+    });
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_spawn",
+      launchId: "dir_spawn_2",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/.dm/alice#1234", latestSeq: 2, direct: true },
+    });
+    expect(deliver).toHaveBeenCalledTimes(5);
+
+    // 0-PII WAE suppression counters aggregate cleanly in OpTelemetryBuffer with outcome: "cancelled".
+    const drained = buffer.drain();
+    expect(drained).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        kind: "operation",
+        name: "daemon.wake_cooldown",
+        surface: "agent_wake_direct_paced",
+        target: "usage_limit",
+        outcome: "cancelled",
+        errorCode: "usage_limit",
+        value: 4,
+      }),
+      expect.objectContaining({
+        kind: "operation",
+        name: "daemon.wake_cooldown",
+        surface: "agent_wake_ambient",
+        target: "usage_limit",
+        outcome: "cancelled",
+        errorCode: "usage_limit",
+        value: 3,
+      }),
+    ]));
+    cooldown.dispose();
+  });
+
+  it(
+    "classifies server_overloaded/529 with short backoff, ignores cached quota reset, and preserves longer limits",
+    () => {
+    let nowMs = Date.parse("2026-04-01T12:00:00.000Z");
+    const cachedFiveHourReset = "2026-04-01T17:00:00.000Z";
+    const ops: Array<{
+      name: string;
+      surface?: string;
+      target?: string;
+      outcome?: string;
+      errorCode?: string;
+    }> = [];
+    const cooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "claude", accountId: "acc_1", hasCustomEndpoint: false }),
+      getCachedQuotaResetAt: () => cachedFiveHourReset,
+      onOpTelemetry: (ev) => ops.push(ev),
+      now: () => nowMs,
+    });
+
+    // Must ignore cachedFiveHourReset and escalate short [30s, 2m, 5m, 15m, 15m] backoff.
+    for (const expectedMs of [...SERVER_OVERLOADED_BACKOFF_MS, SERVER_OVERLOADED_BACKOFF_MS.at(-1)!]) {
+      const armed = cooldown.observeRuntimeError({
+        agentId: "bot_1",
+        backendId: "claude",
+        code: "claude.server_overloaded",
+        message: "API Error: 529 overloaded_error",
+      });
+      expect(armed?.kind).toBe("server_overloaded");
+      expect(armed?.untilMs).toBe(nowMs + expectedMs);
+      nowMs += expectedMs;
+    }
+
+    // Also classifies codex.server_overloaded and explicit error resetsAt without touching cached quota.
+    const codexCooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "codex-cli", accountId: "acc_1", hasCustomEndpoint: false }),
+      getCachedQuotaResetAt: () => cachedFiveHourReset,
+      onOpTelemetry: (ev) => ops.push(ev),
+      now: () => nowMs,
+    });
+    const explicitReset = new Date(nowMs + 90_000).toISOString();
+    const explicitArmed = codexCooldown.observeRuntimeError({
+      agentId: "bot_1",
+      backendId: "codex-cli",
+      code: "codex.server_overloaded",
+      message: "overloaded",
+      resetsAt: explicitReset,
+    });
+    expect(explicitArmed?.kind).toBe("server_overloaded");
+    expect(explicitArmed?.untilMs).toBe(Date.parse(explicitReset) + RESET_HINT_BUFFER_MS);
+    expect(codexCooldown.canRunBackgroundWake("bot_1", "gmail_inbound")).toBe(false);
+
+    // A transient 529 arriving during an active 5h usage_limit never shortens the existing cooldown.
+    cooldown.observeTurnSuccess("bot_1");
+    const longLimit = cooldown.observeRuntimeError({
+      agentId: "bot_1",
+      backendId: "claude",
+      code: "claude.usage_limit_exceeded",
+      message: "Usage limit exceeded",
+    });
+    const longUntil = longLimit!.untilMs;
+    expect(longUntil).toBe(Date.parse(cachedFiveHourReset) + RESET_HINT_BUFFER_MS);
+    const after529 = cooldown.observeRuntimeError({
+      agentId: "bot_1",
+      backendId: "claude",
+      code: "",
+      message: "HTTP 529",
+    });
+    expect(after529?.kind).toBe("server_overloaded");
+    expect(after529?.code).toBe("server_overloaded");
+    expect(after529?.untilMs).toBe(longUntil);
+
+    expect(ops).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        name: "daemon.wake_cooldown",
+        surface: "claude",
+        target: "server_overloaded",
+        outcome: "error",
+        errorCode: "server_overloaded",
+      }),
+      expect.objectContaining({
+        name: "daemon.wake_cooldown",
+        surface: "gmail_inbound",
+        target: "server_overloaded",
+        outcome: "cancelled",
+        errorCode: "server_overloaded",
+      }),
+    ]));
+
+    // Throwing telemetry callback never breaks suppression checks.
+    const resilient = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "claude", accountId: null, hasCustomEndpoint: false }),
+      onOpTelemetry: () => { throw new Error("telemetry boom"); },
+      now: () => nowMs,
+    });
+    resilient.observeRuntimeError({
+      agentId: "bot_1",
+      backendId: "claude",
+      code: "provider_overloaded",
+      message: "provider overloaded",
+    });
+    expect(resilient.canRunBackgroundWake("bot_1", "gmail_inbound")).toBe(false);
   });
 });

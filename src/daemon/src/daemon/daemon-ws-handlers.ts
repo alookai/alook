@@ -60,6 +60,7 @@ export interface DaemonImConnectorDeps {
   getManager: () => AgentProcessManager | null;
   getRouter: () => AgentRouter | null;
   getBotSync: () => DaemonBotSyncController;
+  canDeliverEmailInbound?: (botId: string) => boolean;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
 }
 
@@ -68,6 +69,7 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
   while (baseUrl.endsWith("/")) baseUrl = baseUrl.slice(0, -1);
   return new ImConnectorManager({
     stateRootDir: deps.stateRootDir,
+    ...(deps.canDeliverEmailInbound ? { canDeliverEmailInbound: deps.canDeliverEmailInbound } : {}),
     onOpTelemetry: deps.onOpTelemetry,
     logger: deps.log.child("im"),
     refreshGmailOAuth: async ({ botId, triggerId, refreshToken }) => {

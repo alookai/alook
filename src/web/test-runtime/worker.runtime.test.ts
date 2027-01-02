@@ -396,4 +396,51 @@ describe("Web thin edge Worker workerd runtime", () => {
       await seedMediaSecretStore(secret)
     }
   })
+
+  it("sets X-Robots-Tag: noindex, nofollow on staging.alook.ai responses while leaving alook.ai public routes untouched", async () => {
+    for (const pathname of ["/", "/pricing", "/sitemap.xml", "/llms.txt", "/blog/why-we-built-alook"]) {
+      const stagingRes = await worker.fetch(new Request(`https://staging.alook.ai${pathname}`))
+      expect(stagingRes.status, `staging ${pathname}`).toBe(200)
+      expect(stagingRes.headers.get("X-Robots-Tag"), `staging ${pathname}`).toBe("noindex, nofollow")
+      await stagingRes.body?.cancel()
+
+      const prodRes = await worker.fetch(new Request(`https://alook.ai${pathname}`))
+      expect(prodRes.status, `prod ${pathname}`).toBe(200)
+      expect(prodRes.headers.get("X-Robots-Tag"), `prod ${pathname}`).toBeNull()
+      await prodRes.body?.cancel()
+    }
+
+    const stagingHead = await worker.fetch(new Request("https://staging.alook.ai/pricing", { method: "HEAD" }))
+    expect(stagingHead.status).toBe(200)
+    expect(stagingHead.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await stagingHead.text()).toBe("")
+
+    const stagingBadge = await worker.fetch(new Request("https://staging.alook.ai/badge/Alook/Join%20us"))
+    expect(stagingBadge.status).toBe(200)
+    expect(stagingBadge.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    const badgeEtag = stagingBadge.headers.get("ETag")!
+    await stagingBadge.body?.cancel()
+
+    const stagingBadgeNotMod = await worker.fetch(
+      new Request("https://staging.alook.ai/badge/Alook/Join%20us", {
+        headers: { "If-None-Match": badgeEtag },
+      }),
+    )
+    expect(stagingBadgeNotMod.status).toBe(304)
+    expect(stagingBadgeNotMod.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await stagingBadgeNotMod.text()).toBe("")
+
+    const stagingNotFound = await worker.fetch(new Request("https://staging.alook.ai/unknown-page"))
+    expect(stagingNotFound.status).toBe(404)
+    expect(stagingNotFound.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    await stagingNotFound.body?.cancel()
+
+    const stagingRedirect = await worker.fetch(new Request("http://staging.alook.ai/pricing", {
+      redirect: "manual",
+      headers: { "x-forwarded-proto": "http" },
+    }))
+    expect(stagingRedirect.status).toBe(301)
+    expect(stagingRedirect.headers.get("Location")).toBe("https://staging.alook.ai/pricing")
+    expect(stagingRedirect.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+  })
 })

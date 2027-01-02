@@ -4565,18 +4565,26 @@ describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)
       addBot("bot_a2", "Bot A2", "1234");
       wake("bot_a2", "launch_a2", 9, { channel: "/Alook#5620/unfollowed", channelId: "ch_unfollowed" });
 
-      await vi.waitFor(() => expect(sessions).toHaveLength(1));
+      await vi.waitFor(() => {
+        expect(sessions).toHaveLength(1);
+        expect(activeCommandId).not.toBe("");
+      }, { timeout: 5_000 });
       await sessions[0]!.fire("runtime_event", { kind: "session_init", sessionId: "s_a2" });
-      await vi.waitFor(() => expect(botActivity().map((f) => f.state).at(-1)).toBe("idle"));
+      await vi.waitFor(
+        () => expect(botActivity().map((f) => f.state).at(-1)).toBe("idle"),
+        { timeout: 5_000 },
+      );
 
+      const runningBeforeTurn = botActivity().filter((f) => f.state === "running").length;
       await sessions[0]!.fire("agent_event", {
         type: "turn_started",
         turnId: "turn_a2_1",
         commandIds: [activeCommandId],
       });
       await vi.waitFor(() => {
-        expect(botActivity().filter((f) => f.state === "running").length).toBeGreaterThanOrEqual(2);
-      }, { timeout: 2_000 });
+        expect(botActivity().filter((f) => f.state === "running").length)
+          .toBeGreaterThanOrEqual(runningBeforeTurn + 2);
+      }, { timeout: 5_000 });
 
       await sessions[0]!.fire("agent_event", {
         type: "turn_completed",
@@ -4584,7 +4592,10 @@ describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)
         commandIds: [activeCommandId],
         result: { outcome: "completed" },
       });
-      await vi.waitFor(() => expect(botActivity().map((f) => f.state).at(-1)).toBe("idle"));
+      await vi.waitFor(
+        () => expect(botActivity().map((f) => f.state).at(-1)).toBe("idle"),
+        { timeout: 5_000 },
+      );
 
       const countAtIdle = botActivity().length;
       await sleep(120);
@@ -4674,9 +4685,14 @@ describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)
         wake("bot_alpha", "launch_bot_alpha", 9, { channel: "/Alook#5620/alpha", channelId: "ch_alpha" });
         wake("bot_beta", "launch_bot_beta", 2, { channel: "/Alook#5620/beta", channelId: "ch_beta" });
 
-        await vi.waitFor(() => expect(sessionsByBot.size).toBe(2), { timeout: 3_000 });
+        await vi.waitFor(() => {
+          expect(sessionsByBot.size).toBe(2);
+          expect(commandIdByBot.has("bot_alpha")).toBe(true);
+          expect(commandIdByBot.has("bot_beta")).toBe(true);
+        }, { timeout: 5_000 });
         await sessionsByBot.get("bot_alpha")!.fire("runtime_event", { kind: "session_init", sessionId: "s_alpha" });
         await sessionsByBot.get("bot_beta")!.fire("runtime_event", { kind: "session_init", sessionId: "s_beta" });
+        const alphaRunningBefore = botActivity("bot_alpha").filter((f) => f.state === "running").length;
         await sessionsByBot.get("bot_alpha")!.fire("agent_event", {
           type: "turn_started",
           turnId: "turn_alpha_1",
@@ -4684,8 +4700,9 @@ describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)
         });
 
         await vi.waitFor(() => {
-          expect(botActivity("bot_alpha").filter((f) => f.state === "running").length).toBeGreaterThanOrEqual(2);
-        }, { timeout: 2_000 });
+          expect(botActivity("bot_alpha").filter((f) => f.state === "running").length)
+            .toBeGreaterThanOrEqual(alphaRunningBefore + 2);
+        }, { timeout: 5_000 });
         expect(botActivity("bot_beta").filter((f) => f.state === "running")).toEqual([]);
 
         const voucher = vouchers.get("bot_alpha")!;
@@ -6892,6 +6909,52 @@ describe("local triggers daemon lifecycle wiring", () => {
       });
       expect(discoverModels).toHaveBeenCalledExactlyOnceWith("opencode");
     });
+
+    const recordedOps: Array<{ name: string; target?: string; outcome?: string; errorCode?: string }> = [];
+    const origRecord = OpTelemetryBuffer.prototype.record;
+    const recordSpy = vi.spyOn(OpTelemetryBuffer.prototype, "record").mockImplementation(function (
+      this: OpTelemetryBuffer,
+      ev,
+    ) {
+      recordedOps.push({
+        name: ev.name,
+        target: ev.target,
+        outcome: ev.outcome,
+        errorCode: ev.errorCode,
+      });
+      return origRecord.call(this, ev);
+    });
+    try {
+      await withDaemon({
+        machineKey: "cmk_opencode_telemetry",
+        machineId: "cm_opencode_telemetry",
+        minimal: true,
+        runtimeReport: [{ id: "opencode", status: "healthy", version: "1.4.0" }],
+        discoverModels: vi.fn(async () => ({
+          status: "healthy" as const,
+          version: "1.4.0",
+          capabilities: probeCapabilities,
+          reasoning: opencodeCatalog,
+        })),
+      }, async ({ frames }) => {
+        await vi.waitFor(() => {
+          const readyFrames = frames().filter((f) => f.type === "ready") as Array<{
+            runtimeReport?: Array<{ id: string; reasoning?: typeof opencodeCatalog }>;
+          }>;
+          expect(readyFrames.some((f) =>
+            f.runtimeReport?.some((r) => r.id === "opencode" && r.reasoning?.models?.length === 1),
+          )).toBe(true);
+        });
+      });
+      expect(recordedOps).toContainEqual({
+        name: "daemon.model_discovery",
+        target: "opencode",
+        outcome: "ok",
+        errorCode: undefined,
+      });
+    } finally {
+      recordSpy.mockRestore();
+    }
   });
 
   it("reports live auto-update busyness, operational activity, and op telemetry flush", async () => {

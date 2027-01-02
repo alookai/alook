@@ -164,6 +164,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     resolveAccountEnv,
     ...(opts.discoverModels ? { discoverModels: opts.discoverModels } : {}),
     reportRuntimeModels: (frame) => channelRef?.reportRuntimeModels?.(frame),
+    onOpTelemetry: (event) => telemetryRef?.recordOpTelemetry(event),
   });
   const initialAgy = localMachineService.getRuntime("agy");
   lastReportedAgyVersion = initialAgy?.status === "healthy" ? (initialAgy.version ?? null) : null;
@@ -276,6 +277,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getRouter: () => router,
     getBotSync: () => botSync,
+    canDeliverEmailInbound: (botId) => wakeCooldownRef?.canRunBackgroundWake(botId, "gmail_inbound") ?? true,
     onOpTelemetry: telemetry.recordOpTelemetry,
   });
 

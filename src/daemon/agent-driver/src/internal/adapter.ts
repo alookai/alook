@@ -21,6 +21,7 @@ import type {
   AgentInteractiveInputRequest,
   AgentInteractiveInputResponse,
   AgentDriverError,
+  ModelDiscoveryError,
   JsonObject,
 } from "../contract.js";
 import type { ProviderQuotaObservation, TokenUsageDelta, TokenUsageIdentity, TokenUsageModelDelta } from "../contract.js";
@@ -238,6 +239,7 @@ export interface ProbeResult {
   lastError?: string;
   lastErrorDetail?: string;
   reasoning?: RuntimeReasoningCatalog;
+  modelDiscoveryError?: ModelDiscoveryError;
   installMethod?: BackendInstallMethod;
   updateCapability?: BackendUpdateCapability;
 }

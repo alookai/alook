@@ -120,6 +120,29 @@ describe("createAgentDriverSdk", () => {
       version: "1.2.3",
     });
 
+    probe.mockResolvedValueOnce({
+      status: "healthy",
+      version: "1.2.3",
+      modelDiscoveryError: {
+        reason: "timeout",
+        code: "bad code with spaces",
+        message: "Bearer sk-secret-123 /home/alice/key failed",
+      },
+    });
+    const scrubbedHealthy = await sdk.probe({ backend: "claude", command: "claude-test" });
+    expect(scrubbedHealthy).toMatchObject({
+      status: "healthy",
+      version: "1.2.3",
+      modelDiscoveryError: {
+        reason: "timeout",
+        code: "model_discovery_failed",
+      },
+    });
+    if (scrubbedHealthy.status === "healthy") {
+      expect(scrubbedHealthy.modelDiscoveryError?.message).not.toContain("sk-secret-123");
+      expect(scrubbedHealthy.modelDiscoveryError?.message).not.toContain("/home/alice");
+    }
+
     probe.mockResolvedValueOnce({ status: "unhealthy", lastError: "not_found" });
     await expect(sdk.probe({ backend: "claude" })).resolves.toMatchObject({
       status: "unhealthy",

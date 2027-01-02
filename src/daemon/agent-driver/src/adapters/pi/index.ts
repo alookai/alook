@@ -9,11 +9,16 @@ import {
 import { scrubbedProbeEnv } from "../../internal/probe.js";
 import { readPiSdkVersion, resolvePiSdkEntryPath } from "./paths.js";
 
+import type { ModelDiscoveryError, RuntimeReasoningCatalog } from "../../contract.js";
 import type {
-  BackendAdapter, AdapterLaunchContext, AdapterEvent, VendorSessionHandle,
+  BackendAdapter, AdapterLaunchContext, AdapterEvent, ProbeResult, VendorSessionHandle,
 } from "../../internal/adapter.js";
 import { SdkLane } from "../../controller/sdk-host.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
+import {
+  makeModelDiscoveryError,
+  MODEL_DISCOVERY_PROBE_TIMEOUT_MS,
+} from "../../internal/model-discovery-error.js";
 import { SettledUsageProjector } from "../../internal/token-usage.js";
 import { parsePiModelCatalog } from "../../internal/model-catalog.js";
 import {
@@ -23,7 +28,8 @@ import {
 } from "./session-deps.js";
 import { discoverPiRecentContext } from "./recent-context.js";
 
-const PI_MODEL_PROBE_TIMEOUT_MS = 5_000;
+const PI_MODEL_PROBE_TIMEOUT_MS = MODEL_DISCOVERY_PROBE_TIMEOUT_MS;
+const PI_MODEL_PROBE_OUTPUT_MAX_BYTES = 1_048_576;
 const PI_PROBE_WORKER_SCRIPT = [
   "const url = process.argv[1];",
   "const sdk = await import(url);",
@@ -32,40 +38,79 @@ const PI_PROBE_WORKER_SCRIPT = [
   "process.stdout.write(JSON.stringify(Array.isArray(models) ? models : []));",
 ].join(" ");
 
-async function probePiModelsInSubprocess(entryPath: string | undefined, timeoutMs: number) {
-  if (!entryPath) return undefined;
-  const child = spawnAgentProcess(
-    process.execPath,
-    ["--input-type=module", "-e", PI_PROBE_WORKER_SCRIPT, pathToFileURL(entryPath).href],
-    { cwd: tmpdir(), env: scrubbedProbeEnv(), shell: false, stdin: "ignore" },
-  );
+interface PiCatalogProbeResult {
+  readonly reasoning?: RuntimeReasoningCatalog;
+  readonly modelDiscoveryError?: ModelDiscoveryError;
+}
+
+async function probePiModelsInSubprocess(
+  entryPath: string | undefined,
+  timeoutMs: number,
+): Promise<PiCatalogProbeResult> {
+  if (!entryPath) {
+    return { modelDiscoveryError: makeModelDiscoveryError("pi_model", "spawn_error") };
+  }
+  let child: ReturnType<typeof spawnAgentProcess>;
+  try {
+    child = spawnAgentProcess(
+      process.execPath,
+      ["--input-type=module", "-e", PI_PROBE_WORKER_SCRIPT, pathToFileURL(entryPath).href],
+      { cwd: tmpdir(), env: scrubbedProbeEnv(), shell: false, stdin: "ignore" },
+    );
+  } catch {
+    return { modelDiscoveryError: makeModelDiscoveryError("pi_model", "spawn_error") };
+  }
   child.stderr?.resume();
-  return await new Promise<ReturnType<typeof parsePiModelCatalog>>((resolve) => {
+  return await new Promise<PiCatalogProbeResult>((resolve) => {
     let stdout = "";
+    let stdoutBytes = 0;
     let settled = false;
-    const finish = (value: ReturnType<typeof parsePiModelCatalog>) => {
+    const finish = (value: PiCatalogProbeResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       resolve(value);
     };
-    const timer = setTimeout(() => {
+    const killChild = () => {
       if (child.pid) void killProcessTree(child.pid, { graceMs: 100 }).catch(() => {});
       else child.kill("SIGKILL");
-      finish(undefined);
+    };
+    const timer = setTimeout(() => {
+      killChild();
+      finish({ modelDiscoveryError: makeModelDiscoveryError("pi_model", "timeout") });
     }, timeoutMs);
     timer.unref?.();
     child.stdout?.on("data", (chunk: Buffer | string) => {
-      if (stdout.length < 1_048_576) stdout += chunk.toString();
+      if (settled) return;
+      const chunkBytes = Buffer.isBuffer(chunk) ? chunk.byteLength : Buffer.byteLength(chunk);
+      stdoutBytes += chunkBytes;
+      if (stdoutBytes > PI_MODEL_PROBE_OUTPUT_MAX_BYTES) {
+        killChild();
+        finish({ modelDiscoveryError: makeModelDiscoveryError("pi_model", "output_limit") });
+        return;
+      }
+      stdout += chunk.toString();
     });
-    child.on("error", () => finish(undefined));
+    child.on("error", () => finish({
+      modelDiscoveryError: makeModelDiscoveryError("pi_model", "spawn_error"),
+    }));
     child.on("close", (code) => {
-      if (code !== 0) return finish(undefined);
+      if (code !== 0) {
+        return finish({
+          modelDiscoveryError: makeModelDiscoveryError("pi_model", "exit_nonzero"),
+        });
+      }
       try {
         const parsed: unknown = JSON.parse(stdout);
-        finish(Array.isArray(parsed) ? parsePiModelCatalog(parsed) : undefined);
+        const reasoning = Array.isArray(parsed) ? parsePiModelCatalog(parsed) : undefined;
+        if (!reasoning) {
+          return finish({
+            modelDiscoveryError: makeModelDiscoveryError("pi_model", "parse_empty"),
+          });
+        }
+        finish({ reasoning });
       } catch {
-        finish(undefined);
+        finish({ modelDiscoveryError: makeModelDiscoveryError("pi_model", "parse_empty") });
       }
     });
   });
@@ -204,7 +249,7 @@ export class PiDriver implements BackendAdapter {
     private readonly readVersion: () => string | undefined = readPiSdkVersion,
   ) {}
 
-  async probe(_command?: string, includeModels = true) {
+  async probe(_command?: string, includeModels = true): Promise<ProbeResult> {
     const version = this.readVersion();
     if (!version) {
       // The Pi SDK is a native runtime — no CLI to spawn. If the npm module
@@ -213,30 +258,55 @@ export class PiDriver implements BackendAdapter {
       return { status: "unhealthy" as const, lastError: "sdk_not_installed" };
     }
     if (!includeModels) return { status: "healthy" as const, version };
+    const timeoutMs = supervisedProcessTimeoutMs(PI_MODEL_PROBE_TIMEOUT_MS);
     if (!this.loadSdk) {
-      const reasoning = await probePiModelsInSubprocess(
-        resolvePiSdkEntryPath(),
-        supervisedProcessTimeoutMs(PI_MODEL_PROBE_TIMEOUT_MS),
-      );
-      return { status: "healthy" as const, version, reasoning };
+      const catalog = await probePiModelsInSubprocess(resolvePiSdkEntryPath(), timeoutMs);
+      return {
+        status: "healthy" as const,
+        version,
+        reasoning: catalog.reasoning,
+        ...(catalog.modelDiscoveryError ? { modelDiscoveryError: catalog.modelDiscoveryError } : {}),
+      };
     }
+    const TIMED_OUT = Symbol("pi_model_probe_timeout");
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const reasoning = await Promise.race([
+      const outcome = await Promise.race([
         this.loadSdk().then(async (sdk) => {
           const modelRuntime = sdk.ModelRegistry && sdk.AuthStorage
             ? sdk.ModelRegistry.create(sdk.AuthStorage.create())
             : await sdk.ModelRuntime?.create();
           return modelRuntime ? parsePiModelCatalog(await modelRuntime.getAvailable()) : undefined;
         }),
-        new Promise<undefined>((resolve) => {
-          timer = setTimeout(() => resolve(undefined), PI_MODEL_PROBE_TIMEOUT_MS);
+        new Promise<typeof TIMED_OUT>((resolve) => {
+          timer = setTimeout(() => resolve(TIMED_OUT), timeoutMs);
           timer.unref?.();
         }),
       ]);
-      return { status: "healthy" as const, version, reasoning };
+      if (outcome === TIMED_OUT) {
+        return {
+          status: "healthy" as const,
+          version,
+          reasoning: undefined,
+          modelDiscoveryError: makeModelDiscoveryError("pi_model", "timeout"),
+        };
+      }
+      if (!outcome) {
+        return {
+          status: "healthy" as const,
+          version,
+          reasoning: undefined,
+          modelDiscoveryError: makeModelDiscoveryError("pi_model", "parse_empty"),
+        };
+      }
+      return { status: "healthy" as const, version, reasoning: outcome };
     } catch {
-      return { status: "healthy" as const, version, reasoning: undefined };
+      return {
+        status: "healthy" as const,
+        version,
+        reasoning: undefined,
+        modelDiscoveryError: makeModelDiscoveryError("pi_model", "probe_failed"),
+      };
     } finally {
       if (timer) clearTimeout(timer);
     }

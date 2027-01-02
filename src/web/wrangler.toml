@@ -118,6 +118,7 @@ secret_name = "STAGING_MEDIA_SIGNING_SECRET"
 
 [env.staging.vars]
 BLOG_DISCOVERY_REQUIRED = "false"
+ENVIRONMENT = "staging"
 
 [env.staging.triggers]
 crons = []

@@ -19,6 +19,23 @@ import {
   type CommunityMachineRuntime,
 } from "../../../schemas";
 
+export async function listOwnedBotIdentities(
+  db: Database,
+  ownerId: string,
+): Promise<Array<{ id: string; name: string; image: string | null; avatarVersion: number }>> {
+  return db
+    .select({
+      id: user.id,
+      name: user.name,
+      image: user.image,
+      avatarVersion: user.avatarVersion,
+    })
+    .from(user)
+    .innerJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
+    .innerJoin(communityMachine, eq(communityMachine.id, communityBotBinding.machineId))
+    .where(and(eq(user.isBot, true), eq(user.ownerUserId, ownerId), isNull(user.deletedAt)));
+}
+
 export async function listAllowedRemoteBotIdsForMachine(
   db: Database,
   ownerUserId: string,

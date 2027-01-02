@@ -147,6 +147,27 @@ function resolveLocalePrefixRedirect(url: URL): Response | null {
 }
 
 const WS_PROXY_PATHS = new Set(["/api/ws/user", "/api/ws/community-daemon"])
+const STAGING_HOSTNAME = "staging.alook.ai"
+const NOINDEX_ROBOTS_TAG = "noindex, nofollow"
+const NULL_BODY_STATUSES = new Set([204, 205, 304])
+
+function isStagingRequest(hostname: string, env: WebWorkerEnv): boolean {
+  return env.ENVIRONMENT?.trim().toLowerCase() === "staging" || hostname === STAGING_HOSTNAME
+}
+
+function applyStagingNoIndexHeader(response: Response): Response {
+  if (response.status === 101 || response.headers.get("X-Robots-Tag") === NOINDEX_ROBOTS_TAG) {
+    return response
+  }
+  const headers = new Headers(response.headers)
+  headers.set("X-Robots-Tag", NOINDEX_ROBOTS_TAG)
+  const body = NULL_BODY_STATUSES.has(response.status) ? null : response.body
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
 
 function isLocalHostname(hostname: string): boolean {
   return hostname === "localhost" || hostname.endsWith(".localhost") || hostname.startsWith("127.")
@@ -391,7 +412,7 @@ async function serveDiscoverySurface(
 }
 
 export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
-  return {
+  const baseHandler: Required<Pick<ExportedHandler<WebWorkerEnv>, "fetch">> = {
     async fetch(request, env, ctx) {
       const headers = new Headers(request.headers)
       headers.delete("X-Alook-Internal")
@@ -580,6 +601,13 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
       if (localeRedirect) return localeRedirect
 
       return await serveNotFound(sanitized, env.ASSETS)
+    },
+  }
+  return {
+    async fetch(request, env, ctx) {
+      const response = await baseHandler.fetch(request, env, ctx)
+      const hostname = new URL(request.url).hostname.toLowerCase()
+      return isStagingRequest(hostname, env) ? applyStagingNoIndexHeader(response) : response
     },
   }
 }

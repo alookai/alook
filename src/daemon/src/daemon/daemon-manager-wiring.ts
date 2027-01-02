@@ -449,8 +449,8 @@ export function createDaemonRouter(args: {
       ? {
           canDeliverScheduledEvent: (agentId) =>
             args.wakeCooldown!.canRunBackgroundWake(agentId, "cloud_schedule"),
-          deferAmbientWakeIfCooledDown: (cmd) =>
-            args.wakeCooldown!.deferAmbientWake(cmd),
+          deferWakeIfCooledDown: (cmd, wakeOpts) =>
+            args.wakeCooldown!.deferWake(cmd, wakeOpts),
           onAgentConfigOrReset: (agentId, options) => {
             args.wakeCooldown!.clearAgent(agentId, options);
           },
