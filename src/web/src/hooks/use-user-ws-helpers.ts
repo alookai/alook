@@ -77,6 +77,7 @@ export type WsNetworkProbeSuppressedReason =
   | "suppressed_cooldown"
   | "suppressed_validating"
   | "suppressed_connecting"
+  | "suppressed_inactive"
 
 export function createWsNetworkProbeTelemetry(suppressedSummaryMs: number) {
   let suppressedWindowStartedAt: number | null = null

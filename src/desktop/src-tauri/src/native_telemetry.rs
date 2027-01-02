@@ -97,7 +97,10 @@ pub(crate) struct NativeAnalyticsEvent {
     #[serde(skip_serializing_if = "String::is_empty")] pub target: String,
     #[serde(skip_serializing_if = "String::is_empty")] pub outcome: String,
     #[serde(skip_serializing_if = "String::is_empty")] pub error_code: String,
-    #[serde(skip_serializing_if = "Option::is_none")] pub duration_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -210,31 +213,24 @@ fn should_enable_telemetry(
     endpoint: &str,
     get_env: impl Fn(&str) -> Option<String>,
 ) -> bool {
-    if is_test || is_debug || is_tauri_dev {
+    if is_test || is_debug || is_tauri_dev || endpoint != TELEMETRY_ENDPOINT {
         return false;
     }
-    if endpoint != TELEMETRY_ENDPOINT {
-        return false;
-    }
-    let has_non_empty = |key: &str| {
-        get_env(key)
-            .map(|value| !value.trim().is_empty())
-            .unwrap_or(false)
-    };
-    if has_non_empty("CI")
-        || has_non_empty("ALOOK_CACHE_RESET_SMOKE_DIR")
-        || has_non_empty("ALOOK_CACHE_RESET_SMOKE_PORT")
-        || has_non_empty("ALOOK_CACHE_RESET_SMOKE_ID")
+    const BLOCKING_ENV_KEYS: &[&str] = &[
+        "CI",
+        "ALOOK_CACHE_RESET_SMOKE_DIR",
+        "ALOOK_CACHE_RESET_SMOKE_PORT",
+        "ALOOK_CACHE_RESET_SMOKE_ID",
+    ];
+    if BLOCKING_ENV_KEYS
+        .iter()
+        .any(|k| get_env(k).is_some_and(|v| !v.trim().is_empty()))
     {
         return false;
     }
-    if let Some(disabled) = get_env("ALOOK_DISABLE_NATIVE_TELEMETRY") {
-        let normalized = disabled.trim().to_ascii_lowercase();
-        if matches!(normalized.as_str(), "1" | "true" | "yes") {
-            return false;
-        }
-    }
-    true
+    !get_env("ALOOK_DISABLE_NATIVE_TELEMETRY").is_some_and(|v| {
+        matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+    })
 }
 
 fn telemetry_enabled() -> bool {
@@ -323,22 +319,16 @@ fn strip_user_home_prefix(input: &str) -> String {
             continue;
         }
 
-        if bytes_start_with_ascii_ci(rest_bytes, b"/var/mobile/containers/") {
-            let mut end = i + 23;
-            while end < bytes.len() {
-                let ch = input[end..].chars().next().unwrap_or(' ');
-                if is_path_terminator(ch) {
-                    break;
-                }
-                end += ch.len_utf8();
-            }
-            out.push_str("[container]");
-            i = end;
-            continue;
-        }
-
-        if bytes_start_with_ascii_ci(rest_bytes, b"/data/user/") {
-            let mut end = i + 11;
+        let container_prefix_len =
+            if bytes_start_with_ascii_ci(rest_bytes, b"/var/mobile/containers/") {
+                Some(23)
+            } else if bytes_start_with_ascii_ci(rest_bytes, b"/data/user/") {
+                Some(11)
+            } else {
+                None
+            };
+        if let Some(prefix_len) = container_prefix_len {
+            let mut end = i + prefix_len;
             while end < bytes.len() {
                 let ch = input[end..].chars().next().unwrap_or(' ');
                 if is_path_terminator(ch) {
@@ -360,22 +350,16 @@ fn strip_user_home_prefix(input: &str) -> String {
 }
 
 fn strip_urls_and_queries(input: &str) -> String {
+    const SCHEMES: &[&[u8]] = &[
+        b"https://", b"http://", b"wss://", b"ws://", b"file://",
+        b"ai.alook://", b"ai.alook.desktop://", b"alook-recovery://", b"tauri://", b"intent://",
+    ];
     let mut out = String::with_capacity(input.len());
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         let rest_bytes = &bytes[i..];
-        let is_url = bytes_start_with_ascii_ci(rest_bytes, b"https://")
-            || bytes_start_with_ascii_ci(rest_bytes, b"http://")
-            || bytes_start_with_ascii_ci(rest_bytes, b"wss://")
-            || bytes_start_with_ascii_ci(rest_bytes, b"ws://")
-            || bytes_start_with_ascii_ci(rest_bytes, b"file://")
-            || bytes_start_with_ascii_ci(rest_bytes, b"ai.alook://")
-            || bytes_start_with_ascii_ci(rest_bytes, b"ai.alook.desktop://")
-            || bytes_start_with_ascii_ci(rest_bytes, b"alook-recovery://")
-            || bytes_start_with_ascii_ci(rest_bytes, b"tauri://")
-            || bytes_start_with_ascii_ci(rest_bytes, b"intent://");
-        if is_url {
+        if SCHEMES.iter().any(|s| bytes_start_with_ascii_ci(rest_bytes, s)) {
             let mut end = i;
             while end < bytes.len() {
                 let ch = input[end..].chars().next().unwrap_or(' ');
@@ -448,17 +432,12 @@ fn looks_like_email(word: &str) -> bool {
 }
 
 fn looks_like_query_secret(word: &str) -> bool {
+    const KEYS: &[&str] = &[
+        "token=", "target=", "secret=", "code=", "state=",
+        "attempt=", "ticket=", "nonce=", "verifier=", "ott=",
+    ];
     let lower = word.to_ascii_lowercase();
-    lower.contains("token=")
-        || lower.contains("target=")
-        || lower.contains("secret=")
-        || lower.contains("code=")
-        || lower.contains("state=")
-        || lower.contains("attempt=")
-        || lower.contains("ticket=")
-        || lower.contains("nonce=")
-        || lower.contains("verifier=")
-        || lower.contains("ott=")
+    KEYS.iter().any(|key| lower.contains(key))
 }
 
 pub(crate) fn redact_text(raw: &str, max_chars: usize) -> String {
@@ -494,32 +473,34 @@ pub(crate) fn redact_text(raw: &str, max_chars: usize) -> String {
 
 fn scrub_source_path(raw: &str) -> String {
     let normalized = raw.replace('\\', "/");
-    for marker in [
-        "/src/desktop/src-tauri/",
-        "/src/desktop/",
-        "/.cargo/registry/src/",
-        "/.cargo/git/checkouts/",
-        "/rustc/",
+    for (marker, strip_prefix, label) in [
+        ("/src/desktop/src-tauri/", None, ""),
+        ("/src/desktop/", None, ""),
+        ("/.cargo/registry/src/", Some(".cargo/registry/src/"), "cargo"),
+        ("/.cargo/git/checkouts/", None, ""),
+        ("/rustc/", Some("rustc/"), "rustc"),
     ] {
         if let Some(pos) = normalized.find(marker) {
             let tail = &normalized[pos + 1..];
-            if marker == "/rustc/" {
-                if let Some(rest) = tail.strip_prefix("rustc/") {
-                    if let Some((_, after_hash)) = rest.split_once('/') {
-                        return format!("rustc/{after_hash}");
-                    }
-                }
-            } else if marker == "/.cargo/registry/src/" {
-                if let Some(rest) = tail.strip_prefix(".cargo/registry/src/") {
-                    if let Some((_, after_index)) = rest.split_once('/') {
-                        return format!("cargo/{after_index}");
-                    }
+            if let Some(prefix) = strip_prefix {
+                if let Some((_, rest)) = tail.strip_prefix(prefix).and_then(|s| s.split_once('/')) {
+                    return format!("{label}/{rest}");
                 }
             }
             return tail.to_string();
         }
     }
     redact_text(&normalized, MAX_FRAME_CHARS)
+}
+
+fn push_scrubbed_frame(frames: &mut Vec<String>, raw: &str) {
+    if frames.len() >= MAX_STACK_FRAMES {
+        return;
+    }
+    let clean = truncate_chars(&redact_text(raw, MAX_FRAME_CHARS), MAX_FRAME_CHARS);
+    if !clean.is_empty() && !frames.contains(&clean) {
+        frames.push(clean);
+    }
 }
 
 fn scrub_backtrace_frames(location_frame: Option<String>, backtrace_text: &str) -> Vec<String> {
@@ -546,72 +527,46 @@ fn scrub_backtrace_frames(location_frame: Option<String>, backtrace_text: &str) 
                 Some(symbol) => format!("{symbol} ({scrubbed_path})"),
                 None => scrubbed_path,
             };
-            let clean = truncate_chars(&redact_text(&entry, MAX_FRAME_CHARS), MAX_FRAME_CHARS);
-            if !clean.is_empty() && !frames.contains(&clean) {
-                frames.push(clean);
-            }
+            push_scrubbed_frame(&mut frames, &entry);
             continue;
         }
         if let Some((_, after_colon)) = line.split_once(':') {
             let candidate = after_colon.trim();
-            if candidate.is_empty()
-                || candidate.starts_with("std::backtrace")
-                || candidate.starts_with("core::panicking")
-                || candidate.starts_with("std::panicking")
-                || candidate.starts_with("rust_begin_unwind")
-            {
+            const SKIP: &[&str] = &[
+                "std::backtrace", "core::panicking", "std::panicking", "rust_begin_unwind",
+            ];
+            if candidate.is_empty() || SKIP.iter().any(|p| candidate.starts_with(p)) {
                 pending_symbol = None;
                 continue;
             }
             if let Some(prev) = pending_symbol.take() {
-                let clean = truncate_chars(&redact_text(&prev, MAX_FRAME_CHARS), MAX_FRAME_CHARS);
-                if !clean.is_empty() && !frames.contains(&clean) && frames.len() < MAX_STACK_FRAMES
-                {
-                    frames.push(clean);
-                }
+                push_scrubbed_frame(&mut frames, &prev);
             }
             pending_symbol = Some(candidate.to_string());
         }
     }
 
-    if frames.len() < MAX_STACK_FRAMES {
-        if let Some(prev) = pending_symbol.take() {
-            let clean = truncate_chars(&redact_text(&prev, MAX_FRAME_CHARS), MAX_FRAME_CHARS);
-            if !clean.is_empty() && !frames.contains(&clean) {
-                frames.push(clean);
-            }
-        }
+    if let Some(prev) = pending_symbol.take() {
+        push_scrubbed_frame(&mut frames, &prev);
     }
-
     frames.truncate(MAX_STACK_FRAMES);
     frames
 }
 
 pub(crate) fn sanitize_surface(url: Option<&str>) -> String {
-    let Some(raw) = url else {
+    let Some(parsed) = url.and_then(|raw| url::Url::parse(raw).ok()) else {
         return "/other".to_string();
     };
-    let Ok(parsed) = url::Url::parse(raw) else {
-        return "/other".to_string();
+    let mapped = match parsed.path() {
+        p if p.starts_with("/c/channels/") => "/c/channel",
+        p if p.starts_with("/c/dms/") => "/c/dm",
+        p if p.starts_with("/c/me") => "/c/me",
+        p if p.starts_with("/c/invite") => "/c/invite",
+        p if p == "/c" || p.starts_with("/c/") => "/c",
+        p if p == "/sign-in" || p.starts_with("/sign-in/") => "/sign-in",
+        _ => "/other",
     };
-    let path = parsed.path();
-    if path == "/c" || path.starts_with("/c/") {
-        if path.starts_with("/c/channels/") {
-            "/c/channel".to_string()
-        } else if path.starts_with("/c/dms/") {
-            "/c/dm".to_string()
-        } else if path.starts_with("/c/me") {
-            "/c/me".to_string()
-        } else if path.starts_with("/c/invite") {
-            "/c/invite".to_string()
-        } else {
-            "/c".to_string()
-        }
-    } else if path == "/sign-in" || path.starts_with("/sign-in/") {
-        "/sign-in".to_string()
-    } else {
-        "/other".to_string()
-    }
+    mapped.to_string()
 }
 
 fn build_panic_event(
@@ -712,32 +667,23 @@ fn write_pending_crash_to(dir: &Path, event: NativeErrorEvent, now_epoch_secs: u
 #[cfg_attr(not(any(desktop, test)), allow(dead_code))]
 fn load_valid_pending_crash(dir: &Path, now_epoch_secs: u64) -> Option<PendingCrashRecord> {
     let path = dir.join(PENDING_CRASH_FILENAME);
-    let metadata = match fs::metadata(&path) {
-        Ok(meta) => meta,
-        Err(_) => return None,
+    let metadata = fs::metadata(&path).ok()?;
+    let drop_and_none = || {
+        let _ = fs::remove_file(&path);
+        None
     };
     if !metadata.is_file() || metadata.len() > MAX_PENDING_READ_BYTES {
-        let _ = fs::remove_file(&path);
-        return None;
+        return drop_and_none();
     }
-    let bytes = match fs::read(&path) {
-        Ok(data) => data,
-        Err(_) => {
-            let _ = fs::remove_file(&path);
-            return None;
-        }
+    let Ok(bytes) = fs::read(&path) else {
+        return drop_and_none();
     };
-    let record = match serde_json::from_slice::<PendingCrashRecord>(&bytes) {
-        Ok(parsed) => parsed,
-        Err(_) => {
-            let _ = fs::remove_file(&path);
-            return None;
-        }
+    let Ok(record) = serde_json::from_slice::<PendingCrashRecord>(&bytes) else {
+        return drop_and_none();
     };
     let age = now_epoch_secs.saturating_sub(record.created_at_epoch_secs);
     if age > MAX_PENDING_AGE_SECS || record.attempts >= MAX_UPLOAD_ATTEMPTS {
-        let _ = fs::remove_file(&path);
-        return None;
+        return drop_and_none();
     }
     Some(record)
 }
@@ -752,27 +698,18 @@ fn classify_upload_status(status: Option<u16>) -> UploadDisposition {
 }
 
 #[cfg_attr(not(any(desktop, test)), allow(dead_code))]
-fn apply_pending_upload_outcome(
-    dir: &Path,
-    mut record: PendingCrashRecord,
-    status: Option<u16>,
-) {
+fn apply_pending_upload_outcome(dir: &Path, mut record: PendingCrashRecord, status: Option<u16>) {
     let path = dir.join(PENDING_CRASH_FILENAME);
-    match classify_upload_status(status) {
-        UploadDisposition::Delete => {
-            let _ = fs::remove_file(&path);
-        }
-        UploadDisposition::RetryOrDrop => {
-            record.attempts = record.attempts.saturating_add(1);
-            if record.attempts >= MAX_UPLOAD_ATTEMPTS {
-                let _ = fs::remove_file(&path);
-            } else if let Some(bytes) = serialize_bounded_record(record) {
+    if classify_upload_status(status) == UploadDisposition::RetryOrDrop {
+        record.attempts = record.attempts.saturating_add(1);
+        if record.attempts < MAX_UPLOAD_ATTEMPTS {
+            if let Some(bytes) = serialize_bounded_record(record) {
                 let _ = write_atomic_windows_safe(&path, &bytes);
-            } else {
-                let _ = fs::remove_file(&path);
+                return;
             }
         }
     }
+    let _ = fs::remove_file(&path);
 }
 
 pub fn install_panic_hook() {
@@ -1119,22 +1056,54 @@ pub(crate) fn sanitize_analytics_slug(raw: &str) -> String {
     slug
 }
 
-pub(crate) fn build_analytics_event(kind: &str, name: &str, surface: &str, target: &str, outcome: &str, error_code: Option<&str>, duration_ms: Option<u64>) -> Option<NativeAnalyticsEvent> {
-    if !matches!(kind, "operation" | "lifecycle") || name.is_empty() { return None; }
+pub(crate) struct NativeAnalyticsMetric<'a> {
+    pub kind: &'a str,
+    pub name: &'a str,
+    pub surface: &'a str,
+    pub target: &'a str,
+    pub outcome: &'a str,
+    pub error_code: Option<&'a str>,
+    pub duration_ms: Option<u64>,
+    pub value: Option<u32>,
+}
+
+pub(crate) fn build_analytics_metric(m: NativeAnalyticsMetric<'_>) -> Option<NativeAnalyticsEvent> {
+    if !matches!(m.kind, "operation" | "lifecycle") || m.name.is_empty() {
+        return None;
+    }
+    let client_type = if cfg!(desktop) { "desktop" } else { "mobile" };
     Some(NativeAnalyticsEvent {
-        kind: kind.into(), name: name.into(), client_type: if cfg!(desktop) { "desktop" } else { "mobile" }.into(),
-        platform: analytics_platform().into(), app_version: current_app_version(),
-        surface: sanitize_analytics_slug(surface),
-        target: sanitize_analytics_slug(target),
-        outcome: outcome.into(),
-        error_code: error_code.map(sanitize_analytics_slug).unwrap_or_default(),
-        duration_ms: duration_ms.filter(|ms| *ms > 0).map(|ms| ms.min(86_400_000)),
+        kind: m.kind.into(),
+        name: m.name.into(),
+        client_type: client_type.into(),
+        platform: analytics_platform().into(),
+        app_version: current_app_version(),
+        surface: sanitize_analytics_slug(m.surface),
+        target: sanitize_analytics_slug(m.target),
+        outcome: m.outcome.into(),
+        error_code: m.error_code.map(sanitize_analytics_slug).unwrap_or_default(),
+        duration_ms: m.duration_ms.filter(|ms| *ms > 0).map(|ms| ms.min(86_400_000)),
+        value: m.value.filter(|v| *v > 0).map(|v| v.min(1_000)),
     })
 }
 
-pub fn report_analytics_event(kind: &str, name: &str, surface: &str, target: &str, outcome: &str, error_code: Option<&str>, duration_ms: Option<u64>) {
-    if !telemetry_enabled() { return; }
-    let Some(event) = build_analytics_event(kind, name, surface, target, outcome, error_code, duration_ms) else { return; };
+#[cfg(test)]
+pub(crate) fn build_analytics_event(
+    kind: &str, name: &str, surface: &str, target: &str, outcome: &str,
+    error_code: Option<&str>, duration_ms: Option<u64>,
+) -> Option<NativeAnalyticsEvent> {
+    build_analytics_metric(NativeAnalyticsMetric {
+        kind, name, surface, target, outcome, error_code, duration_ms, value: None,
+    })
+}
+
+pub(crate) fn report_analytics_metric(m: NativeAnalyticsMetric<'_>) {
+    if !telemetry_enabled() {
+        return;
+    }
+    let Some(event) = build_analytics_metric(m) else {
+        return;
+    };
     let dedup_key = format!(
         "{}:{}:{}:{}:{}",
         event.name, event.surface, event.target, event.outcome, event.error_code
@@ -1144,11 +1113,14 @@ pub fn report_analytics_event(kind: &str, name: &str, surface: &str, target: &st
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .allow_analytics(&dedup_key, &event.outcome, Instant::now());
-    if !allowed { return; }
+    if !allowed {
+        return;
+    }
     #[cfg(desktop)]
     tauri::async_runtime::spawn(async move {
         let v = event.app_version.clone();
-        let _ = post_json_batch(ANALYTICS_ENDPOINT, &v, serde_json::json!({ "events": [event] })).await;
+        let body = serde_json::json!({ "events": [event] });
+        let _ = post_json_batch(ANALYTICS_ENDPOINT, &v, body).await;
     });
     #[cfg(target_os = "ios")]
     ios_submit_analytics(&event);
@@ -1156,6 +1128,15 @@ pub fn report_analytics_event(kind: &str, name: &str, surface: &str, target: &st
     if let (Some(dir), Ok(json)) = (CRASH_DIR.get(), serde_json::to_string(&event)) {
         let _ = append_bounded_jsonl_to(dir, PENDING_ANALYTICS_FILENAME, &json);
     }
+}
+
+pub fn report_analytics_event(
+    kind: &str, name: &str, surface: &str, target: &str, outcome: &str,
+    error_code: Option<&str>, duration_ms: Option<u64>,
+) {
+    report_analytics_metric(NativeAnalyticsMetric {
+        kind, name, surface, target, outcome, error_code, duration_ms, value: None,
+    });
 }
 
 #[cfg(desktop)]
@@ -1659,5 +1640,32 @@ mod tests {
         assert!(json.get("userId").is_none());
         assert!(build_notification_pipeline_event("bad_stage", "ok", None).is_none());
         assert!(build_notification_pipeline_event("present", "bad_outcome", None).is_none());
+    }
+
+    #[test]
+    fn analytics_event_value_clamps_to_public_max_and_omits_zero_or_none() {
+        let make = |surface, target, value| {
+            build_analytics_metric(NativeAnalyticsMetric {
+                kind: "operation",
+                name: "native.network_monitor",
+                surface,
+                target,
+                outcome: "ok",
+                error_code: None,
+                duration_ms: None,
+                value,
+            })
+            .unwrap()
+        };
+        let none = make("route.wifi", "suppress.unchanged", Some(0));
+        assert_eq!(none.value, None);
+        assert!(!serde_json::to_string(&none).unwrap().contains("\"value\""));
+
+        let bounded = make("route.wifi", "suppress.unchanged", Some(2_500));
+        assert_eq!(bounded.value, Some(1_000));
+
+        let exact = make("unicast.virtual", "emit.v4_luid", Some(7));
+        assert_eq!(exact.value, Some(7));
+        assert!(serde_json::to_string(&exact).unwrap().contains("\"value\":7"));
     }
 }
