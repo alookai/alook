@@ -434,6 +434,7 @@ pub(crate) fn run_process_with_stdin_timeout(
     )
 }
 
+#[cfg(all(test, unix))]
 fn run_process_with_timeout(
     command: Command,
     timeout: Duration,
@@ -1495,7 +1496,8 @@ fn verify_macos_helper_codesign(helper_app: &std::path::Path, expected_team_id: 
     let run_codesign = |args: &[&str], timeout_msg: &str| {
         let mut cmd = Command::new("/usr/bin/codesign");
         cmd.args(args).arg(helper_app);
-        run_process_with_timeout(cmd, Duration::from_secs(5), timeout_msg.to_string())
+        let timeout = Duration::from_secs(5);
+        run_process_with_stdin_timeout(cmd, None, timeout, timeout_msg.to_string(), None)
             .ok()
             .filter(|out| out.success)
     };

@@ -3,7 +3,7 @@
   "policy": "monotonic_1000_line_production_file_ratchet",
   "maxLines": 1000,
   "maxLinesByFile": {
-    "src/desktop/src-tauri/src/daemon_commands.rs": 2263,
+    "src/desktop/src-tauri/src/daemon_commands.rs": 2257,
     "src/desktop/src-tauri/src/daemon_coordinator.rs": 3214,
     "src/desktop/src-tauri/src/desktop_network_monitor.rs": 1144,
     "src/desktop/src-tauri/src/local_bridge.rs": 1412,
