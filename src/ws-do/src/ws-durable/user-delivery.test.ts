@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
@@ -8,7 +9,12 @@ import {
   prepareCommunityDeliveryEvents,
 } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
+import {
+  INTERNAL_BUNDLE_TRUST_HEADER,
+  INTERNAL_USER_TARGET_HEADER,
+  signInternalBundleTrustHeader,
+  verifyInternalBundleTrustHeader,
+} from "../internal-user-broadcast"
 import {
   cleanupHarness,
   createAuthUserSocket,
@@ -265,5 +271,195 @@ describe("user-delivery — deliverCommunityBundle SDK projection", () => {
     const raw = String(browserWs.send.mock.calls[0]![0])
     expect(raw).toContain("PRIVATE_CLONE_PURPOSE")
     expect(raw).toContain("SECRET_INVITE_TOKEN")
+  })
+
+  it(
+    "uses HMAC-authenticated offline and online fast-paths while failing closed on invalid headers",
+    async () => {
+    const secret = "internal-router-secret-32-bytes-ok"
+    const targetUserId = "user-42"
+    const prepared = await prepareCommunityDeliveryEvents([STATUS_EVENT], BUSINESS_SCHEMA_VERSION)
+    if (!prepared.ok) throw new Error(`fixture failed: ${prepared.reason}`)
+    const operationId = await deriveCommunityDeliveryOperationId("op-trusted-fast")
+    const trustHeader = signInternalBundleTrustHeader(secret, targetUserId, BUSINESS_SCHEMA_VERSION, {
+      operationId,
+      operationDigest: prepared.prepared.digest,
+      eventCount: 1,
+      hasControlOrTask: false,
+    })!
+
+    // 1. Offline 0-socket fast-path returns exact receipt without parsing body.
+    const { durable, env, getWebSockets } = createDO()
+    env.ALOOK_INTERNAL_TOKEN = secret
+    getWebSockets.mockReturnValue([])
+    const offlineReq = new Request("http://internal/community-broadcast-bundle", {
+      method: "POST",
+      headers: {
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
+        [INTERNAL_BUNDLE_TRUST_HEADER]: trustHeader,
+      },
+      body: "{not-parsed-when-zero-sockets",
+    })
+    const offlineRes = await durable.fetch(offlineReq)
+    expect(offlineRes.status).toBe(200)
+    await expect(offlineRes.json()).resolves.toMatchObject({
+      status: "complete",
+      operationId,
+      operationDigest: prepared.prepared.digest,
+      eventCount: 1,
+      matched: 0,
+      enqueued: 0,
+      failed: 0,
+    })
+
+    // 2. Offline hasControlOrTask=true MUST NOT bypass body parsing/processing.
+    const controlTrustHeader = signInternalBundleTrustHeader(secret, targetUserId, BUSINESS_SCHEMA_VERSION, {
+      operationId,
+      operationDigest: prepared.prepared.digest,
+      eventCount: 1,
+      hasControlOrTask: true,
+    })!
+    const offlineControlMalformed = new Request("http://internal/community-broadcast-bundle", {
+      method: "POST",
+      headers: {
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
+        [INTERNAL_BUNDLE_TRUST_HEADER]: controlTrustHeader,
+      },
+      body: "{malformed-body-must-fail-when-control-flag-set",
+    })
+    expect((await durable.fetch(offlineControlMalformed)).status).toBe(400)
+
+    // 3. Online fast-path parses envelopes without Zod/SHA-256 re-verification and delivers valid batch.
+    const browserWs = createAuthUserSocket(targetUserId, { targetUserId, sessionId: "sess-online" })
+    getWebSockets.mockReturnValue([browserWs])
+    const onlineReq = new Request("http://internal/community-broadcast-bundle", {
+      method: "POST",
+      headers: {
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
+        [INTERNAL_BUNDLE_TRUST_HEADER]: trustHeader,
+      },
+      body: JSON.stringify({
+        operationId,
+        operationDigest: prepared.prepared.digest,
+        events: prepared.prepared.envelopes,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      }),
+    })
+    const onlineRes = await durable.fetch(onlineReq)
+    expect(onlineRes.status).toBe(200)
+    await expect(onlineRes.json()).resolves.toMatchObject({
+      status: "complete",
+      operationId,
+      operationDigest: prepared.prepared.digest,
+      eventCount: 1,
+      matched: 1,
+      enqueued: 1,
+      failed: 0,
+    })
+    expect(browserWs.send).toHaveBeenCalledTimes(1)
+    const admitted = await admitCommunityBrowserEventBatch(JSON.parse(String(browserWs.send.mock.calls[0]![0])))
+    expect(admitted.ok).toBe(true)
+    if (admitted.ok) expect(admitted.events).toEqual([STATUS_EVENT])
+
+    // 4. Tampered header, wrong user, blank/unset secret, bad contract, bad count/parts fail closed.
+    getWebSockets.mockReturnValue([])
+    const tamperedReq = new Request("http://internal/community-broadcast-bundle", {
+      method: "POST",
+      headers: {
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
+        [INTERNAL_BUNDLE_TRUST_HEADER]: `${trustHeader.slice(0, -1)}${trustHeader.endsWith("0") ? "1" : "0"}`,
+      },
+      body: "{invalid-json",
+    })
+    expect(verifyInternalBundleTrustHeader(tamperedReq, secret, targetUserId)).toBeNull()
+    expect(verifyInternalBundleTrustHeader(offlineReq, undefined, targetUserId)).toBeNull()
+    expect(verifyInternalBundleTrustHeader(offlineReq, "   ", targetUserId)).toBeNull()
+    expect(verifyInternalBundleTrustHeader(offlineReq, secret, "other-user")).toBeNull()
+    expect(signInternalBundleTrustHeader(undefined, targetUserId, BUSINESS_SCHEMA_VERSION, {
+      operationId, operationDigest: prepared.prepared.digest, eventCount: 1, hasControlOrTask: false,
+    })).toBeUndefined()
+    expect(signInternalBundleTrustHeader("   ", targetUserId, BUSINESS_SCHEMA_VERSION, {
+      operationId, operationDigest: prepared.prepared.digest, eventCount: 1, hasControlOrTask: false,
+    })).toBeUndefined()
+    // Domain separation: an HMAC computed without the "alook-internal-bundle-trust:v1\0" prefix must be rejected.
+    const rawUnprefixedMac = createHmac("sha256", secret)
+      .update(
+        `${targetUserId}\x00${BUSINESS_SCHEMA_VERSION}\x00${operationId}`
+        + `\x00${prepared.prepared.digest}\x001\x000`,
+      )
+      .digest("hex")
+    const unprefixedReq = new Request("http://internal/community-broadcast-bundle", {
+      method: "POST",
+      headers: {
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        [INTERNAL_BUNDLE_TRUST_HEADER]: `${operationId}.${prepared.prepared.digest}.1.0.${rawUnprefixedMac}`,
+      },
+    })
+    expect(verifyInternalBundleTrustHeader(unprefixedReq, secret, targetUserId)).toBeNull()
+    const badContractReq = new Request("http://internal/community-broadcast-bundle", {
+      method: "POST",
+      headers: {
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION + 1),
+        [INTERNAL_BUNDLE_TRUST_HEADER]: trustHeader,
+      },
+    })
+    expect(verifyInternalBundleTrustHeader(badContractReq, secret, targetUserId)).toBeNull()
+    for (const badHdr of [
+      "only-two.parts",
+      `${operationId}.${prepared.prepared.digest}.0.0.${"a".repeat(64)}`,
+      `${operationId}.${prepared.prepared.digest}.999.0.${"a".repeat(64)}`,
+      `${operationId}.${prepared.prepared.digest}.1.2.${"a".repeat(64)}`,
+      `${operationId}.${prepared.prepared.digest}.1.0.not-hex`,
+    ]) {
+      const badReq = new Request("http://internal/community-broadcast-bundle", {
+        method: "POST",
+        headers: {
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          [INTERNAL_BUNDLE_TRUST_HEADER]: badHdr,
+        },
+      })
+      expect(verifyInternalBundleTrustHeader(badReq, secret, targetUserId)).toBeNull()
+    }
+    expect((await durable.fetch(tamperedReq)).status).toBe(400)
+
+    // 5. Online fast-path rejects mismatched claims, extra keys, and malformed envelopes with 400.
+    getWebSockets.mockReturnValue([browserWs])
+    for (const badBody of [
+      "[]",
+      JSON.stringify({
+        operationId,
+        operationDigest: "0".repeat(64),
+        events: prepared.prepared.envelopes,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      }),
+      JSON.stringify({
+        operationId,
+        operationDigest: prepared.prepared.digest,
+        events: [{ schemaVersion: BUSINESS_SCHEMA_VERSION, type: 123 }],
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      }),
+      JSON.stringify({
+        operationId,
+        operationDigest: prepared.prepared.digest,
+        events: prepared.prepared.envelopes,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        extra: true,
+      }),
+    ]) {
+      const badOnlineReq = new Request("http://internal/community-broadcast-bundle", {
+        method: "POST",
+        headers: {
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
+          [INTERNAL_BUNDLE_TRUST_HEADER]: trustHeader,
+        },
+        body: badBody,
+      })
+      expect((await durable.fetch(badOnlineReq)).status).toBe(400)
+    }
   })
 })

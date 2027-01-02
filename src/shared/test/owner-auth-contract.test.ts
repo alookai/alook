@@ -306,6 +306,31 @@ describe("owner-auth-contract V2", () => {
     offCurve[0] = 0x04;
     offCurve[64] = 1;
     await expect(spake2FinishB({ w: wGood, pA: offCurve, ...pairCtx })).rejects.toThrow("SPAKE2_POINT_NOT_ON_CURVE");
+    await expect(spake2FinishB({ w: wGood, pA: new Uint8Array(64), ...pairCtx }))
+      .rejects.toThrow("SPAKE2_INVALID_POINT_ENCODING");
+
+    // Projective arithmetic edge cases: zero scalars, boundary scalars (1, N-1), and P + (-P) = infinity
+    const zeroScalar = new Uint8Array(32);
+    await expect(spake2FinishB({ w: zeroScalar, pA: rfcPA, ...pairCtx, y: rfcY }))
+      .rejects.toThrow("SPAKE2_ZERO_SCALAR");
+    await expect(spake2FinishB({ w: wGood, pA: rfcPA, ...pairCtx, y: zeroScalar }))
+      .rejects.toThrow("SPAKE2_ZERO_SCALAR");
+    const scalarOne = new Uint8Array(32);
+    scalarOne[31] = 1;
+    const scalarNMinus1 = fromHex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550");
+    const edgeOne = await spake2FinishB({ w: wGood, pA: rfcPA, ...pairCtx, y: scalarOne });
+    const edgeNMinus1 = await spake2FinishB({ w: wGood, pA: rfcPA, ...pairCtx, y: scalarNMinus1 });
+    expect(edgeOne.pB).toHaveLength(65);
+    expect(edgeOne.pB[0]).toBe(0x04);
+    expect(edgeNMinus1.pB).toHaveLength(65);
+    expect(toHex(edgeOne.pB)).not.toBe(toHex(edgeNMinus1.pB));
+    // When w = 1 and pA = M, pA - w*M = O -> K = y*O = O -> fail-closed SPAKE2_INFINITY_POINT
+    const pAEqualsM = fromHex(
+      "04886e2f97ace46e55ba9dd7242579f2993b64e16ef3dcab95afd497333d8fa12f"
+      + "5ff355163e43ce224e0b0e65ff02ac8e5c7be09419c785e0ca547d55a12e2d20",
+    );
+    await expect(spake2FinishB({ w: scalarOne, pA: pAEqualsM, ...pairCtx, y: rfcY }))
+      .rejects.toThrow("SPAKE2_INFINITY_POINT");
 
     expect(validateOwnerCertStructure(cert, { ownerUserId: "usr_1", keyId: KID, scope: "pii:manage" }, NOW))
       .toEqual({ ok: true });

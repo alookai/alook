@@ -1,12 +1,15 @@
+import { Buffer } from "node:buffer"
+import { createHash, type Hash } from "node:crypto"
 import {
+  BUSINESS_SCHEMA_VERSION,
   COMMUNITY_DELIVERY_OPERATION_ID_HEADER,
   MESSAGE_DELIVERY_BODY_MAX_BYTES,
+  MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
   WS_EVENTS,
   type CommunityContract,
   type CommunityDeliveryDigest,
   type CommunityDeliveryEventPrepareResult,
   deriveCommunityDeliveryOperationId,
-  finalizePreparedCommunityDeliveryEvents,
   isCommunityDeliveryOperationId,
   parseMessageDeliveryBatch,
   prepareValidatedCommunityDeliveryEvent,
@@ -18,11 +21,18 @@ import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import {
   createPreparedInternalCommunityUserBundleRequest,
   serializeInternalCommunityUserBundleBody,
+  signInternalBundleTrustHeader,
 } from "../internal-user-broadcast"
 import type { RouterContext } from "../router-context"
 import { settleWithConcurrency } from "../settle-in-batches"
 
 const targetDeliveryConcurrency = 80
+const FAST_DELIVERY_NON_CONTROL_TYPES = new Set<string>([
+  WS_EVENTS.MESSAGE_CREATE,
+  WS_EVENTS.UNREAD_BUMP,
+  WS_EVENTS.MENTION_CREATE,
+  WS_EVENTS.CHILD_CHANNEL_UPDATE,
+])
 
 type TargetResult =
   | { ok: true; outcome: "delivered" | "cancelled" }
@@ -35,6 +45,8 @@ type BundleItem =
 type SerializedTargetBundle = {
   digest: CommunityDeliveryDigest
   body: string
+  eventCount: number
+  hasControlOrTask: boolean
 }
 
 function addBundleItem(
@@ -55,29 +67,68 @@ function addEvent(
   addBundleItem(bundles, userId, { kind: "raw", event })
 }
 
-async function buildSerializedTargetBundle(
+function computeBundleDigestWithPrefixCache(
+  items: readonly BundleItem[],
+  preparedItems: readonly PreparedCommunityDeliveryEvent[],
+  prefixHashes: Map<string, Hash>,
+): CommunityDeliveryDigest {
+  const lenBuf = Buffer.allocUnsafe(4)
+  const feed = (h: Hash, bytes: Uint8Array) => {
+    lenBuf.writeUInt32BE(bytes.byteLength, 0)
+    h.update(lenBuf).update(bytes)
+  }
+  const firstItem = items[0]
+  let hash: Hash
+  let startIndex = 0
+  if (firstItem?.kind === "prepared") {
+    let prefix = prefixHashes.get(firstItem.sharedKey)
+    if (!prefix) {
+      prefix = createHash("sha256")
+      feed(prefix, preparedItems[0]!.bodyBytes)
+      prefixHashes.set(firstItem.sharedKey, prefix)
+    }
+    hash = prefix.copy()
+    startIndex = 1
+  } else {
+    hash = createHash("sha256")
+  }
+  for (let i = startIndex; i < preparedItems.length; i += 1) feed(hash, preparedItems[i]!.bodyBytes)
+  return hash.digest("hex")
+}
+
+function buildSerializedTargetBundle(
   items: readonly BundleItem[],
   operationId: CommunityDeliveryOperationId,
   contract: CommunityContract,
-): Promise<SerializedTargetBundle | null> {
+  prefixHashes: Map<string, Hash>,
+): SerializedTargetBundle | null {
+  if (
+    contract !== BUSINESS_SCHEMA_VERSION
+    || items.length < 1
+    || items.length > MESSAGE_DELIVERY_MAX_EVENTS_PER_USER
+  ) {
+    return null
+  }
   const preparedItems: PreparedCommunityDeliveryEvent[] = []
+  const bodies: string[] = []
+  let hasControlOrTask = false
   for (const item of items) {
     const result = item.kind === "prepared"
       ? item.result
       : prepareValidatedCommunityDeliveryEvent(item.event, contract)
-    if (!result.ok) return null
+    if (!result.ok || result.prepared.contract !== contract) return null
     preparedItems.push(result.prepared)
+    bodies.push(result.prepared.body)
+    if (!FAST_DELIVERY_NON_CONTROL_TYPES.has(result.prepared.event.type)) {
+      hasControlOrTask = true
+    }
   }
-  const prepared = await finalizePreparedCommunityDeliveryEvents(preparedItems, contract)
-  if (!prepared.ok) return null
+  const digest = computeBundleDigestWithPrefixCache(items, preparedItems, prefixHashes)
   return {
-    digest: prepared.prepared.digest,
-    body: serializeInternalCommunityUserBundleBody(
-      operationId,
-      prepared.prepared.digest,
-      prepared.prepared.bodies,
-      contract,
-    ),
+    digest,
+    body: serializeInternalCommunityUserBundleBody(operationId, digest, bodies, contract),
+    eventCount: preparedItems.length,
+    hasControlOrTask,
   }
 }
 
@@ -97,25 +148,32 @@ async function deliverTarget(
   items: readonly BundleItem[],
   operationId: CommunityDeliveryOperationId,
   contract: CommunityContract,
-  sharedBundleCache: Map<string, Promise<SerializedTargetBundle | null>>,
+  sharedBundleCache: Map<string, SerializedTargetBundle | null>,
+  prefixHashes: Map<string, Hash>,
 ): Promise<TargetResult> {
   const cacheKey = sharedBundleCacheKey(items)
   let serialized: SerializedTargetBundle | null
   if (cacheKey !== null) {
-    let pending = sharedBundleCache.get(cacheKey)
-    if (!pending) {
-      pending = buildSerializedTargetBundle(items, operationId, contract)
-      sharedBundleCache.set(cacheKey, pending)
+    if (sharedBundleCache.has(cacheKey)) {
+      serialized = sharedBundleCache.get(cacheKey)!
+    } else {
+      serialized = buildSerializedTargetBundle(items, operationId, contract, prefixHashes)
+      sharedBundleCache.set(cacheKey, serialized)
     }
-    serialized = await pending
   } else {
-    serialized = await buildSerializedTargetBundle(items, operationId, contract)
+    serialized = buildSerializedTargetBundle(items, operationId, contract, prefixHashes)
   }
   if (!serialized) return { ok: false, kind: "invalid-receipt" }
+  const trustHeader = signInternalBundleTrustHeader(env.ALOOK_INTERNAL_TOKEN, userId, contract, {
+    operationId,
+    operationDigest: serialized.digest,
+    eventCount: serialized.eventCount,
+    hasControlOrTask: serialized.hasControlOrTask,
+  })
   try {
     const id = env.WS_DO.idFromName(`user:${userId}`)
     const response = await env.WS_DO.get(id).fetch(
-      createPreparedInternalCommunityUserBundleRequest(userId, serialized.body, contract),
+      createPreparedInternalCommunityUserBundleRequest(userId, serialized.body, contract, trustHeader),
     )
     if (!response.ok) return { ok: false, kind: "non-ok" }
     let receipt: unknown
@@ -284,12 +342,13 @@ export async function handleMessageDelivery(
   }
 
   const entries = [...bundles.entries()]
-  const sharedBundleCache = new Map<string, Promise<SerializedTargetBundle | null>>()
+  const sharedBundleCache = new Map<string, SerializedTargetBundle | null>()
+  const prefixHashes = new Map<string, Hash>()
   const startedAt = Date.now()
   const results = await settleWithConcurrency(
     entries,
     ([userId, items]) =>
-      deliverTarget(env, userId, items, operationId, batch.communityContract, sharedBundleCache),
+      deliverTarget(env, userId, items, operationId, batch.communityContract, sharedBundleCache, prefixHashes),
     targetDeliveryConcurrency,
   )
   const failedUserIds: string[] = []

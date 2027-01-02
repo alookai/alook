@@ -9,6 +9,7 @@ import {
   isBotWebhookProvider,
 } from "../community/bot-webhook-providers"
 import { messagePreview, messagePreviewText } from "./message-preview"
+import { formatPlainMessagePreview, sanitizeInlinePreviewMarkup } from "./plain-message-preview"
 import { stripHtmlMarkup, stripOrphanPreviewMarkers } from "./notification-preview"
 import { REDACTED } from "./redaction"
 
@@ -503,5 +504,26 @@ describe("semantic message previews", () => {
       expect(BOT_WEBHOOK_PROVIDER_LABELS[provider].length).toBeGreaterThan(0)
     }
     expect(isBotWebhookProvider("unknown_provider")).toBe(false)
+  })
+
+  it("handles unmatched varying-length backtick runs in linear time without regressing normal short previews", () => {
+    const unmatchedBackticks = Array.from({ length: 250 }, (_, i) => `${"`".repeat(i + 1)} entry_${i}`).join(" ")
+    const t0 = performance.now()
+    const sanitized = sanitizeInlinePreviewMarkup(unmatchedBackticks)
+    const formatted = formatPlainMessagePreview(`**bold** ${unmatchedBackticks}`)
+    expect(performance.now() - t0).toBeLessThan(50)
+    expect(sanitized).toContain("entry_0")
+    expect(sanitized).toContain("entry_249")
+    expect(formatted).toContain("bold")
+
+    const moderateBackticks = Array.from({ length: 40 }, (_, i) => `${"`".repeat(i + 1)} entry_${i}`).join(" ")
+    const withMultilineQuote = `${moderateBackticks}\n[[> ch#1 "line1\nline2"]]`
+    const t1 = performance.now()
+    const preview = messagePreviewText({ content: withMultilineQuote })
+    expect(performance.now() - t1).toBeLessThan(100)
+    expect(preview).toContain("line1")
+
+    expect(sanitizeInlinePreviewMarkup("Deployed **v27.1.101** with `pnpm bump` — see [notes](https://alook.ai)."))
+      .toBe("Deployed **v27.1.101** with `pnpm bump` — see notes.")
   })
 })

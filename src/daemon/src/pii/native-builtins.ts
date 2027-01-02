@@ -10,6 +10,13 @@ export function transpilePiiSource(source: string): string {
 
 const PEM_BEGIN_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g;
 const PEM_END_RE = /-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g;
+const API_KEY_HINT_RE = new RegExp(
+  "(?:" + [
+    "sk-", "_sk_", "gh[pousr]_", "github_pat_", "glpat-", "AIza", "xox[abposr]-",
+    "(?:pk|sk|rk)_(?:live|test)_", "sb_", "whsec_", "A(?:KIA|SIA)", "hf_", "gsk_",
+    "xai-", "npm_", "pypi-", "dop_v1_", "SG\\.", "(?:cmk|cmt|crk|vch)_",
+  ].join("|") + ")",
+);
 const API_KEY_RE = /(?<![A-Za-z0-9_-])(?:sk-(?:ant-|proj-|or-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}|[a-z]{2,4}_sk_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abposr]-[0-9A-Za-z-]{10,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9_+\/-]{20,}={0,2}|sb_(?:publishable|secret)_[A-Za-z0-9_-]{20,}|whsec_[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{40,}|xai-[A-Za-z0-9]{40,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,}|dop_v1_[a-f0-9]{64}|SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}|(?:cmk|cmt|crk|vch)_[A-Za-z0-9_-]{16,})(?![A-Za-z0-9_-])/;
 const JWT_RE = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/;
 const AUTH_SCHEME_HINT_RE = /\b(?:bearer|basic)[ \t]/i;
@@ -168,7 +175,7 @@ function hasPemBlock(text: string): boolean {
 }
 
 function runBuiltinSecrets(text: string): boolean {
-  if (hasPemBlock(text) || API_KEY_RE.test(text)) return true;
+  if (hasPemBlock(text) || (API_KEY_HINT_RE.test(text) && API_KEY_RE.test(text))) return true;
   if (text.includes("eyJ") && JWT_RE.test(text)) return true;
   if (AUTH_SCHEME_HINT_RE.test(text)) {
     AUTH_TOKEN_RE.lastIndex = 0;
@@ -253,13 +260,14 @@ function isVaried(value: string): boolean {
   return !ID_VARIED_RE.test(value);
 }
 
-function makeIdLabel(names: string): readonly [RegExp, RegExp] {
+function makeIdLabel(names: string): readonly [RegExp, RegExp, string] {
   return [
     new RegExp("(?:^|[^A-Za-z0-9_])(?:" + names + ")", "i"),
     new RegExp(
       "(?:^|[^A-Za-z0-9_])(?:" + names + ")(?:[ _-]*(?:number|no\\.?|nummer|n[°º]))?[\"']?(?:[ \\t]*[:=#：])?[ \\t]*[\"']?$",
       "i",
     ),
+    names,
   ];
 }
 
@@ -273,9 +281,21 @@ function isValidHkid(value: string): boolean {
   return "0123456789A"[(11 - sum % 11) % 11] === value.at(-1);
 }
 
-const ID_RULES: readonly { pattern: RegExp; valid: (value: string) => boolean; context?: readonly [RegExp, RegExp] }[] = [
+const ID_SIX_DIGITS_RE = /\d{6}/;
+
+const ID_RULES: readonly {
+  pattern: RegExp;
+  valid: (value: string) => boolean;
+  needsSixDigits?: boolean;
+  context?: readonly [RegExp, RegExp, string];
+}[] = [
   {
-    pattern: /(?:1[1-5]|2[1-3]|3[1-7]|4[1-6]|5[0-4]|6[1-5]|71|8[1-3])\d{4}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]/g,
+    pattern: new RegExp(
+      "\\b(?:1[1-5]|2[1-3]|3[1-7]|4[1-6]|5[0-4]|6[1-5]|71|8[1-3])\\d{4}"
+      + "(?:18|19|20)\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])\\d{3}[\\dXx]\\b",
+      "g",
+    ),
+    needsSixDigits: true,
     valid: (value) => (
       isValidDate(+value.slice(6, 10), +value.slice(10, 12), +value.slice(12, 14))
       && value.slice(14, 17) !== "000"
@@ -283,7 +303,8 @@ const ID_RULES: readonly { pattern: RegExp; valid: (value: string) => boolean; c
     ),
   },
   {
-    pattern: /[A-Z]{1,2}\d{6}\([\dA]\)/gi,
+    pattern: /\b[A-Z]{1,2}\d{6}\([\dA]\)/gi,
+    needsSixDigits: true,
     valid: isValidHkid,
   },
   {
@@ -292,21 +313,23 @@ const ID_RULES: readonly { pattern: RegExp; valid: (value: string) => boolean; c
     context: makeIdLabel("hk[ _-]?id|hong[ _-]+kong[ _-]+id|(?:香港)?身份[证證](?:[号號][码碼]?)?"),
   },
   {
-    pattern: /[A-Z][12]\d{8}/g,
+    pattern: /\b[A-Z][12]\d{8}\b/g,
+    needsSixDigits: true,
     valid: (value) => {
       const code = TW_CODES[value.charCodeAt(0) - 65]!;
       return isVaried(value.slice(1)) && (Math.floor(code / 10) + (code % 10) * 9 + idWeighted(value.slice(1), TW_WEIGHTS)) % 10 === 0;
     },
   },
   {
-    pattern: /(?:\d{8}|[XYZxyz]\d{7})(?:[A-Za-z]|[ -][A-Z])/g,
+    pattern: /\b(?:\d{8}|[XYZxyz]\d{7})(?:[A-Za-z]|[ -][A-Z])\b/g,
+    needsSixDigits: true,
     valid: (value) => {
       const body = value.slice(0, -1).replace(ID_ES_PREFIX_RE, (c) => String("XYZ".indexOf(c)));
       return isVaried(body) && "TRWAGMYFPDXBNJZSQVHLCKE"[+body % 23] === value.at(-1);
     },
   },
   {
-    pattern: /[A-Z]{6}[\dLMNPQRSTUV]{2}[ABCDEHLMPRST][\dLMNPQRSTUV]{2}[A-Z][\dLMNPQRSTUV]{3}[A-Z]/gi,
+    pattern: /\b[A-Z]{6}[\dLMNPQRSTUV]{2}[ABCDEHLMPRST][\dLMNPQRSTUV]{2}[A-Z][\dLMNPQRSTUV]{3}[A-Z]\b/gi,
     valid: (value) => {
       const decode = (s: string) => +s.replace(ID_IT_OMOCODIA_RE, (c) => String("LMNPQRSTUV".indexOf(c)));
       const day = decode(value.slice(9, 11));
@@ -438,8 +461,20 @@ const ID_RULES: readonly { pattern: RegExp; valid: (value: string) => boolean; c
   },
 ];
 
-function runBuiltinIdCards(text: string): boolean {
-  for (const rule of ID_RULES) {
+const ID_UNCONDITIONAL_RULES = ID_RULES.filter((rule) => !rule.context);
+const ID_CONTEXT_RULES = ID_RULES.filter((rule) => rule.context !== undefined);
+const ID_ANY_CONTEXT_RE = new RegExp(
+  "(?:^|[^A-Za-z0-9_])(?:" + ID_CONTEXT_RULES.map((rule) => rule.context![2]).join("|") + ")",
+  "i",
+);
+
+function runIdRuleList(
+  rules: typeof ID_RULES,
+  text: string,
+  hasSixDigits: boolean,
+): boolean {
+  for (const rule of rules) {
+    if (rule.needsSixDigits && !hasSixDigits) continue;
     if (rule.context && !rule.context[0].test(text)) continue;
     rule.pattern.lastIndex = 0;
     let m: RegExpExecArray | null;
@@ -461,11 +496,38 @@ function runBuiltinIdCards(text: string): boolean {
   return false;
 }
 
-const COMPILED_PHONE_PLANS = PHONE_NUMBER_PLANS.map(([callingCode, pattern, nationalPrefix]) => ({
-  callingCode,
-  pattern: new RegExp("^(?:" + pattern + ")$"),
-  nationalPrefixRe: nationalPrefix ? new RegExp("^(?:" + nationalPrefix + ")") : undefined,
-}));
+function runBuiltinIdCards(text: string): boolean {
+  const hasSixDigits = ID_SIX_DIGITS_RE.test(text);
+  if (runIdRuleList(ID_UNCONDITIONAL_RULES, text, hasSixDigits)) return true;
+  if (!ID_ANY_CONTEXT_RE.test(text)) return false;
+  return runIdRuleList(ID_CONTEXT_RULES, text, hasSixDigits);
+}
+
+const { INTL_PHONE_BY_CC, ALL_NATIONAL_PHONE_RE, NATIONAL_PREFIX_BUCKETS } = (() => {
+  const byCc = new Map<string, string[]>();
+  const byPrefix = new Map<string, string[]>();
+  const allPatterns: string[] = [];
+  const push = (map: Map<string, string[]>, key: string, pat: string) => {
+    const list = map.get(key);
+    if (list) list.push(pat);
+    else map.set(key, [pat]);
+  };
+  for (const [cc, pattern, nationalPrefix] of PHONE_NUMBER_PLANS) {
+    allPatterns.push(pattern);
+    push(byCc, cc, pattern);
+    if (nationalPrefix) push(byPrefix, nationalPrefix, pattern);
+  }
+  return {
+    INTL_PHONE_BY_CC: new Map(
+      [...byCc.entries()].map(([cc, ps]) => [cc, new RegExp("^(?:" + ps.join("|") + ")$")]),
+    ) as ReadonlyMap<string, RegExp>,
+    ALL_NATIONAL_PHONE_RE: new RegExp("^(?:" + allPatterns.join("|") + ")$"),
+    NATIONAL_PREFIX_BUCKETS: [...byPrefix.entries()].map(([pfx, ps]) => ({
+      prefixRe: new RegExp("^(?:" + pfx + ")"),
+      combinedRe: new RegExp("^(?:" + ps.join("|") + ")$"),
+    })) as readonly { prefixRe: RegExp; combinedRe: RegExp }[],
+  };
+})();
 
 const PHONE_TRUNK_ZERO_RE = /\(0\)/g;
 const PHONE_NON_DIGIT_RE = /\D/g;
@@ -475,8 +537,15 @@ const PHONE_NON_PHONE_PUNCT_RE = /\s-\s|\.\s/;
 const PHONE_YEAR_RANGE_RE = /^(?:19|20)\d{2}-(?:19|20)\d{2}$/;
 const PHONE_BARE_CELL_RE = /^cell$/i;
 const PHONE_INTL_RE = /(?<![\p{L}\p{N}_@/.-])[+＋]\d[\d ().-]{3,48}\d(?![\p{L}\p{N}_@/-]|[ ().-]*\d)/gu;
+const PHONE_LABELED_HINT_RE = new RegExp(
+  "\\b(?:phone|telephone|telefon|téléphone|teléfono|telefone|tel(?![A-Za-z])|mobile|cell|celular)"
+  + "|телефон|手机|电话|電話|携帯|휴대폰|전화",
+  "i",
+);
 const PHONE_LABELED_RE = /(?<![\p{L}\p{N}_])((?:phone(?:[ _-]?(?:number|no))?|telephone|tel|mobile(?:[ _-]?(?:number|no))?|cell(?:[ _-]?(?:phone|number|no))?|telefon|téléphone|teléfono|telefone|celular|телефон|手机号?|电话|電話|携帯|휴대폰|전화)["']?(?:[ \t]*[:=：](?:[ \t]*["'])?[ \t]*|[ \t]+))((?:[+＋]?\d|\(\d{1,5}\))[\d ().-]{3,48}\d)(?![\p{L}\p{N}_@/-]|[ ().-]*\d)/giu;
+const PHONE_NANP_HINT_RE = /[2-9]\d{2}[ .)-][ .-]?\d{3}[ .-]\d{4}/;
 const PHONE_NANP_RE = /(?<![A-Za-z0-9_./-])(?:(?:1[ .-]?)?\([2-9]\d{2}\)[ .-]?[2-9]\d{2}[ .-]\d{4}|1([ .-])[2-9]\d{2}\1[2-9]\d{2}\1\d{4}|(?:1[ -])?[2-9]\d{2} [2-9]\d{2}-\d{4}|[2-9]\d{2}([ .-])[2-9]\d{2}\2\d{4})(?![A-Za-z0-9_/-]|\.[A-Za-z0-9-])/;
+const PHONE_CN_MOBILE_HINT_RE = /1[3-9]\d{9}/;
 const PHONE_CN_MOBILE_RE = /(?<![A-Za-z0-9_.-])(?:\+?86[- ]?)?1[3-9]\d{9}(?![A-Za-z0-9_-]|\.\d)/;
 
 function isNonPhoneShape(value: string): boolean {
@@ -487,8 +556,10 @@ function isValidInternationalPhone(value: string): boolean {
   if (isNonPhoneShape(value)) return false;
   const digits = value.replace(PHONE_TRUNK_ZERO_RE, "").replace(PHONE_NON_DIGIT_RE, "");
   if (digits.length > 15) return false;
-  for (const plan of COMPILED_PHONE_PLANS) {
-    if (digits.startsWith(plan.callingCode) && plan.pattern.test(digits.slice(plan.callingCode.length))) return true;
+  const maxCcLen = Math.min(3, digits.length);
+  for (let ccLen = 1; ccLen <= maxCcLen; ccLen += 1) {
+    const pattern = INTL_PHONE_BY_CC.get(digits.slice(0, ccLen));
+    if (pattern && pattern.test(digits.slice(ccLen))) return true;
   }
   return false;
 }
@@ -499,9 +570,11 @@ function isValidNationalPhone(value: string): boolean {
   const digits = value.replace(PHONE_NON_DIGIT_RE, "");
   if (digits.startsWith("00")) return isValidInternationalPhone(digits.slice(2));
   if (digits.length < 6 || digits.length > 15) return false;
-  for (const plan of COMPILED_PHONE_PLANS) {
-    if (plan.pattern.test(digits)) return true;
-    if (plan.nationalPrefixRe && plan.pattern.test(digits.replace(plan.nationalPrefixRe, ""))) return true;
+  if (ALL_NATIONAL_PHONE_RE.test(digits)) return true;
+  for (const bucket of NATIONAL_PREFIX_BUCKETS) {
+    if (bucket.prefixRe.test(digits) && bucket.combinedRe.test(digits.replace(bucket.prefixRe, ""))) {
+      return true;
+    }
   }
   return false;
 }
@@ -512,19 +585,23 @@ function runBuiltinPhones(text: string): boolean {
     PHONE_INTL_RE.lastIndex = 0;
     while ((m = PHONE_INTL_RE.exec(text)) !== null) if (isValidInternationalPhone(m[0])) return true;
   }
-  PHONE_LABELED_RE.lastIndex = 0;
-  while ((m = PHONE_LABELED_RE.exec(text)) !== null) {
-    if (!PHONE_BARE_CELL_RE.test(m[1]!.trim()) && isValidNationalPhone(m[2]!)) return true;
+  if (PHONE_LABELED_HINT_RE.test(text)) {
+    PHONE_LABELED_RE.lastIndex = 0;
+    while ((m = PHONE_LABELED_RE.exec(text)) !== null) {
+      if (!PHONE_BARE_CELL_RE.test(m[1]!.trim()) && isValidNationalPhone(m[2]!)) return true;
+    }
   }
-  if (PHONE_NANP_RE.test(text)) return true;
-  return PHONE_CN_MOBILE_RE.test(text);
+  if (PHONE_NANP_HINT_RE.test(text) && PHONE_NANP_RE.test(text)) return true;
+  return PHONE_CN_MOBILE_HINT_RE.test(text) && PHONE_CN_MOBILE_RE.test(text);
 }
 
+const BANK_CARD_HINT_RE = /[2-6]\d{3}(?:\d{9}|[ -]\d{4})/;
 const BANK_CARD_RE = /(?<![A-Za-z0-9]|\d\.|\d-)(?:[2-6]\d{12,18}|[2-6]\d{3}([- ])\d{4}\1\d{4}\1\d{1,4}(?:\1\d{1,3})?|[3-6]\d{3}([- ])\d{6}\2\d{4,5})(?![A-Za-z0-9]|\.\d|-\d)/g;
 const BANK_CARD_BIN_RE = /^(?:4(?:\d{12}|\d{15}|\d{18})|5[1-5]\d{14}|2(?:22[1-9]|2[3-9]\d|[3-6]\d\d|7[01]\d|720)\d{12}|3[47]\d{13}|62\d{14,17}|(?:50(?:67|8\d)|60\d\d|64[4-9]\d|65\d\d)\d{12,15}|35(?:2[89]|[3-8]\d)\d{12,15}|3(?:0[0-5]\d|095|[689]\d\d)\d{10,15}|(?:50(?:18|20|38)|5[6-8]\d\d|6(?:304|706|759|76[1-3]))\d{9,15}|67677[04]\d{7,13})$/;
 const BANK_CARD_SEP_RE = /[ -]/g;
 
 function runBuiltinBankCards(text: string): boolean {
+  if (!BANK_CARD_HINT_RE.test(text)) return false;
   BANK_CARD_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = BANK_CARD_RE.exec(text)) !== null) {

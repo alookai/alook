@@ -1,15 +1,87 @@
+import { Buffer } from "node:buffer"
+import { createHmac, timingSafeEqual } from "node:crypto"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_BULK_BODY_MAX_BYTES,
-  encodeCommunityBrowserEvent,
   COMMUNITY_CONTRACT_HEADER,
-  type CommunityContract,
+  MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
+  encodeCommunityBrowserEvent,
+  isCommunityDeliveryDigest,
+  isCommunityDeliveryOperationId,
   isCommunityEventCandidate,
   utf8ByteLength,
+  type CommunityContract,
+  type CommunityDeliveryDigest,
+  type CommunityDeliveryOperationId,
 } from "@alook/shared"
 
 export const INTERNAL_USER_TARGET_HEADER = "x-alook-internal-user-target"
+export const INTERNAL_BUNDLE_TRUST_HEADER = "x-alook-internal-bundle-trust"
 export const INTERNAL_USER_BATCH_MAX_FRAMES = 128
+
+const TRUST_HMAC_HEX_RE = /^[a-f0-9]{64}$/
+const TRUST_COUNT_RE = /^[1-9]\d*$/
+const INTERNAL_BUNDLE_TRUST_DOMAIN = "alook-internal-bundle-trust:v1\0"
+
+export interface InternalBundleTrustClaims {
+  readonly operationId: CommunityDeliveryOperationId
+  readonly operationDigest: CommunityDeliveryDigest
+  readonly eventCount: number
+  readonly hasControlOrTask: boolean
+}
+
+const bundleTrustInput = (uid: string, contract: CommunityContract, c: InternalBundleTrustClaims): string =>
+  `${INTERNAL_BUNDLE_TRUST_DOMAIN}${uid}\0${contract}\0${c.operationId}`
+  + `\0${c.operationDigest}\0${c.eventCount}\0${c.hasControlOrTask ? "1" : "0"}`
+
+export function signInternalBundleTrustHeader(
+  secret: string | undefined,
+  targetUserId: string,
+  contract: CommunityContract,
+  claims: InternalBundleTrustClaims,
+): string | undefined {
+  const trimmedSecret = secret?.trim()
+  if (!trimmedSecret) return undefined
+  const mac = createHmac("sha256", trimmedSecret)
+    .update(bundleTrustInput(targetUserId, contract, claims))
+    .digest("hex")
+  return `${claims.operationId}.${claims.operationDigest}.${claims.eventCount}`
+    + `.${claims.hasControlOrTask ? "1" : "0"}.${mac}`
+}
+
+export function verifyInternalBundleTrustHeader(
+  request: Request,
+  secret: string | undefined,
+  targetUserId: string,
+): InternalBundleTrustClaims | null {
+  const trimmedSecret = secret?.trim()
+  if (!trimmedSecret) return null
+  if (request.headers.get(COMMUNITY_CONTRACT_HEADER) !== String(BUSINESS_SCHEMA_VERSION)) return null
+  const raw = request.headers.get(INTERNAL_BUNDLE_TRUST_HEADER)?.trim()
+  if (!raw) return null
+  const parts = raw.split(".")
+  if (parts.length !== 5) return null
+  const [operationId, operationDigest, countStr, ctrlStr, macHex] = parts
+  if (
+    !isCommunityDeliveryOperationId(operationId)
+    || !isCommunityDeliveryDigest(operationDigest)
+    || !countStr || !TRUST_COUNT_RE.test(countStr)
+    || (ctrlStr !== "0" && ctrlStr !== "1")
+    || !macHex || !TRUST_HMAC_HEX_RE.test(macHex)
+  ) {
+    return null
+  }
+  const eventCount = Number(countStr)
+  if (eventCount > MESSAGE_DELIVERY_MAX_EVENTS_PER_USER) return null
+  const claims: InternalBundleTrustClaims = {
+    operationId, operationDigest, eventCount, hasControlOrTask: ctrlStr === "1",
+  }
+  const expected = createHmac("sha256", trimmedSecret)
+    .update(bundleTrustInput(targetUserId, BUSINESS_SCHEMA_VERSION, claims))
+    .digest()
+  const provided = Buffer.from(macHex, "hex")
+  return provided.byteLength === expected.byteLength && timingSafeEqual(provided, expected) ? claims : null
+}
 
 export function createInternalUserBroadcastRequest(
   targetUserId: string,
@@ -125,12 +197,14 @@ export function createPreparedInternalCommunityUserBundleRequest(
   targetUserId: string,
   serializedBundleBody: string,
   contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
+  trustHeader?: string,
 ): Request {
   const headers = new Headers({
     "content-type": "application/json",
     [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
   })
   headers.set(COMMUNITY_CONTRACT_HEADER, String(contract))
+  if (trustHeader) headers.set(INTERNAL_BUNDLE_TRUST_HEADER, trustHeader)
   return new Request("http://internal/community-broadcast-bundle", {
     method: "POST",
     headers,
