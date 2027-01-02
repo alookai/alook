@@ -161,19 +161,37 @@ describe("community/servers core routes", () => {
     expect(q.communityDeleteMedia.deleteServerWithMedia).not.toHaveBeenCalled()
 
     const r2Delete = vi.fn(async () => undefined)
-    const waitUntil = vi.fn()
+    const pendingWaitUntil: Promise<unknown>[] = []
+    const waitUntil = vi.fn((p: Promise<unknown>) => { pendingWaitUntil.push(p) })
+    const wsCalls: Array<{ url: string; body: unknown }> = []
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      wsCalls.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      })
+      return new Response(null, { status: 200 })
+    })
     q.communityDeleteMedia.deleteServerWithMedia.mockResolvedValueOnce({
       deleted: true,
       iconKey: "server-icon/srv_1/icon-1",
       readStateRevisions: [],
+      disabledSchedules: [{ ownerUserId: "human_1", eventId: "ev_srv_1" }],
     })
     const okRes = await req.human("DELETE", "/api/community/servers/srv_1", {
-      env: makeApiEnv(SECRET, { overrides: { COMMUNITY_MEDIA: { delete: r2Delete } as unknown as R2Bucket } }),
+      env: makeApiEnv(SECRET, {
+        wsFetch,
+        overrides: { COMMUNITY_MEDIA: { delete: r2Delete } as unknown as R2Bucket },
+      }),
       execCtx: { waitUntil, passThroughOnException: () => undefined } as unknown as ExecutionContext,
     })
+    await Promise.all(pendingWaitUntil)
     expect(okRes.status).toBe(204)
     expect(waitUntil).toHaveBeenCalled()
     expect(r2Delete).toHaveBeenCalledWith(["server-icon/srv_1/icon-1"])
+    expect(wsCalls).toContainEqual({
+      url: expect.stringContaining("/owner-schedule/human_1/sync-alarm"),
+      body: { ownerUserId: "human_1", eventId: "ev_srv_1", reason: "updated" },
+    })
   })
 
   it("supports bot handle leave, owner leave denial, and ownership transfer", async () => {

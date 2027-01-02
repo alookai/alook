@@ -35,6 +35,12 @@ import { jsonTextSet } from "../json-set";
 import type { AccountReadStateRevisionByUser } from "./read-state";
 import { advanceReadStateRevisionsForUsersBuilder, humanUserExistsCondition } from "./read-state-revision";
 import { findReferencedAttachmentMediaKeys } from "./reliability";
+import {
+  buildDisableSchedulesForMessageOrChannelStatement,
+  listCandidateBotIdsForChannelAnchor,
+  listCandidateBotIdsForServer,
+  type DisabledScheduleRef,
+} from "./schedule-cleanup";
 import { isNotSystemMessageSql } from "./system-message-sql";
 
 export type SoftDeleteMessageInput = {
@@ -53,6 +59,7 @@ export type SoftDeleteMessageResult = {
   readStateRevisions: AccountReadStateRevisionByUser[];
   orphanedR2Keys: string[];
   unfollowedBots?: Array<{ botId: string; ownerUserId: string }>;
+  disabledSchedules?: DisabledScheduleRef[];
 };
 
 function buildPruneUnfollowedBotsStatement(
@@ -199,6 +206,8 @@ async function softDeleteMessageAttempt(
       )),
     db
       .select({
+        serverId: communityChannel.serverId,
+        parentChannelId: communityChannel.parentChannelId,
         parentMessageId: communityChannel.parentMessageId,
         parentType: parentChannel.type,
       })
@@ -207,6 +216,15 @@ async function softDeleteMessageAttempt(
       .where(eq(communityChannel.id, input.channelId))
       .limit(1),
   ]);
+  const channelMeta = channelMetaRows[0];
+  const candidateBotIds = channelMeta
+    ? channelMeta.serverId !== null
+      ? await listCandidateBotIdsForServer(db, channelMeta.serverId)
+      : await listCandidateBotIdsForChannelAnchor(
+          db,
+          channelMeta.parentChannelId ?? input.channelId,
+        )
+    : [];
   const ownerByFollowingBotId = new Map<string, string>();
   for (const row of followingMarkBotRows) {
     if (row.ownerUserId) ownerByFollowingBotId.set(row.botId, row.ownerUserId);
@@ -619,6 +637,14 @@ async function softDeleteMessageAttempt(
       : []),
     clearKernelCursorUnread,
   ];
+  const disableSchedulesStmt = candidateBotIds.length > 0
+    ? buildDisableSchedulesForMessageOrChannelStatement(db, {
+        botIds: candidateBotIds,
+        messageId: input.messageId,
+        channelId: childThreadId,
+        guard: messageDeletedGuard,
+      })
+    : null;
   const hasImpacted = impactedUserIds.length > 0;
   const uniqueThreadImpacted = childThreadId ? [...new Set(threadImpactedUserIds)] : [];
   const revisionIndex = 0;
@@ -627,6 +653,9 @@ async function softDeleteMessageAttempt(
   const channelUpdateIndex = deleteChildThread ? baseOffset + 1 : baseOffset;
   const softDeleteIndex = channelUpdateIndex + 1;
   const pruneFollowIndex = followingBotIds.length > 0 ? softDeleteIndex + 7 : -1;
+  const disableSchedulesIndex = disableSchedulesStmt
+    ? softDeleteIndex + 1 + postSoftDeleteCleanup.length
+    : -1;
 
   const results = (await db.batch([
     ...(hasImpacted
@@ -648,6 +677,7 @@ async function softDeleteMessageAttempt(
     updateChannel,
     softDeleteRow,
     ...postSoftDeleteCleanup,
+    ...(disableSchedulesStmt ? [disableSchedulesStmt] : []),
   ] as any)) as unknown[];
 
   const updatedRows = results[softDeleteIndex] as Array<{ id: string; deletedAt: string | null }>;
@@ -661,6 +691,9 @@ async function softDeleteMessageAttempt(
     : [];
   const prunedFollowRows = pruneFollowIndex >= 0
     ? (results[pruneFollowIndex] as Array<{ botId: string }>)
+    : [];
+  const disabledSchedules = disableSchedulesIndex >= 0
+    ? ((results[disableSchedulesIndex] as DisabledScheduleRef[] | undefined) ?? [])
     : [];
   const revisions = hasImpacted
     ? (results[revisionIndex] as Array<{ userId: string; revision: number }>)
@@ -744,5 +777,6 @@ async function softDeleteMessageAttempt(
       const ownerUserId = ownerByFollowingBotId.get(botId);
       return ownerUserId ? [{ botId, ownerUserId }] : [];
     }),
+    ...(disabledSchedules.length > 0 ? { disabledSchedules } : {}),
   };
 }

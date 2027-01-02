@@ -1373,9 +1373,10 @@ describe("community/channels core & presence routes", () => {
       deleted: true,
       cleanupKeys: [],
       readStateRevisions: [],
+      disabledSchedules: [{ ownerUserId: "human_1", eventId: "ev_thr_1" }],
     })
 
-    // 1. Human owner deletes owner-bot DM sidechat -> pushes sidechat:deleted to ownedBot.machineId
+    // 1. Human owner deletes owner-bot DM sidechat -> pushes sidechat:deleted and syncs schedules
     q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(dmThreadCtx())
     q.communityDm.getDMPeer.mockResolvedValueOnce({ otherUserId: "bot_1" })
     q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot_1", isActive: true, machineId: "cm_1" })
@@ -1387,8 +1388,20 @@ describe("community/channels core & presence routes", () => {
       })
       return Response.json({ sent: 1 })
     })
-    const humanRes = await req.human("DELETE", "/api/community/channels/thr_dm_1", { env: makeEnv(wsFetch) })
+    const pendingWaitUntil: Promise<unknown>[] = []
+    const humanRes = await req.human("DELETE", "/api/community/channels/thr_dm_1", {
+      env: makeEnv(wsFetch),
+      execCtx: {
+        waitUntil: (p: Promise<unknown>) => { pendingWaitUntil.push(p) },
+        passThroughOnException: () => undefined,
+      } as unknown as ExecutionContext,
+    })
+    await Promise.all(pendingWaitUntil)
     expect(humanRes.status).toBe(204)
+    expect(wsCalls).toContainEqual({
+      url: expect.stringContaining("/owner-schedule/human_1/sync-alarm"),
+      body: { ownerUserId: "human_1", eventId: "ev_thr_1", reason: "updated" },
+    })
     expect(wsCalls).toContainEqual({
       url: expect.stringContaining("/community-machine/by-id/cm_1/push"),
       body: { type: "sidechat:deleted", botId: "bot_1", channelId: "thr_dm_1" },

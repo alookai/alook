@@ -788,7 +788,9 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
 
     const pushedBatches: Array<{ machineId: string; launchIds: string[] }> = []
     const auditBatches: BotAuditWakeBroadcastEvent[][] = []
-    const scheduleBatches: Array<Array<{ ownerUserId: string; eventId: string; reason: "run_updated" }>> = []
+    const scheduleBatches: Array<
+      Array<{ ownerUserId: string; eventId: string; reason: "run_updated" | "updated" }>
+    > = []
     const bgTasks: Promise<unknown>[] = []
 
     const res = await resyncBotPrivateInboxForBots(
@@ -1630,6 +1632,104 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = 'ch_1'").run()
       const archEv = await enqueuePageEv("pg-arch-1")
       expect((await dispatchBotPrivateInboxEvent(db, pushOk, archEv)).outcome).toBe("blocked_access")
+    },
+  )
+
+  it(
+    "auto-disables schedule on source_message_deleted while keeping source_message_inaccessible armed",
+    async () => {
+      const baseMs = 1_700_050_000_000
+      const getEventNextRun = (id: string) =>
+        sqlite
+          .prepare("SELECT next_run_at_ms, version FROM community_schedule_event WHERE id = ?")
+          .get(id) as { next_run_at_ms: number | null; version: number } | undefined
+
+      // 1. Deleted source message clears next_run_at_ms, emits reason="updated", increments disabled count
+      const deletedSched = await createSchedule("Deleted Anchor Daily", {
+        recurrence: { freq: "daily", interval: 1 },
+        startAtMs: baseMs,
+      })
+      const [delClaimed] = await communitySchedule.claimDueEventOccurrences(db, [deletedSched], baseMs + 1_000)
+      expect(getEventNextRun(deletedSched.id)?.next_run_at_ms).not.toBeNull()
+      sqlite.prepare("UPDATE community_message SET deleted_at = ? WHERE id = 'msg_1'").run(NOW_ISO)
+
+      const delChanges: Array<{ ownerUserId: string; eventId: string; reason: string }> = []
+      const delRes = await dispatchBotPrivateInboxEventsBatch(db, pushOk, [delClaimed!.inboxEvent!], {
+        notifyScheduleChangesBatch: async (chs) => {
+          delChanges.push(...chs)
+        },
+      })
+      expect(delRes).toEqual({
+        attempted: 1,
+        dispatched: 0,
+        blocked: 1,
+        dispatchedBotIds: [],
+        disabledScheduleCount: 1,
+      })
+      expect(getEventNextRun(deletedSched.id)?.next_run_at_ms).toBeNull()
+      expect(delChanges).toEqual([
+        { ownerUserId: "owner_1", eventId: deletedSched.id, reason: "updated" },
+      ])
+      expect(getInboxStatus(delClaimed!.inboxEvent!.id)).toEqual({
+        status: "failed",
+        last_error: "source_message_deleted",
+      })
+
+      // 2. Re-anchor race guard: stale pending run for old deleted msg does NOT disable rebound live schedule
+      sqlite.prepare("UPDATE community_message SET deleted_at = NULL WHERE id = 'msg_1'").run()
+      sqlite.prepare(
+        `INSERT INTO community_message (id, author_id, content, channel_id, seq, created_at)
+         VALUES ('msg_rebound', 'owner_1', 'live', 'ch_1', 2, ?)`,
+      ).run(NOW_ISO)
+      const reboundSched = await createSchedule("Rebound Daily", {
+        recurrence: { freq: "daily", interval: 1 },
+        startAtMs: baseMs + 5_000,
+        sourceMessageId: "msg_1",
+      })
+      const [reboundClaimed] = await communitySchedule.claimDueEventOccurrences(
+        db,
+        [reboundSched],
+        baseMs + 6_000,
+      )
+      const armedAfterClaim = getEventNextRun(reboundSched.id)!.next_run_at_ms
+      expect(armedAfterClaim).not.toBeNull()
+      // Rebind schedule to live msg_rebound, then delete old msg_1
+      sqlite.prepare("UPDATE community_schedule_event SET source_message_id = 'msg_rebound' WHERE id = ?")
+        .run(reboundSched.id)
+      sqlite.prepare("UPDATE community_message SET deleted_at = ? WHERE id = 'msg_1'").run(NOW_ISO)
+      await dispatchBotPrivateInboxEventsBatch(db, pushOk, [reboundClaimed!.inboxEvent!])
+      expect(getEventNextRun(reboundSched.id)?.next_run_at_ms).toBe(armedAfterClaim)
+
+      // 3. Recoverable source_message_inaccessible leaves next_run_at_ms armed and emits reason="run_updated"
+      sqlite.prepare("UPDATE community_message SET deleted_at = NULL WHERE id = 'msg_1'").run()
+      const inaccSched = await createSchedule("Inaccessible Daily", {
+        recurrence: { freq: "daily", interval: 1 },
+        startAtMs: baseMs + 10_000,
+      })
+      const [inaccClaimed] = await communitySchedule.claimDueEventOccurrences(
+        db,
+        [inaccSched],
+        baseMs + 11_000,
+      )
+      const inaccNextRun = getEventNextRun(inaccSched.id)!.next_run_at_ms
+      setBotMode("read_only")
+      const inaccChanges: Array<{ ownerUserId: string; eventId: string; reason: string }> = []
+      const inaccRes = await dispatchBotPrivateInboxEventsBatch(db, pushOk, [inaccClaimed!.inboxEvent!], {
+        notifyScheduleChangesBatch: async (chs) => {
+          inaccChanges.push(...chs)
+        },
+      })
+      setBotMode("read_write")
+      expect(inaccRes).toEqual({
+        attempted: 1,
+        dispatched: 0,
+        blocked: 1,
+        dispatchedBotIds: [],
+      })
+      expect(getEventNextRun(inaccSched.id)?.next_run_at_ms).toBe(inaccNextRun)
+      expect(inaccChanges).toEqual([
+        { ownerUserId: "owner_1", eventId: inaccSched.id, reason: "run_updated" },
+      ])
     },
   )
 })

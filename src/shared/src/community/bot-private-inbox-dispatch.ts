@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
 import { BOT_PRIVATE_INBOX_RESYNC_MAX_PER_BOT } from "./bot-private-inbox"
-import type { ChannelRef, HostCommand } from "./cli-contract"
+import type { ChannelRef } from "./cli-contract"
 import { formatCanonicalRef } from "./cli-contract"
 import type { Database } from "../db"
 import { runBatchDynamic } from "../db/batch"
@@ -19,10 +19,15 @@ import * as communityBotWebhook from "../db/queries/community/bot-webhook"
 import * as communityMessage from "../db/queries/community/message"
 import * as communityNotificationEligibility from "../db/queries/community/notification-eligibility"
 import * as communitySchedule from "../db/queries/community/schedule"
+import * as communityScheduleCleanup from "../db/queries/community/schedule-cleanup"
 import { buildChannelIdAuthQuery } from "./kernel/authorize"
 import { evaluateResolvedAuthRow, type RawAuthChannelRow } from "./kernel/authorize-eval"
-import { resolveModelConfig } from "./bot-model"
-import { makeRuntimeConfig } from "../runtime-config"
+import {
+  buildAgentEventCommand,
+  buildScheduleAuditPayload,
+  buildWebhookOrPageAuditPayload,
+  type AgentEventCommand,
+} from "./bot-private-inbox-payloads"
 import { buildScheduleEventPrompt, utf8ByteLength } from "./schedule"
 import { resolvePageCreatorBot, resolvePageInteractiveAccess } from "./doc-storage"
 import { isStoredChannelType, type StoredChannelType } from "../lib/community-roles"
@@ -34,10 +39,9 @@ export const STATUS_COMMIT_MAX_STATEMENTS = 50
 export const PRIVATE_INBOX_PUSH_BATCH_MAX_COMMANDS = 64
 export const PRIVATE_INBOX_PUSH_BATCH_MAX_BYTES = 512 * 1024
 
-type AgentEventCommand = Extract<HostCommand, { type: "agent:event" }>
-type ScheduleChange = { ownerUserId: string; eventId: string; reason: "run_updated" }
+type ScheduleChangeReason = "run_updated" | "updated"
+type ScheduleChange = { ownerUserId: string; eventId: string; reason: ScheduleChangeReason }
 type BotWakeCtx = Awaited<ReturnType<typeof communityBot.getBotWakeContext>>
-type ReadyBotCtx = Extract<BotWakeCtx, { state: "ready" }>
 type SurfacePair = { key: string; channelId: string; botUserId: string }
 
 type SurfaceResolution = {
@@ -55,7 +59,7 @@ export type PushAgentEventFn = (
 export type NotifyScheduleChangeFn = (
   ownerUserId: string,
   eventId: string,
-  reason: "run_updated",
+  reason: ScheduleChangeReason,
 ) => Promise<void>
 
 export interface BotAuditWakeBroadcastEvent {
@@ -91,82 +95,6 @@ export interface DispatchPrivateInboxOpts {
 export interface DispatchPrivateInboxResult {
   outcome: "dispatched" | "pending" | "blocked_access" | "failed" | "ignored"
   event: StoredBotPrivateInboxEvent
-}
-
-function buildAgentEventCommand(
-  botCtx: ReadyBotCtx,
-  launchId: string,
-  prompt: string,
-): AgentEventCommand {
-  return {
-    type: "agent:event",
-    agentId: botCtx.botUserId,
-    config: makeRuntimeConfig({
-      runtime: botCtx.runtime,
-      model: resolveModelConfig(botCtx.modelName),
-      reasoningEffort: botCtx.reasoningEffort ?? undefined,
-      runtimeConfigRevision: botCtx.runtimeConfigRevision,
-      agentName: botCtx.name,
-      agentHandle: `@${formatHandle(botCtx.name, botCtx.discriminator)}`,
-    }),
-    launchId,
-    prompt,
-  }
-}
-
-function buildWebhookOrPageAuditPayload(
-  event: StoredBotPrivateInboxEvent,
-  webhook: communityBotWebhook.StoredBotWebhook | null,
-): WakeTriggerPayload {
-  const triggerName = (
-    event.sourceKind === "page"
-      ? event.chatLabel?.trim() || "Alook Page"
-      : webhook?.name.trim() || "Trigger"
-  ).slice(0, 120)
-  const provider = (
-    event.sourceKind === "page" ? "alook-page" : webhook?.provider || "generic"
-  ).slice(0, 64)
-  const eventType = (event.eventType.trim() || "event").slice(0, 120)
-  const summary = (event.summary.trim() || eventType || "Trigger event").slice(0, 240)
-  const imPlatform =
-    webhook !== null &&
-    webhook.category === "im" &&
-    (webhook.provider === "telegram" ||
-      webhook.provider === "feishu" ||
-      webhook.provider === "lark" ||
-      webhook.provider === "slack" ||
-      webhook.provider === "wechat")
-      ? webhook.provider === "feishu" && webhook.config.region === "global"
-        ? "lark"
-        : webhook.provider
-      : null
-  if (imPlatform) {
-    return {
-      reason: "im",
-      triggerId: event.sourceId,
-      triggerName,
-      platform: imPlatform,
-      senderLabel: (event.senderLabel?.trim() || event.senderId?.trim() || "Unknown sender").slice(0, 120),
-      ...(event.chatLabel?.trim() ? { chatLabel: event.chatLabel.trim().slice(0, 120) } : {}),
-      summary,
-    }
-  }
-  return { reason: "webhook", triggerId: event.sourceId, triggerName, provider, eventType, summary }
-}
-
-function buildScheduleAuditPayload(
-  run: communitySchedule.StoredScheduleRun,
-  channelRef: ChannelRef | null,
-  seq: number | null,
-): WakeTriggerPayload {
-  return {
-    reason: "schedule",
-    scheduleId: run.eventId,
-    runId: run.id,
-    title: (run.titleSnapshot.trim() || "Scheduled task").slice(0, 200),
-    ...(channelRef ? { channel: channelRef } : {}),
-    ...(typeof seq === "number" && seq > 0 ? { seq } : {}),
-  }
 }
 
 const DENIED_SURFACE: SurfaceResolution = {
@@ -570,11 +498,17 @@ async function dispatchPrivateInboxCore(
   const statusGroups: Array<readonly BatchItem<"sqlite">[]> = []
   const results = new Array<DispatchPrivateInboxResult>(events.length)
   const scheduleChanges = new Map<string, ScheduleChange>()
-  const addScheduleChange = (ownerUserId: string, eventId: string) => {
-    scheduleChanges.set(`${ownerUserId}\0${eventId}`, {
+  const addScheduleChange = (
+    ownerUserId: string,
+    eventId: string,
+    reason: ScheduleChangeReason = "run_updated",
+  ) => {
+    const key = `${ownerUserId}\0${eventId}`
+    const prev = scheduleChanges.get(key)
+    scheduleChanges.set(key, {
       ownerUserId,
       eventId,
-      reason: "run_updated",
+      reason: prev?.reason === "updated" || reason === "updated" ? "updated" : "run_updated",
     })
   }
   const setInboxResult = (
@@ -583,13 +517,18 @@ async function dispatchPrivateInboxCore(
     outcome: DispatchPrivateInboxResult["outcome"],
     patch: Parameters<typeof communityBotPrivateInbox.buildUpdatePrivateInboxEventStatusStatement>[2],
     runStatement?: BatchItem<"sqlite">,
+    extraStatement?: BatchItem<"sqlite">,
   ) => {
     const inboxStmt = communityBotPrivateInbox.buildUpdatePrivateInboxEventStatusStatement(
       db,
       event.id,
       patch,
     )
-    statusGroups.push(runStatement ? [runStatement, inboxStmt] : [inboxStmt])
+    statusGroups.push([
+      ...(runStatement ? [runStatement] : []),
+      inboxStmt,
+      ...(extraStatement ? [extraStatement] : []),
+    ])
     results[index] = {
       outcome,
       event: {
@@ -633,20 +572,30 @@ async function dispatchPrivateInboxCore(
         runStatus: "blocked_access" | "pending",
         inboxStatus: "failed" | "pending",
         reason: string,
+        disableSchedule = false,
       ) => {
         const runStmt = communitySchedule.buildUpdatePendingRunStatusStatement(db, run.id, {
           status: runStatus,
           lastError: reason,
           updatedAtMs: nowMs,
         })
+        const disableStmt = disableSchedule
+          ? communityScheduleCleanup.buildDisableScheduleEventBySourceMessageStatement(db, {
+              eventId: run.eventId,
+              ownerUserId: run.ownerUserId,
+              sourceMessageId: run.sourceMessageId,
+              nowMs,
+            })
+          : undefined
         setInboxResult(
           index,
           event,
           runStatus,
           { status: inboxStatus, lastError: reason, onlyIfStatus: "pending" },
           runStmt,
+          disableStmt,
         )
-        addScheduleChange(run.ownerUserId, run.eventId)
+        addScheduleChange(run.ownerUserId, run.eventId, disableSchedule ? "updated" : "run_updated")
       }
 
       const botCtx = botCtxMap.get(run.botUserId) ?? { state: "bot_missing" as const }
@@ -661,7 +610,7 @@ async function dispatchPrivateInboxCore(
       }
       const msg = wakeMessagesById.get(run.sourceMessageId)
       if (!msg) {
-        markScheduleFailure("blocked_access", "failed", "source_message_deleted")
+        markScheduleFailure("blocked_access", "failed", "source_message_deleted", true)
         continue
       }
       const surface = surfaceByKey.get(`${msg.channelId}\0${run.botUserId}`)
@@ -902,12 +851,21 @@ export async function dispatchBotPrivateInboxEventsBatch(
   pushAgentEvent: PushAgentEventFn,
   events: readonly StoredBotPrivateInboxEvent[],
   opts: DispatchPrivateInboxOpts = {},
-): Promise<{ attempted: number; dispatched: number; blocked: number; dispatchedBotIds: string[] }> {
-  if (events.length === 0) return { attempted: 0, dispatched: 0, blocked: 0, dispatchedBotIds: [] }
+): Promise<{
+  attempted: number
+  dispatched: number
+  blocked: number
+  dispatchedBotIds: string[]
+  disabledScheduleCount?: number
+}> {
+  if (events.length === 0) {
+    return { attempted: 0, dispatched: 0, blocked: 0, dispatchedBotIds: [] }
+  }
   const results = await dispatchPrivateInboxCore(db, pushAgentEvent, events, opts)
   let attempted = 0
   let dispatched = 0
   let blocked = 0
+  let disabledScheduleCount = 0
   const dispatchedBotIds = new Set<string>()
   for (const r of results) {
     opts.onEventOutcome?.(r.event, r.outcome)
@@ -917,9 +875,18 @@ export async function dispatchBotPrivateInboxEventsBatch(
       dispatchedBotIds.add(r.event.botUserId)
     } else if (r.outcome === "blocked_access") {
       blocked += 1
+      if (r.event.sourceKind === "schedule" && r.event.lastError === "source_message_deleted") {
+        disabledScheduleCount += 1
+      }
     }
   }
-  return { attempted, dispatched, blocked, dispatchedBotIds: [...dispatchedBotIds] }
+  return {
+    attempted,
+    dispatched,
+    blocked,
+    dispatchedBotIds: [...dispatchedBotIds],
+    ...(disabledScheduleCount > 0 ? { disabledScheduleCount } : {}),
+  }
 }
 
 export async function resyncBotPrivateInboxForBots(
@@ -928,8 +895,16 @@ export async function resyncBotPrivateInboxForBots(
   ownerUserId: string,
   botIds: readonly string[],
   opts: DispatchPrivateInboxOpts & { limitPerBot?: number } = {},
-): Promise<{ attempted: number; dispatched: number; blocked: number; dispatchedBotIds: string[] }> {
-  if (botIds.length === 0) return { attempted: 0, dispatched: 0, blocked: 0, dispatchedBotIds: [] }
+): Promise<{
+  attempted: number
+  dispatched: number
+  blocked: number
+  dispatchedBotIds: string[]
+  disabledScheduleCount?: number
+}> {
+  if (botIds.length === 0) {
+    return { attempted: 0, dispatched: 0, blocked: 0, dispatchedBotIds: [] }
+  }
   const limit = opts.limitPerBot ?? BOT_PRIVATE_INBOX_RESYNC_MAX_PER_BOT
   const uniqueBotIds = [...new Set(botIds)]
 

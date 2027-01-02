@@ -37,6 +37,7 @@ import {
 } from "../../services/conversation-entry"
 import { getActorEgress } from "../../services/actor-egress"
 import { pushBotEventToMachine } from "../../services/bot-push"
+import { deferDisabledScheduleAlarms } from "../../services/daemon-im-audit"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastReadStateRevisions,
@@ -541,6 +542,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
     if (!result.deleted) return apiError(c, 404, "channel_not_found", "channel not found")
 
     const execCtx = tryGetExecutionCtx(c)
+    await deferDisabledScheduleAlarms(c.env, result.disabledSchedules, execCtx)
     await cleanupOrEnqueueCommunityMedia(db, c.env.COMMUNITY_MEDIA, execCtx, {
       keys: result.cleanupKeys,
       warning: { event: "channel_delete_media_cleanup_failed", fields: { channelId } },

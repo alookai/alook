@@ -68,6 +68,7 @@ export * as billing from "./queries/billing";
 export * as communityFeedback from "./queries/community/feedback";
 export * as communityPage from "./queries/community/page";
 export * as communitySchedule from "./queries/community/schedule";
+export * as communityScheduleCleanup from "./queries/community/schedule-cleanup";
 export * as communityScheduleHydration from "./queries/community/schedule-hydration";
 export * as communityBotPrivateInbox from "./queries/community/bot-private-inbox";
 export * as communityBotWebhook from "./queries/community/bot-webhook";

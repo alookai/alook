@@ -16,8 +16,10 @@ vi.mock("@alook/shared/bot-private-inbox-dispatch", async (importOriginal) => {
 
 import {
   broadcastBotAuditEvent,
+  deferDisabledScheduleAlarms,
   resyncSystemPrivateInboxForBots,
   syncOwnerScheduleAlarm,
+  syncOwnerScheduleAlarmsBatch,
 } from "./daemon-im-audit"
 
 const makeEnv = (fetchMock: ReturnType<typeof vi.fn>) =>
@@ -177,5 +179,59 @@ describe("daemon-im-audit service", () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
     await expect(capturedOpts.broadcastBotAuditEventsBatch!(many)).rejects.toThrow("net reset")
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("caps syncOwnerScheduleAlarmsBatch concurrency at <= 4 across >6 owners and honors waitUntil", async () => {
+    let inFlight = 0
+    let peakInFlight = 0
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => {
+      inFlight += 1
+      peakInFlight = Math.max(peakInFlight, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      inFlight -= 1
+      return new Response(null, { status: 200 })
+    })
+    const env = makeEnv(fetchMock)
+
+    await syncOwnerScheduleAlarmsBatch(env, [])
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    const changes = Array.from({ length: 10 }, (_, idx) => ({
+      ownerUserId: `owner_${idx}`,
+      eventId: `ev_${idx}`,
+      reason: "updated" as const,
+    }))
+    await syncOwnerScheduleAlarmsBatch(env, [
+      ...changes,
+      { ownerUserId: "owner_0", eventId: "ev_0_extra", reason: "updated" },
+      { ownerUserId: "owner_0", eventId: "ev_0", reason: "updated" },
+    ])
+    expect(fetchMock).toHaveBeenCalledTimes(10)
+    expect(peakInFlight).toBeLessThanOrEqual(4)
+    expect(peakInFlight).toBeGreaterThanOrEqual(2)
+
+    fetchMock.mockClear()
+    await deferDisabledScheduleAlarms(env, undefined)
+    await deferDisabledScheduleAlarms(env, [])
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    const pending: Promise<unknown>[] = []
+    await deferDisabledScheduleAlarms(
+      env,
+      [{ ownerUserId: "owner_1", eventId: "ev_1" }],
+      { waitUntil: (p) => { pending.push(p) } },
+    )
+    expect(pending).toHaveLength(1)
+    await Promise.all(pending)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body))).toEqual({
+      ownerUserId: "owner_1",
+      eventId: "ev_1",
+      reason: "updated",
+    })
+
+    fetchMock.mockClear()
+    await deferDisabledScheduleAlarms(env, [{ ownerUserId: "owner_2", eventId: "ev_2" }])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })

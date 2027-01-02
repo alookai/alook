@@ -13,18 +13,25 @@ import { jsonTextSet } from "../json-set";
 import {
   type AccountReadStateRevisionByUser,
 } from "./read-state";
+import {
+  buildDisableSchedulesForMessageOrChannelStatement,
+  listCandidateBotIdsForServer,
+  type DisabledScheduleRef,
+} from "./schedule-cleanup";
 
 export type DeleteForumPostInput = {
   openerId: string;
   openerSeq: number;
   forumChannelId: string;
   childChannelId: string;
+  serverId?: string | null;
 };
 
 export type DeleteForumPostResult = {
   /** False only when a concurrently-resolved delete committed first. */
   deleted: boolean;
   readStateRevisions: AccountReadStateRevisionByUser[];
+  disabledSchedules?: DisabledScheduleRef[];
 };
 
 // The route authorizes the opener/forum/child tuple. Every mutation is guarded
@@ -92,7 +99,21 @@ async function deleteForumPostAttempt(
         ),
       )),
   ] as const;
-  const [impactedPointers, impactedMentions] = await Promise.all(impactedHumanQueries);
+  const [impactedPointers, impactedMentions, resolvedServerRows] = await Promise.all([
+    impactedHumanQueries[0],
+    impactedHumanQueries[1],
+    input.serverId !== undefined
+      ? Promise.resolve([{ serverId: input.serverId }])
+      : db
+          .select({ serverId: communityChannel.serverId })
+          .from(communityChannel)
+          .where(eq(communityChannel.id, input.forumChannelId))
+          .limit(1),
+  ]);
+  const forumServerId = resolvedServerRows[0]?.serverId ?? null;
+  const candidateBotIds = forumServerId
+    ? await listCandidateBotIdsForServer(db, forumServerId)
+    : [];
   const currentImpactedUserIds = impactedHumanQueries[0].union(impactedHumanQueries[1]).as("current_impacted_humans");
   const impactedUserIds = [...new Set([
     ...impactedPointers,
@@ -203,8 +224,18 @@ async function deleteForumPostAttempt(
     ))
     .returning({ id: communityMessage.id });
 
+  const disableSchedulesStmt = candidateBotIds.length > 0
+    ? buildDisableSchedulesForMessageOrChannelStatement(db, {
+        botIds: candidateBotIds,
+        messageId: input.openerId,
+        channelId: input.childChannelId,
+        guard: sql<boolean>`NOT ${openerStillExists}`,
+      })
+    : null;
+
   const revisionIndex = 0;
   const deleteIndex = impactedUserIds.length > 0 ? 3 : 2;
+  const disableSchedulesIndex = disableSchedulesStmt ? deleteIndex + 1 : -1;
   const results = (await db.batch([
     ...(impactedUserIds.length > 0
       ? [
@@ -219,10 +250,14 @@ async function deleteForumPostAttempt(
     repairOrClearReadStates,
     updateForum,
     deleteOpener,
+    ...(disableSchedulesStmt ? [disableSchedulesStmt] : []),
   ] as any)) as unknown[];
   const deletedRows = results[deleteIndex] as Array<{ id: string }>;
   const revisions = impactedUserIds.length > 0
     ? results[revisionIndex] as Array<{ userId: string; revision: number }>
+    : [];
+  const disabledSchedules = disableSchedulesIndex >= 0
+    ? ((results[disableSchedulesIndex] as DisabledScheduleRef[] | undefined) ?? [])
     : [];
 
   const deleted = deletedRows.length > 0;
@@ -244,5 +279,6 @@ async function deleteForumPostAttempt(
   return {
     deleted,
     readStateRevisions: deleted ? revisions : [],
+    ...(deleted && disabledSchedules.length > 0 ? { disabledSchedules } : {}),
   };
 }
