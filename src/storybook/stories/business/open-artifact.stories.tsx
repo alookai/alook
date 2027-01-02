@@ -1,7 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { http } from "msw"
 import { useState } from "react"
 import { expect, fn, userEvent, waitFor } from "storybook/test"
 import { AccountFixtures } from "../../preview/business-fixtures"
+import { communityJson } from "../../preview/community-response"
 import festiveLights from "@/components/brand/festive-lights.module.css"
 import { Message } from "@/components/community/messages/message"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
@@ -814,5 +816,159 @@ export const ShipmasToolbarConcentricity: Story = {
         await expect(parseFloat(cs.borderTopWidth)).toBeLessThanOrEqual(1)
       }
     }
+  },
+}
+
+const longTocDocPage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-page-doc-long-toc",
+  type: "docs",
+  title: "Multi-Client Sync & Scroll Spec",
+}
+
+const longTocMarkdown = [
+  "# Multi-Client Sync & Scroll Spec",
+  ...Array.from({ length: 18 }, (_, i) => [
+    "",
+    i % 2 === 1
+      ? `### ${i + 1}. Subsection Contract & Mobile Safe Area (${i + 1})`
+      : `## ${i + 1}. Section Overview & Scroll Bounds (${i + 1})`,
+    "",
+    `Notes covering section ${i + 1}.`,
+  ]).flat(),
+].join("\n")
+
+const longTocAst = stripLeadingMatchingTitleHeading(
+  markdownToDocJson(longTocMarkdown),
+  longTocDocPage.title,
+)
+const longTocHeadings = extractDocHeadings(longTocAst)
+
+const longTocHandler = http.get("*/api/community/pages/storybook-page-doc-long-toc/doc", () =>
+  communityJson({
+    id: longTocDocPage.id,
+    type: "docs",
+    title: longTocDocPage.title,
+    markdown: longTocMarkdown,
+    doc: longTocAst,
+    headings: longTocHeadings,
+    etag: "etag_long_toc",
+    updatedAt: "2027-01-02T09:00:00.000Z",
+    canEdit: true,
+    canManageShare: true,
+  }),
+)
+
+async function assertTocPopoverBoundedAndScrollable() {
+  const trigger = await waitFor(() => {
+    const el = document.querySelector<HTMLButtonElement>(`[data-testid="${tid.docTocTrigger}"]`)
+    if (!el) throw new Error("TOC trigger not ready")
+    return el
+  }, { timeout: 8000 })
+  await userEvent.click(trigger)
+
+  const popover = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>('[data-slot="popover-content"]')
+    if (!el) throw new Error("TOC popover not open")
+    return el
+  })
+  const vp = popover.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+  await expect(vp).not.toBeNull()
+  await expect(vp!.scrollHeight).toBeGreaterThan(vp!.clientHeight + 80)
+
+  await waitFor(async () => {
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth + 1)
+    const popRect = popover.getBoundingClientRect()
+    await expect(vp!.getBoundingClientRect().bottom).toBeLessThanOrEqual(popRect.bottom + 1)
+  })
+
+  vp!.scrollTop = vp!.scrollHeight
+  vp!.dispatchEvent(new Event("scroll"))
+  await expect(vp!.scrollTop).toBeGreaterThan(0)
+  const items = popover.querySelectorAll<HTMLButtonElement>("li button")
+  await expect(items).toHaveLength(18)
+  const settledPopRect = popover.getBoundingClientRect()
+  const lastRect = items[17]!.getBoundingClientRect()
+  await expect(lastRect.bottom).toBeLessThanOrEqual(settledPopRect.bottom + 2)
+  await expect(lastRect.top).toBeGreaterThanOrEqual(settledPopRect.top)
+}
+
+export const DocTocPopoverMobileDark: Story = {
+  globals: { theme: "dark", viewport: { value: "mobile1" } },
+  parameters: { layout: "fullscreen", msw: { handlers: [longTocHandler] } },
+  render: () => <OpenSheetExample page={longTocDocPage} />,
+  play: async () => {
+    await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark")
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+    await assertTocPopoverBoundedAndScrollable()
+  },
+}
+
+export const DocTocPopoverDesktopLight125: Story = {
+  parameters: { layout: "fullscreen", msw: { handlers: [longTocHandler] } },
+  render: () => <OpenSheetExample page={longTocDocPage} />,
+  play: async () => {
+    await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("light")
+    const prevFontSize = document.documentElement.style.fontSize
+    document.documentElement.style.fontSize = "20px"
+    try {
+      await assertTocPopoverBoundedAndScrollable()
+    } finally {
+      document.documentElement.style.fontSize = prevFontSize
+    }
+  },
+}
+
+const rail36Markdown = [
+  "# Platform Engineering Handbook",
+  ...Array.from({ length: 36 }, (_, i) => [
+    "",
+    i % 3 === 1
+      ? `### ${i + 1}. Detailed Sub-Section Contract & Mobile Boundary (${i + 1})`
+      : `## ${i + 1}. System Module Overview & Scroll Invariants (${i + 1})`,
+    "",
+    `Invariant details for section ${i + 1}.`,
+  ]).flat(),
+].join("\n")
+
+const rail36Ast = stripLeadingMatchingTitleHeading(
+  markdownToDocJson(rail36Markdown),
+  "Platform Engineering Handbook",
+)
+const rail36Headings = extractDocHeadings(rail36Ast)
+
+export const DocReaderFullscreenTocRailScroll: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => (
+    <div className="flex h-screen flex-col overflow-hidden bg-background">
+      <AlookDocReader
+        title="Platform Engineering Handbook"
+        markdown={rail36Markdown}
+        parsedDoc={rail36Ast}
+        headings={rail36Headings}
+        updatedAt="2027-01-02T09:00:00.000Z"
+        fullscreen
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const nav = await waitFor(() => {
+      const el = canvasElement.querySelector<HTMLElement>("nav[aria-label]")
+      if (!el) throw new Error("Fullscreen TOC rail not mounted")
+      return el
+    })
+    const vp = nav.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    await expect(vp).not.toBeNull()
+    await expect(nav.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight + 1)
+    await expect(vp!.scrollHeight).toBeGreaterThan(vp!.clientHeight + 150)
+
+    vp!.scrollTop = vp!.scrollHeight
+    vp!.dispatchEvent(new Event("scroll"))
+    await expect(vp!.scrollTop).toBeGreaterThan(0)
+    const items = nav.querySelectorAll<HTMLButtonElement>("li button")
+    await expect(items).toHaveLength(36)
+    await expect(items[35]!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      nav.getBoundingClientRect().bottom + 2,
+    )
   },
 }

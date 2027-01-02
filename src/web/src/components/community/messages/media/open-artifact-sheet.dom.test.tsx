@@ -1623,4 +1623,65 @@ describe("OpenArtifactSheet", () => {
     view.unmount()
     resetAnalyticsFoundationForTests()
   })
+
+  it("bounds DocTocPopover with flex ScrollArea, overflow-hidden popover, and leading-snug items", async () => {
+    const md = [
+      "# Long TOC Spec",
+      ...Array.from({ length: 16 }, (_, i) => `\n## Section ${i + 1}\n\nParagraph ${i + 1}.`),
+    ].join("\n")
+    const docAst = stripLeadingMatchingTitleHeading(markdownToDocJson(md), "Long TOC Spec")
+    const headings = extractDocHeadings(docAst)
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
+      id: "pg_long_toc_dom",
+      type: "docs",
+      title: "Long TOC Spec",
+      markdown: md,
+      doc: docAst,
+      headings,
+      etag: "etag_toc_dom",
+      updatedAt: "2027-01-02T09:00:00.000Z",
+      canEdit: true,
+      canManageShare: true,
+    })
+
+    const view = renderCommunity(
+      <OpenArtifactSheet
+        page={{ kind: "alook_page", id: "pg_long_toc_dom", type: "docs", title: "Long TOC Spec" }}
+        open
+        onOpenChange={vi.fn()}
+      />,
+    )
+
+    const tocTrigger = await waitFor(() => screen.getByTestId(tid.docTocTrigger))
+    fireEvent.click(tocTrigger)
+
+    const popover = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-slot="popover-content"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    expect(popover).toHaveClass("overflow-hidden")
+
+    const scrollRoot = popover.querySelector<HTMLElement>('[data-slot="scroll-area"]')
+    const scrollViewport = popover.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    expect(scrollRoot).not.toBeNull()
+    expect(scrollViewport).not.toBeNull()
+    expect(scrollRoot!).toHaveClass("flex", "min-h-0", "flex-col", "max-h-[min(18rem,calc(100dvh-8rem))]")
+    expect(scrollViewport!).toHaveClass("h-auto", "min-h-0", "min-w-0", "flex-auto")
+
+    const buttons = popover.querySelectorAll<HTMLButtonElement>("li button")
+    expect(buttons).toHaveLength(16)
+    expect(buttons[0]!).toHaveClass("leading-snug", "truncate")
+
+    const targetHeading = document.getElementById(headings[0]!.id)
+    expect(targetHeading).not.toBeNull()
+    const scrollIntoView = vi.fn()
+    targetHeading!.scrollIntoView = scrollIntoView
+    fireEvent.click(buttons[0]!)
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="popover-content"]')).toBeNull()
+    })
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" })
+    view.unmount()
+  })
 })

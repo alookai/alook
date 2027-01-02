@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { useEffect, useRef, useState } from "react"
-import { expect, fn } from "storybook/test"
+import { expect, fn, waitFor } from "storybook/test"
 import { AccountFixtures, BusinessFixtures } from "../../preview/business-fixtures"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
 import { PageSharePopover, type PageShareWriterSummary } from "@/components/community/messages/media/page-share-popover"
@@ -76,6 +76,11 @@ const sampleSlashChannels: ChannelRefCandidate[] = [
 
 const sampleSkillAssets: AlookSkillAssetItem[] = [
   {
+    path: "notes.txt",
+    size: 420,
+    contentType: "text/plain",
+  },
+  {
     path: "scripts/collect_prs.py",
     size: 2458,
     contentType: "text/x-python",
@@ -93,6 +98,12 @@ const sampleSkillAssets: AlookSkillAssetItem[] = [
 ]
 
 const sampleSkillPreviewByPath: Record<string, string> = {
+  "notes.txt": [
+    "Weekly Release Notes Checklist",
+    "",
+    "1. Pull merged PRs since the previous tag and group highlights by user impact.",
+    "2. Keep each line concise and avoid exposing internal build paths.",
+  ].join("\n"),
   "scripts/collect_prs.py": [
     '"""Collect merged PRs since last tag."""',
     "import json, subprocess, sys",
@@ -113,8 +124,21 @@ const sampleSkillPreviewByPath: Record<string, string> = {
   "references/style-guide.md": [
     "# Release Notes Style Guide",
     "",
+    "Lead with **user impact** and keep inline tokens like `alook page upload` clear.",
+    "",
+    "## Writing Rules",
+    "",
     "- Start with user benefit.",
     "- Keep each bullet under 18 words.",
+    "",
+    "| Section | Tone |",
+    "| --- | --- |",
+    "| Highlights | Concrete outcome |",
+    "| Fixes | Exact symptom resolved |",
+    "",
+    "```bash",
+    "alook page upload --file ./release-notes.md",
+    "```",
   ].join("\n"),
   "assets/release-template.json": '{\n  "sections": ["Highlights", "Fixes", "Upgrade Notes"]\n}',
 }
@@ -414,8 +438,90 @@ export const MobileSkillSheetCodeFile: Story = {
       mobileTreeOpen={false}
     />
   ),
-  play: async () => {
+  play: async ({ canvasElement }) => {
     await expect(window.innerWidth).toBeLessThanOrEqual(420)
+    const preview = await waitFor(() => {
+      const el = canvasElement.querySelector<HTMLElement>('[data-slot="skill-file-preview"]')
+      if (!el) throw new Error("Code preview not mounted")
+      return el
+    })
+    await expect(preview.getAttribute("data-preview-kind")).toBe("code")
+    await expect(preview.querySelector("pre")).not.toBeNull()
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth + 1)
+  },
+}
+
+export const DesktopSkillSupportingMarkdown: Story = {
+  render: () => (
+    <div className="bg-muted/35 p-4">
+      <SkillSheetShowcase
+        mobile={false}
+        selectedPath="references/style-guide.md"
+        sidebarOpen={true}
+        heightClass="h-165"
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const preview = await waitFor(() => {
+      const el = canvasElement.querySelector<HTMLElement>('[data-slot="skill-file-preview"]')
+      if (!el) throw new Error("Markdown preview not mounted")
+      return el
+    })
+    await expect(preview.getAttribute("data-preview-kind")).toBe("markdown")
+    const header = canvasElement.querySelector<HTMLElement>('[data-slot="skill-asset-header"]')
+    await expect(header).not.toBeNull()
+    await expect(header!.querySelector("h1")?.textContent).toBe("Release Notes Style Guide")
+    await expect(canvasElement.querySelectorAll("article h1")).toHaveLength(1)
+    await expect(preview.querySelector("table")).not.toBeNull()
+    await expect(preview.querySelector("pre")).not.toBeNull()
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth + 1)
+  },
+}
+
+export const MobileSkillSupportingMarkdownDark: Story = {
+  globals: { theme: "dark", viewport: { value: "mobile1" } },
+  render: () => (
+    <SkillSheetShowcase
+      mobile={true}
+      selectedPath="references/style-guide.md"
+      mobileTreeOpen={false}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark")
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+    const preview = await waitFor(() => {
+      const el = canvasElement.querySelector<HTMLElement>('[data-slot="skill-file-preview"]')
+      if (!el) throw new Error("Mobile markdown preview not mounted")
+      return el
+    })
+    await expect(preview.getAttribute("data-preview-kind")).toBe("markdown")
+    await expect(canvasElement.querySelectorAll("article h1")).toHaveLength(1)
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth + 1)
+  },
+}
+
+export const DesktopSkillSupportingText: Story = {
+  render: () => (
+    <div className="bg-muted/35 p-4">
+      <SkillSheetShowcase
+        mobile={false}
+        selectedPath="notes.txt"
+        sidebarOpen={true}
+        heightClass="h-165"
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const preview = await waitFor(() => {
+      const el = canvasElement.querySelector<HTMLElement>('[data-slot="skill-file-preview"]')
+      if (!el) throw new Error("Text preview not mounted")
+      return el
+    })
+    await expect(preview.getAttribute("data-preview-kind")).toBe("text")
+    await expect(preview.querySelector("pre")).toBeNull()
+    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth + 1)
   },
 }
 
@@ -476,4 +582,55 @@ export const SharePopoverOwnerWithWriters: Story = {
       </div>
     </BusinessFixtures>
   ),
+}
+
+const manyShareWriters: PageShareWriterSummary[] = [
+  ...sampleShareWriters,
+  { userId: "user-liam-park", handle: "liam#3104", displayName: "Liam Park", avatarUrl: null },
+  { userId: "user-nora-patel", handle: "nora#4412", displayName: "Nora Patel", avatarUrl: null },
+  { userId: "user-sam-rivera", handle: "sam#5521", displayName: "Sam Rivera", avatarUrl: null },
+  { userId: "user-owen-brooks", handle: "owen#6630", displayName: "Owen Brooks", avatarUrl: null },
+  { userId: "user-hannah-kim", handle: "hannah#7749", displayName: "Hannah Kim", avatarUrl: null },
+  { userId: "user-aria-vance", handle: "aria#8858", displayName: "Aria Vance", avatarUrl: null },
+  { userId: "user-noah-lin", handle: "noah#9967", displayName: "Noah Lin", avatarUrl: null },
+]
+
+export const SharePopoverManyWritersScroll: Story = {
+  render: () => (
+    <BusinessFixtures>
+      <div className="flex h-135 w-full items-start justify-end bg-background p-6">
+        <PageSharePopover
+          pageId={skillPageCard.id}
+          page={skillPageCard}
+          canManageShare={true}
+          preview={{
+            defaultOpen: true,
+            canManageShare: true,
+            publicAccess: true,
+            shareUrl: "https://page.alook.ai/p/release-notes-helper",
+            writers: manyShareWriters,
+          }}
+        />
+      </div>
+    </BusinessFixtures>
+  ),
+  play: async () => {
+    const card = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-slot="page-share-writers"]')
+      if (!el) throw new Error("Writers card not rendered")
+      return el
+    })
+    const vp = card.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    await expect(vp).not.toBeNull()
+    await expect(vp!.scrollHeight).toBeGreaterThan(vp!.clientHeight + 60)
+    await expect(vp!.getBoundingClientRect().bottom).toBeLessThanOrEqual(card.getBoundingClientRect().bottom + 1)
+
+    vp!.scrollTop = vp!.scrollHeight
+    vp!.dispatchEvent(new Event("scroll"))
+    await expect(vp!.scrollTop).toBeGreaterThan(0)
+    const rows = card.querySelectorAll<HTMLElement>('[data-slot="page-share-writer-row"]')
+    await expect(rows).toHaveLength(9)
+    const lastRect = rows[8]!.getBoundingClientRect()
+    await expect(lastRect.bottom).toBeLessThanOrEqual(card.getBoundingClientRect().bottom + 2)
+  },
 }

@@ -4,12 +4,15 @@ import { act, fireEvent, screen, waitFor, within } from "@/test/react-dom-harnes
 import { renderCommunity } from "@/test/community-owner-harness"
 import { DesktopPaneItemContext } from "@/contexts/community/desktop-pane-context"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
+import { clearMermaidSvgCache } from "@/hooks/community/use-message-block-actions"
+import * as streamdownPlugins from "@/lib/streamdown-plugins"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
 import { PageSharePopover } from "@/components/community/messages/media/page-share-popover"
 import * as openArtifact from "@/lib/community/media/open-artifact"
 import * as bundleApi from "@/lib/community/media/page-bundle-api"
 import { tid } from "@/lib/community/testids"
 import { AlookDocSheetSurface } from "./alook-doc-sheet-body"
+import { PageBundleAssetViewer } from "./page-bundle-file-tree"
 
 vi.mock("./alook-doc-editor", () => ({
   AlookDocEditor: ({
@@ -441,11 +444,15 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       .mockResolvedValueOnce({ path: "references/style-guide.md", size: 64, etag: "etag-md-2" })
     fireEvent.click(within(rail).getByRole("button", { name: "style-guide.md" }))
     await waitFor(() => {
-      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Style Guide")
+      const preview = container.querySelector('[data-slot="skill-file-preview"]')
+      expect(preview?.getAttribute("data-preview-kind")).toBe("markdown")
+      expect(preview?.textContent).toContain("Keep it concise.")
     })
-    expect(container.querySelector('[data-slot="skill-asset-header"]')?.textContent).toContain(
-      "Release Notes Helper/references/",
-    )
+    const mdHeader = container.querySelector('[data-slot="skill-asset-header"]') as HTMLElement
+    expect(mdHeader.querySelector("h1")?.textContent).toBe("Style Guide")
+    expect(mdHeader.textContent).toContain("Release Notes Helper/references/style-guide.md")
+    expect(container.querySelectorAll("article h1")).toHaveLength(1)
+    expect(container.querySelector('[data-slot="skill-file-preview"] pre')).toBeNull()
 
     fireEvent.click(screen.getByTestId(tid.docEditButton))
     expect(screen.queryByTestId("mock-doc-editor")).toBeNull()
@@ -572,6 +579,334 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
     await waitFor(() => {
       expect(container.querySelector('[data-slot="skill-metadata-header"]')).not.toBeNull()
       expect(container.querySelector('[data-slot="skill-asset-header"]')).toBeNull()
+    })
+  })
+
+  it("renders supporting .md/.mdx as safe editorial prose, .txt unboxed, and code in CodeBlockView", async () => {
+    clearMermaidSvgCache()
+    const renderMermaid = vi.fn(async () => ({
+      svg: '<svg viewBox="0 0 100 40"><text>Flow</text></svg>',
+    }))
+    const getMermaidSpy = vi.spyOn(streamdownPlugins.mermaid, "getMermaid").mockReturnValue({
+      initialize: vi.fn(),
+      render: renderMermaid,
+    })
+    const typedAssets: bundleApi.PageBundleAssetItem[] = [
+      { path: "references/motion.md", size: 640, contentType: "text/markdown" },
+      { path: "references/guide.mdx", size: 220, contentType: "text/plain" },
+      { path: "references/csharp.md", size: 64, contentType: "text/markdown" },
+      { path: "references/README.MD", size: 96, contentType: "text/plain" },
+      { path: "references/title-only.md", size: 40, contentType: "text/markdown" },
+      { path: "references/empty.md", size: 4, contentType: "text/markdown" },
+      { path: "notes.txt", size: 120, contentType: "text/plain" },
+      { path: "NOTES.TXT", size: 80, contentType: "text/plain" },
+      { path: "empty.txt", size: 3, contentType: "text/plain" },
+      { path: "LICENSE", size: 80, contentType: "text/plain" },
+      { path: "scripts/collect_prs.py", size: 160, contentType: "text/x-python" },
+    ]
+    const mdRich = [
+      "---",
+      "name: motion-spec",
+      "---",
+      "",
+      "# Motion Guidelines",
+      "",
+      "Visit [Docs](https://example.com/docs), [Support](mailto:hi@example.com),",
+      "[Section](#tokens), or [Bad](javascript:alert(1)).",
+      "",
+      "![Diagram](/api/community/pages/pg_skill_types/assets/a.png)",
+      "![Unsafe](javascript:alert(2))",
+      "",
+      "## Tokens",
+      "",
+      "| Surface | Duration |",
+      "| --- | --- |",
+      "| Popover | 200ms |",
+      "",
+      "```css",
+      ".drawer { opacity: 1; }",
+      "```",
+      "",
+      "```",
+      "plain",
+      "```",
+      "",
+      "```",
+      "```",
+      "",
+      "```mermaid",
+      "flowchart LR",
+      "  A --> B",
+      "```",
+    ].join("\n")
+
+    const previewMap: Record<string, string> = {
+      "references/motion.md": mdRich,
+      "references/guide.mdx": "Plain lead without H1.\n\n- First item",
+      "references/csharp.md": "# C#\n\nBody for C#.",
+      "references/README.MD": "# Title ###\r\nCRLF body line.",
+      "references/title-only.md": "# Heading Only",
+      "references/empty.md": "   ",
+      "notes.txt": "Line one\n\nLine two",
+      "NOTES.TXT": "Uppercase plain text.",
+      "empty.txt": "   ",
+      LICENSE: "MIT License",
+      "scripts/collect_prs.py": "print('ok')",
+    }
+    vi.spyOn(bundleApi, "fetchPageBundleAssetText").mockImplementation(async (_id, relPath) => ({
+      text: previewMap[relPath] ?? "",
+      etag: `etag-${relPath}`,
+    }))
+
+    try {
+      const { container } = renderSkillSheet(
+        makeSkillDoc({ id: "pg_skill_types", assets: typedAssets }),
+        { page: { ...SKILL_PAGE, id: "pg_skill_types" } },
+      )
+      const rail = await waitFor(() => {
+        const el = container.querySelector('[data-slot="skill-file-tree-rail"]')
+        expect(el).not.toBeNull()
+        return el as HTMLElement
+      })
+
+      // 1. Supporting .md: frontmatter stripped, H1 promoted, table + code + mermaid + safe links/images
+      fireEvent.click(within(rail).getByRole("button", { name: "motion.md" }))
+      await waitFor(() => {
+        const preview = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(preview?.getAttribute("data-preview-kind")).toBe("markdown")
+        expect(preview?.querySelector("table")).not.toBeNull()
+      })
+      const header = container.querySelector('[data-slot="skill-asset-header"]') as HTMLElement
+      expect(header.querySelector("h1")?.textContent).toBe("Motion Guidelines")
+      expect(header.textContent).toContain("release-notes-helper/references/motion.md")
+      expect(container.querySelectorAll("article h1")).toHaveLength(1)
+      expect(container.textContent).not.toContain("name: motion-spec")
+
+      const preview = container.querySelector('[data-slot="skill-file-preview"]') as HTMLElement
+      expect(within(preview).getByRole("link", { name: "Docs" })).toHaveAttribute("target", "_blank")
+      expect(within(preview).getByRole("link", { name: "Support" })).toHaveAttribute(
+        "href",
+        "mailto:hi@example.com",
+      )
+      expect(within(preview).getByRole("link", { name: "Section" })).toHaveAttribute("href", "#tokens")
+      expect(within(preview).queryByRole("link", { name: "Bad" })).toBeNull()
+      expect(preview.textContent).toContain("Bad")
+      const imgs = preview.querySelectorAll("img")
+      expect(imgs).toHaveLength(1)
+      expect(imgs[0]?.getAttribute("src")).toBe("/api/community/pages/pg_skill_types/assets/a.png")
+      expect(preview.querySelector("pre code")?.textContent).toContain(".drawer { opacity: 1; }")
+      await waitFor(() => {
+        expect(preview.querySelector('[data-streamdown="mermaid"] svg')).not.toBeNull()
+      })
+
+      // Edit mode preserves raw Markdown + frontmatter verbatim in Textarea
+      fireEvent.click(screen.getByTestId(tid.docEditButton))
+      const rawTextarea = screen.getByLabelText("motion.md") as HTMLTextAreaElement
+      expect(rawTextarea.value).toBe(mdRich)
+      fireEvent.click(screen.getByTestId(tid.docCancelButton))
+
+      const activeRail = await waitFor(() => {
+        const el = container.querySelector('[data-slot="skill-file-tree-rail"]')
+        expect(el).not.toBeNull()
+        return el as HTMLElement
+      })
+
+      // 2. Supporting .mdx without leading H1 keeps filename header and renders markdown prose
+      fireEvent.click(within(activeRail).getByRole("button", { name: "guide.mdx" }))
+      await waitFor(() => {
+        const mdxPreview = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(mdxPreview?.getAttribute("data-preview-kind")).toBe("markdown")
+        expect(mdxPreview?.querySelector("ul li")?.textContent).toContain("First item")
+      })
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("guide.mdx")
+
+      // 2b. CommonMark 4.2 closing hashes (# C# preserved; # Title ### stripped across CRLF) & uppercase .MD
+      fireEvent.click(within(activeRail).getByRole("button", { name: "csharp.md" }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("C#")
+        expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Body for C#.")
+      })
+
+      fireEvent.click(within(activeRail).getByRole("button", { name: "README.MD" }))
+      await waitFor(() => {
+        const upperMd = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(upperMd?.getAttribute("data-preview-kind")).toBe("markdown")
+        expect(upperMd?.textContent).toContain("CRLF body line.")
+      })
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("Title")
+
+      // 3. Heading-only .md and whitespace-only .md
+      fireEvent.click(within(activeRail).getByRole("button", { name: "title-only.md" }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("Heading Only")
+      })
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toBe("")
+
+      fireEvent.click(within(activeRail).getByRole("button", { name: "empty.md" }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Empty document.")
+      })
+
+      // 4. Supporting .txt & unknown-ext text/plain render unboxed text without <pre>
+      fireEvent.click(within(activeRail).getByRole("button", { name: "notes.txt" }))
+      await waitFor(() => {
+        const txtPreview = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(txtPreview?.getAttribute("data-preview-kind")).toBe("text")
+        expect(txtPreview?.textContent).toContain("Line one")
+      })
+      expect(container.querySelector('[data-slot="skill-file-preview"] pre')).toBeNull()
+
+      fireEvent.click(within(activeRail).getByRole("button", { name: "NOTES.TXT" }))
+      await waitFor(() => {
+        const upperTxt = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(upperTxt?.getAttribute("data-preview-kind")).toBe("text")
+        expect(upperTxt?.textContent).toContain("Uppercase plain text.")
+      })
+      expect(container.querySelector('[data-slot="skill-file-preview"] pre')).toBeNull()
+
+      fireEvent.click(within(activeRail).getByRole("button", { name: "empty.txt" }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Empty document.")
+      })
+
+      fireEvent.click(within(activeRail).getByRole("button", { name: "LICENSE" }))
+      await waitFor(() => {
+        const licPreview = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(licPreview?.getAttribute("data-preview-kind")).toBe("text")
+        expect(licPreview?.textContent).toContain("MIT License")
+      })
+
+      // 5. Code file preserves borderless CodeBlockView
+      fireEvent.click(within(activeRail).getByRole("button", { name: "collect_prs.py" }))
+      await waitFor(() => {
+        const codePreview = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(codePreview?.getAttribute("data-preview-kind")).toBe("code")
+        expect(codePreview?.querySelector("pre code")?.textContent).toContain("print('ok')")
+      })
+    } finally {
+      getMermaidSpy.mockRestore()
+      clearMermaidSvgCache()
+    }
+  })
+
+  it("extracts leading H1 in linear time and respects CommonMark indented-code and hashtag edges", async () => {
+    const edgeAssets: bundleApi.PageBundleAssetItem[] = [
+      { path: "references/redos.md", size: 80_020, contentType: "text/markdown" },
+      { path: "references/redos-cr.md", size: 80_020, contentType: "text/markdown" },
+      { path: "references/indented.md", size: 40, contentType: "text/markdown" },
+      { path: "references/subhead.md", size: 40, contentType: "text/markdown" },
+      { path: "references/blank-lead.md", size: 48, contentType: "text/markdown" },
+      { path: "references/hashtag.md", size: 32, contentType: "text/markdown" },
+      { path: "references/hashes-only.md", size: 24, contentType: "text/markdown" },
+      { path: "references/fsharp.md", size: 32, contentType: "text/markdown" },
+      { path: "references/crlf.md", size: 40, contentType: "text/markdown" },
+    ]
+    const redosMd = `# a${" ".repeat(80_000)}x\nBody`
+    const redosCrMd = `# ${" ".repeat(80_000)}\r`
+    const edgePreviews: Record<string, string> = {
+      "references/redos.md": redosMd,
+      "references/redos-cr.md": redosCrMd,
+      "references/indented.md": "    # not-a-heading\n    code()",
+      "references/subhead.md": "## Level Two\n\nSub body.",
+      "references/blank-lead.md": "  \r\n\n   # After Blanks\nLead body.",
+      "references/hashtag.md": "# #hashtag\n\nTagged body.",
+      "references/hashes-only.md": "# ###\n\nBody after empty heading.",
+      "references/fsharp.md": "# F#\n\nFunctional notes.",
+      "references/crlf.md": "# Title ###\r\n\r\nCRLF body.",
+    }
+    vi.spyOn(bundleApi, "fetchPageBundleAssetText").mockImplementation(async (_id, relPath) => ({
+      text: edgePreviews[relPath] ?? "",
+      etag: `etag-${relPath}`,
+    }))
+
+    const { container } = renderSkillSheet(
+      makeSkillDoc({ id: "pg_skill_h1_edges", assets: edgeAssets }),
+      { page: { ...SKILL_PAGE, id: "pg_skill_h1_edges" } },
+    )
+    const rail = await waitFor(() => {
+      const el = container.querySelector('[data-slot="skill-file-tree-rail"]')
+      expect(el).not.toBeNull()
+      return el as HTMLElement
+    })
+
+    const redosStartMs = performance.now()
+    const redosView = renderCommunity(
+      <PageBundleAssetViewer
+        asset={edgeAssets[0]!}
+        skillSlug="release-notes-helper"
+        canEdit={false}
+        previewText={redosMd}
+      />,
+    )
+    expect(performance.now() - redosStartMs).toBeLessThan(500)
+    expect(redosView.container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toMatch(/^a +x$/)
+    expect(redosView.container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Body")
+    redosView.unmount()
+
+    // Bare-\r 80 KB whitespace heading must also finish in linear time (< 500ms) and not promote
+    const crStartMs = performance.now()
+    const crView = renderCommunity(
+      <PageBundleAssetViewer
+        asset={edgeAssets[1]!}
+        skillSlug="release-notes-helper"
+        canEdit={false}
+        previewText={redosCrMd}
+      />,
+    )
+    expect(performance.now() - crStartMs).toBeLessThan(500)
+    expect(crView.container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("redos-cr.md")
+    crView.unmount()
+
+    // 4-space indented code block and ## H2 must NOT be promoted as H1
+    fireEvent.click(within(rail).getByRole("button", { name: "indented.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-file-preview"] pre code')?.textContent).toContain(
+        "# not-a-heading",
+      )
+    })
+    expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("indented.md")
+
+    fireEvent.click(within(rail).getByRole("button", { name: "subhead.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-file-preview"] h2')?.textContent).toBe("Level Two")
+    })
+    expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("subhead.md")
+
+    // Leading blank lines + up to 3 spaces promote cleanly
+    fireEvent.click(within(rail).getByRole("button", { name: "blank-lead.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("After Blanks")
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Lead body.")
+    })
+
+    // # #hashtag promotes to "#hashtag"
+    fireEvent.click(within(rail).getByRole("button", { name: "hashtag.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("#hashtag")
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Tagged body.")
+    })
+
+    // # ### has empty heading text after stripping closing hashes -> must NOT promote
+    fireEvent.click(within(rail).getByRole("button", { name: "hashes-only.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain(
+        "Body after empty heading.",
+      )
+    })
+    expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("hashes-only.md")
+
+    // # F# preserves trailing hash when not preceded by whitespace
+    fireEvent.click(within(rail).getByRole("button", { name: "fsharp.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("F#")
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Functional notes.")
+    })
+
+    // # Title ###\r\n\r\nBody strips closing hashes across CRLF
+    fireEvent.click(within(rail).getByRole("button", { name: "crlf.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("Title")
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("CRLF body.")
     })
   })
 })

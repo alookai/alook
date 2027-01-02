@@ -113,11 +113,14 @@ function DocTocPopover({ headings }: { headings: DocHeading[] }) {
         </PopoverTrigger>
         <TooltipContent>{community_messages_artifact_contents()}</TooltipContent>
       </Tooltip>
-      <PopoverContent align="end" className="w-60 p-0">
+      <PopoverContent align="end" className="w-60 overflow-hidden p-0">
         <p className="px-4 pt-2.5 pb-2 font-brand text-lg font-bold leading-tight text-primary">
           {community_messages_on_this_page()}
         </p>
-        <ScrollArea className="max-h-72 rounded-t-none" contentClassName="px-2.5 pb-2.5">
+        <ScrollArea
+          className="max-h-[min(18rem,calc(100dvh-8rem))] rounded-t-none"
+          contentClassName="px-2.5 pb-2.5"
+        >
           <ul className="flex flex-col gap-0.5">
             {headings.map((heading) => (
               <li key={heading.id}>
@@ -130,7 +133,9 @@ function DocTocPopover({ headings }: { headings: DocHeading[] }) {
                     section?.scrollIntoView({ behavior: "smooth", block: "start" })
                   }}
                   className={cn(
-                    "w-full truncate rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    "w-full truncate rounded-md px-2 py-1.5 text-left text-xs leading-snug",
+                    "text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground",
+                    "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     heading.level === 3 && "pl-4",
                   )}
                 >

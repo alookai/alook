@@ -7191,6 +7191,7 @@
       "candidates": [
         "AlookDocReader",
         "CodeBlockView",
+        "DocSafeLink",
         "SkillEditorialHeader"
       ],
       "kind": "direct",
@@ -14257,6 +14258,24 @@
       "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
     },
     {
+      "id": "web-business-alook-skill-page--desktop-skill-supporting-markdown",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Desktop Skill Supporting Markdown",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
+      "id": "web-business-alook-skill-page--mobile-skill-supporting-markdown-dark",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Mobile Skill Supporting Markdown Dark",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
+      "id": "web-business-alook-skill-page--desktop-skill-supporting-text",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Desktop Skill Supporting Text",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
       "id": "web-business-alook-skill-page--share-popover-default-zero-writers",
       "title": "Web/Business/Alook Skill Page",
       "name": "Share Popover Default Zero Writers",
@@ -14266,6 +14285,12 @@
       "id": "web-business-alook-skill-page--share-popover-owner-with-writers",
       "title": "Web/Business/Alook Skill Page",
       "name": "Share Popover Owner With Writers",
+      "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
+    },
+    {
+      "id": "web-business-alook-skill-page--share-popover-many-writers-scroll",
+      "title": "Web/Business/Alook Skill Page",
+      "name": "Share Popover Many Writers Scroll",
       "source": "src/storybook/stories/business/alook-skill-page.stories.tsx"
     },
     {
@@ -16654,6 +16679,24 @@
       "id": "web-business-open-artifact--shipmas-toolbar-concentricity",
       "title": "Web/Business/Open Artifact",
       "name": "Shipmas Toolbar Concentricity",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--doc-toc-popover-mobile-dark",
+      "title": "Web/Business/Open Artifact",
+      "name": "Doc Toc Popover Mobile Dark",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--doc-toc-popover-desktop-light-125",
+      "title": "Web/Business/Open Artifact",
+      "name": "Doc Toc Popover Desktop Light 125",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--doc-reader-fullscreen-toc-rail-scroll",
+      "title": "Web/Business/Open Artifact",
+      "name": "Doc Reader Fullscreen Toc Rail Scroll",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {
