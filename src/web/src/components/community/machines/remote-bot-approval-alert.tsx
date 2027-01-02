@@ -33,7 +33,7 @@ function renderCommandTokens(command: string) {
   return tokens.map((token, index) => (
     <span key={`${index}:${token}`}>
       <span className="inline-block max-w-full wrap-anywhere">{token}</span>
-      {index < tokens.length - 1 ? " " : null}
+      {index < tokens.length - 1 ? <span>{" "}</span> : null}
     </span>
   ))
 }

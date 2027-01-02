@@ -171,11 +171,28 @@ vi.mock("./machine-card", async () => {
       React.createElement("machine-card-frame", {}, children),
   }
 })
-vi.mock("./machine-refresh-dialog", () => ({
-  MachineRefreshDialog: ({ machine, onOpenChange, onConfirm }: { machine: unknown; onOpenChange: (open: boolean) => void; onConfirm: (machine: unknown) => void }) => machine ? React.createElement("div", {},
-    React.createElement("button", { onClick: () => onOpenChange(false) }, "Cancel refresh"),
-    React.createElement("button", { onClick: () => onConfirm(machine) }, "Confirm refresh")) : null,
-}))
+vi.mock("./machine-refresh-dialog", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./machine-refresh-dialog")>()
+  return {
+    ...actual,
+    MachineRefreshDialog: ({
+      machine,
+      onOpenChange,
+      onConfirm,
+    }: {
+      machine: unknown
+      onOpenChange: (open: boolean) => void
+      onConfirm: (machine: unknown) => void
+    }) => (machine
+      ? React.createElement(
+        "div",
+        {},
+        React.createElement("button", { onClick: () => onOpenChange(false) }, "Cancel refresh"),
+        React.createElement("button", { onClick: () => onConfirm(machine) }, "Confirm refresh"),
+      )
+      : null),
+  }
+})
 vi.mock("./pair-machine-sheet", () => ({ PairMachineSheet: ({ open, onLimitReached }: { open: boolean; onLimitReached: () => void }) => open ? React.createElement("button", { "data-testid": "test-pair-sheet", onClick: onLimitReached }, "Simulate server limit") : null }))
 vi.mock("@/hooks/community/use-machines", async (importOriginal) => ({ ...await importOriginal<typeof import("@/hooks/community/use-machines")>(),
   machinesQueryFn: mocks.query,

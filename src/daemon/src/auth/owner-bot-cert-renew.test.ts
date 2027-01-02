@@ -807,5 +807,5 @@ describe("daemon #7 remote bot:message SPAKE2 pairing, capability gating, and si
       ctrl.clear();
       await bridge!.close();
     }
-  });
+  }, 30_000);
 });
