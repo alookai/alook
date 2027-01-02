@@ -16,6 +16,7 @@ const SITE_URL = "https://alook.ai";
 const PILLAR_PAGE_LASTMOD = "2026-12-21";
 const GEO_BATCH1_PILLAR_LASTMOD = "2026-12-29";
 const MULTIPLAYER_AI_LASTMOD = "2027-01-01";
+const CHATGPT_GROUP_CHAT_LASTMOD = "2027-01-02";
 
 export function buildRootSitemap(manifest: BlogDiscoveryManifestV1 | null): MetadataRoute.Sitemap {
 	const compareEntries: MetadataRoute.Sitemap = COMPARE_PAGES.map((page) => ({
@@ -53,7 +54,7 @@ export function buildRootSitemap(manifest: BlogDiscoveryManifestV1 | null): Meta
 		{ url: `${SITE_URL}/multiplayer-ai`, lastModified: MULTIPLAYER_AI_LASTMOD, changeFrequency: "weekly", priority: 0.9 },
 		{
 			url: `${SITE_URL}/chatgpt-group-chat`,
-			lastModified: GEO_BATCH1_PILLAR_LASTMOD,
+			lastModified: CHATGPT_GROUP_CHAT_LASTMOD,
 			changeFrequency: "weekly",
 			priority: 0.9,
 		},

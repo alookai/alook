@@ -182,8 +182,12 @@ describe("markdown mirror builders and static-export routes", () => {
     expect(multiplayerBody).toContain("solo coding agent orchestrator");
 
     const chatgptBody = await getChatgptGroupChatMd().text();
-    expect(chatgptBody).toContain("Last updated: 2026-12-29");
+    expect(chatgptBody).toContain("Last updated: 2027-01-02");
     expect(chatgptBody).toContain("https://alook.ai/blog/chatgpt-group-chat-retired-alternatives");
+    expect(chatgptBody).toContain("https://alook.ai/ai-team-chat");
+    expect(chatgptBody).not.toContain("/tools/");
+    expect(chatgptBody.indexOf("## Start chatting in 30 seconds"))
+      .toBeLessThan(chatgptBody.indexOf("## ChatGPT shared links vs"));
 
     const aiTeamChatBody = await getAiTeamChatMd().text();
     expect(aiTeamChatBody).toContain("Last updated: 2026-12-29");

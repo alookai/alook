@@ -85,6 +85,36 @@ export function CampaignPillarSections({
   pillar: CampaignPillarContent
   locale?: PublicLocale
 }) {
+  const setupStepsSection = pillar.setupSteps ? (
+    <PillarSection
+      id="pillar-setup-heading"
+      eyebrow={pillar.setupSteps.eyebrow}
+      heading={pillar.setupSteps.heading}
+      lead={pillar.setupSteps.lead}
+    >
+      <div className="mt-8 grid gap-4 lg:grid-cols-3">
+        {pillar.setupSteps.steps.map((step) => (
+          <Card key={step.step} className="flex flex-col gap-2.5 p-6">
+            <span className="font-mono text-xs text-(--landing-accent-dim) dark:text-(--landing-accent)">
+              {step.step}
+            </span>
+            <h3 className="text-base font-semibold tracking-tight text-(--landing-text)">
+              {step.title}
+            </h3>
+            <p className="text-sm leading-relaxed text-(--landing-text-muted)">{step.detail}</p>
+          </Card>
+        ))}
+      </div>
+      <div className="mt-6 grid gap-4 sm:grid-cols-2">
+        {pillar.setupSteps.notes.map((note) => (
+          <p key={note} className="rounded-xl bg-muted/40 p-4 text-sm leading-relaxed text-(--landing-text-muted)">
+            {note}
+          </p>
+        ))}
+      </div>
+    </PillarSection>
+  ) : null
+
   return (
     <div
       id="guide"
@@ -108,6 +138,8 @@ export function CampaignPillarSections({
             </div>
           </div>
         </PillarSection>
+
+        {pillar.setupStepsFirst ? setupStepsSection : null}
 
         <PillarSection
           id="pillar-comparison-heading"
@@ -191,33 +223,7 @@ export function CampaignPillarSections({
           </div>
         </PillarSection>
 
-        {pillar.setupSteps ? (
-          <PillarSection
-            id="pillar-setup-heading"
-            eyebrow={pillar.setupSteps.eyebrow}
-            heading={pillar.setupSteps.heading}
-            lead={pillar.setupSteps.lead}
-          >
-            <div className="mt-8 grid gap-4 lg:grid-cols-3">
-              {pillar.setupSteps.steps.map((step) => (
-                <Card key={step.step} className="flex flex-col gap-2.5 p-6">
-                  <span className="font-mono text-xs text-(--landing-accent-dim) dark:text-(--landing-accent)">{step.step}</span>
-                  <h3 className="text-base font-semibold tracking-tight text-(--landing-text)">
-                    {step.title}
-                  </h3>
-                  <p className="text-sm leading-relaxed text-(--landing-text-muted)">{step.detail}</p>
-                </Card>
-              ))}
-            </div>
-            <div className="mt-6 grid gap-4 sm:grid-cols-2">
-              {pillar.setupSteps.notes.map((note) => (
-                <p key={note} className="rounded-xl bg-muted/40 p-4 text-sm leading-relaxed text-(--landing-text-muted)">
-                  {note}
-                </p>
-              ))}
-            </div>
-          </PillarSection>
-        ) : null}
+        {!pillar.setupStepsFirst ? setupStepsSection : null}
 
         <PillarSection
           id="pillar-decision-heading"
