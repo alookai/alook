@@ -5,73 +5,26 @@ import {
   community_messages_markdown_platform_link_plain,
 } from "#paraglide/messages/community_messages_markdown_platform_link_plain"
 import type { ComponentPropsWithoutRef } from "react"
-import { Link2, Mail, MonitorDot } from "@/components/icons/lucide";
-import {
-  SiAnthropic,
-  SiArxiv,
-  SiCloudflare,
-  SiDevdotto,
-  SiDiscord,
-  SiFigma,
-  SiGithub,
-  SiGitlab,
-  SiGoogledrive,
-  SiHashnode,
-  SiLinear,
-  SiLoom,
-  SiMedium,
-  SiNotion,
-  SiNpm,
-  SiProducthunt,
-  SiReddit,
-  SiStackoverflow,
-  SiSubstack,
-  SiVercel,
-  SiWechat,
-  SiWikipedia,
-  SiX,
-  SiXiaohongshu,
-  SiYcombinator,
-  SiYoutube,
-  SiZhihu,
-} from "@icons-pack/react-simple-icons"
+import { Link2, Mail, MonitorDot } from "@/components/icons/lucide"
 import type { PlatformLinkKind } from "@/lib/community/platform-link"
 import { matchPlatformLink } from "@/lib/community/platform-link"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import { OpenAILogo } from "@/components/brand/openai-logo"
 import { AlookLogoMark } from "../../../brand/alook-logo-mark"
 import { sanitizeMessageLinkHref } from "@/lib/external-link"
 import { MessageExternalLink } from "./message-external-link"
+import type { PlatformBrandIconKind } from "./platform-link-brand-icons"
 
-const ICONS = {
-  github: SiGithub,
-  gitlab: SiGitlab,
-  x: SiX,
-  reddit: SiReddit,
-  youtube: SiYoutube,
-  figma: SiFigma,
-  notion: SiNotion,
-  discord: SiDiscord,
-  linear: SiLinear,
-  "google-drive": SiGoogledrive,
-  cloudflare: SiCloudflare,
-  vercel: SiVercel,
-  npm: SiNpm,
-  loom: SiLoom,
-  anthropic: SiAnthropic,
-  stackoverflow: SiStackoverflow,
-  "hacker-news": SiYcombinator,
-  substack: SiSubstack,
-  medium: SiMedium,
-  "dev-community": SiDevdotto,
-  hashnode: SiHashnode,
-  "product-hunt": SiProducthunt,
-  arxiv: SiArxiv,
-  wikipedia: SiWikipedia,
-  zhihu: SiZhihu,
-  xiaohongshu: SiXiaohongshu,
-  wechat: SiWechat,
-} satisfies Record<Exclude<PlatformLinkKind, "alook" | "local" | "email" | "openai">, typeof SiGithub>
+const platformBrandIconLazy = createPreloadableLazy(
+  () => import("./platform-link-brand-icons").then((m) => m.PlatformBrandIcon),
+  () => <Link2 className="platform-link-badge-icon" aria-hidden="true" />,
+  { stage: "platform icons", silent: true },
+)
+
+function isBuiltinPlatformKind(kind: PlatformLinkKind): kind is "alook" | "local" | "email" | "openai" {
+  return kind === "alook" || kind === "local" || kind === "email" || kind === "openai"
+}
 
 type PlatformLinkBadgeProps = ComponentPropsWithoutRef<"a"> & {
   node?: unknown
@@ -126,8 +79,13 @@ export function PlatformLinkBadge({
       return <OpenAILogo className="platform-link-badge-icon" aria-hidden="true" />
     }
 
-    const Icon = ICONS[platform.kind]
-    return <Icon className="platform-link-badge-icon" aria-hidden="true" />
+    const kind: PlatformBrandIconKind = isBuiltinPlatformKind(platform.kind) ? "github" : platform.kind
+    return (
+      <platformBrandIconLazy.Component
+        kind={kind}
+        loadControl={{ active: true }}
+      />
+    )
   })()
 
   const platformAriaLabel = visibleLabel && visibleLabel !== href

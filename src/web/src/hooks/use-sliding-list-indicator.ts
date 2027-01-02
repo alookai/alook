@@ -13,6 +13,7 @@ export function useSlidingListIndicator(
   layoutKey: unknown,
 ): void {
   const placedRef = useRef(false)
+  const lastYRef = useRef<number | null>(null)
   const lastHeightRef = useRef<number | null>(null)
   const latestActiveIdRef = useRef(activeId)
   const cancelPendingRef = useRef<(() => void) | null>(null)
@@ -29,8 +30,9 @@ export function useSlidingListIndicator(
     if (!indicator || !container || !activeId) {
       cancelPendingRef.current?.()
       cancelPendingRef.current = null
-      indicator?.removeAttribute("data-visible")
+      if (placedRef.current) indicator?.removeAttribute("data-visible")
       placedRef.current = false
+      lastYRef.current = null
       lastHeightRef.current = null
       return
     }
@@ -41,7 +43,10 @@ export function useSlidingListIndicator(
       const root = containerRef.current
       const node = latestActiveIdRef.current ? itemNodesRef.current.get(latestActiveIdRef.current) : undefined
       if (!el || !root || !node) {
-        el?.removeAttribute("data-visible")
+        if (placedRef.current) el?.removeAttribute("data-visible")
+        placedRef.current = false
+        lastYRef.current = null
+        lastHeightRef.current = null
         return
       }
       let y = 0
@@ -49,14 +54,22 @@ export function useSlidingListIndicator(
         y += cursor.offsetTop
       }
       const h = node.offsetHeight
-      el.toggleAttribute("data-instant", !placedRef.current)
-      el.style.transform = `translate3d(0, ${y}px, 0)`
+      const isInitial = !placedRef.current
+      if (isInitial || el.hasAttribute("data-instant")) {
+        el.toggleAttribute("data-instant", isInitial)
+      }
+      if (lastYRef.current !== y) {
+        el.style.transform = `translate3d(0, ${y}px, 0)`
+        lastYRef.current = y
+      }
       if (lastHeightRef.current !== h) {
         el.style.height = `${h}px`
         lastHeightRef.current = h
       }
-      el.setAttribute("data-visible", "true")
-      placedRef.current = true
+      if (isInitial) {
+        el.setAttribute("data-visible", "true")
+        placedRef.current = true
+      }
     }
 
     if (typeof requestAnimationFrame !== "function") {

@@ -1,7 +1,7 @@
 "use client"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 
-import { useMemo } from "react"
+import { useEffect, useMemo } from "react"
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import {
   AccountAttentionSnapshotSchema,
@@ -10,7 +10,11 @@ import {
 import { isAbortError } from "@/lib/errors"
 import { analyticsNowMs, measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { settlePendingBadgeSync } from "@/lib/community/analytics/core-message-e2e"
-import { conversationReadRetryPolicy } from "@/lib/community/navigation/conversation-read"
+import {
+  conversationReadRetryPolicy,
+  getOfflineAwareErrorBackoffInterval,
+  resetOfflineAwareErrorBackoff,
+} from "@/lib/community/navigation/conversation-read"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
@@ -256,6 +260,8 @@ function useMemoizedAccountAttentionOptions(queryClient: QueryClient, includeRea
   return accountAttentionOptions(queryClient, includeReadState, { queryFn, retry })
 }
 
+const isPollableAttentionError = (error: unknown) => !isAbortError(error)
+
 export function useAccountAttention(options?: {
   enabled?: boolean
   includeReadState?: boolean
@@ -264,6 +270,20 @@ export function useAccountAttention(options?: {
   const queryClient = useQueryClient()
   const onlineAccount = useCommunityOnlineAccount()
   const observeProjection = options?.observeProjection ?? true
+  const enabled = (options?.enabled ?? true) && onlineAccount
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined") return
+    const handleOnline = () => {
+      const key = communityKeys.accountAttention()
+      const cached = queryClient.getQueryCache().find({ queryKey: key, exact: true })
+      resetOfflineAwareErrorBackoff(cached)
+      if (cached && cached.state.status === "error" && isPollableAttentionError(cached.state.error)) {
+        void queryClient.refetchQueries({ queryKey: key, exact: true }, { cancelRefetch: false })
+      }
+    }
+    window.addEventListener("online", handleOnline)
+    return () => window.removeEventListener("online", handleOnline)
+  }, [enabled, queryClient])
   const scopes = useAttentionScopes(observeProjection)
   const items = useAttentionItems(observeProjection)
   const query = useQuery({
@@ -272,12 +292,12 @@ export function useAccountAttention(options?: {
       const registry = getCommunityDbRegistry(queryClient)
       return registry && accountAttentionMatchesReadState(registry) ? Infinity : 0
     },
-    enabled: (options?.enabled ?? true) && onlineAccount,
+    enabled,
     refetchOnMount: () => {
       const registry = getCommunityDbRegistry(queryClient)
       return !registry || !accountAttentionMatchesReadState(registry)
     },
-    refetchInterval: query => query.state.status === "error" && !isAbortError(query.state.error) ? 5_000 : false,
+    refetchInterval: query => getOfflineAwareErrorBackoffInterval(query, isPollableAttentionError),
   })
   const hasEmbeddedReadState = Boolean(
     queryClient.getQueryData(communityKeys.accountReadStateSnapshot()) !== undefined
@@ -306,6 +326,7 @@ export async function reconcileAccountAttention(
 ) {
   const client = registry.queryClient, token = captureCommunityLiveSnapshotToken(client)
   const query = client.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })
+  resetOfflineAwareErrorBackoff(query)
   const inFlightRevision = typeof query?.meta?.attentionReadRevision === "number" ? query.meta.attentionReadRevision : undefined
   if (query?.state.fetchStatus === "fetching" && !readRevisionMatches(inFlightRevision, currentReadRevision(registry), registry)) {
     await client.cancelQueries({ queryKey: communityKeys.accountAttention(), exact: true })

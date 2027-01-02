@@ -26,7 +26,10 @@ import type { StoredDeviceAuthSummary } from "@/lib/owner-auth/device-auth"
 import type { DesktopOwnerStateSnapshot } from "@/lib/owner-auth/owner-signer"
 import { communityKeys } from "@/lib/query-keys"
 import { timeAgo } from "@/lib/time"
-import { ownerSecurityServerQueryOptions } from "./use-owner-auth-host-gate"
+import {
+  getCachedOwnerSecurityServer as readCachedOwnerSecurityServer,
+  ownerSecurityServerQueryOptions,
+} from "./use-owner-auth-host-gate"
 
 export type DeviceKind = "phone" | "browser" | "computer"
 export type DeviceApprovalRequestPhase =
@@ -104,10 +107,7 @@ export function getCachedOwnerSecurityServer(
   qc: QueryClient,
   viewerId?: string | null,
 ): OwnerSecurityInventoryResponse | undefined {
-  return qc.getQueryData<OwnerSecurityInventoryResponse>(ownerSecurityServerQueryKey(viewerId))
-    ?? qc.getQueryData<{ server?: OwnerSecurityInventoryResponse }>(
-      communityKeys.ownerSecurityInventory(),
-    )?.server
+  return readCachedOwnerSecurityServer<OwnerSecurityInventoryResponse>(qc, viewerId)
 }
 
 export async function fetchOwnerSecurityServer(

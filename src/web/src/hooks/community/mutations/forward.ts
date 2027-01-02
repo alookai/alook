@@ -9,7 +9,7 @@ import type { ActiveViewGuard } from "@/lib/community/messages/message-send-inpu
 import { webSdk } from "@/lib/alook-sdk"
 import {
   preloadCanonicalMessageSignContext,
-  resolveCanonicalMessageSignSpec,
+  resolveOrHydrateCanonicalMessageSignSpec,
 } from "@/lib/community/messages/owner-message-sign-context"
 import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { useCommunityMutationOrigin } from "../community-origin"
@@ -66,7 +66,14 @@ export function useSignedTargetMessageMutation<TArgs extends SignedTargetBaseArg
       await preloadCanonicalMessageSignContext(origin.registry)
       origin.assert(original)
       assertActive?.()
-      const signSpec = resolveCanonicalMessageSignSpec(origin.registry, targetChannelId, original.viewerId)
+      const signSpec = await resolveOrHydrateCanonicalMessageSignSpec(
+        queryClient,
+        origin.registry,
+        targetChannelId,
+        original.viewerId,
+      )
+      origin.assert(original)
+      assertActive?.()
       const result = await execute(intent, {
         run: (fn) =>
           origin.runWith(

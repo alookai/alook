@@ -1016,4 +1016,66 @@ describe("local New boundary derivation and cross-window lookup", () => {
     ], row => row.id)
     expect(assessConversationScope(client, { serverId: null, channelId: "th_dm" }).reason).toBe("parent_mismatch")
   })
+
+  it("publishes entry.peer access membership on both DM sidechat and parent DM so cold DM sidechat ownerSign resolves immediately", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer")
+    const { resolveCanonicalMessageSignSpec } = await import("../messages/owner-message-sign-context")
+    const dmEntry = dmConversationEntryFixture()
+    const sidechatEntry: CommunityConversationEntryRead = {
+      ...dmEntry,
+      channelId: "th_dm_cold",
+      viewerId: "viewer",
+      access: { ...dmEntry.access, channelId: "th_dm_cold" },
+      channel: {
+        ...dmEntry.channel,
+        id: "th_dm_cold",
+        type: "thread",
+        serverId: null,
+        name: "Cold sidechat",
+        parentChannelId: "dm_parent_cold",
+        parentMessageId: "m_opener_cold",
+      },
+      opener: {
+        ...dmEntry.messages[0],
+        id: "m_opener_cold",
+        channelId: "dm_parent_cold",
+        seq: 9,
+      },
+      parent: {
+        ...dmEntry.channel,
+        id: "dm_parent_cold",
+        type: "dm",
+        serverId: null,
+        name: null,
+      },
+      profiles: [
+        ...dmEntry.profiles,
+        profileResourceFixture({ id: "viewer", name: "Gus", discriminator: "1813" }),
+      ],
+      surfaceReceipt: { channelId: "th_dm_cold", surfaceKind: "thread" },
+      messages: dmEntry.messages.map((m) => ({ ...m, channelId: "th_dm_cold" })),
+      readState: { ...dmEntry.readState, channelId: "th_dm_cold" },
+    }
+    await publishConversationEntry(
+      client,
+      { channelId: "th_dm_cold", serverId: null },
+      sidechatEntry,
+      { token: captureCommunityLiveSnapshotToken(client, "th_dm_cold") },
+    )
+
+    expect(registry.collections.channelMemberships.get("th_dm_cold:peer:access")).toMatchObject({
+      userId: "peer",
+      relation: "access",
+    })
+    expect(registry.collections.channelMemberships.get("dm_parent_cold:peer:access")).toMatchObject({
+      userId: "peer",
+      relation: "access",
+    })
+    expect(resolveCanonicalMessageSignSpec(registry, "th_dm_cold", "viewer")).toEqual({
+      kind: "message",
+      conversationRef: "/.dm/Gus#1813/#9",
+      replyToRef: null,
+      dmRecipientHandle: "peer#0042",
+    })
+  })
 })

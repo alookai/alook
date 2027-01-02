@@ -1443,4 +1443,101 @@ describe("OpenArtifactSheet", () => {
       else Reflect.deleteProperty(document, "elementFromPoint")
     }
   })
+
+  it("skips sync getBoundingClientRect inside useFlipMorph useLayoutEffect when key is unchanged and animates on key toggle", async () => {
+    const { useCallback, useRef } = await import("react")
+    const { useFlipMorph } = await import("@/hooks/use-flip-morph")
+    vi.stubGlobal("matchMedia", vi.fn(() => ({
+      matches: false,
+      media: "",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
+    let rectCalls = 0
+    let boxWidth = 400
+    const animateMock = vi.fn(() => ({
+      cancel: vi.fn(),
+      addEventListener: vi.fn(),
+    }))
+    function MorphHarness({ expanded }: { expanded: boolean }) {
+      const ref = useRef<HTMLDivElement | null>(null)
+      useFlipMorph(ref, expanded, true, 240)
+      const attach = useCallback((el: HTMLDivElement | null) => {
+        ref.current = el
+        if (el) {
+          el.getBoundingClientRect = () => {
+            rectCalls += 1
+            return {
+              left: 10, top: 20, width: boxWidth, height: 300,
+              right: 10 + boxWidth, bottom: 320, x: 10, y: 20,
+              toJSON: () => ({}),
+            } as DOMRect
+          }
+          ;(el as unknown as { animate: typeof animateMock }).animate = animateMock
+        }
+      }, [])
+      return <div data-testid="morph-box" ref={attach} />
+    }
+
+    const view = renderCommunity(<MorphHarness expanded={false} />)
+    const callsAfterMount = rectCalls
+    // Re-rendering with unchanged key must NOT force getBoundingClientRect inside useLayoutEffect
+    view.rerender(<MorphHarness expanded={false} />)
+    expect(rectCalls).toBe(callsAfterMount)
+    expect(animateMock).not.toHaveBeenCalled()
+
+    // Toggling key captures new geometry and runs FLIP animation
+    boxWidth = 800
+    view.rerender(<MorphHarness expanded />)
+    expect(rectCalls).toBeGreaterThan(callsAfterMount)
+    expect(animateMock).toHaveBeenCalledTimes(1)
+    view.unmount()
+  })
+
+  it("skips redundant doc hover prefetch when alookDocContentQueryKey already has fresh data", async () => {
+    const { renderHook } = await import("@/test/react-dom-harness")
+    const { CommunityTestProvider } = await import("@/test/community-owner-fixture")
+    const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
+    const { ApplicationOwnerProvider, createApplicationOwner } = await import("@/lib/application-owner")
+    const {
+      alookDocContentQueryKey,
+      usePageViewerPrefetchAction,
+    } = await import("@/hooks/community/use-page-viewer-prefetch")
+
+    const { client, registry } = await createCommunityQueryOwner("u_prefetch")
+    const appOwner = createApplicationOwner("u_prefetch", client)
+    const apiSpy = vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
+      id: "pg_fresh_doc",
+      type: "docs",
+      title: "Fresh",
+      markdown: "# Fresh",
+      etag: "e_fresh",
+      updatedAt: "2027-01-02T00:00:00.000Z",
+      canEdit: false,
+      canManageShare: false,
+    })
+    client.setQueryData(alookDocContentQueryKey(appOwner, "pg_fresh_doc"), {
+      id: "pg_fresh_doc",
+      type: "docs",
+      title: "Fresh",
+      markdown: "# Fresh",
+      etag: "e_fresh",
+      updatedAt: "2027-01-02T00:00:00.000Z",
+      canEdit: false,
+      canManageShare: false,
+    })
+
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <CommunityTestProvider client={client} registry={registry} userId="u_prefetch">
+        <ApplicationOwnerProvider owner={appOwner}>{children}</ApplicationOwnerProvider>
+      </CommunityTestProvider>
+    )
+    const hook = renderHook(() => usePageViewerPrefetchAction("pg_fresh_doc", undefined, "docs"), { wrapper })
+    act(() => {
+      hook.result.current()
+    })
+    await Promise.resolve()
+    expect(apiSpy).not.toHaveBeenCalled()
+    hook.unmount()
+  })
 })

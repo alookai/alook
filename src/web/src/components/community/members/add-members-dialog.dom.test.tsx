@@ -1,14 +1,18 @@
 import { BUSINESS_SCHEMA_VERSION, CommunityMembersReadSchema } from "@alook/shared"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor, within } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { serverMembersReadFixture } from "@/test/community-resource-fixtures"
 import { channelMembershipKey } from "@/lib/community-db/schema"
 import type { ChannelMember } from "@/hooks/community/use-channel-members"
-import { useChannelMemberViewModel } from "./channel-member-view-model"
+import { preloadAddMembersDialog, useChannelMemberViewModel } from "./channel-member-view-model"
 import { AddMembersDialog } from "./add-members-dialog"
 import { ApiError } from "@/lib/errors"
+
+beforeAll(async () => {
+  await preloadAddMembersDialog()
+})
 
 const mocks = vi.hoisted(() => ({ apiFetch: vi.fn(), toastError: vi.fn() }))
 vi.mock("@/lib/api/client", async (importOriginal) => ({

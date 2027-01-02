@@ -1168,3 +1168,86 @@ describe("registerPageArchive", () => {
     expect(leaked).toEqual([]);
   });
 });
+
+describe("doc-storage AST precompute cache", () => {
+  it("persists ast.json for docs/skill on write, skips slides/dashboard, validates corrupt reads, and cleans up on delete", async () => {
+    const {
+      deleteDocFromR2,
+      docAstKey,
+      readDocAstFromR2,
+      writeDocToR2,
+    } = await import("./doc-storage");
+    const { bucket, store } = makeMemoryBucket();
+
+    const docRes = await writeDocToR2({ COMMUNITY_MEDIA: bucket }, {
+      pageId: "pg_ast_doc",
+      ownerUserId: "owner_1",
+      markdown: "# Hello\n\nBody text.",
+      title: "Hello",
+      updatedBy: "owner_1",
+      type: "docs",
+    });
+    expect(docRes.ok).toBe(true);
+    if (!docRes.ok) return;
+    expect(store.has(docAstKey("pg_ast_doc"))).toBe(true);
+    const cachedDoc = await readDocAstFromR2({ COMMUNITY_MEDIA: bucket }, "pg_ast_doc");
+    expect(cachedDoc?.sourceEtag).toBe(docRes.etag);
+    expect(cachedDoc?.doc.type).toBe("doc");
+
+    const skillRes = await writeDocToR2({ COMMUNITY_MEDIA: bucket }, {
+      pageId: "pg_ast_skill",
+      ownerUserId: "owner_1",
+      markdown: "---\nname: Deploy\ndescription: Ship it\n---\n# Deploy\n\nStep 1.",
+      title: "Deploy",
+      updatedBy: "owner_1",
+      type: "skill",
+    });
+    expect(skillRes.ok).toBe(true);
+    const cachedSkill = await readDocAstFromR2({ COMMUNITY_MEDIA: bucket }, "pg_ast_skill");
+    expect(cachedSkill?.doc.type).toBe("doc");
+    expect(JSON.stringify(cachedSkill?.doc)).not.toContain("description: Ship it");
+
+    // Slides and dashboard do not write ast.json
+    await writeDocToR2({ COMMUNITY_MEDIA: bucket }, {
+      pageId: "pg_ast_slides",
+      ownerUserId: "owner_1",
+      markdown: "# Slide 1",
+      title: "Slide 1",
+      updatedBy: "owner_1",
+      type: "slides",
+    });
+    expect(store.has(docAstKey("pg_ast_slides"))).toBe(false);
+
+    await writeDocToR2({ COMMUNITY_MEDIA: bucket }, {
+      pageId: "pg_ast_dash",
+      ownerUserId: "owner_1",
+      markdown: JSON.stringify({
+        datasets: { d: { columns: [{ key: "v", label: "V", type: "number" }], rows: [[1]] } },
+        widgets: [{ id: "w1", type: "metric", dataset: "d", value: "v" }],
+      }),
+      title: "Dash",
+      updatedBy: "owner_1",
+      type: "dashboard",
+    });
+    expect(store.has(docAstKey("pg_ast_dash"))).toBe(false);
+
+    // Invalid / missing / bad-version / empty-etag reads fail closed to null
+    expect(await readDocAstFromR2({}, "pg_ast_doc")).toBeNull();
+    expect(await readDocAstFromR2({ COMMUNITY_MEDIA: bucket }, "pg_missing")).toBeNull();
+    await bucket.put(docAstKey("pg_corrupt"), new TextEncoder().encode("{bad-json"));
+    expect(await readDocAstFromR2({ COMMUNITY_MEDIA: bucket }, "pg_corrupt")).toBeNull();
+    await bucket.put(docAstKey("pg_bad_ver"), new TextEncoder().encode(JSON.stringify({
+      version: 99, sourceEtag: "e1", doc: { type: "doc", content: [] },
+    })));
+    expect(await readDocAstFromR2({ COMMUNITY_MEDIA: bucket }, "pg_bad_ver")).toBeNull();
+    await bucket.put(docAstKey("pg_empty_etag"), new TextEncoder().encode(JSON.stringify({
+      version: 1, sourceEtag: '""', doc: { type: "doc", content: [] },
+    })));
+    expect(await readDocAstFromR2({ COMMUNITY_MEDIA: bucket }, "pg_empty_etag")).toBeNull();
+
+    // deleteDocFromR2 removes both content.md and ast.json
+    await deleteDocFromR2({ COMMUNITY_MEDIA: bucket }, "pg_ast_doc");
+    expect(store.has("docs/pg_ast_doc/content.md")).toBe(false);
+    expect(store.has(docAstKey("pg_ast_doc"))).toBe(false);
+  });
+});

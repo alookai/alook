@@ -19,7 +19,7 @@ import { markOutboxPostFailedIfLive } from "@/lib/community/messages/message-sen
 import { projectPostedMessage } from "@/lib/community/messages/message-wire"
 import {
   preloadCanonicalMessageSignContext,
-  resolveCanonicalMessageSignSpec,
+  resolveOrHydrateCanonicalMessageSignSpec,
 } from "@/lib/community/messages/owner-message-sign-context"
 import { uploadAttachmentsWithRetry } from "./uploads"
 import type { SendAttachment } from "@/lib/community/models/message"
@@ -261,10 +261,19 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
         origin.assert(token)
         guard?.()
         const resolvedReplyId = replyTo?.id ?? replyToId
-        const signSpec = resolveCanonicalMessageSignSpec(origin.registry, scope.id, token.viewerId, {
-          replyToId: resolvedReplyId,
-          replyToSeq: replyToSeq ?? replyTo?.seq,
-        })
+        const signSpec = await resolveOrHydrateCanonicalMessageSignSpec(
+          queryClient,
+          origin.registry,
+          scope.id,
+          token.viewerId,
+          {
+            replyToId: resolvedReplyId,
+            replyToSeq: replyToSeq ?? replyTo?.seq,
+          },
+          { isDmScope: scope.kind === "dm" },
+        )
+        origin.assert(token)
+        guard?.()
         const result = await measureAnalyticsOperation(
           args.analyticsOperation ?? "message.send",
           () => origin.runWith(
@@ -417,10 +426,17 @@ export function useSubmitInboxDecisionCard() {
       origin.assert(original)
       await preloadCanonicalMessageSignContext(origin.registry)
       origin.assert(original)
-      const signSpec = resolveCanonicalMessageSignSpec(origin.registry, channelId, original.viewerId, {
-        replyToId: messageId,
-        replyToSeq,
-      })
+      const signSpec = await resolveOrHydrateCanonicalMessageSignSpec(
+        queryClient,
+        origin.registry,
+        channelId,
+        original.viewerId,
+        {
+          replyToId: messageId,
+          replyToSeq,
+        },
+      )
+      origin.assert(original)
       const result = await measureAnalyticsOperation(
         "decision_card.respond",
         () => origin.runWith(original, (options) => webSdk.messages.send<SendMessageResult>(
@@ -543,10 +559,17 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
         }
         await preloadCanonicalMessageSignContext(origin.registry)
         origin.assert(original)
-        const signSpec = resolveCanonicalMessageSignSpec(origin.registry, channelId, original.viewerId, {
-          replyToId,
-          replyToSeq,
-        })
+        const signSpec = await resolveOrHydrateCanonicalMessageSignSpec(
+          queryClient,
+          origin.registry,
+          channelId,
+          original.viewerId,
+          {
+            replyToId,
+            replyToSeq,
+          },
+        )
+        origin.assert(original)
         const result = await measureAnalyticsOperation(
           "message.send",
           () => origin.runWith(original, (options) => webSdk.messages.send<SendMessageResult>(channelId, {
@@ -747,13 +770,35 @@ export function useCreateThread() {
         { signal: args.assertActive?.signal, assertActive: args.assertActive },
       )
       origin.assert(token); args.assertActive?.()
+      const rawDataOpenerSeq = typeof data === "object" && data !== null && "openerSeq" in data
+        ? (data as { openerSeq?: unknown }).openerSeq
+        : undefined
+      const parsedDataOpenerSeq = typeof rawDataOpenerSeq === "number"
+        && Number.isSafeInteger(rawDataOpenerSeq)
+        && rawDataOpenerSeq > 0
+        ? rawDataOpenerSeq
+        : undefined
       const channel = CommunityChannelResourceSchema.parse(data)
       if (
         channel.type !== "thread" || channel.serverId !== args.serverId || channel.parentChannelId !== args.channelId
         || (args.messageId && channel.parentMessageId !== args.messageId)
       ) throw new Error("Created thread scope mismatch")
       const proof = { token, signal: args.assertActive?.signal }
-      await completeCommunityPublication(queryClient, () => publishCommunityCreatedChannel(queryClient, { ...channel, pending: false }, proof))
+      const cachedParentSeq = args.messageId
+        ? origin.registry?.collections.messages.get(args.messageId)?.seq
+        : undefined
+      const openerSeq = parsedDataOpenerSeq
+        ?? (typeof cachedParentSeq === "number" && Number.isSafeInteger(cachedParentSeq) && cachedParentSeq > 0
+          ? cachedParentSeq
+          : undefined)
+      await completeCommunityPublication(
+        queryClient,
+        () => publishCommunityCreatedChannel(
+          queryClient,
+          { ...channel, ...(openerSeq !== undefined ? { openerSeq } : {}), pending: false },
+          proof,
+        ),
+      )
       if (args.messageId) await seedCreatedThreadEntry(queryClient, channel, args.messageId, proof)
       if (args.resource && queryClient.getQueryCache().find({ queryKey: communityKeys.threads(args.channelId), exact: true }) === args.resource) void queryClient.invalidateQueries({ queryKey: communityKeys.threads(args.channelId), exact: true }, { cancelRefetch: false }).catch(() => undefined)
       return data

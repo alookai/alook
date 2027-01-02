@@ -2885,4 +2885,165 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
     expect(lastToastApiErrorMap?.user_blocked?.()).toMatch(/cannot send messages/i)
     expect(lastToastApiErrorMap?.attachment_too_large?.()).toMatch(/too large/i)
   })
+
+  it("preserves top-level openerSeq in useCreateThread before schema stripping, ignores invalid values, and falls back to cached parent seq", async () => {
+    const mod = await loadMod()
+    await installCanonicalRegistry()
+    await seedParent("dm", "dm_root_th")
+    const { ingestMessages } = await import("@/lib/community-db/sync")
+    ingestMessages(canonicalRegistry, "dm_root_th", [
+      postedMessage("m_parent_opener", 14, "dm_root_th", { authorId: "u_me", content: "Opener" }),
+    ])
+
+    const makeThreadResponse = (id: string, parentMessageId: string, extra?: Record<string, unknown>) => ({
+      ...channelResourceFixture({
+        id,
+        type: "thread",
+        serverId: null,
+        name: `Side ${id}`,
+        parentChannelId: "dm_root_th",
+        parentMessageId,
+        creatorId: "u_me",
+      }),
+      ...extra,
+    })
+
+    // 1. Positive integer openerSeq on raw API response survives CommunityChannelResourceSchema.parse stripping
+    apiFetchMock.mockResolvedValueOnce(
+      makeThreadResponse("th_with_seq", "m_unloaded_opener", {
+        openerSeq: 1,
+        ref: "/.dm/gus#1813/#1",
+      }),
+    )
+    mountHook(() => mod.useCreateThread())
+    await runMutation({
+      serverId: null,
+      channelId: "dm_root_th",
+      messageId: "m_unloaded_opener",
+      name: "Side th_with_seq",
+    })
+    expect(canonicalRegistry.collections.channels.get("th_with_seq")?.openerSeq).toBe(1)
+
+    // 2. When API omits openerSeq, falls back to cached parent message seq cleanly
+    apiFetchMock.mockResolvedValueOnce(makeThreadResponse("th_fallback_seq", "m_parent_opener"))
+    await runMutation({
+      serverId: null,
+      channelId: "dm_root_th",
+      messageId: "m_parent_opener",
+      name: "Side th_fallback_seq",
+    })
+    expect(canonicalRegistry.collections.channels.get("th_fallback_seq")?.openerSeq).toBe(14)
+
+    // 3. Invalid non-positive / non-integer openerSeq values are safely ignored (falling back to undefined when parent msg uncached)
+    for (const [suffix, badVal] of [["zero", 0], ["neg", -3], ["float", 1.5], ["str", "7"]] as const) {
+      const tid = `th_bad_${suffix}`
+      apiFetchMock.mockResolvedValueOnce(makeThreadResponse(tid, "m_unknown", { openerSeq: badVal }))
+      await runMutation({ serverId: null, channelId: "dm_root_th", messageId: "m_unknown", name: `Side ${tid}` })
+      expect(canonicalRegistry.collections.channels.get(tid)?.openerSeq).toBeUndefined()
+    }
+  })
+
+  it("hydrates cold DM metadata in resolveOrHydrateCanonicalMessageSignSpec only when protection is active, and handles sidechat fallbackChannelId", async () => {
+    await installCanonicalRegistry()
+    const {
+      resolveCanonicalMessageSignSpec,
+      resolveOrHydrateCanonicalMessageSignSpec,
+    } = await import("@/lib/community/messages/owner-message-sign-context")
+    const { setAccountProtectionEnabled } = await import("@/lib/owner-auth/egress-stub")
+    const { writeCommunityCollectionRows } = await import("@/lib/community-db/write")
+    const { canonicalChannelMembershipRow, canonicalChannelRow } = await import("@/lib/community-db/schema")
+    const { dmListRowFixture, profileResourceFixture } = await import("@/test/community-resource-fixtures")
+
+    await writeCommunityCollectionRows(
+      canonicalRegistry,
+      "profiles",
+      [
+        profileResourceFixture({ id: "u_me", name: "Gus", discriminator: "1813" }),
+        profileResourceFixture({ id: "u_peer_side", name: "Peer", discriminator: "4242" }),
+      ],
+      (row) => row.id,
+    )
+    await writeCommunityCollectionRows(
+      canonicalRegistry,
+      "channels",
+      [
+        canonicalChannelRow(channelResourceFixture({ id: "dm_parent_fb", serverId: null, type: "dm", name: null })),
+        canonicalChannelRow({
+          ...channelResourceFixture({
+            id: "th_dm_fb",
+            serverId: null,
+            type: "thread",
+            name: "Sidechat",
+            parentChannelId: "dm_parent_fb",
+            parentMessageId: "m_op_fb",
+          }),
+          openerSeq: 5,
+        }),
+      ],
+      (row) => row.id,
+    )
+    await writeCommunityCollectionRows(
+      canonicalRegistry,
+      "channelMemberships",
+      [
+        // Parent DM only has an unhydrated profile; fallbackChannelId (th_dm_fb) has the complete peer profile
+        canonicalChannelMembershipRow("dm_parent_fb", "u_incomplete", "access", { source: "added" }),
+        canonicalChannelMembershipRow("th_dm_fb", "u_peer_side", "access", { source: "added" }),
+      ],
+      (row) => row.id,
+    )
+    expect(resolveCanonicalMessageSignSpec(canonicalRegistry, "th_dm_fb", "u_me")).toEqual({
+      kind: "message",
+      conversationRef: "/.dm/Gus#1813/#5",
+      replyToRef: null,
+      dmRecipientHandle: "peer#4242",
+    })
+
+    // Cold DM miss when protection is NOT active -> 0 network fetches
+    setAccountProtectionEnabled("u_me", false)
+    apiFetchMock.mockClear()
+    expect(
+      await resolveOrHydrateCanonicalMessageSignSpec(capturedQc, canonicalRegistry, "dm_cold_1", "u_me"),
+    ).toBeNull()
+    expect(apiFetchMock).not.toHaveBeenCalled()
+
+    // Cold DM miss when protection IS active -> hydrates /api/community/dms once and resolves signing spec
+    setAccountProtectionEnabled("u_me", true)
+    try {
+      apiFetchMock.mockResolvedValueOnce({
+        conversations: [
+          dmListRowFixture({
+            id: "dm_cold_1",
+            userId: "u_cold_peer",
+            name: "ColdBot",
+            discriminator: "9001",
+            avatar: null,
+            avatarVersion: 1,
+            status: "online",
+            preview: "",
+          }, "u_me"),
+        ],
+      })
+      const hydrated = await resolveOrHydrateCanonicalMessageSignSpec(
+        capturedQc,
+        canonicalRegistry,
+        "dm_cold_1",
+        "u_me",
+      )
+      expect(hydrated).toEqual({
+        kind: "message",
+        conversationRef: "/.dm/Gus#1813",
+        replyToRef: null,
+        dmRecipientHandle: "coldbot#9001",
+      })
+
+      // Hydration failure fails closed cleanly to null
+      apiFetchMock.mockRejectedValueOnce(new Error("dm list unavailable"))
+      expect(
+        await resolveOrHydrateCanonicalMessageSignSpec(capturedQc, canonicalRegistry, "dm_cold_err", "u_me"),
+      ).toBeNull()
+    } finally {
+      setAccountProtectionEnabled("u_me", false)
+    }
+  })
 })

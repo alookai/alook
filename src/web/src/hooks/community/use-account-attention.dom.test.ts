@@ -657,4 +657,54 @@ describe("closed-Inbox account attention message hydration", () => {
       owner.client.clear()
     }
   })
+
+  it("pauses attention error polling while offline and recovers immediately on browser online event", async () => {
+    const onLineDesc = Object.getOwnPropertyDescriptor(navigator, "onLine")
+    const setOnline = (value: boolean) => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value })
+    }
+    const owner = await createCommunityQueryOwner()
+    vi.useFakeTimers()
+    let online = false
+    apiFetchMock.mockImplementation(async () => {
+      if (!online) throw new Error("network offline")
+      return snapshot(6)
+    })
+    function Wrapper({ children }: PropsWithChildren) {
+      return createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
+    }
+    setOnline(false)
+    const hook = renderHook(() => useAccountAttention({ observeProjection: false }), { wrapper: Wrapper })
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      const afterInitialFail = apiFetchMock.mock.calls.length
+      expect(afterInitialFail).toBe(1)
+
+      // While offline, advancing 30s must NOT amplify /users/me/attention polling
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+      expect(apiFetchMock.mock.calls.length).toBe(afterInitialFail)
+
+      // Browser online event resets backoff and triggers immediate recovery
+      online = true
+      setOnline(true)
+      await act(async () => {
+        window.dispatchEvent(new Event("online"))
+        await vi.advanceTimersByTimeAsync(50)
+      })
+      expect(apiFetchMock.mock.calls.length).toBeGreaterThan(afterInitialFail)
+      expect(owner.registry.collections.attentionScopes.get("channel")?.lastUnreadSeq).toBe(6)
+    } finally {
+      hook.unmount()
+      await owner.client.cancelQueries()
+      vi.useRealTimers()
+      await owner.registry.cleanup()
+      owner.client.clear()
+      if (onLineDesc) Object.defineProperty(navigator, "onLine", onLineDesc)
+      else Reflect.deleteProperty(navigator, "onLine")
+    }
+  })
 })

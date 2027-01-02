@@ -846,6 +846,49 @@ export function publishCommunityCreatedChannel(queryClient: QueryClient, input: 
   })
 }
 
+export function publishCommunityDmCreated(
+  queryClient: QueryClient,
+  input: { id: string; peerUserId: string; createdAt?: string; lastMessageAt?: string | null },
+  proof: CommunityFreshQueryProof,
+) {
+  return withCommunityQueryProof(queryClient, proof, (registry) => {
+    if (!registry.accountId) return
+    const existing = registry.collections.channels.get(input.id)
+    const createdAt = input.createdAt ?? existing?.createdAt ?? new Date().toISOString()
+    const row = canonicalChannelRow({
+      id: input.id,
+      type: "dm",
+      serverId: null,
+      categoryId: null,
+      name: null,
+      topic: existing?.topic ?? "",
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: existing?.creatorId ?? null,
+      position: existing?.position ?? 0,
+      archived: existing?.archived ?? false,
+      createdAt,
+      lastMessageAt: input.lastMessageAt !== undefined ? input.lastMessageAt : (existing?.lastMessageAt ?? null),
+      messageCount: existing?.messageCount ?? 0,
+      pending: false,
+    }, existing)
+    notifyManager.batch(() => {
+      upsertRows(registry, "channels", [row])
+      const memberIds = [
+        ...(registry.accountId ? [registry.accountId] : []),
+        ...(input.peerUserId && input.peerUserId !== registry.accountId ? [input.peerUserId] : []),
+      ]
+      if (memberIds.length > 0) {
+        upsertRows(
+          registry,
+          "channelMemberships",
+          memberIds.map((userId) => canonicalChannelMembershipRow(input.id, userId, "access", { source: "added" })),
+        )
+      }
+    })
+  })
+}
+
 export function publishCommunityCreatedCategory(queryClient: QueryClient, row: CategoryRow, proof: CommunityFreshQueryProof) {
   return withCommunityQueryProof(queryClient, proof, () => publishCreatedTreeRow(queryClient, "categories", row, proof))
 }

@@ -4,7 +4,7 @@ import type { AlookPostedMessage } from "@alook/sdk"
 import type { ForwardTarget } from "@/hooks/community/use-forward-picker"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { webSdk } from "@/lib/alook-sdk"
-import { describePageType } from "@/lib/community/media/open-artifact"
+import { describePageType } from "@/lib/community/media/open-artifact-meta"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import { useSignedTargetMessageMutation } from "./forward"
 

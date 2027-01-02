@@ -1,5 +1,5 @@
 import { useRef } from "react"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
 import { useSlidingListIndicator } from "./use-sliding-list-indicator"
 
@@ -69,6 +69,29 @@ describe("useSlidingListIndicator", () => {
         await new Promise((resolve) => setTimeout(resolve, 0))
       })
       expect(indicator.style.transform).toBe("translate3d(0, 120px, 0)")
+
+      // Re-rendering with unchanged (y, h) skips redundant DOM style/attribute writes.
+      const setAttrSpy = vi.spyOn(indicator, "setAttribute")
+      const removeAttrSpy = vi.spyOn(indicator, "removeAttribute")
+      view.rerender(<Harness activeId="d" />)
+      if (rafQueue.length > 0) {
+        await act(async () => {
+          rafQueue.shift()!(performance.now())
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+      }
+      expect(setAttrSpy).not.toHaveBeenCalled()
+
+      // Clearing activeId removes data-visible cleanly.
+      view.rerender(<Harness activeId={undefined} />)
+      if (rafQueue.length > 0) {
+        await act(async () => {
+          rafQueue.shift()!(performance.now())
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+      }
+      expect(removeAttrSpy).toHaveBeenCalledWith("data-visible")
+      expect(indicator).not.toHaveAttribute("data-visible")
     } finally {
       globalThis.requestAnimationFrame = origRaf
       globalThis.cancelAnimationFrame = origCancelRaf

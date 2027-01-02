@@ -49,6 +49,60 @@ describe("DM open completion", () => {
     expect(invalidate).not.toHaveBeenCalled()
     view.unmount()
   })
+
+  it("synchronously seeds DM channel and peer access memberships so first-send ownerSign resolves before dms refresh completes", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer")
+    const { writeCommunityCollectionRows } = await import("@/lib/community-db/write")
+    const { profileResourceFixture } = await import("@/test/community-resource-fixtures")
+    const { resolveCanonicalMessageSignSpec } = await import("@/lib/community/messages/owner-message-sign-context")
+    await writeCommunityCollectionRows(
+      registry,
+      "profiles",
+      [
+        profileResourceFixture({ id: "viewer", name: "Gus", discriminator: "1813" }),
+        profileResourceFixture({ id: "bot-peer", name: "Butler", discriminator: "6524", kind: "bot" }),
+      ],
+      (row) => row.id,
+    )
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(CommunityTestProvider, { client, registry, userId: "viewer" }, children)
+    const initial = { conversations: [] }
+    client.setQueryData(communityKeys.dms(), initial)
+    let release!: (value: typeof initial) => void
+    const refresh = vi.fn(() => new Promise<typeof initial>((resolve) => { release = resolve }))
+    api.mockResolvedValueOnce({
+      conversation: {
+        id: "dm-new-bot",
+        createdAt: "2027-01-02T00:00:00.000Z",
+        lastMessageAt: null,
+      },
+    })
+
+    const view = renderHook(() => {
+      const sidebar = useQuery({ queryKey: communityKeys.dms(), queryFn: refresh, staleTime: Infinity })
+      return { sidebar, open: useCreateOrGetDm() }
+    }, { wrapper })
+    try {
+      await act(async () => {
+        await view.result.current.open.mutateAsync({ userId: "bot-peer" })
+      })
+      // Even while sidebar dms() refresh is still pending, registry already has channel + access memberships for signing
+      expect(client.getQueryState(communityKeys.dms())?.fetchStatus).toBe("fetching")
+      expect(registry.collections.channels.get("dm-new-bot")).toMatchObject({ id: "dm-new-bot", type: "dm" })
+      expect(registry.collections.channelMemberships.get("dm-new-bot:viewer:access")).toBeDefined()
+      expect(registry.collections.channelMemberships.get("dm-new-bot:bot-peer:access")).toBeDefined()
+      expect(resolveCanonicalMessageSignSpec(registry, "dm-new-bot", "viewer")).toEqual({
+        kind: "message",
+        conversationRef: "/.dm/Gus#1813",
+        replyToRef: null,
+        dmRecipientHandle: "butler#6524",
+      })
+      await act(async () => { release(initial) })
+    } finally {
+      release?.(initial)
+      view.unmount()
+    }
+  })
 })
 
 describe("DM pin optimistic publication", () => {

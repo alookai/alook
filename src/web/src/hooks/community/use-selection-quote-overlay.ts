@@ -336,11 +336,15 @@ export function useSelectionQuoteOverlay<TQuote>({
       if (
         !selection
         || !selection.anchorNode
-        || selection.isCollapsed
         || (
           !container.contains(selection.anchorNode)
           && (!selection.focusNode || !container.contains(selection.focusNode))
         )
+        || (
+          selection.anchorNode === selection.focusNode
+          && selection.anchorOffset === selection.focusOffset
+        )
+        || selection.isCollapsed
       ) {
         if (activeIframeSourceRef.current === null && quoteAtom.get() !== null) {
           quoteAtom.set(null)

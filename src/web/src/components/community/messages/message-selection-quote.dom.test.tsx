@@ -1504,4 +1504,67 @@ describe("Inline quote pill rendering, hover preview, click jump, and re-quoting
       container.remove()
     }
   })
+
+  it("does not read layout-forcing selection.isCollapsed on selectionchange outside container or when anchor equals focus", () => {
+    const container = document.createElement("div")
+    const insideText = document.createTextNode("Inside message")
+    container.appendChild(insideText)
+    const outside = document.createElement("input")
+    const outsideText = document.createTextNode("Outside input")
+    outside.appendChild(outsideText)
+    document.body.appendChild(container)
+    document.body.appendChild(outside)
+
+    let isCollapsedReads = 0
+    const fakeSelection = {
+      anchorNode: outsideText as Node | null,
+      focusNode: outsideText as Node | null,
+      anchorOffset: 0,
+      focusOffset: 4,
+      get isCollapsed() {
+        isCollapsedReads += 1
+        return false
+      },
+      rangeCount: 0,
+      getRangeAt: () => document.createRange(),
+      removeAllRanges: vi.fn(),
+    }
+    const getSelectionSpy = vi.spyOn(window, "getSelection").mockReturnValue(fakeSelection as unknown as Selection)
+
+    try {
+      const containerRef = { current: container }
+      const { unmount } = renderHook(() =>
+        useMessageSelectionQuote({
+          containerRef,
+          enabled: true,
+          hoverCapable: true,
+          scopeKey: "channel:c1",
+          resolveMessage: () => null,
+          onQuote: vi.fn(),
+        }),
+      )
+
+      // 1. Selection outside container (e.g. Spotlight / composer input focus) must NOT touch selection.isCollapsed
+      act(() => { document.dispatchEvent(new Event("selectionchange")) })
+      expect(isCollapsedReads).toBe(0)
+
+      // 2. Collapsed caret inside container (anchorNode === focusNode && anchorOffset === focusOffset) must NOT touch isCollapsed
+      fakeSelection.anchorNode = insideText
+      fakeSelection.focusNode = insideText
+      fakeSelection.anchorOffset = 3
+      fakeSelection.focusOffset = 3
+      act(() => { document.dispatchEvent(new Event("selectionchange")) })
+      expect(isCollapsedReads).toBe(0)
+
+      // 3. Non-collapsed selection inside container proceeds to inspect selection normally
+      fakeSelection.focusOffset = 8
+      act(() => { document.dispatchEvent(new Event("selectionchange")) })
+      expect(isCollapsedReads).toBeGreaterThan(0)
+      unmount()
+    } finally {
+      getSelectionSpy.mockRestore()
+      container.remove()
+      outside.remove()
+    }
+  })
 })

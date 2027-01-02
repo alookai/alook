@@ -28,8 +28,10 @@ import {
   extractSkillExcerpt,
   inferSkillAssetContentType,
   isSafePageAssetPath,
+  parseSkillFrontmatter,
   skillAssetBasename,
 } from "./skill-markdown"
+import { markdownToDocJson, type DocNode } from "./doc-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
 
 export function isDocBackedPageType(type: string): type is AlookDocPageKind {
@@ -112,8 +114,19 @@ export type DocAccessActor =
   | { kind: "human"; userId: string }
   | { kind: "bot"; userId: string; ownerUserId: string }
 
+const DOC_AST_CACHE_VERSION = 1
+
 function docContentKey(pageId: string): string {
   return `docs/${pageId}/content.md`
+}
+
+export function docAstKey(pageId: string): string {
+  return `docs/${pageId}/ast.json`
+}
+
+export interface StoredDocAst {
+  sourceEtag: string
+  doc: DocNode
 }
 
 export function normalizeDocEtag(etag: string): string {
@@ -177,6 +190,30 @@ export async function readDocFromR2(env: DocStorageEnv, pageId: string): Promise
   const object = env.COMMUNITY_MEDIA ? await env.COMMUNITY_MEDIA.get(docContentKey(pageId)) : null
   if (!object) return null
   return { markdown: await object.text(), ...extractDocMetadata(object) }
+}
+
+export async function readDocAstFromR2(env: DocStorageEnv, pageId: string): Promise<StoredDocAst | null> {
+  if (!env.COMMUNITY_MEDIA) return null
+  const object = await env.COMMUNITY_MEDIA.get(docAstKey(pageId)).catch(() => null)
+  if (!object) return null
+  try {
+    const parsed: unknown = JSON.parse(await object.text())
+    if (
+      typeof parsed === "object"
+      && parsed !== null
+      && (parsed as { version?: unknown }).version === DOC_AST_CACHE_VERSION
+      && typeof (parsed as { sourceEtag?: unknown }).sourceEtag === "string"
+      && typeof (parsed as { doc?: { type?: unknown } }).doc?.type === "string"
+      && (parsed as { doc: { type: string } }).doc.type === "doc"
+    ) {
+      const sourceEtag = normalizeDocEtag((parsed as { sourceEtag: string }).sourceEtag)
+      if (!sourceEtag) return null
+      return { sourceEtag, doc: (parsed as { doc: DocNode }).doc }
+    }
+  } catch {
+    return null
+  }
+  return null
 }
 
 export async function headDocMetadataFromR2(
@@ -254,9 +291,26 @@ export async function writeDocToR2(
       },
     )
     if (!written) return docConflict()
+    const etag = normalizeDocEtag(written.etag || written.httpEtag || customMetadata.sha256!)
+    if (docKind === "docs" || docKind === "skill") {
+      const bodyMarkdown = docKind === "skill" ? parseSkillFrontmatter(input.markdown).bodyMarkdown : input.markdown
+      const astBytes = new TextEncoder().encode(JSON.stringify({
+        version: DOC_AST_CACHE_VERSION,
+        sourceEtag: etag,
+        doc: markdownToDocJson(bodyMarkdown),
+      }))
+      await env.COMMUNITY_MEDIA.put(docAstKey(input.pageId), astBytes, {
+        httpMetadata: { contentType: "application/json; charset=utf-8" },
+        customMetadata: {
+          ownerId: input.ownerUserId,
+          sourceEtag: etag,
+          version: String(DOC_AST_CACHE_VERSION),
+        },
+      }).catch(() => undefined)
+    }
     return {
       ok: true,
-      etag: normalizeDocEtag(written.etag || written.httpEtag || customMetadata.sha256!),
+      etag,
       ...(excerpt ? { excerpt } : {}),
       updatedAt,
       updatedBy: customMetadata.updatedBy!,
@@ -271,7 +325,8 @@ export async function writeDocToR2(
 }
 
 export async function deleteDocFromR2(env: DocStorageEnv, pageId: string): Promise<void> {
-  if (env.COMMUNITY_MEDIA) await env.COMMUNITY_MEDIA.delete(docContentKey(pageId))
+  if (!env.COMMUNITY_MEDIA) return
+  await env.COMMUNITY_MEDIA.delete([docContentKey(pageId), docAstKey(pageId)])
 }
 
 export const pageAssetKey = (pageId: string, name: string): string => `pages/${pageId}/assets/${name}`

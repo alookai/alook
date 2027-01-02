@@ -1,6 +1,5 @@
 "use client"
 
-import * as m from "#paraglide/messages"
 import {
   community_members_add_empty_all_in_desc,
 } from "#paraglide/messages/community_members_add_empty_all_in_desc"
@@ -11,6 +10,27 @@ import { community_members_add_people_title } from "#paraglide/messages/communit
 import {
   community_members_add_to_channel_title,
 } from "#paraglide/messages/community_members_add_to_channel_title"
+import {
+  community_members_dialog_access_subtitle,
+} from "#paraglide/messages/community_members_dialog_access_subtitle"
+import {
+  community_members_dialog_add_bot_owner_first,
+} from "#paraglide/messages/community_members_dialog_add_bot_owner_first"
+import {
+  community_members_dialog_notify_subtitle,
+} from "#paraglide/messages/community_members_dialog_notify_subtitle"
+import {
+  community_members_list_leave_failed,
+} from "#paraglide/messages/community_members_list_leave_failed"
+import {
+  community_shell_sidebar_member_removed,
+} from "#paraglide/messages/community_shell_sidebar_member_removed"
+import {
+  community_shell_sidebar_role_update_failed,
+} from "#paraglide/messages/community_shell_sidebar_role_update_failed"
+import {
+  community_shell_sidebar_role_updated,
+} from "#paraglide/messages/community_shell_sidebar_role_updated"
 import { home_demo_invite_server_aria } from "#paraglide/messages/home_demo_invite_server_aria"
 import { overlayLoad } from "@/lib/overlay-load"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -28,7 +48,6 @@ import {
   type ServerPolicyScope,
 } from "@alook/shared"
 import type { Category, NavigationChannel } from "@/lib/community/models/navigation"
-import { AddMembersDialog } from "@/components/community/members/add-members-dialog"
 import type { HiddenBotScope } from "@/components/community/members/hidden-bot-badge"
 import type { CommunityPanel } from "@/components/community/shell/community-panel"
 import type { Member } from "@/lib/community/models/people"
@@ -90,6 +109,10 @@ export type ChannelMemberPanelProps = Pick<
 const inviteDialogLazy = createPreloadableLazy(
   () => import("@/components/community/shell/shell-overlays-bundle").then((module) => module.InviteDialog),
 )
+const addMembersDialogLazy = createPreloadableLazy(
+  () => import("@/components/community/shell/shell-overlays-bundle").then((module) => module.AddMembersDialog),
+)
+export const preloadAddMembersDialog = addMembersDialogLazy.preload
 
 type ServerModel = {
   name?: string
@@ -490,7 +513,7 @@ export function useChannelMemberViewModel({
         await removeMember.mutateAsync({ userId: currentUser.id, assertActive: assert })
         assert()
       } catch (error) {
-        if (!isAbortError(error)) toastApiError(error, m.community_members_list_leave_failed(), assert)
+        if (!isAbortError(error)) toastApiError(error, community_members_list_leave_failed(), assert)
         throw error
       }
     }
@@ -539,9 +562,9 @@ export function useChannelMemberViewModel({
         } catch {
           return
         }
-        toast(m.community_shell_sidebar_role_updated())
+        toast(community_shell_sidebar_role_updated())
       },
-      onError: (error) => toastApiError(error, m.community_shell_sidebar_role_update_failed(), assert),
+      onError: (error) => toastApiError(error, community_shell_sidebar_role_update_failed(), assert),
     })
   }, [isMembersCurrentRead, serverId, setMemberRoleMut, source])
   const onKickMember = useCallback((memberId: string, caller?: ActiveViewGuard) => {
@@ -551,7 +574,7 @@ export function useChannelMemberViewModel({
     if (!isMembersCurrentRead()) throw new DOMException("Member roster changed", "AbortError")
     return kickMemberMut.mutateAsync({ serverId, memberId, assertActive: assert }).then(() => {
       assert()
-      toast(m.community_shell_sidebar_member_removed())
+      toast(community_shell_sidebar_member_removed())
     })
   }, [isMembersCurrentRead, kickMemberMut, originalView, serverId])
 
@@ -631,6 +654,7 @@ export function useChannelMemberViewModel({
         })
       : null
     if (!manageMembersOpen) return inviteDialogNode
+    const closeManageMembers = () => setMemberUi({ channelId, query: memberQuery, dialogOpen: false })
     if (isNotifyUnit) {
       const participantIds = new Set(
         participantMembersData?.members.map((member) => member.userId) ?? [],
@@ -638,36 +662,39 @@ export function useChannelMemberViewModel({
       const candidates = (participantMembersData && parentMembersData ? parentMembersData.members : [])
         .filter((member) => !participantIds.has(member.userId) && member.userId !== currentUser.id)
         .map((member) => ({ userId: member.userId, name: member.name ?? null, avatar: member.avatar }))
-      return (
-        <AddMembersDialog
-          scopeId={`${serverId}:${channelId}:notify`}
-          title={community_members_add_people_title({
-            channelName: currentChannelMeta?.name ?? channelName,
-          })}
-          subtitle={m.community_members_dialog_notify_subtitle()}
-          candidates={candidates}
-          hiddenBotIds={hiddenBotIds}
-          hiddenBotScope={hiddenBotScope}
-          hasMore={Boolean(parentChannelMembersHook.hasMore)}
-          loadingMore={Boolean(parentChannelMembersHook.loadingMore)}
-          onLoadMore={parentChannelMembersHook.loadMore}
-          onSearch={parentChannelMembersHook.hasMore || parentChannelMembersHook.isSearching ? parentChannelMembersHook.searchMembers : undefined}
-          queryState={{
-            resolved: participantCandidatesResolved,
-            actionable: channelMembersHook.observed && parentChannelMembersHook.observed,
-            loading: participantCandidatesLoading,
-            error: participantCandidatesError,
-            errorCause: channelMembersHook.error ?? parentChannelMembersHook.error,
-            retrying: participantCandidatesRetrying,
-            retry: retryParticipantCandidates,
-          }}
-          onAdd={(userId, caller) => {
-            if (!channelMembersHook.isCurrentRead() || !parentChannelMembersHook.isCurrentRead()) throw new DOMException("Participant candidates changed", "AbortError")
-            return addThreadParticipantMut.mutateAsync({ userId, assertActive: originalView(caller) })
-          }}
-          onClose={() => setMemberUi({ channelId, query: memberQuery, dialogOpen: false })}
-        />
-      )
+      return createElement(addMembersDialogLazy.Component, {
+        loadControl: overlayLoad(closeManageMembers),
+        scopeId: `${serverId}:${channelId}:notify`,
+        title: community_members_add_people_title({
+          channelName: currentChannelMeta?.name ?? channelName,
+        }),
+        subtitle: community_members_dialog_notify_subtitle(),
+        candidates,
+        hiddenBotIds,
+        hiddenBotScope,
+        hasMore: Boolean(parentChannelMembersHook.hasMore),
+        loadingMore: Boolean(parentChannelMembersHook.loadingMore),
+        onLoadMore: parentChannelMembersHook.loadMore,
+        onSearch: parentChannelMembersHook.hasMore || parentChannelMembersHook.isSearching
+          ? parentChannelMembersHook.searchMembers
+          : undefined,
+        queryState: {
+          resolved: participantCandidatesResolved,
+          actionable: channelMembersHook.observed && parentChannelMembersHook.observed,
+          loading: participantCandidatesLoading,
+          error: participantCandidatesError,
+          errorCause: channelMembersHook.error ?? parentChannelMembersHook.error,
+          retrying: participantCandidatesRetrying,
+          retry: retryParticipantCandidates,
+        },
+        onAdd: (userId, caller) => {
+          if (!channelMembersHook.isCurrentRead() || !parentChannelMembersHook.isCurrentRead()) {
+            throw new DOMException("Participant candidates changed", "AbortError")
+          }
+          return addThreadParticipantMut.mutateAsync({ userId, assertActive: originalView(caller) })
+        },
+        onClose: closeManageMembers,
+      })
     }
     const candidates = addableMembers.map((member) => ({
       userId: member.userId,
@@ -675,24 +702,24 @@ export function useChannelMemberViewModel({
       avatar: member.avatar,
       disabledReason:
         member.addRestrictedReason === "owner_not_in_channel"
-          ? m.community_members_dialog_add_bot_owner_first()
+          ? community_members_dialog_add_bot_owner_first()
           : undefined,
     }))
     return (
       <>
-        <AddMembersDialog
-          scopeId={`${serverId}:${channelId}:access`}
-          title={community_members_add_to_channel_title({ channelName })}
-          subtitle={m.community_members_dialog_access_subtitle()}
-          candidates={candidates}
-          hiddenBotIds={hiddenBotIds}
-          hiddenBotScope={hiddenBotScope}
-          emptyDescription={
+        {createElement(addMembersDialogLazy.Component, {
+          loadControl: overlayLoad(closeManageMembers),
+          scopeId: `${serverId}:${channelId}:access`,
+          title: community_members_add_to_channel_title({ channelName }),
+          subtitle: community_members_dialog_access_subtitle(),
+          candidates,
+          hiddenBotIds,
+          hiddenBotScope,
+          emptyDescription:
             canInviteToServer
               ? community_members_add_empty_invite_desc()
-              : community_members_add_empty_all_in_desc()
-          }
-          emptyAction={
+              : community_members_add_empty_all_in_desc(),
+          emptyAction:
             canInviteToServer ? (
               <Button
                 type="button"
@@ -707,13 +734,14 @@ export function useChannelMemberViewModel({
                 <UserPlus aria-hidden="true" className="size-4" />
                 {home_demo_invite_server_aria()}
               </Button>
-            ) : undefined
-          }
-          hasMore={Boolean(addableChannelMembers.hasMore)}
-          loadingMore={Boolean(addableChannelMembers.loadingMore)}
-          onLoadMore={addableChannelMembers.loadMore}
-          onSearch={addableChannelMembers.hasMore || addableChannelMembers.isSearching ? addableChannelMembers.searchMembers : undefined}
-          queryState={{
+            ) : undefined,
+          hasMore: Boolean(addableChannelMembers.hasMore),
+          loadingMore: Boolean(addableChannelMembers.loadingMore),
+          onLoadMore: addableChannelMembers.loadMore,
+          onSearch: addableChannelMembers.hasMore || addableChannelMembers.isSearching
+            ? addableChannelMembers.searchMembers
+            : undefined,
+          queryState: {
             resolved: addableMembersData !== undefined,
             actionable: addableChannelMembers.observed,
             loading: addableMembersLoading,
@@ -721,13 +749,13 @@ export function useChannelMemberViewModel({
             errorCause: addableChannelMembers.error,
             retrying: addableMembersFetching,
             retry: () => { void refetchAddableMembers() },
-          }}
-          onAdd={(userId, caller) => {
+          },
+          onAdd: (userId, caller) => {
             if (!addableChannelMembers.isCurrentRead()) throw new DOMException("Member candidates changed", "AbortError")
             return addChannelMemberMut.mutateAsync({ userId, assertActive: originalView(caller) })
-          }}
-          onClose={() => setMemberUi({ channelId, query: memberQuery, dialogOpen: false })}
-        />
+          },
+          onClose: closeManageMembers,
+        })}
         {inviteDialogNode}
       </>
     )

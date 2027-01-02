@@ -16,14 +16,14 @@ import {
   captureApplicationOwner,
   useApplicationOwner,
 } from "@/lib/application-owner"
-import {
-  fetchDocContent,
-  fetchPageViewerToken,
-  PAGE_VIEWER_PREFETCH_TTL_MS,
-  type AlookDocPayload,
-  type PageViewerTokenResponse,
+import type {
+  AlookDocPayload,
+  PageViewerTokenResponse,
 } from "@/lib/community/media/open-artifact"
+import { PAGE_VIEWER_PREFETCH_TTL_MS } from "@/lib/community/media/open-artifact-meta"
 import { normalizeAllowedOrigin } from "@/lib/community/media/open-artifact-policy"
+
+const loadOpenArtifactApi = () => import("@/lib/community/media/open-artifact")
 
 const PREFETCH_INTENT_DELAY_MS = 50
 const inFlightByClient = new WeakMap<QueryClient, Map<string, Promise<PageViewerTokenResponse>>>()
@@ -164,13 +164,20 @@ export function usePageViewerPrefetchAction(
   return useCallback(() => {
     const flightKey = prefetchInFlightKey(owner.userId, pageId, trimmedSourceMessageId)
     if (pageType === "docs" || pageType === "slides" || pageType === "dashboard" || pageType === "skill") {
+      const contentState = owner.queryClient.getQueryState<AlookDocPayload>(
+        alookDocContentQueryKey(owner, pageId, trimmedSourceMessageId),
+      )
+      if (extractFreshDoc(contentState?.data, contentState?.dataUpdatedAt)) return
       startOwnedPrefetch({
         owner,
         queryKey: applicationKey(owner, "alook-doc-content-prefetch", pageId, trimmedSourceMessageId ?? null),
         inFlightStore: docInFlightByClient,
         flightKey,
         extractFresh: extractFreshDoc,
-        fetchFn: (signal) => fetchDocContent(pageId, { signal, sourceMessageId: trimmedSourceMessageId }),
+        fetchFn: async (signal) => {
+          const { fetchDocContent } = await loadOpenArtifactApi()
+          return fetchDocContent(pageId, { signal, sourceMessageId: trimmedSourceMessageId })
+        },
       })
       return
     }
@@ -181,7 +188,10 @@ export function usePageViewerPrefetchAction(
       inFlightStore: inFlightByClient,
       flightKey,
       extractFresh: extractFreshDirectViewer,
-      fetchFn: (signal) => fetchPageViewerToken(pageId, { signal, sourceMessageId: trimmedSourceMessageId }),
+      fetchFn: async (signal) => {
+        const { fetchPageViewerToken } = await loadOpenArtifactApi()
+        return fetchPageViewerToken(pageId, { signal, sourceMessageId: trimmedSourceMessageId })
+      },
       onFreshResult: (result) => {
         const contentOrigin = result.contentOrigin ? normalizeAllowedOrigin(result.contentOrigin) : null
         if (contentOrigin) preconnect(contentOrigin)
@@ -322,6 +332,7 @@ export function useAlookDocQuery(
         return inFlight
       }
       const cached = options?.conditionalPoll ? owner.queryClient.getQueryData<AlookDocPayload>(queryKey) : undefined
+      const { fetchDocContent } = await loadOpenArtifactApi()
       const result = await fetchDocContent(pageId, {
         signal,
         sourceMessageId,

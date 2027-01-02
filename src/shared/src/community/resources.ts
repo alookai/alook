@@ -394,7 +394,14 @@ export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.
   ] as const) {
     if (channelId !== entry.channelId) ctx.addIssue({ code: "custom", path: [...path], message: "Conversation entry scope mismatch" })
   }
-  if ((entry.channel.type === "dm") !== (entry.peer !== null) || entry.peer?.id === entry.viewerId) ctx.addIssue({ code: "custom", path: ["peer"], message: "Conversation entry peer mismatch" })
+  const isDmSidechat = entry.channel.type === "thread" && entry.parent?.type === "dm"
+  if (
+    (entry.channel.type === "dm" && entry.peer === null)
+    || (entry.channel.type !== "dm" && !isDmSidechat && entry.peer !== null)
+    || entry.peer?.id === entry.viewerId
+  ) {
+    ctx.addIssue({ code: "custom", path: ["peer"], message: "Conversation entry peer mismatch" })
+  }
   if (entry.opener && (entry.channel.type !== "thread" || entry.opener.id !== entry.channel.parentMessageId || entry.opener.channelId !== entry.channel.parentChannelId)) ctx.addIssue({ code: "custom", path: ["opener"], message: "Conversation entry opener scope mismatch" })
   if (
     entry.parent

@@ -1,6 +1,6 @@
 import * as m from "#paraglide/messages"
 import { formatMessageTime } from "@/lib/community/format-time"
-import { describePageType } from "@/lib/community/media/open-artifact"
+import { describePageType } from "@/lib/community/media/open-artifact-meta"
 import type { Attachment, RenderMsg } from "@/lib/community/models/message"
 
 function formatAttachmentSummary(attachment: Attachment): string {

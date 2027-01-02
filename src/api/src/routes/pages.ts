@@ -35,10 +35,12 @@ import {
   listPageAssetsFromR2,
   matchesIfNoneMatch,
   normalizeDocEtag,
+  readDocAstFromR2,
   readDocFromR2,
   readPageCoverFromR2,
   readPageThemeCssFromR2,
   resolveDocAccess,
+  type StoredDocAst,
   writeDocToR2,
   writePageThemeCssToR2,
 } from "@alook/shared/doc-storage"
@@ -122,11 +124,16 @@ function buildDocPresentation(
   type: AlookDocPageKind,
   markdown: string,
   title: string,
+  cachedAst?: StoredDocAst | null,
+  storedEtag?: string,
 ) {
   const skill = type === "skill" ? parseSkillFrontmatter(markdown) : null
   const skillMeta = skill && (skill.meta.name || skill.meta.description) ? { skillMeta: skill.meta } : {}
   if (actor.kind !== "human" || (type !== "docs" && type !== "skill")) return skillMeta
-  const doc = stripLeadingMatchingTitleHeading(markdownToDocJson(skill ? skill.bodyMarkdown : markdown), title)
+  const baseDoc = cachedAst && storedEtag && cachedAst.sourceEtag === storedEtag
+    ? cachedAst.doc
+    : markdownToDocJson(skill ? skill.bodyMarkdown : markdown)
+  const doc = stripLeadingMatchingTitleHeading(baseDoc, title)
   return { doc, headings: extractDocHeadings(doc), ...skillMeta }
 }
 
@@ -420,10 +427,12 @@ export const pagesRoutes = new Hono<AppEnv>()
     }
     const docType = access.page.type as AlookDocPageKind
     const policy = PAGE_BUNDLE_POLICIES[docType]
+    const wantsHumanAst = actor.kind === "human" && (docType === "docs" || docType === "skill")
     const ifNoneMatch = c.req.header("if-none-match")
-    const [head, initialDoc, themeHead, assetListing] = await Promise.all([
+    const [head, initialDoc, initialAst, themeHead, assetListing] = await Promise.all([
       ifNoneMatch ? headDocMetadataFromR2(c.env, access.page.id) : Promise.resolve(null),
       ifNoneMatch ? Promise.resolve(null) : readDocFromR2(c.env, access.page.id),
+      wantsHumanAst && !ifNoneMatch ? readDocAstFromR2(c.env, access.page.id) : Promise.resolve(null),
       policy.supportsThemeCss ? headPageThemeCssFromR2(c.env, access.page.id) : Promise.resolve(null),
       policy.supportsFiles ? listPageAssetsFromR2(c.env, access.page.id, docType) : Promise.resolve(null),
     ])
@@ -437,7 +446,12 @@ export const pagesRoutes = new Hono<AppEnv>()
         return new Response(null, { status: 304, headers: { ...DOC_NO_CACHE_HEADERS, ETag: `"${headEtag}"` } })
       }
     }
-    const stored = initialDoc ?? await readDocFromR2(c.env, access.page.id)
+    const [stored, cachedAst] = initialDoc
+      ? [initialDoc, initialAst]
+      : await Promise.all([
+          readDocFromR2(c.env, access.page.id),
+          wantsHumanAst ? readDocAstFromR2(c.env, access.page.id) : Promise.resolve(null),
+        ])
     if (!stored) return pageErr(404, "doc_content_not_found", "Doc content not found", DOC_NO_CACHE_HEADERS)
     const httpEtag = computeDocHttpEtag(
       docType, stored.etag, access.page.title, themeHead?.sha256, bundleAssets,
@@ -448,7 +462,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     return Response.json(
       {
         id: access.page.id, type: docType, title: access.page.title, markdown: stored.markdown,
-        ...buildDocPresentation(actor, docType, stored.markdown, access.page.title),
+        ...buildDocPresentation(actor, docType, stored.markdown, access.page.title, cachedAst, stored.etag),
         ...(bundleAssets !== undefined
           ? { assets: bundleAssets, assetsTruncated: assetListing!.truncated }
           : {}),

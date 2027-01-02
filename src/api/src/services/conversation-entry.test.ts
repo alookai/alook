@@ -332,4 +332,107 @@ describe("readCommunityConversationEntry — fallback & shared window finalizati
     expect(res.entry.opener?.replyTo?.id).toBe("m_parent_ref")
     expect(res.entry.relatedMessages?.some((m) => m.id === "m_parent_ref")).toBe(true)
   })
+
+  it("hydrates entry.peer for DM sidechat threads without querying areFriends on both fallback and batch paths", async () => {
+    const dmThreadTarget = {
+      isDm: false,
+      target: { channelId: "dm_th_1", kind: "thread" as const, dmOtherUserId: "u_alice" },
+      access: {
+        surface: "channel" as const,
+        canSend: undefined,
+        parentChannel: {
+          id: "dm_root_1",
+          serverId: null,
+          name: null,
+          type: "dm",
+          topic: "",
+          position: 0,
+          categoryId: null,
+          parentChannelId: null,
+          parentMessageId: null,
+          creatorId: "u_viewer",
+          createdAt: STAMP,
+          lastMessageAt: STAMP,
+          messageCount: 1,
+          archived: 0,
+        },
+        channel: {
+          id: "dm_th_1",
+          serverId: null,
+          name: "Side thread",
+          type: "thread",
+          topic: "",
+          position: 0,
+          categoryId: null,
+          parentChannelId: "dm_root_1",
+          parentMessageId: "m_dm_opener",
+          creatorId: "u_viewer",
+          createdAt: STAMP,
+          lastMessageAt: STAMP,
+          messageCount: 1,
+          archived: 0,
+        },
+      },
+    } as never
+
+    const areFriendsSpy = vi.spyOn(queries.communityFriendship, "areFriends")
+    vi.spyOn(queries.communityReadState, "getChannelReadStateSnapshot").mockResolvedValue({
+      readState: { lastReadMessageId: null, lastReadAt: null, lastReadSeq: 0 },
+      revision: 1,
+    } as never)
+    vi.spyOn(queries.communityMessage, "listMessages").mockResolvedValue([
+      makeMessageRow("m_th_1", 1, "dm_th_1"),
+    ] as never)
+    vi.spyOn(queries.communityMessage, "getLatestMessageSeq").mockResolvedValue(1)
+    vi.spyOn(queries.communityMessage, "getMessagesByIdsInScope").mockResolvedValue([
+      makeMessageRow("m_dm_opener", 3, "dm_root_1"),
+    ] as never)
+
+    const fallbackRes = await readCommunityConversationEntry(fallbackDb, {
+      viewerId: "u_viewer",
+      target: dmThreadTarget,
+      window: DEFAULT_WINDOW,
+      preferTail: true,
+    })
+    expect(fallbackRes.ok).toBe(true)
+    if (!fallbackRes.ok) return
+    expect(fallbackRes.entry.peer).toMatchObject({ id: "u_alice", name: "Alice", discriminator: "0001" })
+    expect(fallbackRes.entry.access.canSend).toBe(true)
+    expect(areFriendsSpy).not.toHaveBeenCalled()
+
+    const batchDb = { select: vi.fn(), batch: vi.fn() } as unknown as Database
+    vi.spyOn(queries.communityBatchEntryReads, "batchReadEntryCore").mockResolvedValue({
+      readState: { lastReadMessageId: null, lastReadAt: null, lastReadSeq: 0 },
+      revision: 2,
+      tailRows: [makeMessageRow("m_th_1", 1, "dm_th_1")],
+      readPointerAnchor: null,
+      openerRow: makeMessageRow("m_dm_opener", 3, "dm_root_1"),
+      openerAttachments: [],
+      openerReactionsByMessage: {},
+      threadPinnedAt: null,
+      pinnedMessageIds: [],
+      peerProfile: ALICE_PROFILE,
+    } as never)
+    vi.spyOn(queries.communityBatchEntryReads, "batchEnrichEntryMessages").mockResolvedValue({
+      attachments: [],
+      reactionsByMessage: {},
+      replyRows: [],
+      childChannels: [],
+      latestSeq: 1,
+      initialProfiles: [ALICE_PROFILE],
+      openerReplyRows: [],
+      newBoundaryTarget: null,
+    } as never)
+
+    const batchRes = await readCommunityConversationEntry(batchDb, {
+      viewerId: "u_viewer",
+      target: dmThreadTarget,
+      window: DEFAULT_WINDOW,
+      preferTail: true,
+    })
+    expect(batchRes.ok).toBe(true)
+    if (!batchRes.ok) return
+    expect(batchRes.entry.peer).toMatchObject({ id: "u_alice", name: "Alice", discriminator: "0001" })
+    expect(areFriendsSpy).not.toHaveBeenCalled()
+  })
 })

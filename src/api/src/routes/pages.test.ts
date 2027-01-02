@@ -2255,4 +2255,51 @@ describe("pages & public-pages routes", () => {
     expect(hugeRawRes.status).toBe(413)
     await expect(hugeRawRes.json()).resolves.toMatchObject({ code: "page_asset_too_large" })
   })
+
+  it("serves precomputed R2 AST cache on GET /:id/doc when sourceEtag matches and falls back cleanly on mismatch", async () => {
+    const docRow = makePageRecord({ id: "pg_ast_hit", type: "docs", title: "Cached Spec" })
+    const md = "# Cached Spec\n\nOriginal markdown body."
+    const putObj = await env.COMMUNITY_MEDIA.put("docs/pg_ast_hit/content.md", new TextEncoder().encode(md), {
+      httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+      customMetadata: { title: "Cached Spec", updatedAt: "2027-01-02T00:00:00.000Z" },
+    })
+    const sourceEtag = (putObj?.etag ?? putObj?.httpEtag ?? "").replace(/^W\//, "").replace(/^"+|"+$/g, "")
+    const sentinelAst = {
+      type: "doc",
+      content: [
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Precomputed Section" }] },
+        { type: "paragraph", content: [{ type: "text", text: "Served directly from ast.json cache" }] },
+      ],
+    }
+    await env.COMMUNITY_MEDIA.put(
+      "docs/pg_ast_hit/ast.json",
+      new TextEncoder().encode(JSON.stringify({ version: 1, sourceEtag, doc: sentinelAst })),
+      { httpMetadata: { contentType: "application/json; charset=utf-8" } },
+    )
+
+    // 1. Matching sourceEtag serves cached AST without reparsing markdown
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const hitRes = await pagesRoutes.request("https://alook.ai/pg_ast_hit/doc", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(hitRes.status).toBe(200)
+    const hitBody = (await hitRes.json()) as { doc: unknown; headings: Array<{ text: string }> }
+    expect(JSON.stringify(hitBody.doc)).toContain("Served directly from ast.json cache")
+    expect(hitBody.headings.map((h) => h.text)).toEqual(["Precomputed Section"])
+
+    // 2. Stale sourceEtag falls back transparently to parsing stored.markdown
+    await env.COMMUNITY_MEDIA.put(
+      "docs/pg_ast_hit/ast.json",
+      new TextEncoder().encode(JSON.stringify({ version: 1, sourceEtag: "stale_etag_other", doc: sentinelAst })),
+      { httpMetadata: { contentType: "application/json; charset=utf-8" } },
+    )
+    q.communityPage.getReadableResource.mockResolvedValueOnce(docRow)
+    const missRes = await pagesRoutes.request("https://alook.ai/pg_ast_hit/doc", {
+      headers: { Cookie: humanCookie() },
+    }, env)
+    expect(missRes.status).toBe(200)
+    const missBody = (await missRes.json()) as { doc: unknown }
+    expect(JSON.stringify(missBody.doc)).toContain("Original markdown body.")
+    expect(JSON.stringify(missBody.doc)).not.toContain("Served directly from ast.json cache")
+  })
 })
