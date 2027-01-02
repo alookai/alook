@@ -1,9 +1,21 @@
 "use client"
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react"
 import type { CommunityResourceBundle } from "@alook/shared"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
-import { toChannelRefCandidate } from "@/lib/community/messages/composer-candidate-helpers"
+import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
+import {
+  getRecentCommunityRoutes,
+  recentCommunityRoutesKey,
+} from "@/lib/community/navigation/last-community-route"
+import {
+  readNavigationMemory,
+  subscribeNavigationMemory,
+} from "@/lib/community/navigation/navigation-memory"
+import {
+  orderChannelRefCandidatesByRecency,
+  toChannelRefCandidate,
+} from "@/lib/community/messages/composer-candidate-helpers"
 
 import {
   type QueryFunctionContext,
@@ -17,6 +29,7 @@ import { communityKeys } from "@/lib/query-keys"
 import type { ChannelRefDirectory } from "@/lib/community/messages/channel-ref"
 import {
   useChannelRefDirectoryProjection,
+  useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
 import {
   captureCommunityLiveSnapshotToken,
@@ -24,6 +37,10 @@ import {
 } from "@/lib/community-db/sync"
 
 const EMPTY_DIRECTORY = Object.freeze([]) as unknown as ChannelRefDirectory
+
+function emptySnapshot(): string | null {
+  return null
+}
 
 export const channelRefDirectoryQueryFn = async (options: ApiRequestOptions): Promise<{ directory: ChannelRefDirectory; resources: CommunityResourceBundle }> => {
   return webSdk.me.getChannelDirectory<{ directory: ChannelRefDirectory; resources: CommunityResourceBundle }>(options)
@@ -83,10 +100,43 @@ export function useChannelRefDirectory(enabled = true): {
 export function useCrossServerChannelRefCandidates() {
   const [enabled, setEnabled] = useState(false)
   const { directory, isResolved, isLoading, isError, isFetching, refetch } = useChannelRefDirectory(enabled)
-  const channelRefCandidates = useMemo(
+  const registry = useOptionalCommunityDbRegistry()
+  const accountId = registry?.accountId ?? ""
+  const recentRoutesRaw = useSyncExternalStore(
+    subscribeNavigationMemory,
+    () => (accountId ? readNavigationMemory(recentCommunityRoutesKey(accountId)) : null),
+    emptySnapshot,
+  )
+  const rawCandidates = useMemo(
     () => directory.flatMap((server) => server.channels.map((ch) => toChannelRefCandidate(server, ch))),
     [directory],
   )
+  const channelRefCandidates = useMemo(() => {
+    void recentRoutesRaw
+    if (!accountId || rawCandidates.length <= 1) return rawCandidates
+    const routes = getRecentCommunityRoutes(accountId)
+    if (routes.length === 0) return rawCandidates
+    const recentChannelIds: string[] = []
+    const seenChannelIds = new Set<string>()
+    const recentServerIds: string[] = []
+    const seenServerIds = new Set<string>()
+    const addChannelId = (id: string | null | undefined) => {
+      if (!id || seenChannelIds.has(id)) return
+      seenChannelIds.add(id)
+      recentChannelIds.push(id)
+    }
+    for (const href of routes) {
+      const plan = resolveCommunityModulePlan(href)
+      if (plan.main.kind !== "server-conversation") continue
+      if (!seenServerIds.has(plan.main.serverId)) {
+        seenServerIds.add(plan.main.serverId)
+        recentServerIds.push(plan.main.serverId)
+      }
+      addChannelId(plan.main.leafId)
+      addChannelId(registry?.collections?.channels?.get?.(plan.main.leafId)?.parentChannelId)
+    }
+    return orderChannelRefCandidatesByRecency(rawCandidates, recentChannelIds, recentServerIds)
+  }, [accountId, rawCandidates, recentRoutesRaw, registry])
   const retry = useCallback(() => {
     void refetch({ cancelRefetch: false })
   }, [refetch])

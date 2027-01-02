@@ -75,3 +75,56 @@ export function orderMembersByRecentSpeakers(
   recentSpeakerOrderCache.set(members, { recentIds, result })
   return result
 }
+
+// Reorders cross-server `/` channel-ref candidates into three stable tiers:
+// 1) recently visited channels (MRU), 2) remaining channels in recently visited
+// servers (server MRU, preserving directory order within each server), and
+// 3) remaining unvisited channels in directory order.
+export function orderChannelRefCandidatesByRecency(
+  candidates: ChannelRefCandidate[],
+  recentChannelIds: readonly string[],
+  recentServerIds: readonly string[],
+): ChannelRefCandidate[] {
+  if (candidates.length <= 1 || (recentChannelIds.length === 0 && recentServerIds.length === 0)) {
+    return candidates
+  }
+  const channelRank = new Map<string, number>()
+  for (let i = 0; i < recentChannelIds.length; i += 1) {
+    const id = recentChannelIds[i]
+    if (id && !channelRank.has(id)) channelRank.set(id, i)
+  }
+  const serverRank = new Map<string, number>()
+  for (let i = 0; i < recentServerIds.length; i += 1) {
+    const id = recentServerIds[i]
+    if (id && !serverRank.has(id)) serverRank.set(id, i)
+  }
+  const tier1: Array<{ candidate: ChannelRefCandidate; rank: number }> = []
+  const tier2: Array<{ candidate: ChannelRefCandidate; rank: number; index: number }> = []
+  const tier3: ChannelRefCandidate[] = []
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i]!
+    const cRank = channelRank.get(candidate.id)
+    if (cRank !== undefined) {
+      tier1.push({ candidate, rank: cRank })
+      continue
+    }
+    const sRank = serverRank.get(candidate.serverId)
+    if (sRank !== undefined) {
+      tier2.push({ candidate, rank: sRank, index: i })
+      continue
+    }
+    tier3.push(candidate)
+  }
+  if (tier1.length === 0 && tier2.length === 0) return candidates
+  tier1.sort((a, b) => a.rank - b.rank)
+  tier2.sort((a, b) => a.rank - b.rank || a.index - b.index)
+  const ordered = [
+    ...tier1.map((entry) => entry.candidate),
+    ...tier2.map((entry) => entry.candidate),
+    ...tier3,
+  ]
+  for (let i = 0; i < candidates.length; i += 1) {
+    if (ordered[i] !== candidates[i]) return ordered
+  }
+  return candidates
+}

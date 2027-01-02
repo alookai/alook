@@ -1,4 +1,5 @@
 import { beforeEach, describe, it, expect, vi } from "vitest"
+import { orderChannelRefCandidatesByRecency } from "./composer-candidate-helpers"
 import {
   buildCommunityChannelRefExtension as buildChannelRef,
   rankChannelRefItems,
@@ -518,5 +519,76 @@ describe("buildCommunityChannelRefExtension — keyboard callback", () => {
     const onKeyDown = getKeyDownCallback(ext)
     const enter = { key: "Enter", preventDefault: vi.fn(), isComposing: false } as unknown as KeyboardEvent
     expect(onKeyDown({ event: enter })).toBe(false)
+  })
+})
+
+describe("orderChannelRefCandidatesByRecency", () => {
+  const directoryCandidates = [
+    candidate("s1_c1", "general", "s1", "Alpha", "1001"),
+    candidate("s1_c2", "design", "s1", "Alpha", "1001"),
+    candidate("s2_c1", "general", "s2", "Beta", "2002"),
+    candidate("s2_c2", "ops", "s2", "Beta", "2002"),
+    candidate("s2_c3", "releases", "s2", "Beta", "2002"),
+    candidate("s3_c1", "general", "s3", "Gamma", "3003"),
+    candidate("s3_c2", "qa", "s3", "Gamma", "3003"),
+  ]
+
+  it("preserves input identity for empty, single, stale-only, and already-ordered lists", () => {
+    const empty: ChannelRefCandidate[] = []
+    const single = [directoryCandidates[0]!]
+    expect(orderChannelRefCandidatesByRecency(empty, ["s1_c1"], ["s1"])).toBe(empty)
+    expect(orderChannelRefCandidatesByRecency(single, ["s1_c1"], ["s1"])).toBe(single)
+    expect(orderChannelRefCandidatesByRecency(directoryCandidates, [], [])).toBe(directoryCandidates)
+    expect(orderChannelRefCandidatesByRecency(directoryCandidates, ["deleted_ch"], ["deleted_srv"]))
+      .toBe(directoryCandidates)
+    expect(orderChannelRefCandidatesByRecency(directoryCandidates, ["s1_c1", "s1_c2"], ["s1"]))
+      .toBe(directoryCandidates)
+  })
+
+  it("orders Tier 1 by MRU channel, Tier 2 by MRU server preserving directory order, and Tier 3 unvisited", () => {
+    const ordered = orderChannelRefCandidatesByRecency(
+      directoryCandidates,
+      ["s3_c2", "s2_c2", "s3_c2", "missing_ch"],
+      ["s3", "s2", "s3", "missing_srv"],
+    )
+    expect(ordered.map((item) => item.id)).toEqual([
+      "s3_c2",
+      "s2_c2",
+      "s3_c1",
+      "s2_c1",
+      "s2_c3",
+      "s1_c1",
+      "s1_c2",
+    ])
+  })
+
+  it("supports server-only recency when visited leaf IDs are absent from directory candidates", () => {
+    const ordered = orderChannelRefCandidatesByRecency(
+      directoryCandidates,
+      ["thread_not_in_dir"],
+      ["s2"],
+    )
+    expect(ordered.map((item) => item.id)).toEqual([
+      "s2_c1",
+      "s2_c2",
+      "s2_c3",
+      "s1_c1",
+      "s1_c2",
+      "s3_c1",
+      "s3_c2",
+    ])
+  })
+
+  it("breaks equal-score rankChannelRefItems query ties in favor of more recently visited channels", () => {
+    const ordered = orderChannelRefCandidatesByRecency(
+      directoryCandidates,
+      ["s3_c1", "s2_c1"],
+      ["s3", "s2"],
+    )
+    expect(rankChannelRefItems(ordered, "gen").map((item) => item.id)).toEqual([
+      "s3_c1",
+      "s2_c1",
+      "s1_c1",
+    ])
   })
 })
