@@ -10,17 +10,31 @@ import { ALOOK_PAGE_SDK_JS } from "./page-sdk.mjs";
 import { finishPageHostAnalytics, recordPageHostAnalytics } from "./analytics.mjs";
 import {
   ARTIFACT_ID_RE,
+  artifactIdFromHostname,
   contentTypeForPath,
+  decodeHeaderTitle,
+  deletePrefix,
+  embedOrigins,
+  extractTitleFromHtml,
+  liveAuthCacheUrl,
+  normalizeHostname,
+  normalizeTitle,
   postPageLive,
   PRIVATE_HEADERS,
+  purgeTrackedArtifactCache,
   readBodyBytes,
   readBodyJson,
   readR2Json,
+  recordCacheUrl,
+  resetEdgeCacheMemoForTests,
+  runPool,
   signAccessToken,
   TOKEN_HASH_RE,
   verifyAccessToken,
   writeR2Json,
 } from "./host-utils.mjs";
+
+export { embedOrigins };
 import { attachLiveDirectOpenFields, detectLiveSdkUsage, handleLiveContentRequest } from "./live-routes.mjs";
 import { isAllowedStaticPagePath, PAGE_ZIP_LIMITS, StaticZipError, unpackStaticPageZip } from "./zip.mjs";
 
@@ -32,52 +46,22 @@ const PRIVATE_TOKEN_TTL_MS = 15 * 60_000;
 const PRIVATE_TOKEN_BUCKET_MS = 5 * 60_000;
 const PUBLIC_TOKEN_TTL_MS = 5 * 60_000;
 const PUBLIC_EDGE_CACHE_TTL_S = 15;
-const PRIVATE_EDGE_CACHE_TTL_S = 60;
+const PRIVATE_EDGE_HTML_CACHE_TTL_S = 3600;
+const PRIVATE_EDGE_ASSET_CACHE_TTL_S = 86_400;
 const PRIVATE_HTML_CACHE_MAX_AGE_S = 60;
 const PUBLIC_EDGE_CACHE_MAX_BYTES = 2 * 1024 * 1024;
 const PUBLIC_RESOLVE_NEG_CACHE_TTL_S = 30;
 const R2_WRITE_CONCURRENCY = 6;
 const publicShareTokenHash = (t) => createHash("sha256").update(t).digest("hex").slice(0, 24);
 
-const cachedUrlsByArtifact = new Map();
+const getEdgeCache = () => (typeof caches !== "undefined" && caches?.default ? caches.default : null);
 
 export function resetStaticHostMemoForTests() {
-  cachedUrlsByArtifact.clear();
-}
-
-function getEdgeCache() {
-  return typeof caches !== "undefined" && caches && caches.default ? caches.default : null;
+  resetEdgeCacheMemoForTests();
 }
 
 function json(value, status = 200, extra = {}) {
   return Response.json(value, { status, headers: { ...PRIVATE_HEADERS, ...extra } });
-}
-
-function isLoopbackHost(hostname) {
-  return hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "127.0.0.1" || hostname === "[::1]";
-}
-
-export function embedOrigins(value) {
-  let origins;
-  try { origins = JSON.parse(value); } catch { throw new Error("Invalid Alook embedding origins"); }
-  if (!Array.isArray(origins) || origins.length === 0 || origins.length > 16) {
-    throw new Error("Invalid Alook embedding origins");
-  }
-  return [...new Set(origins.map((entry) => {
-    if (typeof entry !== "string") throw new Error("Invalid Alook embedding origin");
-    const url = new URL(entry);
-    const local = isLoopbackHost(url.hostname);
-    if (
-      entry !== url.origin
-      || url.username
-      || url.password
-      || url.hostname.includes("*")
-      || (url.protocol !== "https:" && !(url.protocol === "http:" && local))
-    ) {
-      throw new Error("Invalid Alook embedding origin");
-    }
-    return url.origin;
-  }))];
 }
 
 function serviceAuthorized(request, secret) {
@@ -113,19 +97,6 @@ function contentOriginForArtifact(env, artifactId) {
   return new URL(template.replace("{id}", artifactId.replace("_", "-"))).origin;
 }
 
-function normalizeHostname(hostname) {
-  return typeof hostname === "string" ? hostname.toLowerCase().replace(/\.+$/, "") : "";
-}
-
-function artifactIdFromHostname(hostname) {
-  const normalized = normalizeHostname(hostname);
-  if (!normalized) return null;
-  const label = normalized.split(".")[0] ?? "";
-  if (!label.startsWith("art-")) return null;
-  const id = `art_${label.slice(4)}`;
-  return ARTIFACT_ID_RE.test(id) ? id : null;
-}
-
 function publicShareOriginFromEnv(env) {
   const raw = typeof env?.ALOOK_PUBLIC_SHARE_ORIGIN === "string" ? env.ALOOK_PUBLIC_SHARE_ORIGIN.trim() : "";
   if (!raw) return null;
@@ -138,15 +109,19 @@ function publicShareHostFromEnv(env) {
   try { return normalizeHostname(new URL(origin).hostname) || null; } catch { return null; }
 }
 
-function publicShellCacheUrls(env, tokenHash) {
+function publicPurgeUrls(env, artifactId, tokenHash) {
   if (!tokenHash || !TOKEN_HASH_RE.test(tokenHash)) return [];
   const origin = publicShareOriginFromEnv(env);
-  return origin
-    ? [
-        `${origin}/__alook_edge/shell/${tokenHash}`,
-        `${origin}/__alook_edge/neg-resolve/${tokenHash}`,
-      ]
-    : [];
+  const contentOrigin = contentOriginForArtifact(env, artifactId);
+  return [
+    ...(origin
+      ? [
+          `${origin}/__alook_edge/shell/${tokenHash}`,
+          `${origin}/__alook_edge/neg-resolve/${tokenHash}`,
+        ]
+      : []),
+    liveAuthCacheUrl(contentOrigin, "pub", tokenHash),
+  ];
 }
 
 function configuredAppOriginFromEnv(env) {
@@ -157,66 +132,6 @@ function configuredAppOriginFromEnv(env) {
 
 function appOriginFromEnv(env) {
   return configuredAppOriginFromEnv(env) ?? "https://page.alook.ai";
-}
-
-function extractTitleFromHtml(htmlBytes) {
-  try {
-    const snippet = new TextDecoder("utf-8", { fatal: false }).decode(htmlBytes.subarray(0, 16_384));
-    const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(snippet);
-    if (!match) return null;
-    const cleaned = match[1].replace(/\s+/g, " ").trim().slice(0, 256);
-    return cleaned || null;
-  } catch {
-    return null;
-  }
-}
-
-function decodeHeaderTitle(raw) {
-  if (typeof raw !== "string") return null;
-  try {
-    return normalizeTitle(decodeURIComponent(raw));
-  } catch {
-    return normalizeTitle(raw);
-  }
-}
-
-function normalizeTitle(raw) {
-  if (typeof raw !== "string") return null;
-  const cleaned = raw.replace(/\s+/g, " ").trim().slice(0, 256);
-  return cleaned || null;
-}
-
-async function runPool(items, limit, worker) {
-  let index = 0;
-  let firstError = null;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (!firstError && index < items.length) {
-      const item = items[index];
-      index += 1;
-      try {
-        await worker(item);
-      } catch (error) {
-        if (!firstError) firstError = error;
-        return;
-      }
-    }
-  });
-  await Promise.allSettled(workers);
-  if (firstError) throw firstError;
-}
-
-function recordCacheUrl(artifactId, url) {
-  if (!artifactId || !url) return;
-  let set = cachedUrlsByArtifact.get(artifactId);
-  if (!set) {
-    if (cachedUrlsByArtifact.size >= 2_000) {
-      cachedUrlsByArtifact.delete(cachedUrlsByArtifact.keys().next().value);
-    }
-    set = new Set();
-    cachedUrlsByArtifact.set(artifactId, set);
-  }
-  if (set.size >= 64) set.delete(set.values().next().value);
-  set.add(url);
 }
 
 function manifestCacheUrl(env, artifactId) {
@@ -258,19 +173,13 @@ async function readCachedManifest(env, artifactId, ctx) {
 }
 
 async function purgeArtifactCache(env, artifactId, extraUrls = []) {
-  const cache = getEdgeCache();
   const manifestUrl = manifestCacheUrl(env, artifactId);
-  const urls = new Set([
+  const contentOrigin = contentOriginForArtifact(env, artifactId);
+  await purgeTrackedArtifactCache(getEdgeCache(), artifactId, [
     ...(manifestUrl ? [manifestUrl] : []),
-    ...extraUrls.filter((u) => typeof u === "string" && u.length > 0),
+    liveAuthCacheUrl(contentOrigin, "member"),
+    ...extraUrls,
   ]);
-  const tracked = cachedUrlsByArtifact.get(artifactId);
-  if (tracked) {
-    for (const u of tracked) urls.add(u);
-    cachedUrlsByArtifact.delete(artifactId);
-  }
-  if (!cache || urls.size === 0) return;
-  await Promise.all([...urls].map((u) => cache.delete(u).catch(() => false)));
 }
 
 function webFetch(env, path, body, method = "POST", extraHeaders = {}, withServiceAuth = true) {
@@ -330,27 +239,19 @@ async function writePublicRecord(bucket, record) {
   ]);
 }
 
-async function deletePrefix(bucket, prefix) {
-  let cursor;
-  for (let page = 0; page < 50; page += 1) {
-    const listed = await bucket.list({ prefix, limit: 500, cursor });
-    const keys = (listed.objects ?? []).map((o) => o.key);
-    if (keys.length > 0) await bucket.delete(keys);
-    if (!listed.truncated || !listed.cursor) break;
-    cursor = listed.cursor;
-  }
-}
-
 async function commitManifestAndFence(env, artifactId, manifest, prevManifest, pub, title, live) {
   const bucket = env.PAGES_BUCKET;
   await writeR2Json(bucket, `pages/${artifactId}/manifest.json`, manifest);
   const pubValid = Boolean(pub?.tokenHash && TOKEN_HASH_RE.test(pub.tokenHash));
   const pubUpdate = pubValid && (pub.title !== title || Boolean(pub.live) !== live);
   if (pubUpdate) await writePublicRecord(bucket, { ...pub, title, live });
-  if (prevManifest?.live === true && !live && !(await postPageLive(env, artifactId, "/purge"))) {
-    await writeR2Json(bucket, `pages/${artifactId}/manifest.json`, prevManifest);
-    if (pubUpdate) await writePublicRecord(bucket, pub);
-    return { ok: false, pubValid };
+  if (prevManifest?.live === true && !live) {
+    await purgeArtifactCache(env, artifactId, pubValid ? publicPurgeUrls(env, artifactId, pub.tokenHash) : []);
+    if (!(await postPageLive(env, artifactId, "/purge"))) {
+      await writeR2Json(bucket, `pages/${artifactId}/manifest.json`, prevManifest);
+      if (pubUpdate) await writePublicRecord(bucket, pub);
+      return { ok: false, pubValid };
+    }
   }
   return { ok: true, pubValid };
 }
@@ -433,7 +334,7 @@ async function handleImport(request, env, artifactId, metrics = null) {
   };
   const committed = await commitManifestAndFence(env, artifactId, manifest, prevManifest, pub, title, live);
   if (!committed.ok) return json({ error: "Failed to close active live sessions" }, 503);
-  await purgeArtifactCache(env, artifactId, committed.pubValid ? publicShellCacheUrls(env, pub.tokenHash) : []);
+  await purgeArtifactCache(env, artifactId, committed.pubValid ? publicPurgeUrls(env, artifactId, pub.tokenHash) : []);
   return json({ artifactId, type: pageType, title, ver, live });
 }
 
@@ -480,7 +381,7 @@ async function handleCommitManifest(request, env, artifactId, ctx) {
   };
   const committed = await commitManifestAndFence(env, artifactId, manifest, prevManifest, pub, title, live);
   if (!committed.ok) return json({ error: "Failed to close active live sessions" }, 503);
-  await purgeArtifactCache(env, artifactId, committed.pubValid ? publicShellCacheUrls(env, pub.tokenHash) : []);
+  await purgeArtifactCache(env, artifactId, committed.pubValid ? publicPurgeUrls(env, artifactId, pub.tokenHash) : []);
   if (evictedVer) {
     const cleanup = deletePrefix(bucket, `pages/${artifactId}/${evictedVer}/`).catch(() => {});
     if (ctx?.waitUntil) ctx.waitUntil(cleanup);
@@ -519,6 +420,7 @@ async function handleDelete(env, artifactId) {
       await writeR2Json(bucket, `pages/${artifactId}/manifest.json`, { ...manifest, live: false });
     }
     if (pub) await bucket.delete(`pages/${artifactId}/public.json`);
+    await purgeArtifactCache(env, artifactId, publicPurgeUrls(env, artifactId, pub?.tokenHash));
     if (!(await postPageLive(env, artifactId, "/purge"))) {
       if (manifest?.live === true) await writeR2Json(bucket, `pages/${artifactId}/manifest.json`, manifest);
       if (pub?.tokenHash && TOKEN_HASH_RE.test(pub.tokenHash)) await writePublicRecord(bucket, pub);
@@ -526,7 +428,7 @@ async function handleDelete(env, artifactId) {
     }
   }
   await deletePrefix(bucket, `pages/${artifactId}/`);
-  await purgeArtifactCache(env, artifactId, publicShellCacheUrls(env, pub?.tokenHash));
+  await purgeArtifactCache(env, artifactId, publicPurgeUrls(env, artifactId, pub?.tokenHash));
   return json({ deleted: true });
 }
 
@@ -685,7 +587,7 @@ async function handleContentHost(request, url, env, ctx, origins) {
   const artifactId = artifactIdFromHostname(url.hostname);
   if (!artifactId) return plain("Not Found\n", 404);
   if (url.pathname.startsWith("/_alook/live/")) {
-    return handleLiveContentRequest(request, url, env, artifactId);
+    return handleLiveContentRequest(request, url, env, artifactId, ctx);
   }
   if (request.method !== "GET" && request.method !== "HEAD") return plain("Method Not Allowed\n", 405);
   if (url.pathname === "/favicon.ico") return faviconResponse(request.method);
@@ -694,7 +596,7 @@ async function handleContentHost(request, url, env, ctx, origins) {
       status: 200,
       headers: {
         "content-type": "text/javascript; charset=utf-8",
-        "cache-control": "public, max-age=300",
+        "cache-control": "public, max-age=3600, stale-while-revalidate=86400",
         "x-content-type-options": "nosniff",
         "content-security-policy": "default-src 'none'",
       },
@@ -800,6 +702,7 @@ async function handleContentHost(request, url, env, ctx, origins) {
     "cache-control": clientCacheControl(isHtml),
     "x-alook-cache": cache && (cacheable || request.method === "HEAD") ? "MISS" : "BYPASS",
   });
+  if (typeof object.size === "number") headers.set("content-length", String(object.size));
   const frameAncestors = origins.join(" ");
   const csp = isHtml
     ? `connect-src 'self'; worker-src 'none'; child-src 'none'; form-action 'none'; `
@@ -814,11 +717,21 @@ async function handleContentHost(request, url, env, ctx, origins) {
   headers.set("content-security-policy", csp);
 
   if (cacheable) {
-    const bodyBuf = await object.arrayBuffer();
     recordCacheUrl(artifactId, cacheKeyUrl);
     const edgeHeaders = new Headers(headers);
-    const edgeTtl = isPublic ? PUBLIC_EDGE_CACHE_TTL_S : PRIVATE_EDGE_CACHE_TTL_S;
+    const edgeTtl = isPublic
+      ? PUBLIC_EDGE_CACHE_TTL_S
+      : (isHtml ? PRIVATE_EDGE_HTML_CACHE_TTL_S : PRIVATE_EDGE_ASSET_CACHE_TTL_S);
     edgeHeaders.set("cache-control", `public, max-age=${edgeTtl}`);
+    if (ctx?.waitUntil && typeof object.body?.tee === "function") {
+      const [clientBody, cacheBody] = object.body.tee();
+      ctx.waitUntil(
+        cache.put(cacheKeyUrl, new Response(cacheBody, { status: 200, headers: edgeHeaders }))
+          .catch(() => cacheBody.cancel().catch(() => {})),
+      );
+      return new Response(clientBody, { status: 200, headers });
+    }
+    const bodyBuf = await object.arrayBuffer();
     const putTask = cache.put(cacheKeyUrl, new Response(bodyBuf, { status: 200, headers: edgeHeaders })).catch(() => {});
     if (ctx?.waitUntil) ctx.waitUntil(putTask);
     else await putTask;
@@ -940,8 +853,8 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
         return json({ error: "Failed to revoke previous public share" }, 503);
       }
       await purgeArtifactCache(env, artifactId, [
-        ...publicShellCacheUrls(env, prev?.tokenHash),
-        ...publicShellCacheUrls(env, tokenHash),
+        ...publicPurgeUrls(env, artifactId, prev?.tokenHash),
+        ...publicPurgeUrls(env, artifactId, tokenHash),
       ]);
       return json({ synced: true });
     }
@@ -976,7 +889,7 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
         if (prev?.tokenHash && TOKEN_HASH_RE.test(prev.tokenHash)) await writePublicRecord(env.PAGES_BUCKET, prev);
         return json({ error: "Failed to revoke live sessions" }, 503);
       }
-      const cacheUrls = [...tokenHashes].flatMap((hash) => publicShellCacheUrls(env, hash));
+      const cacheUrls = [...tokenHashes].flatMap((hash) => publicPurgeUrls(env, artifactId, hash));
       await purgeArtifactCache(env, artifactId, cacheUrls);
       return json({ invalidated: true });
     }

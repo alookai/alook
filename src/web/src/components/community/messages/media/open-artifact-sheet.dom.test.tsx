@@ -1684,4 +1684,83 @@ describe("OpenArtifactSheet", () => {
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" })
     view.unmount()
   })
+
+  it("omits Game blur/edge-fade, focuses Game iframe on reveal, skips mobile overlay, avoids Doc preload", async () => {
+    const mobileMod = await import("@/hooks/use-mobile")
+    const docLazyMod = await import("@/components/community/pages/alook-doc-sheet-lazy")
+    const docPreloadSpy = vi.spyOn(docLazyMod, "preloadAlookDocSheetSurface")
+    const isMobileSpy = vi.spyOn(mobileMod, "useIsMobile").mockReturnValue(false)
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValue(viewerTokenFixture("sig-game", { staticDirect: true }))
+
+    try {
+      // Preloading OpenArtifactSheet chunk must NOT eagerly pull the Doc editor chunk
+      const { preloadOpenArtifactSheet } = await import("./open-artifact-lazy")
+      await preloadOpenArtifactSheet()
+      expect(docPreloadSpy).not.toHaveBeenCalled()
+
+      const gamePage = { kind: "alook_page" as const, id: "pg_trex_game", type: "game", title: "T-Rex Runner" }
+      const view = renderCommunity(<OpenArtifactSheet page={gamePage} open onOpenChange={vi.fn()} />)
+      const frame = (await waitFor(() => screen.getByTestId(tid.openArtifactFrame))) as HTMLIFrameElement
+      const overlay = document.querySelector<HTMLElement>('[data-slot="sheet-overlay"]')!
+      expect(overlay).toBeInTheDocument()
+      expect(overlay).toHaveClass("backdrop-blur-none!")
+      expect(overlay.querySelector('[data-slot="app-edge-fade"]')).toBeNull()
+
+      // Base UI initialFocus={sheetRef} places initial focus on sheet-content (not corner buttons);
+      // frame.ready then moves focus into the game iframe automatically.
+      const focusSpy = vi.spyOn(frame, "focus")
+      const fakeWin = { postMessage: vi.fn() } as unknown as Window
+      Object.defineProperty(frame, "contentWindow", { configurable: true, value: fakeWin })
+      const sheetEl = screen.getByTestId(tid.openArtifactSheet)
+      await waitFor(() => expect(document.activeElement).toBe(sheetEl))
+      act(() => {
+        window.dispatchEvent(new MessageEvent("message", {
+          origin: "https://art-launch.alook.page",
+          source: fakeWin,
+          data: { channel: "alook-page-v1", event: "frame.ready" },
+        }))
+      })
+      await waitFor(() => expect(focusSpy).toHaveBeenCalledTimes(1))
+
+      // Fullscreen Game drops rounded-xl & shadow-xl clipping surface
+      fireEvent.click(screen.getByTestId(tid.openArtifactFullscreen))
+      const sheet = screen.getByTestId(tid.openArtifactSheet)
+      expect(sheet.className).toContain("shadow-none")
+      expect(sheet.className).toContain("data-[side=right]:sm:rounded-none")
+      view.unmount()
+
+      // When user already focused a toolbar button before frame.ready, focus is NOT stolen
+      const gamePage2 = { kind: "alook_page" as const, id: "pg_trex_game_2", type: "game", title: "T-Rex 2" }
+      const view2 = renderCommunity(<OpenArtifactSheet page={gamePage2} open onOpenChange={vi.fn()} />)
+      const frame2 = (await waitFor(() => screen.getByTestId(tid.openArtifactFrame))) as HTMLIFrameElement
+      const focusSpy2 = vi.spyOn(frame2, "focus")
+      const fakeWin2 = { postMessage: vi.fn() } as unknown as Window
+      Object.defineProperty(frame2, "contentWindow", { configurable: true, value: fakeWin2 })
+      const fullscreenBtn2 = screen.getByTestId(tid.openArtifactFullscreen)
+      act(() => { fullscreenBtn2.focus() })
+      expect(document.activeElement).toBe(fullscreenBtn2)
+      act(() => {
+        window.dispatchEvent(new MessageEvent("message", {
+          origin: "https://art-launch.alook.page",
+          source: fakeWin2,
+          data: { channel: "alook-page-v1", event: "frame.ready" },
+        }))
+      })
+      await waitFor(() => expect(frame2.className).toContain("opacity-100"))
+      expect(focusSpy2).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(fullscreenBtn2)
+      view2.unmount()
+
+      // Mobile full-screen Sheet omits SheetOverlay & shadow-xl entirely
+      isMobileSpy.mockReturnValue(true)
+      const mobileView = renderCommunity(<OpenArtifactSheet page={gamePage} open onOpenChange={vi.fn()} />)
+      await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
+      expect(document.querySelector('[data-slot="sheet-overlay"]')).toBeNull()
+      expect(screen.getByTestId(tid.openArtifactSheet).className).toContain("shadow-none")
+      mobileView.unmount()
+    } finally {
+      isMobileSpy.mockRestore()
+      docPreloadSpy.mockRestore()
+    }
+  })
 })

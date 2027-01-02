@@ -25,11 +25,15 @@ const fmtScore = (r) => ({
   name: r.name, score: r.score, ...(r.meta ? { meta: safeParse(r.meta) } : {}), updatedAt: r.updated_at,
 });
 
+const LIVE_AUTH_DO_CACHE_TTL_MS = 30_000;
+const LIVE_AUTH_DO_CACHE_MAX = 16;
+
 export class PageLiveObject {
   constructor(ctx, env) {
     Object.assign(this, {
       ctx, env, schemaReady: false, purgeEpoch: 0, pubEpoch: 0,
       departed: new WeakSet(), roomTimers: new Map(), roomRate: new WeakMap(),
+      liveAuthCache: new Map(),
     });
     if (typeof WebSocketRequestResponsePair !== "undefined" && ctx?.setWebSocketAutoResponse) {
       ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -70,13 +74,37 @@ export class PageLiveObject {
     return { ...out };
   }
   async fenceLive(request, scope, startPurge, startPub, hadSchema = false) {
-    const ok = await isLiveAuthorizedInR2(
-      this.env?.PAGES_BUCKET, request.headers.get("x-alook-artifact-id") ?? "",
-      scope, request.headers.get("x-alook-token-hash") ?? "",
-    );
     if (this.purgeEpoch !== startPurge || (hadSchema && !this.schemaReady)) return errJson("Purged", 403, "PURGED");
     if (scope === "pub" && this.pubEpoch !== startPub) return errJson("Public revoked", 403, "PUBLIC_REVOKED");
-    return ok ? null : errJson("Live disabled", 403, scope === "pub" ? "PUBLIC_REVOKED" : "NOT_LIVE");
+    const artifactId = request.headers.get("x-alook-artifact-id") ?? "";
+    const tokenHash = request.headers.get("x-alook-token-hash") ?? "";
+    const cacheKey = `${artifactId}:${scope}:${tokenHash}`;
+    const cached = this.liveAuthCache.get(cacheKey);
+    const now = Date.now();
+    if (
+      cached
+      && cached.exp > now
+      && cached.purgeEpoch === this.purgeEpoch
+      && (scope !== "pub" || cached.pubEpoch === this.pubEpoch)
+    ) {
+      return null;
+    }
+    const ok = await isLiveAuthorizedInR2(this.env?.PAGES_BUCKET, artifactId, scope, tokenHash);
+    if (this.purgeEpoch !== startPurge || (hadSchema && !this.schemaReady)) return errJson("Purged", 403, "PURGED");
+    if (scope === "pub" && this.pubEpoch !== startPub) return errJson("Public revoked", 403, "PUBLIC_REVOKED");
+    if (!ok) {
+      this.liveAuthCache.delete(cacheKey);
+      return errJson("Live disabled", 403, scope === "pub" ? "PUBLIC_REVOKED" : "NOT_LIVE");
+    }
+    if (this.liveAuthCache.size >= LIVE_AUTH_DO_CACHE_MAX && !this.liveAuthCache.has(cacheKey)) {
+      this.liveAuthCache.delete(this.liveAuthCache.keys().next().value);
+    }
+    this.liveAuthCache.set(cacheKey, {
+      exp: Date.now() + LIVE_AUTH_DO_CACHE_TTL_MS,
+      purgeEpoch: this.purgeEpoch,
+      pubEpoch: this.pubEpoch,
+    });
+    return null;
   }
   rejectWs(message, closeCode, liveCode, frame) {
     const [client, server] = Object.values(new WebSocketPair());
@@ -133,6 +161,9 @@ export class PageLiveObject {
     }
     if (m === "POST" && pathname === "/revoke-public") {
       this.pubEpoch += 1;
+      for (const k of this.liveAuthCache.keys()) {
+        if (k.includes(":pub:")) this.liveAuthCache.delete(k);
+      }
       const socks = this.sockets("pub"), rooms = new Set();
       for (const ws of socks) {
         const rid = ws.deserializeAttachment?.()?.roomId;
@@ -146,6 +177,7 @@ export class PageLiveObject {
     }
     if (m === "POST" && pathname === "/purge") {
       this.purgeEpoch += 1;
+      this.liveAuthCache.clear();
       for (const e of this.roomTimers.values()) clearTimeout(e.timer);
       this.roomTimers.clear();
       for (const ws of this.sockets()) this.dropWs(ws, 4004, "Page deleted", false);

@@ -1020,4 +1020,134 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     expect(JSON.parse(seenHeaders[0].body).score).toBe(42);
     expect(await win.alook.scores.top({ board: "b1", limit: 5 })).toEqual([{ name: "A", score: 42 }]);
   });
+
+  it("caches live auth at edge + DO, supports deferred sdk, and re-fences on revoke/purge", async () => {
+    const bucket = createMemoryR2(), token = "C".repeat(43);
+    const tokHash = createHash("sha256").update(token).digest("hex").slice(0, 24);
+    const aid = "art_livecache1234", origin = "https://art-livecache1234.alook.page";
+    const env = createLiveEnv(bucket, {
+      ALOOK_WEB: {
+        fetch: async () => Response.json({ artifactId: aid, title: "Dino", type: "game", publicTokenHash: tokHash }),
+      },
+    });
+    const cacheStore = new Map();
+    const origCaches = globalThis.caches;
+    globalThis.caches = {
+      default: {
+        async match(key) {
+          const e = cacheStore.get(key);
+          return e ? new Response(e.body.slice(0), { status: e.status, headers: new Headers(e.headers) }) : undefined;
+        },
+        async put(key, res) {
+          cacheStore.set(key, { status: res.status, headers: new Headers(res.headers), body: await res.arrayBuffer() });
+        },
+        async delete(key) { return cacheStore.delete(key); },
+      },
+    };
+    const origGet = bucket.get.bind(bucket);
+    const r2AuthGets = [];
+    bucket.get = async (key) => {
+      if (key.endsWith("manifest.json") || key.endsWith("public.json")) r2AuthGets.push(key);
+      return origGet(key);
+    };
+    try {
+      const zip = makeZip([
+        { name: ".artifact.json", data: JSON.stringify({ type: "game", title: "Dino" }) },
+        {
+          name: "index.html",
+          data: '<script src="/_alook/sdk.js" defer></script><script>alook.scores.top();</script>',
+        },
+      ]);
+      const imp = await (await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/import/${aid}`, { method: "POST", headers: AUTH, body: zip }),
+        env,
+      )).json();
+      expect(imp.live).toBe(true);
+      await handleStaticPageHostRequest(
+        postJson(`https://page.alook.ai/alook/public-share/${aid}`, { tokenHash: tokHash, title: "Dino" }, AUTH),
+        env,
+      );
+      const mem = await (await handleStaticPageHostRequest(
+        postJson(`https://page.alook.ai/alook/direct-open/${aid}`, { subject: "u_dino" }, AUTH),
+        env,
+      )).json();
+      const pub = await (await handleStaticPageHostRequest(
+        new Request(`https://alook.page/api/public/pages/${token}/viewer-token`, { method: "POST" }),
+        env,
+      )).json();
+      const mHdr = { authorization: `Bearer ${mem.liveTicket}`, origin, "content-type": "application/json" };
+      const pHdr = { authorization: `Bearer ${pub.liveTicket}`, origin, "content-type": "application/json" };
+      const waitTasks = [];
+      const ctx = { waitUntil: (p) => { waitTasks.push(p); } };
+      const req = (path, init) => handleStaticPageHostRequest(new Request(`${origin}${path}`, init), env, ctx);
+
+      // 1st member + 1st public calls warm edge + DO live-auth caches; next 4 calls perform 0 extra R2 reads
+      r2AuthGets.length = 0;
+      expect((await req("/_alook/live/scores", {
+        method: "POST", headers: mHdr, body: JSON.stringify({ score: 120, name: "Gus" }),
+      })).status).toBe(200);
+      expect((await req("/_alook/live/scores?limit=5", { headers: pHdr })).status).toBe(200);
+      await Promise.all(waitTasks);
+      const afterWarm = r2AuthGets.length;
+      expect(afterWarm).toBe(4);
+
+      expect((await req("/_alook/live/scores?limit=5", { headers: mHdr })).status).toBe(200);
+      expect((await req("/_alook/live/scores?limit=5", { headers: pHdr })).status).toBe(200);
+      expect((await req("/_alook/live/kv", { headers: mHdr })).status).toBe(200);
+      expect((await req("/_alook/live/kv", { headers: pHdr })).status).toBe(200);
+      expect(r2AuthGets.length).toBe(afterWarm);
+
+      // Revoking public share immediately invalidates BOTH edge & DO pub caches (403) while member stays cached
+      expect((await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/invalidate/${aid}`, { method: "POST", headers: AUTH }),
+        env,
+      )).status).toBe(200);
+      expect((await req("/_alook/live/scores?limit=5", { headers: pHdr })).status).toBe(403);
+      expect((await req("/_alook/live/scores?limit=5", { headers: mHdr })).status).toBe(200);
+
+      // Deleting page immediately invalidates BOTH edge & DO member caches (403)
+      expect((await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/resources/${aid}`, { method: "DELETE", headers: AUTH }),
+        env,
+      )).status).toBe(200);
+      expect((await req("/_alook/live/scores?limit=5", { headers: mHdr })).status).toBe(403);
+
+      // Cover live-routes without ctx.waitUntil (else await putTask) & rejecting cache.put + DO liveAuthCache LRU (>16)
+      const aid2 = "art_livecacheevict2";
+      const origin2 = "https://art-livecacheevict2.alook.page";
+      await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/import/${aid2}`, { method: "POST", headers: AUTH, body: zip }),
+        env,
+      );
+      const mem2 = await (await handleStaticPageHostRequest(
+        postJson(`https://page.alook.ai/alook/direct-open/${aid2}`, { subject: "u_evict" }, AUTH),
+        env,
+      )).json();
+      const origPut = globalThis.caches.default.put;
+      globalThis.caches.default.put = async () => { throw new Error("edge put fail"); };
+      expect((await handleStaticPageHostRequest(
+        new Request(`${origin2}/_alook/live/scores?limit=5`, {
+          headers: { authorization: `Bearer ${mem2.liveTicket}`, origin: origin2 },
+        }),
+        env,
+      )).status).toBe(200);
+      globalThis.caches.default.put = origPut;
+
+      const doStub = env.PAGE_LIVE.get(env.PAGE_LIVE.idFromName(aid2));
+      for (let i = 0; i < 18; i += 1) {
+        const fakeAid = `art_evict${String(i).padStart(7, "0")}`;
+        await bucket.put(`pages/${fakeAid}/manifest.json`, JSON.stringify({ artifactId: fakeAid, live: true }));
+        const r = await doStub.fetch(new Request("https://page-live.internal/kv", {
+          headers: {
+            "x-alook-artifact-id": fakeAid,
+            "x-alook-live-scope": "member",
+            "x-alook-viewer-id": "v_evict_tester_01",
+          },
+        }));
+        expect(r.status).toBe(200);
+      }
+    } finally {
+      globalThis.caches = origCaches;
+    }
+  });
 });

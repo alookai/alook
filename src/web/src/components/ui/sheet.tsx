@@ -39,7 +39,12 @@ function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
   return <SwipePortal data-slot="sheet-portal" {...props} />
 }
 
-function SheetOverlay({ className, children, ...props }: SheetPrimitive.Backdrop.Props) {
+function SheetOverlay({
+  className,
+  children,
+  showEdgeFade,
+  ...props
+}: SheetPrimitive.Backdrop.Props & { showEdgeFade?: boolean }) {
   return (
     <SwipeBackdrop
       data-slot="sheet-overlay"
@@ -50,7 +55,7 @@ function SheetOverlay({ className, children, ...props }: SheetPrimitive.Backdrop
       )}
       {...props}
     >
-      <AppEdgeFade />
+      {showEdgeFade !== false && <AppEdgeFade />}
       {children}
     </SwipeBackdrop>
   )
@@ -62,6 +67,8 @@ function SheetContent({
   side = "right",
   showCloseButton = true,
   showOverlay = true,
+  overlayClassName,
+  showOverlayEdgeFade = true,
   finalFocus,
   ref,
   render,
@@ -70,6 +77,8 @@ function SheetContent({
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
   showOverlay?: boolean
+  overlayClassName?: string
+  showOverlayEdgeFade?: boolean
 }) {
   const hoverCapable = useHoverCapable()
   const popupRef = React.useRef<HTMLDivElement>(null)
@@ -113,7 +122,9 @@ function SheetContent({
   )
   return (
     <SheetPortal>
-      {showOverlay && <SheetOverlay forceRender />}
+      {showOverlay && (
+        <SheetOverlay forceRender className={overlayClassName} showEdgeFade={showOverlayEdgeFade} />
+      )}
       <PopoverLayerProvider value="floating">
       <SwipeViewport className={cn(
         "app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport fixed z-50",

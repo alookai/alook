@@ -4893,5 +4893,52 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
             .expect("unterminated constrainRootScrollView method");
         let delegate_body = &apple[delegate_start..delegate_end];
         assert!(delegate_body.contains("!alookShouldLockRootScrollPath(webView.URL.path)"));
+
+        let install_start = apple
+            .find("static void alookInstallCommunityRootScrollLock(")
+            .expect("missing alookInstallCommunityRootScrollLock helper");
+        let install_end = apple[install_start..]
+            .find("\n}\n")
+            .map(|offset| install_start + offset + 2)
+            .expect("unterminated alookInstallCommunityRootScrollLock helper");
+        let install_body = &apple[install_start..install_end];
+        assert!(install_body.contains("webView.scrollView.delaysContentTouches = NO;"));
+
+        let opaque_start = apple
+            .find("static void alookSyncWebViewOpaqueSurface(")
+            .expect("missing alookSyncWebViewOpaqueSurface helper");
+        let opaque_end = apple[opaque_start..]
+            .find("\n}\n")
+            .map(|offset| opaque_start + offset + 2)
+            .expect("unterminated alookSyncWebViewOpaqueSurface helper");
+        let opaque_body = &apple[opaque_start..opaque_end];
+        assert!(opaque_body.contains("if (!gAlookStartupCompleted"));
+        assert!(opaque_body.contains("alookIsTauriRootController(viewController)"));
+        let bg_pos = opaque_body
+            .find("webView.underPageBackgroundColor = background;")
+            .expect("missing underPageBackgroundColor sync");
+        let opaque_pos = opaque_body
+            .find("webView.opaque = YES;")
+            .expect("missing webView.opaque = YES");
+        assert!(bg_pos < opaque_pos, "background colors must be set before enabling webView.opaque");
+
+        let finish_start = apple
+            .find("+ (BOOL)alook_finishStartupOverlayForController:")
+            .expect("missing alook_finishStartupOverlayForController");
+        let finish_end = apple[finish_start..]
+            .find("\n}\n")
+            .map(|offset| finish_start + offset + 2)
+            .expect("unterminated alook_finishStartupOverlayForController");
+        let finish_body = &apple[finish_start..finish_end];
+        let completed_pos = finish_body
+            .find("kAlookStartupCompletedKey")
+            .expect("missing kAlookStartupCompletedKey early return");
+        let transparent_pos = finish_body
+            .find("webView.opaque = NO;")
+            .expect("missing webView.opaque = NO");
+        assert!(
+            completed_pos < transparent_pos,
+            "completed-startup early return must run before resetting webView.opaque = NO"
+        );
     }
 }

@@ -348,6 +348,9 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("**Alook Page — HTML**");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("**Alook Game** (`--dir <dir> --type game`)");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("- **Alook Game (static or multiplayer HTML5)**:");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("  - **60fps runtime hygiene**:");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("cap canvas `dpr <= 2`");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("`<script src=\"/_alook/sdk.js\" defer></script>`");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("--players 2");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("window.alook.room");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("scores.submit(score, { board?, name?, meta? })");

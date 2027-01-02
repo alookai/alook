@@ -256,8 +256,11 @@ export function renderPublicSharePageResponse(input, extraHeaders = {}) {
   window.addEventListener('message',function(e){
     var m=e.data;
     if(!frame||e.source!==frame.contentWindow||!cfg.contentOrigin||e.origin!==cfg.contentOrigin)return;
-    if(!m||typeof m!=='object'||m.channel!=='alook-page-v1'||typeof m.id!=='string')return;
+    if(!m||typeof m!=='object'||m.channel!=='alook-page-v1')return;
+    if(m.event==='frame.ready'){reveal();return;}
+    if(typeof m.id!=='string')return;
     if(m.method==='init'){
+      reveal();
       return replyFrame(m.id,true,{mode:'public',canWrite:false,canSend:false,botName:null,${initLiveFields}});
     }${liveMsgJs}
     replyFrame(m.id,false,{code:'READ_ONLY',message:'This shared link is view only'});
