@@ -116,13 +116,17 @@ export { VolumeXIcon as VolumeX } from "./animateicons/volume-x"
 export { WifiOffIcon as WifiOff } from "./animateicons/wifi-off"
 export { XIcon as X, XIcon } from "./animateicons/x"
 export {
+  Blocks,
   ClipboardCheck,
   EyeOff,
+  FileCode2,
   Gamepad2,
   Heart,
   Home,
   ImageDown,
   Languages,
+  PanelLeft,
+  PanelLeftClose,
   PenLine,
   Power,
   Share2,

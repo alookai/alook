@@ -51,6 +51,7 @@ export type SendMessageArgs = {
   mentionType?: MentionType
   // Send only the attachment IDs; descriptors also feed the optimistic view.
   attachments?: UploadFileResult[]
+  page?: { id: string }
   author: { [Field in "id" | "name" | "avatar"]: NonNullable<CommunityResourceProfile[Field]> }
   // Fresh sends omit this; retries pass the failed row's original nonce.
   nonce?: string
@@ -65,7 +66,7 @@ export type SendMessageResult = Pick<CommunityMessagePosted, "message" | "profil
 export type SendDmMessageArgs = Pick<
   SendMessageArgs,
   "assertActive" | "assertCommand" | "content" | "replyToId" | "replyToSeq" | "replyTo" | "mentionType" | "attachments"
-  | "analyticsOperation"
+  | "page" | "analyticsOperation"
 > & {
   dmId: string
   nonce: string

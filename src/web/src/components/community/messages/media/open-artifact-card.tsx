@@ -13,6 +13,7 @@ import { usePreloadWhen } from "@/hooks/use-preload-when"
 import {
   ArrowUpRight,
   BarChart3,
+  Blocks,
   File,
   FileText,
   Gamepad2,
@@ -179,6 +180,27 @@ function DocExcerptPreview({ title, excerpt }: { title: string; excerpt: string 
   )
 }
 
+function SkillCardPreview({ title, excerpt }: { title: string; excerpt?: string }) {
+  return (
+    <span
+      data-slot="skill-card-preview"
+      className="relative z-1 flex size-full flex-col items-center justify-center bg-background px-5 py-4 text-center"
+    >
+      <span className="mb-2.5 grid size-8 shrink-0 place-items-center rounded-xl bg-muted text-foreground">
+        <Blocks className="size-4" aria-hidden="true" />
+      </span>
+      <span className="line-clamp-2 max-w-full text-lg font-bold leading-tight tracking-tight text-foreground">
+        {title}
+      </span>
+      {excerpt && (
+        <span className="mt-1.5 line-clamp-2 max-w-64 text-xs leading-relaxed text-muted-foreground">
+          {excerpt}
+        </span>
+      )}
+    </span>
+  )
+}
+
 type DashboardCardKpi = ReturnType<typeof parseDashboardCardExcerpt>[number]
 
 function DashboardCardPreview({
@@ -249,12 +271,13 @@ export function OpenArtifactCard({
 }) {
   const typeInfo = describePageType(page.type)
   const isDoc = typeInfo.kind === "docs"
+  const isSkill = typeInfo.kind === "skill"
   const isSlides = typeInfo.kind === "slides"
   const isDashboard = typeInfo.kind === "dashboard"
   const isGame = typeInfo.kind === "game"
   const dashboardKpis = isDashboard ? parseDashboardCardExcerpt(page.excerpt) : []
-  const isNativeMarkdown = isDoc || isSlides
-  const coverUrl = isDoc || isDashboard ? null : buildPageCoverUrl(page.id, sourceMessageId)
+  const isNativeMarkdown = isDoc || isSlides || isSkill
+  const coverUrl = isDoc || isDashboard || isSkill ? null : buildPageCoverUrl(page.id, sourceMessageId)
   const preconnectOrigin = isNativeMarkdown || isDashboard ? null : resolvePageHostPreconnectOrigin()
   if (preconnectOrigin) {
     preconnect(preconnectOrigin)
@@ -265,7 +288,7 @@ export function OpenArtifactCard({
   const triggerImmediatePrefetch = () => {
     if (disabled) return
     void preloadOpenArtifactSheet().catch(() => {})
-    if (isDoc) {
+    if (isDoc || isSkill) {
       void preloadAlookDocSheetSurface().catch(() => {})
     } else if (isSlides) {
       void preloadAlookSlidesSheetSurface().catch(() => {})
@@ -278,7 +301,12 @@ export function OpenArtifactCard({
   // Defer passive Doc/Sheet CSS preload inside transient popovers (e.g. Inbox) so opening
   // does not inject a new <link rel="stylesheet"> and trigger full-document style invalidation.
   usePreloadWhen(!disabled, preloadOpenArtifactSheet, cardRef, '[data-alook="user-bar-extension"]')
-  usePreloadWhen(!disabled && isDoc, preloadAlookDocSheetSurface, cardRef, '[data-alook="user-bar-extension"]')
+  usePreloadWhen(
+    !disabled && (isDoc || isSkill),
+    preloadAlookDocSheetSurface,
+    cardRef,
+    '[data-alook="user-bar-extension"]',
+  )
   const openPane = useOpenDesktopPane()
   const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useDebouncedIntentCallback(
     onPrefetch || isNativeMarkdown || isDashboard ? triggerImmediatePrefetch : undefined,
@@ -313,7 +341,7 @@ export function OpenArtifactCard({
           openPane({
             key: `page:${page.id}`,
             title: page.title || community_messages_artifact_close_label(),
-            icon: isSlides ? "slides" : isDoc ? "doc" : isDashboard ? "diagram" : isGame ? "game" : "page",
+            icon: isSlides ? "slides" : (isDoc || isSkill) ? "doc" : isDashboard ? "diagram" : isGame ? "game" : "page",
             body: close => <LazyOpenArtifactSheet page={target} open loadControl={{ active: true, dismiss: close }}
               onOpenChange={next => { if (!next) close() }} />,
           })
@@ -333,6 +361,8 @@ export function OpenArtifactCard({
                   excerpt={page.excerpt ?? community_messages_artifact_type_dashboard()}
                 />
               )
+            ) : isSkill ? (
+              <SkillCardPreview title={page.title} excerpt={page.excerpt} />
             ) : isNativeMarkdown ? (
               page.excerpt ? (
                 <DocExcerptPreview title={page.title} excerpt={page.excerpt} />
@@ -363,15 +393,17 @@ export function OpenArtifactCard({
         <span className={styles.footer}>
           <span className={styles.meta}>
             <span className={styles.icon} aria-hidden="true">
-              {isDoc
-                ? <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-                : isSlides
-                  ? <Presentation className="size-3.5 shrink-0" aria-hidden="true" />
-                  : isDashboard
-                    ? <BarChart3 className="size-3.5 shrink-0" aria-hidden="true" />
-                    : isGame
-                      ? <Gamepad2 className="size-3.5 shrink-0" aria-hidden="true" />
-                      : <File className="size-3.5 shrink-0" aria-hidden="true" />}
+              {isSkill
+                ? <Blocks className="size-3.5 shrink-0" aria-hidden="true" />
+                : isDoc
+                  ? <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+                  : isSlides
+                    ? <Presentation className="size-3.5 shrink-0" aria-hidden="true" />
+                    : isDashboard
+                      ? <BarChart3 className="size-3.5 shrink-0" aria-hidden="true" />
+                      : isGame
+                        ? <Gamepad2 className="size-3.5 shrink-0" aria-hidden="true" />
+                        : <File className="size-3.5 shrink-0" aria-hidden="true" />}
             </span>
             <span className={styles.textGroup}>
               <span className={styles.title}>{page.title}</span>

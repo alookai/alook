@@ -3,12 +3,14 @@
 import { community_messages_composer_replying_to } from "#paraglide/messages/community_messages_composer_replying_to"
 import { community_messages_attachment_prepare_failed } from "#paraglide/messages/community_messages_attachment_prepare_failed"
 import { community_messages_attachment_preparing } from "#paraglide/messages/community_messages_attachment_preparing"
+import { community_messages_artifact_type_skill } from "#paraglide/messages/community_messages_artifact_type_skill"
 import { community_messages_composer_add_file } from "#paraglide/messages/community_messages_composer_add_file"
 import { community_messages_composer_cancel_reply } from "#paraglide/messages/community_messages_composer_cancel_reply"
 import { community_messages_composer_choose_files } from "#paraglide/messages/community_messages_composer_choose_files"
 import { community_messages_composer_drop_files } from "#paraglide/messages/community_messages_composer_drop_files"
 import { community_messages_composer_photo_library } from "#paraglide/messages/community_messages_composer_photo_library"
 import { community_messages_composer_remove_file } from "#paraglide/messages/community_messages_composer_remove_file"
+import { community_messages_composer_remove_skill } from "#paraglide/messages/community_messages_composer_remove_skill"
 import { community_messages_composer_take_photo } from "#paraglide/messages/community_messages_composer_take_photo"
 import { community_messages_memes_label } from "#paraglide/messages/community_messages_memes_label"
 import { community_messages_memes_open_aria } from "#paraglide/messages/community_messages_memes_open_aria"
@@ -27,7 +29,7 @@ import {
 } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
 import { EditorContent, type Editor } from "@tiptap/react"
-import { Camera, FileIcon, ImageIcon, LoaderCircle, PlusCircle, Sticker, X } from "@/components/icons/lucide";
+import { Blocks, Camera, FileIcon, ImageIcon, LoaderCircle, PlusCircle, Sticker, X } from "@/components/icons/lucide";
 import { isMobile } from "@alook/shared/mode"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
@@ -54,8 +56,11 @@ import type {
   MentionPopupState,
 } from "@/lib/community/messages/mention-extension"
 import { tid } from "@/lib/community/testids"
+import { cn } from "@/lib/utils"
 import { isVideoUploadFile } from "@/lib/community/media/video-upload-prep"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
+import type { SkillPickerCandidate } from "@/hooks/community/use-composer-skill-picker"
 import type { ComposerReplyTarget, MentionCandidateSource } from "./composer-types"
 import { ChannelRefList, CommunityMentionList } from "./composer-suggestion-popups"
 import { ComposerSendButton } from "./composer-send-button"
@@ -222,6 +227,36 @@ function PendingAttachmentChip({
   )
 }
 
+function PendingSkillChip({ page, onRemove }: { page: AlookPageEmbed; onRemove?: () => void }) {
+  return (
+    <div
+      data-slot="composer-pending-skill-chip"
+      className={cn(
+        "col-span-2 inline-flex w-fit max-w-full items-center gap-2 rounded-xl bg-muted/60",
+        "px-2.5 py-1.5 ring-1 ring-inset ring-border sm:col-span-1 sm:max-w-64",
+      )}
+    >
+      <Blocks className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className="min-w-0 truncate text-xs font-medium leading-snug text-foreground">
+        {page.title}
+      </span>
+      <span className="hidden shrink-0 text-2xs leading-snug text-muted-foreground sm:inline">
+        {community_messages_artifact_type_skill()}
+      </span>
+      <IconButton
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        onClick={onRemove}
+        tooltip={community_messages_composer_remove_skill()}
+        className="size-5 shrink-0 rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+      >
+        <X className="size-3" aria-hidden="true" />
+      </IconButton>
+    </div>
+  )
+}
+
 export type ComposerViewProps = {
   isForumThreadBody: boolean
   dragging: boolean
@@ -235,6 +270,10 @@ export type ComposerViewProps = {
   channelRefPopup: ChannelRefPopupState
   channelRefPresentation?: ChannelRefCandidatePresentation
   channelRefRetry?: () => void
+  slashSkills?: readonly SkillPickerCandidate[]
+  onSelectSlashSkill?: (skill: SkillPickerCandidate) => void
+  pendingPage?: AlookPageEmbed | null
+  onRemovePendingPage?: () => void
   replyingTo?: ComposerReplyTarget
   onCancelReply?: () => void
   pendingFiles: PendingFile[]
@@ -277,6 +316,10 @@ export function ComposerView({
   channelRefPopup,
   channelRefPresentation,
   channelRefRetry,
+  slashSkills,
+  onSelectSlashSkill,
+  pendingPage,
+  onRemovePendingPage,
   replyingTo,
   onCancelReply,
   pendingFiles,
@@ -319,8 +362,9 @@ export function ComposerView({
   const composerBaseRef = useRef<HTMLDivElement>(null)
   const contentClipRef = useRef<HTMLDivElement>(null)
   const contentMeasureRef = useRef<HTMLDivElement>(null)
+  const hasPendingTray = pendingFiles.length > 0 || Boolean(pendingPage)
   const failedPendingFileCount = pendingFiles.reduce((count, file) => count + (file.preparationFailed ? 1 : 0), 0)
-  const trayMorphKey = `${replyingTo ? 1 : 0}:${pendingFiles.length}:${failedPendingFileCount}`
+  const trayMorphKey = `${replyingTo ? 1 : 0}:${pendingFiles.length}:${pendingPage?.id ?? ""}:${failedPendingFileCount}`
   useComposerHeightMotion({
     slotRef: heightSlotRef,
     baseRef: composerBaseRef,
@@ -403,6 +447,8 @@ export function ComposerView({
         state={channelRefPopup}
         presentation={channelRefPresentation}
         onRetry={channelRefRetry}
+        skills={slashSkills}
+        onSelectSkill={onSelectSlashSkill}
       />
 
       <div ref={heightSlotRef} data-slot="composer-height-slot" className="relative flex flex-col justify-end">
@@ -460,7 +506,7 @@ export function ComposerView({
               <div
                 data-slot="composer-reply-bar"
                 className={`flex items-center gap-2 px-3.5 pt-3 text-xs text-muted-foreground ${
-                  pendingFiles.length > 0 ? "pb-1" : "pb-1.5 sm:pb-0"
+                  hasPendingTray ? "pb-1" : "pb-1.5 sm:pb-0"
                 }`}
               >
                 <div
@@ -480,7 +526,7 @@ export function ComposerView({
                 </IconButton>
               </div>
             )}
-            {pendingFiles.length > 0 && (
+            {hasPendingTray && (
               <div
                 data-slot="composer-pending-attachments"
                 className={`grid grid-cols-2 items-start gap-2 sm:flex sm:flex-wrap ${
@@ -489,6 +535,12 @@ export function ComposerView({
                     : `${replyingTo ? "pt-1" : "pt-3"} px-3 pb-2 sm:pb-0.5`
                 }`}
               >
+                {pendingPage && (
+                  <PendingSkillChip
+                    page={pendingPage}
+                    onRemove={onRemovePendingPage}
+                  />
+                )}
                 {pendingFiles.map((pendingFile, index) => (
                   <PendingAttachmentChip
                     key={pendingFile.draftId ?? index}

@@ -274,6 +274,7 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
               replyToId: resolvedReplyId,
               mentionType: args.mentionType,
               attachments: attachments?.map((attachment) => attachment.id),
+              ...(args.page ? { page: args.page } : {}),
               nonce,
               ...("unblockTaskMessageId" in args && args.unblockTaskMessageId
                 ? { unblockTaskMessageId: args.unblockTaskMessageId }

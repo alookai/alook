@@ -4,7 +4,13 @@ import { common_loading_channels } from "#paraglide/messages/common_loading_chan
 import {
   community_messages_composer_loading_members,
 } from "#paraglide/messages/community_messages_composer_loading_members"
+import {
+  community_shell_quick_switcher_filter_channels,
+} from "#paraglide/messages/community_shell_quick_switcher_filter_channels"
 import { community_messages_composer_loading_more } from "#paraglide/messages/community_messages_composer_loading_more"
+import {
+  community_messages_composer_skills_heading,
+} from "#paraglide/messages/community_messages_composer_skills_heading"
 import {
   community_messages_mention_notify_everyone,
 } from "#paraglide/messages/community_messages_mention_notify_everyone"
@@ -20,9 +26,10 @@ import { Fragment, memo, useCallback, useEffect, useRef, type ReactNode } from "
 import { createPortal } from "react-dom"
 import { usePortalContainer } from "@/lib/theme/theme-scope"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { Users } from "@/components/icons/lucide"
+import { Blocks, Users } from "@/components/icons/lucide"
 import { anchoredPopoverStyle, useAnchoredPopover } from "@/hooks/use-anchored-popover"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
+import type { SkillPickerCandidate } from "@/hooks/community/use-composer-skill-picker"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElement,
@@ -47,11 +54,18 @@ import type {
 import type { MentionCandidateSource } from "./composer-types"
 
 const POPUP_WIDTH = 256
+const SKILL_PICKER_POPUP_WIDTH = 288
 const POPUP_MAX_HEIGHT = 240
+const SKILL_PICKER_MAX_HEIGHT = 320
 const SUGGESTION_VIRTUALIZE_THRESHOLD = 250
 const MENTION_ROW_ESTIMATE = 40
 const MENTION_HEADER_EXTRA_HEIGHT = 28
 const CHANNEL_REF_ROW_ESTIMATE = 36
+const SKILL_ROW_ESTIMATE = 52
+
+type SlashPickerRowItem =
+  | { kind: "skill"; skill: SkillPickerCandidate }
+  | { kind: "channel"; channel: ChannelRefCandidate }
 
 function scrollSelectedRowIntoView(
   list: HTMLDivElement | null,
@@ -90,6 +104,9 @@ function SuggestionPopupShell<T>({
   renderRow,
   loadMoreSentinel,
   footer,
+  popupWidth = POPUP_WIDTH,
+  popupMaxHeight = POPUP_MAX_HEIGHT,
+  widthClassName = "w-64",
 }: {
   visible: boolean
   getRect: (() => DOMRect | null) | null
@@ -101,6 +118,9 @@ function SuggestionPopupShell<T>({
   renderRow: (item: T, index: number, selected: boolean) => ReactNode
   loadMoreSentinel?: { show: boolean; enabled: boolean; onLoadMore?: () => void }
   footer?: ReactNode
+  popupWidth?: number
+  popupMaxHeight?: number
+  widthClassName?: string
 }) {
   const listRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
@@ -118,7 +138,7 @@ function SuggestionPopupShell<T>({
     getScrollElement: () => listRef.current,
     estimateSize,
     overscan: 6,
-    initialRect: { width: POPUP_WIDTH, height: POPUP_MAX_HEIGHT },
+    initialRect: { width: popupWidth, height: popupMaxHeight },
     measureElement: measureCommunityVirtualizerElement,
     observeElementRect: observeCommunityVirtualizerRect,
   })
@@ -147,8 +167,12 @@ function SuggestionPopupShell<T>({
     <div
       data-slot="composer-suggestion-popup"
       data-testid={testId}
-      className="alook-fade-in fixed z-100 w-64 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-(--e2)"
-      style={anchoredPopoverStyle(geometry.rect, geometry.viewport, POPUP_WIDTH, POPUP_MAX_HEIGHT)}
+      className={[
+        "alook-fade-in fixed z-100 overflow-hidden rounded-lg border border-border",
+        "bg-popover text-popover-foreground shadow-(--e2)",
+        widthClassName,
+      ].join(" ")}
+      style={anchoredPopoverStyle(geometry.rect, geometry.viewport, popupWidth, popupMaxHeight)}
     >
       <ScrollArea
         viewportRef={listRef}
@@ -322,16 +346,31 @@ export function ChannelRefList({
   state,
   presentation,
   onRetry,
+  skills = [],
+  onSelectSkill,
 }: {
   state: ChannelRefPopupState
   presentation?: ChannelRefCandidatePresentation
   onRetry?: () => void
+  skills?: readonly SkillPickerCandidate[]
+  onSelectSkill?: (skill: SkillPickerCandidate) => void
 }) {
   const { items, selectedIndex, command, getRect } = state
-  const visible = command !== null && (items.length > 0 || presentation !== undefined)
+  const hasSkills = skills.length > 0
+  const combinedItems: SlashPickerRowItem[] = hasSkills
+    ? [
+        ...skills.map((skill): SlashPickerRowItem => ({ kind: "skill", skill })),
+        ...items.map((channel): SlashPickerRowItem => ({ kind: "channel", channel })),
+      ]
+    : items.map((channel): SlashPickerRowItem => ({ kind: "channel", channel }))
+  const firstChannelIndex = hasSkills ? skills.length : -1
+  const visible = command !== null && (combinedItems.length > 0 || presentation !== undefined)
   const handleSelectChannel = useCallback((item: ChannelRefCandidate) => {
     command?.(toChannelRefCommandProps(item))
   }, [command])
+  const handleSelectSkill = useCallback((skill: SkillPickerCandidate) => {
+    onSelectSkill?.(skill)
+  }, [onSelectSkill])
   const showServerPrefix = Boolean(presentation) || items.some(
     (item) => item.serverId !== items[0]?.serverId,
   )
@@ -340,19 +379,47 @@ export function ChannelRefList({
     <SuggestionPopupShell
       visible={visible}
       getRect={getRect}
-      items={items}
+      items={combinedItems}
       selectedIndex={selectedIndex}
-      estimateSize={() => CHANNEL_REF_ROW_ESTIMATE}
+      popupWidth={hasSkills ? SKILL_PICKER_POPUP_WIDTH : POPUP_WIDTH}
+      popupMaxHeight={hasSkills ? SKILL_PICKER_MAX_HEIGHT : POPUP_MAX_HEIGHT}
+      widthClassName={hasSkills ? "w-72" : "w-64"}
+      estimateSize={(index) => {
+        const entry = combinedItems[index]
+        if (!entry) return CHANNEL_REF_ROW_ESTIMATE
+        if (entry.kind === "skill") {
+          return index === 0 ? SKILL_ROW_ESTIMATE + MENTION_HEADER_EXTRA_HEIGHT : SKILL_ROW_ESTIMATE
+        }
+        return hasSkills && index === firstChannelIndex
+          ? CHANNEL_REF_ROW_ESTIMATE + MENTION_HEADER_EXTRA_HEIGHT
+          : CHANNEL_REF_ROW_ESTIMATE
+      }}
       testId={tid.channelRefPopup}
-      itemKey={(item) => item.id}
-      renderRow={(item, _index, selected) => (
-        <ChannelRefRow
-          item={item}
-          selected={selected}
-          showServerPrefix={showServerPrefix}
-          onSelect={handleSelectChannel}
-        />
-      )}
+      itemKey={(entry) => (entry.kind === "skill" ? `skill:${entry.skill.id}` : `channel:${entry.channel.id}`)}
+      renderRow={(entry, index, selected) =>
+        entry.kind === "skill" ? (
+          <SkillPickerRow
+            skill={entry.skill}
+            selected={selected}
+            showSkillsHeader={index === 0}
+            onSelect={handleSelectSkill}
+          />
+        ) : (
+          <>
+            {hasSkills && index === firstChannelIndex && (
+              <div className="mt-2 px-2 pt-1.5 pb-1 text-xs font-semibold leading-snug text-muted-foreground">
+                {community_shell_quick_switcher_filter_channels()}
+              </div>
+            )}
+            <ChannelRefRow
+              item={entry.channel}
+              selected={selected}
+              showServerPrefix={showServerPrefix}
+              onSelect={handleSelectChannel}
+            />
+          </>
+        )
+      }
       footer={(
         <>
           {presentation?.status === "error" && onRetry && (
@@ -384,6 +451,64 @@ export function ChannelRefList({
   )
 }
 
+const SkillPickerRow = memo(function SkillPickerRow({
+  skill,
+  selected,
+  showSkillsHeader,
+  onSelect,
+}: {
+  skill: SkillPickerCandidate
+  selected: boolean
+  showSkillsHeader: boolean
+  onSelect: (skill: SkillPickerCandidate) => void
+}) {
+  return (
+    <>
+      {showSkillsHeader && (
+        <div className="px-2 pt-1.5 pb-1 text-xs font-semibold leading-snug text-muted-foreground">
+          {community_messages_composer_skills_heading()}
+        </div>
+      )}
+      <button
+        type="button"
+        role="option"
+        data-slot="composer-skill-option"
+        aria-selected={selected}
+        title={skill.excerpt ? `${skill.title} — ${skill.excerpt}` : skill.title}
+        className={[
+          "flex w-full min-w-0 items-start gap-2.5 rounded-md px-2 py-2 text-left outline-none",
+          "transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          selected ? "bg-accent" : "hover:bg-accent/50",
+        ].join(" ")}
+        onMouseDown={(event) => {
+          event.preventDefault()
+        }}
+        onClick={() => onSelect(skill)}
+      >
+        <span
+          data-suggestion-icon
+          className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-muted text-foreground/80"
+        >
+          <Blocks className="size-3.5" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span
+            data-suggestion-label
+            className="block truncate text-sm font-medium leading-snug text-foreground"
+          >
+            {skill.title}
+          </span>
+          {skill.excerpt && (
+            <span className="block truncate text-xs leading-snug text-muted-foreground">
+              {skill.excerpt}
+            </span>
+          )}
+        </span>
+      </button>
+    </>
+  )
+})
+
 const ChannelRefRow = memo(function ChannelRefRow({
   item,
   selected,
@@ -414,7 +539,7 @@ const ChannelRefRow = memo(function ChannelRefRow({
       <span data-suggestion-icon className="inline-flex shrink-0">
         <ChannelIcon className="size-3.5 text-muted-foreground" />
       </span>
-      <span data-suggestion-label className="min-w-0 flex-1 truncate font-medium">
+      <span data-suggestion-label className="min-w-0 flex-1 truncate font-medium leading-snug">
         {showServerPrefix && <span className="text-muted-foreground">{item.serverName} / </span>}
         {item.name}
       </span>

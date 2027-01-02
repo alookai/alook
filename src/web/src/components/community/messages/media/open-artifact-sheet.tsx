@@ -258,7 +258,7 @@ export function OpenArtifactSheet({
       modal
     >
       <OpenArtifactSheetContainer key={pageKey} open={open} fullscreen={fullscreen}>
-        {displayedPage?.type === "docs" ? (
+        {displayedPage?.type === "docs" || displayedPage?.type === "skill" ? (
           <LazyAlookDocSheetSurface
             loadControl={{ active: open, dismiss: () => onOpenChange(false) }}
             openNonce={displayedNonce}

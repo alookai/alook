@@ -610,6 +610,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       replyTo: effectiveReplyTo,
       ...(isGroupDm && mentionType ? { mentionType } : {}),
       attachments,
+      ...(meta?.page ? { page: meta.page } : {}),
       author: {
         id: currentUser.id,
         name: currentUser.name,
@@ -897,6 +898,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
           ref={composerRef}
           sendContract="accepted"
           enableMemes
+          enableSlashSkills
           channel={displayName}
           channelType={metadata.data?.type}
           context={isGroupDm ? "channel" : "dm-contacts"}

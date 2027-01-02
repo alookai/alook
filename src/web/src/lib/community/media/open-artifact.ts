@@ -3,6 +3,7 @@ import {
   community_messages_artifact_type_dashboard,
 } from "#paraglide/messages/community_messages_artifact_type_dashboard"
 import { community_messages_artifact_type_game } from "#paraglide/messages/community_messages_artifact_type_game"
+import { community_messages_artifact_type_skill } from "#paraglide/messages/community_messages_artifact_type_skill"
 import { community_onboarding_agent_doc_label } from "#paraglide/messages/community_onboarding_agent_doc_label"
 import { community_onboarding_gallery_slides } from "#paraglide/messages/community_onboarding_gallery_slides"
 import { community_pages_artifact_access_desc } from "#paraglide/messages/community_pages_artifact_access_desc"
@@ -16,11 +17,16 @@ import { community_pages_artifact_signin_title } from "#paraglide/messages/commu
 import { community_pages_artifact_temp_desc } from "#paraglide/messages/community_pages_artifact_temp_desc"
 import { community_pages_artifact_temp_title } from "#paraglide/messages/community_pages_artifact_temp_title"
 import { z } from "zod"
-import type { AlookDocPageKind, AlookPageEmbed } from "@alook/shared"
+import { ALOOK_DOC_PAGE_KINDS, type AlookDocPageKind, type AlookPageEmbed } from "@alook/shared"
 import { webSdk } from "@/lib/alook-sdk"
 import type { DocHeading, DocNode } from "@alook/shared/doc-markdown-ast"
 import { ApiError, CommunityResourceError, getErrorDomainCode, getErrorMessage } from "@/lib/errors"
 import { normalizeAllowedOrigin } from "./open-artifact-policy"
+import {
+  PageBundleAssetSchema,
+  PageShareWriterSchema,
+  type PageBundleAssetItem,
+} from "./page-bundle-api"
 import { PAGES_ERROR_MAP } from "./pages-error-map"
 
 const PRODUCTION_PAGE_HOST_ORIGIN = "https://page.alook.ai"
@@ -67,9 +73,17 @@ const DocHeadingSchema = z.object({
   text: z.string(),
 })
 
+const AlookSkillMetaSchema = z.object({
+  name: z.string().trim().min(1).optional(),
+  description: z.string().trim().min(1).optional(),
+})
+
+export type AlookSkillAssetItem = PageBundleAssetItem
+export type { PageBundleAssetItem }
+
 const AlookDocPayloadSchema = z.object({
   id: z.string().trim().min(1),
-  type: z.enum(["docs", "slides", "dashboard"]),
+  type: z.enum(ALOOK_DOC_PAGE_KINDS),
   title: z.string().trim().min(1),
   markdown: z.string(),
   themeCss: z.string().optional(),
@@ -77,6 +91,8 @@ const AlookDocPayloadSchema = z.object({
   headings: z.array(DocHeadingSchema).optional(),
   etag: z.string().trim().min(1),
   excerpt: z.string().optional(),
+  skillMeta: AlookSkillMetaSchema.optional(),
+  assets: z.array(PageBundleAssetSchema).optional(),
   updatedAt: z.string().trim().min(1),
   updatedBy: z.string().optional(),
   canEdit: z.boolean(),
@@ -155,6 +171,7 @@ const PageShareStateSchema = z.object({
   canManage: z.boolean(),
   publicAccess: z.boolean(),
   shareUrl: z.string().nullable(),
+  writers: z.array(PageShareWriterSchema).optional(),
 })
 
 export type PageShareState = z.infer<typeof PageShareStateSchema>
@@ -360,7 +377,7 @@ export async function uploadPageAsset(
 }
 
 export function describePageType(type?: string): {
-  kind: "page" | "game" | AlookDocPageKind
+  kind: "page" | "game" | "skill" | AlookDocPageKind
   label: string
 } {
   if (type === "docs") {
@@ -371,6 +388,9 @@ export function describePageType(type?: string): {
   }
   if (type === "dashboard") {
     return { kind: "dashboard", label: community_messages_artifact_type_dashboard() }
+  }
+  if (type === "skill") {
+    return { kind: "skill", label: community_messages_artifact_type_skill() }
   }
   if (type === "game") {
     return { kind: "game", label: community_messages_artifact_type_game() }
