@@ -397,7 +397,7 @@ export function createSessionLifecycleHandlers(
       && state.terminationSemantics !== "lifecycle_reset";
     const preserveBoundaryReset = result.outcome === "crashed"
       || interrupted
-      || (isAbnormalExit && state.hasEstablished && (result.outcome === "forced" || state.discardEvents));
+      || (!cleanStop && state.hasEstablished);
     const preEstablishBoundaryReset = !preserveBoundaryReset
       && isAbnormalExit
       && !state.hasEstablished;
@@ -656,15 +656,22 @@ export function createSessionLifecycleHandlers(
         }
         if (abortBatchForRollover()) return [];
         const delivery: "prompt" | "steer" = context?.delivery ?? (state.activeSpan == null ? "prompt" : "steer");
-        const prepared = await host.runUnreadPreparation(agentId, representativeMsg, { delivery });
+        const prepared = await host.runUnreadPreparation(agentId, representativeMsg, {
+          delivery,
+          ...(state.hasEstablished ? {} : { preSpawn: true }),
+        });
         if (isStaleOrClosed()) {
+          const retryable = !host.shuttingDown
+            && !state.superseded
+            && state.terminationSemantics !== "owner_request"
+            && state.terminationSemantics !== "lifecycle_reset";
           if (prepared.kind === "deliver") {
             try {
-              (prepared.onRejected ?? prepared.onReturned)?.(false);
+              (prepared.onRejected ?? prepared.onReturned)?.(retryable);
             } catch {}
           }
           if (state.pendingDeliverySpans.has(keptId)) {
-            host.notifyUnreadDropped(agentId, representativeMsg.unreadLaunchId);
+            host.notifyUnreadDropped(agentId, representativeMsg.unreadLaunchId, retryable);
           }
           return [];
         }

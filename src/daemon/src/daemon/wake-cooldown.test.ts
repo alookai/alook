@@ -2063,4 +2063,445 @@ describe("Daemon background-wake cooldown gates", () => {
     });
     expect(resilient.canRunBackgroundWake("bot_1", "gmail_inbound")).toBe(false);
   });
+
+  it("P0-2: schedules and replays paced direct owner wakes at the 5m probe window instead of waiting 6h auth / 7d quota cooldown", () => {
+    let nowMs = Date.parse("2026-04-01T12:00:00.000Z");
+    const timers: Array<{ id: number; cb: () => void; delay: number; cleared: boolean }> = [];
+    type ReplayCmd = Parameters<
+      NonNullable<ConstructorParameters<typeof WakeCooldownController>[0]["onReplayDeferredWake"]>
+    >[0];
+    const replayed: ReplayCmd[] = [];
+    const cooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "codex-cli", accountId: "acc_1", hasCustomEndpoint: false }),
+      onReplayDeferredWake: (cmd) => { replayed.push(cmd); },
+      now: () => nowMs,
+      setTimer: (cb, delay) => {
+        const entry = { id: timers.length + 1, cb, delay, cleared: false };
+        timers.push(entry);
+        return entry.id as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimer: (t) => {
+        const entry = timers.find((item) => item.id === (t as unknown as number));
+        if (entry) entry.cleared = true;
+      },
+    });
+
+    // Arm a 6h auth cooldown with consecutiveFailures === 2 and a probe at T0.
+    cooldown.observeRuntimeError({
+      agentId: "bot_a",
+      backendId: "codex-cli",
+      code: "unauthorized",
+      message: "401 unauthorized",
+    });
+    const probeCmd = (
+      agentId: string,
+      seq: number,
+      direct = true,
+    ): Parameters<WakeCooldownController["deferWake"]>[0] => ({
+      type: "agent:wake",
+      agentId,
+      launchId: `l-${agentId}-${seq}`,
+      config: { version: 1, runtime: "codex-cli", model: { mode: "default" } } as never,
+      unreadNotice: { kind: "unread_notice", channel: "/.group/g1", latestSeq: seq, direct },
+    });
+    expect(cooldown.deferWake(probeCmd("bot_a", 1, true), { immediate: true })).toBe(false);
+    cooldown.observeRuntimeError({
+      agentId: "bot_a",
+      backendId: "codex-cli",
+      code: "unauthorized",
+      message: "401 still unauthorized",
+    });
+
+    // Owner sends a 2nd direct wake 30s later -> paced, timer armed for 4m30s (NOT 6h!).
+    nowMs += 30_000;
+    expect(cooldown.deferWake(probeCmd("bot_a", 2, true), { immediate: true })).toBe(true);
+    const pacedTimer = timers.at(-1)!;
+    expect(pacedTimer.delay).toBe(DIRECT_WAKE_PROBE_INTERVAL_MS - 30_000);
+
+    // Firing early (< 5m) re-arms for remaining probe interval instead of replaying prematurely.
+    nowMs += 60_000;
+    pacedTimer.cb();
+    expect(replayed).toHaveLength(0);
+    const rearmedTimer = timers.at(-1)!;
+    expect(rearmedTimer.delay).toBe(DIRECT_WAKE_PROBE_INTERVAL_MS - 90_000);
+
+    // At T0 + 5m (still 5h55m left on auth cooldown!), flushDeferredAgent replays the direct wake!
+    nowMs += DIRECT_WAKE_PROBE_INTERVAL_MS - 90_000;
+    rearmedTimer.cb();
+    expect(replayed).toHaveLength(1);
+    expect(replayed[0]!.unreadNotice.latestSeq).toBe(2);
+
+    // Ambient wake during the same 6h auth cooldown STILL waits for full active.untilMs (zero background spam).
+    expect(cooldown.deferWake(probeCmd("bot_a", 3, false), { immediate: false })).toBe(true);
+    expect(timers.at(-1)!.delay).toBe(AUTH_WAKE_COOLDOWN_CEILING_MS - DIRECT_WAKE_PROBE_INTERVAL_MS);
+
+    // If cooldown is replaced by a fresh 1st failure (consecutiveFailures < 2) while a direct wake is deferred,
+    // its timer replays immediately at nowMs rather than waiting 5m.
+    expect(cooldown.deferWake(probeCmd("bot_a", 4, true), { immediate: true })).toBe(false);
+    expect(cooldown.deferWake(probeCmd("bot_a", 5, true), { immediate: true })).toBe(true);
+    const pendingDirectTimer = timers.at(-1)!;
+    nowMs += AUTH_WAKE_COOLDOWN_CEILING_MS + 10 * 60_000;
+    cooldown.observeRuntimeError({
+      agentId: "bot_a",
+      backendId: "codex-cli",
+      code: "unauthorized",
+      message: "fresh first 401",
+    });
+    pendingDirectTimer.cb();
+    expect(replayed.at(-1)?.unreadNotice.latestSeq).toBe(5);
+    cooldown.dispose();
+  });
+
+  it("P1-1: local clone spawn_failure / custom-endpoint / non-pooled errors NEVER arm main-bot agent cooldown, while shared pool limits still protect the pool", () => {
+    const nowMs = Date.parse("2026-04-01T12:00:00.000Z");
+    const cooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "codex-cli", accountId: "acc_main", hasCustomEndpoint: false }),
+      now: () => nowMs,
+    });
+
+    // 1. Clone spawn_failure (even definitive EPERM) must NEVER arm agent:<mainBotId> cooldown.
+    expect(cooldown.observeRuntimeError({
+      agentId: "bot_main",
+      backendId: "claude",
+      code: "failed_to_start",
+      errno: "EPERM",
+      message: "clone spawn EPERM",
+      isClone: true,
+    })).toBeNull();
+    expect(cooldown.getActiveCooldown("bot_main")).toBeNull();
+    expect(cooldown.canRunBackgroundWake("bot_main", "follow_watchdog")).toBe(true);
+
+    // 2. Clone custom-endpoint auth/rate-limit or non-pooled backend error must NEVER arm agent:<mainBotId>.
+    expect(cooldown.observeRuntimeError({
+      agentId: "bot_main",
+      backendId: "codex-cli",
+      code: "unauthorized",
+      message: "custom key invalid",
+      hasCustomEndpoint: true,
+      isClone: true,
+    })).toBeNull();
+    expect(cooldown.observeRuntimeError({
+      agentId: "bot_main",
+      backendId: "cursor",
+      code: "rate_limited",
+      message: "429",
+      hasCustomEndpoint: false,
+      isClone: true,
+    })).toBeNull();
+    expect(cooldown.getActiveCooldown("bot_main")).toBeNull();
+
+    // 3. Clone on a DIFFERENT managed pool (claude) does NOT affect codex-cli main bot.
+    const claudeEntry = cooldown.observeRuntimeError({
+      agentId: "bot_main",
+      backendId: "claude",
+      code: "claude.usage_limit_exceeded",
+      message: "Usage limit exceeded",
+      hasCustomEndpoint: false,
+      isClone: true,
+    });
+    expect(claudeEntry?.kind).toBe("usage_limit");
+    expect(cooldown.getActiveCooldown("bot_main")).toBeNull();
+
+    // 4. Clone sharing the EXACT same managed pool + accountId legitimately arms shared pool cooldown.
+    const sharedEntry = cooldown.observeRuntimeError({
+      agentId: "bot_main",
+      backendId: "codex-cli",
+      accountId: "acc_main",
+      code: "codex.usage_limit_exceeded",
+      message: "Usage limit exceeded",
+      hasCustomEndpoint: false,
+      isClone: true,
+    });
+    expect(sharedEntry?.kind).toBe("usage_limit");
+    expect(cooldown.getActiveCooldown("bot_main")?.kind).toBe("usage_limit");
+    cooldown.dispose();
+  });
+
+  it("R1 P1-3/P2-1: real AgentProcessManager clone workload runtime errors emit isClone:true and never arm main-bot cooldown or leak main accountId to cached quota lookup", async () => {
+    const observedErrors: Array<Parameters<WakeCooldownController["observeRuntimeError"]>[0]> = [];
+    const quotaLookups: Array<{ pool: string; accountId: string | null }> = [];
+    const cooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "codex-cli", accountId: "acc_main", hasCustomEndpoint: false }),
+      getCachedQuotaResetAt: (pool, accountId) => {
+        quotaLookups.push({ pool, accountId });
+        return undefined;
+      },
+      now: () => Date.parse("2026-04-01T12:00:00.000Z"),
+    });
+
+    // P2-1: clone on different managed backend (claude vs main codex-cli) with omitted accountId must pass null (never acc_main)!
+    cooldown.observeRuntimeError({
+      agentId: "bot_main",
+      backendId: "claude",
+      code: "claude.usage_limit_exceeded",
+      message: "Usage limit exceeded",
+      hasCustomEndpoint: false,
+      isClone: true,
+    });
+    expect(quotaLookups).toEqual([{ pool: "claude", accountId: null }]);
+    expect(cooldown.getActiveCooldown("bot_main")).toBeNull();
+
+    // P1-3: real AgentProcessManager clone workload -> emitWorkloadRuntimeError -> WakeCooldownController.observeRuntimeError.
+    const dir = makeTmp("clone-cooldown-p13-");
+    let spawnAttempt = 0;
+    const manager = new AgentProcessManager({
+      driverFor: (_id, cfg) => ({ id: (cfg?.runtime ?? "codex-cli") as BuiltinBackendId }),
+      baseContextFor: (id) => ({ agentId: id, launchId: "l_main", workingDirectory: dir }),
+      onRuntimeError: (info) => {
+        observedErrors.push(info);
+        cooldown.observeRuntimeError(info);
+      },
+      idleTimeoutMs: 60_000,
+    });
+
+    // Register a clone workload that fails spawn with definitive EPERM on attempt 1, then fails mid-turn with custom-endpoint 401 on attempt 2.
+    manager.registerWorkload(
+      {
+        kind: "clone",
+        workloadId: "clone:bot_main:bot_clone",
+        ownerAgentId: "bot_main",
+        cloneHandle: "bot_clone",
+        idleTimeoutMs: 60_000,
+        driverFor: (cfg) => ({ id: (cfg?.runtime ?? "claude") as BuiltinBackendId }),
+        baseContextFor: () => ({ agentId: "bot_main", launchId: "l_clone", workingDirectory: dir }),
+        sessionFactory: async () => {
+          spawnAttempt += 1;
+          const listeners: Array<(res: IteratorResult<unknown>) => void> = [];
+          const queue: unknown[] = [];
+          let closed = false;
+          const push = (ev: unknown) => {
+            const waiter = listeners.shift();
+            if (waiter) waiter({ value: ev, done: false });
+            else queue.push(ev);
+          };
+          const endEvents = () => {
+            closed = true;
+            while (listeners.length > 0) listeners.shift()!({ value: undefined, done: true });
+          };
+          let resolveClosed!: (r: unknown) => void;
+          const closedP = new Promise((r) => { resolveClosed = r; });
+          const session = {
+            backend: "claude",
+            sessionInstanceId: `si_clone_${spawnAttempt}`,
+            events: {
+              [Symbol.asyncIterator]: () => ({
+                next: () => {
+                  if (queue.length > 0) return Promise.resolve({ value: queue.shift()!, done: false });
+                  if (closed) return Promise.resolve({ value: undefined, done: true });
+                  return new Promise<IteratorResult<unknown>>((r) => listeners.push(r));
+                },
+              }),
+            },
+            closed: closedP,
+            snapshot: () => ({
+              backend: "claude",
+              state: "idle",
+              sessionId: "s_c",
+              sessionInstanceId: `si_clone_${spawnAttempt}`,
+            }),
+            start: async () => {
+              if (spawnAttempt === 1) {
+                return {
+                  status: "rejected",
+                  reason: "failed_to_start",
+                  error: {
+                    category: "process",
+                    code: "failed_to_start",
+                    message: "clone EPERM",
+                    retryable: false,
+                    details: { errno: "EPERM", stage: "spawn" },
+                  },
+                };
+              }
+              const sid = `si_clone_${spawnAttempt}`;
+              queueMicrotask(() => {
+                push({ type: "session_started", sessionInstanceId: sid, backendSessionId: "s_clone_2" });
+                push({ type: "turn_started", sessionInstanceId: sid, turnId: "t_c2", commandIds: ["c_turn"] });
+                push({
+                  type: "command_failed",
+                  sessionInstanceId: sid,
+                  scope: "turn",
+                  commandId: "c_turn",
+                  turnId: "t_c2",
+                  error: {
+                    category: "runtime",
+                    code: "unauthorized",
+                    message: "custom endpoint 401",
+                    retryable: false,
+                  },
+                });
+              });
+              return { status: "accepted", delivery: "prompt", commandId: "c_turn", turnId: "t_c2" };
+            },
+            send: async () => ({ status: "accepted", delivery: "prompt", commandId: "c_send", turnId: "t_c" }),
+            interrupt: async () => ({ status: "accepted" }),
+            stop: async () => {
+              endEvents();
+              resolveClosed({ outcome: "stopped", requested: true, backendSessionId: null, cleanup: { status: "ok" } });
+              return { status: "stopped" };
+            },
+          } as unknown as DaemonAgentSession;
+          return session;
+        },
+      },
+      {
+        runtimeConfig: {
+          version: 1,
+          runtime: "claude",
+          mode: "auto",
+          model: { mode: "default" },
+          provider: { kind: "custom", baseUrl: "https://clone.invalid", apiKey: "bad" },
+        } as never,
+      },
+    );
+
+    manager.deliver("clone:bot_main:bot_clone", { id: "c_spawn", text: "go 1" });
+    await vi.waitFor(() => expect(observedErrors.some((e) => e.code === "failed_to_start")).toBe(true));
+    expect(observedErrors.find((e) => e.code === "failed_to_start")).toMatchObject({
+      agentId: "bot_main",
+      isClone: true,
+      errno: "EPERM",
+    });
+    expect(cooldown.getActiveCooldown("bot_main")).toBeNull();
+    await vi.waitFor(() => expect(manager.snapshot().agents["clone:bot_main:bot_clone"]?.status).toBe("idle"));
+
+    manager.deliver("clone:bot_main:bot_clone", { id: "c_turn", text: "go 2" });
+    await vi.waitFor(() => expect(observedErrors.some((e) => e.code === "unauthorized")).toBe(true));
+    expect(observedErrors.find((e) => e.code === "unauthorized")).toMatchObject({
+      agentId: "bot_main",
+      isClone: true,
+      hasCustomEndpoint: true,
+    });
+    expect(cooldown.getActiveCooldown("bot_main")).toBeNull();
+
+    await manager.stopAll();
+    cooldown.dispose();
+  });
+
+  it("R1 P2-2: direct-paced 5m replay through AgentRouter avoids 0ms retry loops on 3rd failure, paces 3rd DM to 10m, and preserves 5m delay across both ambient/direct merge orders", async () => {
+    let nowMs = Date.parse("2026-04-01T12:00:00.000Z");
+    const timers: Array<{ id: number; cb: () => void; delay: number; cleared: boolean }> = [];
+    const delivered: Array<{ agentId: string; seq?: number }> = [];
+    let listener: ((cmd: Parameters<WakeCooldownController["deferWake"]>[0]) => Promise<void> | void) | null = null;
+    const baseCfg = { version: 1, runtime: "codex-cli", mode: "auto", model: { mode: "default" } } as never;
+    const makeCmd = (
+      agentId: string,
+      seq: number,
+      direct: boolean,
+    ): Parameters<WakeCooldownController["deferWake"]>[0] => ({
+      type: "agent:wake",
+      agentId,
+      launchId: `l-${agentId}-${seq}`,
+      config: baseCfg,
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: direct ? "/.group/g1" : "/srv#1/general",
+        latestSeq: seq,
+        direct,
+      },
+    });
+
+    const cooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "codex-cli", accountId: "acc_1", hasCustomEndpoint: false }),
+      onReplayDeferredWake: (cmd) => { void listener?.({ ...cmd, launchId: `replay-${cmd.unreadNotice.latestSeq}` }); },
+      now: () => nowMs,
+      setTimer: (cb, delay) => {
+        const entry = { id: timers.length + 1, cb, delay, cleared: false };
+        timers.push(entry);
+        return entry.id as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimer: (t) => {
+        const entry = timers.find((item) => item.id === (t as unknown as number));
+        if (entry) entry.cleared = true;
+      },
+    });
+
+    const router = new AgentRouter({
+      manager: {
+        register: vi.fn(),
+        deliver: vi.fn((agentId: string, msg: { seq?: number }) => {
+          delivered.push({ agentId, seq: msg.seq });
+          return true;
+        }),
+        snapshot: () => ({ agents: {} }),
+      } as never,
+      channel: {
+        onCommand: (cb: typeof listener) => { listener = cb; },
+        onResync: vi.fn(),
+        reportReady: vi.fn(async () => {}),
+        sendReady: vi.fn(),
+        reportWakeAck: vi.fn(async () => {}),
+        reportStoppedAck: vi.fn(async () => {}),
+        reportSessionError: vi.fn(async () => {}),
+        releaseInFlight: vi.fn(),
+      } as never,
+      runtimeReport: [{ id: "codex-cli" }],
+      deferWakeIfCooledDown: (cmd, options) => cooldown.deferWake(cmd, options),
+    });
+    await router.start();
+
+    // (a) 6h auth cooldown: probe 1 at T0 -> fails (consecutiveFailures=2) -> DM 2 at T0+30s paced to T0+5m
+    //     -> timer fires at T0+5m -> replayed via AgentRouter/deferWake -> fails again (error #3, ZERO 0ms loop!)
+    //     -> DM 3 at T0+5m10s paces cleanly to T0+10m!
+    cooldown.observeRuntimeError({ agentId: "bot_a", backendId: "codex-cli", code: "unauthorized", message: "401 #1" });
+    await listener!(makeCmd("bot_a", 1, true));
+    expect(delivered).toHaveLength(1);
+    cooldown.observeRuntimeError({ agentId: "bot_a", backendId: "codex-cli", code: "unauthorized", message: "401 #2" });
+
+    nowMs += 30_000;
+    await listener!(makeCmd("bot_a", 2, true));
+    expect(delivered).toHaveLength(1);
+    const probe2Timer = timers.at(-1)!;
+    expect(probe2Timer.delay).toBe(DIRECT_WAKE_PROBE_INTERVAL_MS - 30_000);
+
+    // Fire at T0 + 5m -> replayed cleanly through AgentRouter -> stamps lastDirectProbeAt = T0+5m!
+    nowMs += DIRECT_WAKE_PROBE_INTERVAL_MS - 30_000;
+    const timersBeforeProbe2 = timers.length;
+    probe2Timer.cb();
+    await vi.waitFor(() => expect(delivered).toHaveLength(2));
+    expect(delivered[1]!.seq).toBe(2);
+    // Probe fails again (#3) -> MUST NOT arm any 0ms retry timer!
+    cooldown.observeRuntimeError({ agentId: "bot_a", backendId: "codex-cli", code: "unauthorized", message: "401 #3" });
+    expect(timers.length).toBe(timersBeforeProbe2);
+
+    // DM 3 at T0+5m10s paces to T0+10m (4m50s remaining).
+    nowMs += 10_000;
+    await listener!(makeCmd("bot_a", 3, true));
+    expect(delivered).toHaveLength(2);
+    expect(timers.at(-1)!.delay).toBe(DIRECT_WAKE_PROBE_INTERVAL_MS - 10_000);
+
+    // (b) Merge order 1: ambient first (6h) then direct -> timer shrinks to 5m probe window!
+    cooldown.dropDeferredWake("bot_a");
+    await listener!(makeCmd("bot_a", 10, false));
+    expect(timers.at(-1)!.delay).toBeGreaterThan(DIRECT_WAKE_PROBE_INTERVAL_MS);
+    await listener!(makeCmd("bot_a", 11, true));
+    expect(timers.at(-1)!.delay).toBe(DIRECT_WAKE_PROBE_INTERVAL_MS - 10_000);
+
+    // (c) Merge order 2: direct first (5m) then ambient -> timer STAYS at 5m (NEVER pushed back to 6h)!
+    await listener!(makeCmd("bot_a", 12, false));
+    expect(timers.at(-1)!.delay).toBe(DIRECT_WAKE_PROBE_INTERVAL_MS - 10_000);
+
+    // (d) R2 P2: deferred immediate wake evaluated under spawn_failure cooldown MUST replay at nowMs (0ms), not active.untilMs!
+    cooldown.dropDeferredWake("bot_a");
+    cooldown.clearAgent("bot_a");
+    cooldown.observeRuntimeError({
+      agentId: "bot_a",
+      backendId: "codex-cli",
+      code: "failed_to_start",
+      errno: "EPERM",
+      message: "spawn EPERM",
+    });
+    // Defer ambient first (arms spawn_failure timer), then verify merging direct or flushing under spawn_failure targets nowMs (0ms)!
+    expect(cooldown.deferWake(makeCmd("bot_a", 20, false), { immediate: false })).toBe(true);
+    expect(timers.at(-1)!.delay).toBeGreaterThan(0);
+    // Simulate ambient promoted by direct before flush: call deferWake({ immediate: false }) carrying direct:true notice
+    // (or direct wake while spawn_failure is active) -> deferredReplayTargetMs MUST return nowMs (delayMs === 0)!
+    expect(cooldown.deferWake(makeCmd("bot_a", 21, true), { immediate: false })).toBe(true);
+    const spawnTimer = timers.at(-1)!;
+    expect(spawnTimer.delay).toBe(0);
+    spawnTimer.cb();
+    await vi.waitFor(() => expect(delivered.some((d) => d.seq === 21)).toBe(true));
+
+    cooldown.dispose();
+  });
 });

@@ -1318,6 +1318,126 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expectD1Budget({ maxBurst: 6 })
   })
 
+  it("Layer 5 P1 & A-P0-2: POST /daemon/resync-wakes prioritizes older unread 1:1 DM and reply over newer ambient chatter, and filters archived unreads without suppressing markedBotIds", async () => {
+    const bearer = "cmk_wave3_resync_p1_secret_token_777"
+    const credHash = await queries.communityMachine.hashCredential(bearer)
+    const olderIso = new Date(nowMs - 60_000).toISOString()
+    const newerIso = new Date(nowMs + 5_000).toISOString()
+
+    const insertUser = (id: string, name: string, disc: string, ownerId: string | null = null) =>
+      execSql(
+        `INSERT INTO user (
+          id, name, email, emailVerified, image, createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt
+        ) VALUES (?, ?, ?, 1, NULL, ?, ?, ?, ?, ?, NULL)`,
+        id, name, ownerId ? `${name}@bots.local` : `${name}@example.com`,
+        oldIso, oldIso, disc, ownerId ? 1 : 0, ownerId,
+      )
+    const insertMember = (id: string, srv: string, uid: string, role = "member") =>
+      execSql(
+        `INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES (?, ?, ?, ?, ?)`,
+        id, srv, uid, role, oldIso,
+      )
+
+    insertUser("u-resync-p1", "resyncp1", "5100")
+    execSql(
+      `INSERT INTO community_machine (
+        id, user_id, display_name, hostname, platform, arch, os_release,
+        daemon_version, available_runtimes, status, created_at, updated_at
+      ) VALUES ('mach-p1', 'u-resync-p1', 'Mac P1', 'hostp1', 'darwin', 'arm64', '24.0', '1.0.0', '[]', 'online', ?, ?)`,
+      oldIso, oldIso,
+    )
+    execSql(
+      `INSERT INTO community_machine_credential
+        (id, user_id, machine_id, credential_hash, do_name, created_at, last_used_at)
+       VALUES ('cmkid-p1', 'u-resync-p1', 'mach-p1', ?, 'do-mach-p1', ?, ?)`,
+      credHash, oldIso, nowIso,
+    )
+    execSql(
+      `INSERT INTO community_server (id, name, discriminator, description, owner_id, icon, created_at)
+       VALUES ('srv-p1', 'p1srv', '0199', '', 'u-resync-p1', NULL, ?)`,
+      oldIso,
+    )
+    insertMember("sm-p1-owner", "srv-p1", "u-resync-p1", "owner")
+    insertMember("sm-p1-alice", "srv-p1", "u-alice")
+    execSql(
+      `INSERT INTO community_category (id, server_id, name, position, private)
+       VALUES ('cat-p1', 'srv-p1', 'P1Cat', 0, 0)`,
+    )
+    seedChan("ch-p1-all", "srv-p1", "cat-p1", "p1-all", "text", { count: 1, lastAt: newerIso, seq: 1 })
+    seedChan("ch-p1-reply", "srv-p1", "cat-p1", "p1-reply", "text", { pos: 1, count: 1, lastAt: olderIso, seq: 1 })
+    seedChan("ch-p1-arch", "srv-p1", "cat-p1", "p1-arch", "text", { pos: 2, count: 1, lastAt: newerIso, seq: 1 })
+    execSql(`UPDATE community_channel SET archived = 1 WHERE id = 'ch-p1-arch'`)
+
+    seedMsg("msg-p1-all", "ch-p1-all", "u-alice", "Newer ambient chatter", 1, { createdAt: newerIso })
+    seedMsg("msg-p1-reply", "ch-p1-reply", "u-alice", "Older direct reply", 1, { createdAt: olderIso })
+    seedMsg("msg-p1-arch", "ch-p1-arch", "u-alice", "Archived unread noise", 1, { createdAt: newerIso })
+    seedChan("th-p1-under-arch", "srv-p1", null, "p1-child-of-arch", "thread", {
+      parent: "ch-p1-arch", parentMsg: "msg-p1-arch", count: 1, lastAt: newerIso, seq: 1,
+    })
+    seedMsg("msg-p1-child-arch", "th-p1-under-arch", "u-alice", "@p1arch#5103 orphan", 1, { createdAt: newerIso })
+
+    for (const [id, name, disc] of [
+      ["b-p1-dm", "p1dm", "5101"],
+      ["b-p1-reply", "p1reply", "5102"],
+      ["b-p1-arch", "p1arch", "5103"],
+    ] as const) {
+      insertUser(id, name, disc, "u-resync-p1")
+      seedBotBinding(id, "mach-p1")
+      insertMember(`sm-p1-${id}`, "srv-p1", id)
+    }
+
+    // b-p1-dm: older unread 1:1 DM + newer ambient all-channel msg (also unread) -> DM must win with direct: true!
+    seedChan("ch-dm-p1", null, null, null, "dm", { creator: "u-alice", count: 1, lastAt: olderIso, seq: 1 })
+    seedChannelMember("cm-dm-p1-1", "ch-dm-p1", "b-p1-dm", "access")
+    seedChannelMember("cm-dm-p1-2", "ch-dm-p1", "u-alice", "access")
+    seedMsg("msg-dm-p1", "ch-dm-p1", "u-alice", "Older owner DM", 1, { createdAt: olderIso })
+
+    // b-p1-reply: older unread kind='reply' mention + newer ambient all-channel msg + newer mention in child thread
+    // under archived parent -> active reply MUST win with direct: true (child of archived parent MUST be ignored)!
+    execSql(
+      `INSERT INTO community_mention (id, message_id, channel_id, message_seq, user_id, kind, read, created_at)
+       VALUES ('mn-p1-reply', 'msg-p1-reply', 'ch-p1-reply', 1, 'b-p1-reply', 'reply', 0, ?),
+              ('mn-p1-reply-arch', 'msg-p1-child-arch', 'th-p1-under-arch', 1, 'b-p1-reply', 'mention', 0, ?)`,
+      olderIso, newerIso,
+    )
+    upsertCursor("b-p1-reply", "th-p1-under-arch", 0, { participating: 1, hasUnread: 1 })
+
+    // b-p1-arch: caught up on active channels, unread ONLY in archived channel + child thread under archived parent!
+    upsertCursor("b-p1-arch", "ch-p1-all", 1, { readMessageId: "msg-p1-all", readAt: newerIso })
+    upsertCursor("b-p1-arch", "ch-p1-reply", 1, { readMessageId: "msg-p1-reply", readAt: newerIso })
+    upsertCursor("b-p1-arch", "th-p1-under-arch", 0, { participating: 1, hasUnread: 1 })
+    execSql(
+      `INSERT INTO community_mention (id, message_id, channel_id, message_seq, user_id, kind, read, created_at)
+       VALUES ('mn-p1-child-arch', 'msg-p1-child-arch', 'th-p1-under-arch', 1, 'b-p1-arch', 'mention', 0, ?)`,
+      newerIso,
+    )
+    execSql(
+      `INSERT INTO community_message_mark
+        (id, user_id, channel_id, message_id, note, following, created_at, updated_at)
+       VALUES ('mk-p1-arch', 'b-p1-arch', 'ch-p1-all', 'msg-p1-all', 'pending', 1, ?, ?)`,
+      nowIso, nowIso,
+    )
+
+    resetObservations()
+    const body = await expectJson<ResyncWakesBody>(machinePost("/daemon/resync-wakes", bearer))
+    expect(body.attempted).toBe(2)
+    expect(body.markedBotIds).toEqual(["b-p1-arch"])
+
+    const wakes = wsDoPayloads
+      .filter((p) => p.url.includes("/forward-agent-wake"))
+      .flatMap((p) => {
+        const parsed = JSON.parse(p.body) as {
+          commands?: Array<{ agentId?: string; unreadNotice?: { channel?: string; direct?: boolean } }>
+        }
+        return parsed.commands ?? []
+      })
+    const byBot = new Map(wakes.map((w) => [w.agentId, w.unreadNotice]))
+    expect(byBot.get("b-p1-dm")).toMatchObject({ channel: "/.dm/alice#1001", direct: true })
+    expect(byBot.get("b-p1-reply")).toMatchObject({ channel: "/p1srv#0199/p1-reply", direct: true })
+    expect(byBot.has("b-p1-arch")).toBe(false)
+    expectD1Budget({ maxBurst: 6 })
+  })
+
   it("3C coverage: GET /schedule/events resolves DM, blocked-DM, server-thread, group-DM-thread, and extra-server fallback refs", async () => {
     budgeted.reset()
     const body = await expectJson<{ events: ScheduleEventItem[] }>(humanGet("/schedule/events", "tok-schedrefs"))

@@ -412,6 +412,7 @@ export function emitWorkloadRuntimeError(
     host.opts.onRuntimeError?.({
       agentId: workload?.ownerAgentId ?? agentId, backendId: info.backendId,
       code: info.code, message: info.message, accountId: owner.accountId, hasCustomEndpoint,
+      ...(workload?.kind === "clone" ? { isClone: true } : {}),
       ...(info.resetsAt ? { resetsAt: info.resetsAt } : {}),
       ...(info.spawnStage ? { spawnStage: info.spawnStage } : {}),
       ...(info.errno ? { errno: info.errno } : {}),

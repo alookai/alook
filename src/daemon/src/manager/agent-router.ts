@@ -20,7 +20,7 @@ import {
 } from "@alook/shared/owner-auth";
 import {
   CONTROL_HEARTBEAT_CAPABILITY,
-  isImmediateUnreadNotice,
+  isImmediateWakeNotice,
   MACHINE_STOP_CAPABILITY,
   RUNTIME_MODEL_DISCOVERY_CAPABILITY,
   RUNTIME_UPDATE_CAPABILITY,
@@ -679,8 +679,7 @@ export class AgentRouter {
             return true;
           };
           if (!(await checkWakeFence(false))) return;
-          const immediate = isImmediateUnreadNotice(cmd.unreadNotice)
-            || Boolean(cmd.unreadNotice.taskAutoUnblocked);
+          const immediate = isImmediateWakeNotice(cmd.unreadNotice);
           const deferred = this.opts.deferWakeIfCooledDown
             ? this.opts.deferWakeIfCooledDown(cmd, { immediate })
             : (!immediate && Boolean(this.opts.deferAmbientWakeIfCooledDown?.(cmd)));

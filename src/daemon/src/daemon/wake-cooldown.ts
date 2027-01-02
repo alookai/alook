@@ -1,10 +1,11 @@
 import { PRESERVED_SPAWN_ERROR_CODES, type BuiltinBackendId } from "@alook/agent-driver";
 import { classifyClaudeError, classifyDevinRateLimitError } from "@alook/agent-driver/host";
-import { isImmediateUnreadNotice, type HostCommand } from "@alook/shared";
+import type { HostCommand } from "@alook/shared";
 import { hasCustomEndpointProvider } from "../accounts/account-env.js";
 import { backendToAccountPool, type AccountPool } from "../accounts/account-store.js";
 import type { Logger } from "../logger.js";
 import type { RuntimeConfig } from "../runtime-config.js";
+import { isImmediateWakeNotice, mergeUnreadNotice } from "../server/contract.js";
 import { emitOpError, sanitizeAnalyticsSlug, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import { clampTimeoutMs } from "../util/security.js";
 
@@ -133,6 +134,7 @@ export interface WakeCooldownRuntimeError {
   readonly accountId?: string | null;
   readonly resetsAt?: string;
   readonly hasCustomEndpoint?: boolean;
+  readonly isClone?: boolean;
   readonly spawnStage?: string;
   readonly errno?: string;
 }
@@ -187,26 +189,8 @@ function mergeDeferredWake(
   incoming: DeferredAmbientWake,
 ): DeferredAmbientWake {
   if (!existing) return incoming;
-  const keepTaskHint = existing.unreadNotice.taskAutoUnblocked !== undefined
-    && incoming.unreadNotice.taskAutoUnblocked === undefined;
-  if (keepTaskHint) {
-    const keepDirect = isImmediateUnreadNotice(existing.unreadNotice)
-      || isImmediateUnreadNotice(incoming.unreadNotice);
-    return {
-      ...incoming,
-      unreadNotice: {
-        ...existing.unreadNotice,
-        ...(keepDirect ? { direct: true } : {}),
-      },
-    };
-  }
-  const keepDirect = isImmediateUnreadNotice(existing.unreadNotice)
-    && !isImmediateUnreadNotice(incoming.unreadNotice);
-  if (!keepDirect) return incoming;
-  return {
-    ...incoming,
-    unreadNotice: { ...incoming.unreadNotice, direct: true },
-  };
+  const mergedNotice = mergeUnreadNotice(existing.unreadNotice, incoming.unreadNotice);
+  return mergedNotice === incoming.unreadNotice ? incoming : { ...incoming, unreadNotice: mergedNotice };
 }
 
 function toPublicEntry(stored: StoredCooldownEntry): WakeCooldownEntry {
@@ -266,17 +250,20 @@ export class WakeCooldownController {
     } catch {}
   }
 
-  private scopeKeyForError(info: WakeCooldownRuntimeError): string {
+  private resolveErrorScope(info: WakeCooldownRuntimeError): {
+    key: string;
+    pool: AccountPool | null;
+    accountId: string | null;
+    hasCustomEndpoint: boolean;
+  } {
     const pool = backendToAccountPool(info.backendId);
-    const hasCustomEndpoint = info.hasCustomEndpoint
-      ?? this.opts.resolveScope(info.agentId).hasCustomEndpoint;
-    if (pool && !hasCustomEndpoint) {
-      const accountId = info.accountId !== undefined
-        ? info.accountId
-        : this.opts.resolveScope(info.agentId).accountId;
-      return poolScopeKey(pool, accountId);
-    }
-    return agentScopeKey(info.agentId);
+    const mainScope = this.opts.resolveScope(info.agentId);
+    const hasCustomEndpoint = info.hasCustomEndpoint ?? mainScope.hasCustomEndpoint;
+    const accountId = info.accountId !== undefined
+      ? info.accountId
+      : (info.isClone && mainScope.backendId !== info.backendId ? null : mainScope.accountId);
+    const key = pool && !hasCustomEndpoint ? poolScopeKey(pool, accountId) : agentScopeKey(info.agentId);
+    return { key, pool, accountId, hasCustomEndpoint };
   }
 
   observeRuntimeError(info: WakeCooldownRuntimeError): WakeCooldownEntry | null {
@@ -307,7 +294,7 @@ export class WakeCooldownController {
         || OVERLOADED_MESSAGE_RE.test(info.message));
 
     if (!auth && !rateOrUsageKind && !serverOverloaded) {
-      if (!COOLDOWN_SPAWN_ERROR_CODES.has(info.code)) return null;
+      if (!COOLDOWN_SPAWN_ERROR_CODES.has(info.code) || info.isClone) return null;
       const key = agentScopeKey(info.agentId);
       const errno = info.errno?.trim().toUpperCase();
       const prevRapid = this.rapidSpawnFailures.get(key);
@@ -354,7 +341,8 @@ export class WakeCooldownController {
       return toPublicEntry(entry);
     }
 
-    const key = this.scopeKeyForError(info);
+    const { key, pool, accountId, hasCustomEndpoint } = this.resolveErrorScope(info);
+    if (info.isClone && key === agentScopeKey(info.agentId)) return null;
     const prev = this.entries.get(key);
     const prevActive = prev !== undefined && nowMs < prev.untilMs ? prev : undefined;
     const kind: WakeCooldownKind = auth
@@ -381,12 +369,6 @@ export class WakeCooldownController {
         untilMs = nowMs + SERVER_OVERLOADED_BACKOFF_MS[step]!;
       }
     } else {
-      const pool = backendToAccountPool(info.backendId);
-      const hasCustomEndpoint = info.hasCustomEndpoint
-        ?? this.opts.resolveScope(info.agentId).hasCustomEndpoint;
-      const accountId = info.accountId !== undefined
-        ? info.accountId
-        : this.opts.resolveScope(info.agentId).accountId;
       const cachedResetAt = pool && !hasCustomEndpoint
         ? this.opts.getCachedQuotaResetAt?.(pool, accountId)
         : undefined;
@@ -459,6 +441,20 @@ export class WakeCooldownController {
     return false;
   }
 
+  private deferredReplayTargetMs(
+    command: DeferredAmbientWake,
+    active: StoredCooldownEntry,
+    nowMs: number,
+  ): number {
+    if (!isImmediateWakeNotice(command.unreadNotice)) {
+      return active.untilMs;
+    }
+    if (active.kind === "spawn_failure") return nowMs;
+    return active.consecutiveFailures < 2 || active.lastDirectProbeAt === undefined
+      ? nowMs
+      : Math.min(active.untilMs, active.lastDirectProbeAt + DIRECT_WAKE_PROBE_INTERVAL_MS);
+  }
+
   private scheduleDeferredWake(
     command: DeferredAmbientWake,
     active: StoredCooldownEntry,
@@ -467,7 +463,8 @@ export class WakeCooldownController {
     const existing = this.deferredWakes.get(command.agentId)?.command;
     const merged = mergeDeferredWake(existing, command);
     this.dropDeferredWake(command.agentId);
-    const delayMs = Math.max(0, active.untilMs - this.now());
+    const nowMs = this.now();
+    const delayMs = Math.max(0, this.deferredReplayTargetMs(merged, active, nowMs) - nowMs);
     this.deferredWakes.set(command.agentId, {
       command: merged,
       timer: this.setTimer(() => this.flushDeferredAgent(command.agentId), delayMs),
@@ -515,14 +512,18 @@ export class WakeCooldownController {
   private flushDeferredAgent(agentId: string): void {
     const pending = this.deferredWakes.get(agentId);
     if (this.disposed || !pending) return;
-    const active = this.getActiveCooldown(agentId);
-    if (active) {
-      this.clearTimer(pending.timer);
-      pending.timer = this.setTimer(
-        () => this.flushDeferredAgent(agentId),
-        Math.max(0, active.untilMs - this.now()),
-      );
-      return;
+    const activeMatch = this.getActiveStoredEntry(agentId);
+    if (activeMatch) {
+      const nowMs = this.now();
+      const targetMs = this.deferredReplayTargetMs(pending.command, activeMatch.entry, nowMs);
+      if (nowMs < targetMs) {
+        this.clearTimer(pending.timer);
+        pending.timer = this.setTimer(
+          () => this.flushDeferredAgent(agentId),
+          Math.max(0, targetMs - nowMs),
+        );
+        return;
+      }
     }
     this.dropDeferredWake(agentId);
     try {

@@ -16,7 +16,7 @@ import {
   writeRewrittenResponse,
 } from "./json-response-pipeline.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
-import type { AckStateConsumer } from "./proxy-ack-rewrite.js";
+import { confirmedAckWatermarkCursors, type AckStateConsumer } from "./proxy-ack-rewrite.js";
 import {
   normalizeContentEncoding,
   parseValidChannelIdCursors,
@@ -42,7 +42,7 @@ export interface HandleInboxPullOrAckResponseParams {
   isInboxPull: boolean;
   isInboxAck: boolean;
   requestAckPulled: boolean;
-  requestedAckCursors?: ReadonlyArray<{ channel: string; seq: number }>;
+  requestedAckCursors?: readonly Cursor[];
   shouldObserveInboxPull: boolean;
   shouldTrackInboxPullStart: boolean;
   inboxPullObservationToken: unknown;
@@ -167,22 +167,25 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
           });
           const idByChannel = new Map((ackCursors ?? []).map((c) => [normalizeChannelKey(c.channel), c.channelId]));
           const applied = consumeAckState(pullObj.ackApplied, pullObj.ackFailed, false, idByChannel);
-          if (requestedAckCursors && requestedAckCursors.length > 0) {
-            ownerIngress?.recordInboxAckedCursors(agentId, requestedAckCursors);
+          const confirmed = confirmedAckWatermarkCursors(requestedAckCursors ?? [], applied);
+          if (confirmed.length > 0) {
+            ownerIngress?.recordInboxAckedCursors(agentId, confirmed);
           }
-          if (requestAckPulled && pullObj.messages.length > 0) {
-            ownerIngress?.recordDeliveredOwnerCursors(agentId, pullObj.messages);
-          }
-          const emptyFinalPull = pullObj.messages.length === 0 && pullObj.hasMore === false;
           const appliedIndex = createMaxSeqIndex();
           accumulateMaxSeq(appliedIndex, applied);
-          const allMessagesAcked = pullObj.messages.every((m) => {
+          const isMessageAcked = (m: Message): boolean => {
             if (!m || typeof m !== "object" || typeof m.channel !== "string" || typeof m.seq !== "string") return false;
             const seqNum = parsePositiveSeq(m.seq);
             if (seqNum === null) return false;
             const k = normalizeChannelKey(m.channel);
             return lookupMaxSeq(appliedIndex, k, idByChannel.get(k)) >= seqNum;
-          });
+          };
+          if (requestAckPulled && pullObj.messages.length > 0) {
+            const delivered = pullObj.messages.filter(isMessageAcked);
+            if (delivered.length > 0) ownerIngress?.recordDeliveredOwnerCursors(agentId, delivered);
+          }
+          const emptyFinalPull = pullObj.messages.length === 0 && pullObj.hasMore === false;
+          const allMessagesAcked = pullObj.messages.every(isMessageAcked);
           try {
             onPullSettled?.(agentId, inboxPullObservationToken, {
               hasMore: pullObj.hasMore === true,
@@ -232,12 +235,13 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
             bodyChanged = true;
           }
         } else if (isInboxAck) {
-          if (Array.isArray((parsedJson as { applied?: unknown }).applied)) {
-            const ackObj = parsedJson as { applied?: unknown; failed?: unknown };
-            consumeAckState(ackObj.applied, ackObj.failed, true);
-          }
-          if (requestedAckCursors && requestedAckCursors.length > 0) {
-            ownerIngress?.recordInboxAckedCursors(agentId, requestedAckCursors);
+          const ackObj = parsedJson as { applied?: unknown; failed?: unknown };
+          const applied = Array.isArray(ackObj.applied)
+            ? consumeAckState(ackObj.applied, ackObj.failed, true)
+            : [];
+          const confirmed = confirmedAckWatermarkCursors(requestedAckCursors ?? [], applied);
+          if (confirmed.length > 0) {
+            ownerIngress?.recordInboxAckedCursors(agentId, confirmed);
           }
         }
       }

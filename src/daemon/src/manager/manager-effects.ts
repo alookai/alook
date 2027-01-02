@@ -186,7 +186,8 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
               if (isUnread) {
                 const retryable = !host.shuttingDown
                   && !exactOwner.superseded
-                  && exactOwner.terminationSemantics !== "owner_request";
+                  && exactOwner.terminationSemantics !== "owner_request"
+                  && exactOwner.terminationSemantics !== "lifecycle_reset";
                 if (prepared?.kind === "deliver") {
                   try {
                     (prepared.onRejected ?? prepared.onReturned)?.(retryable);

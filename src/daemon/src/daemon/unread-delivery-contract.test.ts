@@ -8,7 +8,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, AgentMessage, AgentSession, AgentSessionResult, BuiltinBackendId, BuiltinBackendSpecs } from "@alook/agent-driver";
 import { createDaemon, type RunningDaemon } from "./create-daemon.js";
 import type { AgentBackend as Driver } from "../drivers/index.js";
+import { confirmedAckWatermarkCursors } from "../credentials/proxy-ack-rewrite.js";
 import { FakeSocket, fakeDriver, taggedStubLogger } from "../test-utils/daemon-test-harness.js";
+import type { OwnerTrustStore } from "../auth/owner-trust-store.js";
+import {
+  createPinnedGateway,
+  generateEd25519KeyPair,
+  makeRevocationList,
+  signOwnerMessage,
+} from "../auth/owner-auth.test-helpers.js";
 
 type TestSession = AgentSession<BuiltinBackendSpecs, BuiltinBackendId>;
 type TestEvent = AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>;
@@ -26,6 +34,7 @@ interface MockServerMessage {
   seq: number;
   sender: string;
   text: string;
+  wireMessage?: Record<string, unknown>;
 }
 
 interface MockAlookServer {
@@ -34,6 +43,7 @@ interface MockAlookServer {
   deleteMessage: (channel: string, seq: number) => void;
   readSeq: (channel: string) => number;
   holdNextPullResponse: () => () => void;
+  holdNextPullAfterCommit: () => () => void;
   ackRequests: Array<Record<string, unknown>>;
   pullRequests: Array<Record<string, unknown>>;
   pullAcceptEncodings: Array<string | undefined>;
@@ -75,6 +85,8 @@ async function startMockAlookServer(
     ignoreAckPulled?: boolean;
     ignoreMaxBytes?: boolean;
     failAckChannels?: ReadonlySet<string>;
+    capAckSeqByChannel?: ReadonlyMap<string, number>;
+    overridePreAckAppliedChannelId?: string;
     gzipPullResponses?: boolean;
   } = {},
 ): Promise<MockAlookServer> {
@@ -86,6 +98,7 @@ async function startMockAlookServer(
   const pullRequests: Array<Record<string, unknown>> = [];
   const pullAcceptEncodings: Array<string | undefined> = [];
   let nextPullGate: Promise<void> | null = null;
+  let nextPullAfterCommitGate: Promise<void> | null = null;
 
   const keyFor = (channel: string) => channel.trim().toLowerCase();
   const readWatermark = (channel: string, channelId?: string) =>
@@ -103,7 +116,15 @@ async function startMockAlookServer(
 
   const handlePull = (body: Record<string, unknown>, res: http.ServerResponse) => {
     const preCursors = parseCursors(body.ackCursors);
-    const preApplied = preCursors.length > 0 ? bump(preCursors).applied : [];
+    const preApplied = preCursors.length > 0
+      ? (serverOpts.overridePreAckAppliedChannelId
+          ? preCursors.map((c) => ({
+              channel: c.channel,
+              channelId: serverOpts.overridePreAckAppliedChannelId,
+              seq: c.seq,
+            }))
+          : bump(preCursors).applied)
+      : [];
     const max = typeof body.max === "number" ? body.max : 200;
     const maxBytes = !serverOpts.ignoreMaxBytes && typeof body.maxBytes === "number" ? body.maxBytes : undefined;
     const unread = messages
@@ -111,13 +132,15 @@ async function startMockAlookServer(
       .sort((a, b) => a.seq - b.seq);
     let hasMore = unread.length > max;
     let page = unread.slice(0, max);
-    let wireMessages = page.map((m) => ({
-      channel: m.channel,
-      seq: `#${m.seq}`,
-      sender: m.sender,
-      content: { text: m.text },
-      time: "2026-12-10T12:00:00Z",
-    }));
+    let wireMessages = page.map((m) =>
+      m.wireMessage ?? {
+        channel: m.channel,
+        seq: `#${m.seq}`,
+        sender: m.sender,
+        content: { text: m.text },
+        time: "2026-12-10T12:00:00Z",
+      },
+    );
     if (maxBytes !== undefined && wireMessages.length > 0) {
       let totalBytes = 0;
       let fitted = 0;
@@ -139,23 +162,37 @@ async function startMockAlookServer(
     );
     const shouldAckPulled = !serverOpts.ignoreAckPulled && body.ackPulled === true;
     const isFailedCh = (c: { channel: string }) => Boolean(serverOpts.failAckChannels?.has(keyFor(c.channel)));
-    const okAckCursors = ackCursors.filter((c) => !isFailedCh(c));
-    const failedAckCursors = ackCursors
-      .filter(isFailedCh)
-      .map((c) => ({ ...c, code: "transient_error", error: "transient ack failure" }));
+    const okAckCursors: Cursor[] = [];
+    const failedAckCursors: Array<Cursor & { code: string; error: string }> = [];
+    for (const c of ackCursors) {
+      if (isFailedCh(c)) {
+        failedAckCursors.push({ ...c, code: "transient_error", error: "transient ack failure" });
+        continue;
+      }
+      const cap = serverOpts.capAckSeqByChannel?.get(keyFor(c.channel));
+      if (cap !== undefined && c.seq > cap) {
+        if (cap > 0) okAckCursors.push({ ...c, seq: cap });
+        failedAckCursors.push({ ...c, code: "transient_error", error: "partial transient ack failure" });
+      } else {
+        okAckCursors.push(c);
+      }
+    }
     const postApplied = shouldAckPulled && okAckCursors.length > 0 ? bump(okAckCursors).applied : [];
     const ackApplied = maxByChannel([...preApplied, ...postApplied], keyFor);
-    sendJson(
-      res,
-      {
-        messages: wireMessages,
-        hasMore,
-        markedCount: 0,
-        ...(ackCursors.length > 0 ? { ackCursors } : {}),
-        ...(preCursors.length > 0 || shouldAckPulled ? { ackApplied, ackFailed: failedAckCursors } : {}),
-      },
-      serverOpts.gzipPullResponses === true,
-    );
+    const payload = {
+      messages: wireMessages,
+      hasMore,
+      markedCount: 0,
+      ...(ackCursors.length > 0 ? { ackCursors } : {}),
+      ...(preCursors.length > 0 || shouldAckPulled ? { ackApplied, ackFailed: failedAckCursors } : {}),
+    };
+    if (nextPullAfterCommitGate) {
+      const gate = nextPullAfterCommitGate;
+      nextPullAfterCommitGate = null;
+      void gate.then(() => sendJson(res, payload, serverOpts.gzipPullResponses === true));
+      return;
+    }
+    sendJson(res, payload, serverOpts.gzipPullResponses === true);
   };
 
   const server = http.createServer((req, res) => {
@@ -172,6 +209,8 @@ async function startMockAlookServer(
             id,
             name: idx === 0 ? "ContractBot" : `ContractBot${idx + 1}`,
             discriminator: String(idx + 1).padStart(4, "0"),
+            ownerName: "gus",
+            ownerDiscriminator: "1813",
             runtime: "codex",
           })),
         });
@@ -245,6 +284,13 @@ async function startMockAlookServer(
       });
       return release;
     },
+    holdNextPullAfterCommit: () => {
+      let release!: () => void;
+      nextPullAfterCommitGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return release;
+    },
     ackRequests,
     pullRequests,
     pullAcceptEncodings,
@@ -261,6 +307,7 @@ interface ControlledSessionHandle {
   completeTurn: () => Promise<void>;
   failTurn: () => Promise<void>;
   crash: () => Promise<void>;
+  cleanExit: () => Promise<void>;
   interruptThenCrash: () => Promise<void>;
   emitStaleAccepted: (commandId: string) => Promise<void>;
   returnLastCommand: (opts: { retryable: boolean; evidence?: "explicitly_rejected" | "unknown" }) => Promise<void>;
@@ -294,6 +341,7 @@ interface HarnessOptions {
   sessionSupportsBatchPreparation?: boolean;
   queueBusyDeliveries?: boolean;
   rejectBeforeAcceptAt?: (deliveryIndex: number) => boolean;
+  crashOnRejectBeforeAccept?: boolean;
   rejectSendBeforePrepareAt?: (sendIndex: number) => boolean;
   deferFirstOpen?: boolean;
   deferFirstStop?: boolean;
@@ -301,14 +349,21 @@ interface HarnessOptions {
   holdFirstAccepted?: boolean;
   failOpenOnce?: boolean;
   failStartRetryableOnce?: boolean;
+  failStartRetryableAtAttempt?: number;
+  failStartPredicate?: (attempt: number) => boolean;
+  failStartAfterPrepareOnce?: boolean;
   failSendNonCloseOnce?: boolean;
   failBusySteerRetryableOnce?: boolean;
   failSendClosedCrashOnce?: boolean;
   ignoreAckPulled?: boolean;
   ignoreMaxBytes?: boolean;
   failAckChannels?: ReadonlySet<string>;
+  capAckSeqByChannel?: ReadonlyMap<string, number>;
+  overridePreAckAppliedChannelId?: string;
   gzipPullResponses?: boolean;
   useProxyUpstreamPool?: boolean;
+  ownerTrustStore?: OwnerTrustStore;
+  machineId?: string;
 }
 
 const makeError = (category: "cancelled" | "process" | "runtime", code: string, message: string, retryable: boolean) =>
@@ -354,6 +409,8 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
     serverUrl: server.url,
     serverWsUrl: `${server.url.replace(/^http/, "ws")}/ws`,
     machineKey: "cmk_contract",
+    ...(opts.machineId ? { machineId: opts.machineId } : {}),
+    ...(opts.ownerTrustStore ? { ownerTrustStore: opts.ownerTrustStore } : {}),
     workingDirectoryBase,
     useProxyUpstreamPool: opts.useProxyUpstreamPool,
     capabilities: ["send", "read"],
@@ -468,6 +525,9 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
           if (delivery === "prompt") preparingTurn = false;
         }
         if (prepared.length === 0) return { status: "skipped" as const, commandId: batch[0]!.id };
+        if (opts.failStartAfterPrepareOnce && startAttempts === 1 && delivery === "prompt") {
+          return rej("failed_to_start", makeError("process", "failed_to_start", "spawn boom after prepare", true));
+        }
         const idx = globalDeliveryCount++;
         const first = prepared[0]!;
         if (opts.rejectBeforeAcceptAt?.(idx)) {
@@ -481,6 +541,9 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
             turnId: activeTurnId,
             error: rejection.error,
           });
+          if (opts.crashOnRejectBeforeAccept) {
+            queueMicrotask(() => void handle.crash());
+          }
           return rejection;
         }
         deliveredPrompts.push({ id: first.id, text: first.text, delivery });
@@ -558,6 +621,17 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
         failTurn: () =>
           finishTurn({ outcome: "failed", error: makeError("runtime", "turn_failed", "non-crash turn failure", true) }),
         crash: () => crashWith("failed", true),
+        cleanExit: async () => {
+          turnActive = false;
+          sessionState = "closed";
+          await closeAs({
+            outcome: "exited",
+            exitCode: 0,
+            signal: null,
+            requested: false,
+            cleanup: { status: "released" },
+          } as unknown as AgentSessionResult);
+        },
         interruptThenCrash: () => crashWith("interrupted", false),
         emitStaleAccepted: (commandId) =>
           emit({ type: "command_accepted", commandId, turnId: activeTurnId, delivery: "prompt" }),
@@ -592,7 +666,16 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
           >,
         start: async (msg: Parameters<TestSession["start"]>[0]) => {
           startAttempts += 1;
-          if (opts.failStartRetryableOnce && startAttempts === 1) {
+          if (opts.failStartPredicate?.(startAttempts)) {
+            return rej("failed_to_start", {
+              ...makeError("process", "failed_to_start", "spawn EPERM", false),
+              details: { errno: "EPERM" },
+            } as ReturnType<typeof makeError>);
+          }
+          if (
+            (opts.failStartRetryableOnce && startAttempts === 1)
+            || (opts.failStartRetryableAtAttempt !== undefined && startAttempts === opts.failStartRetryableAtAttempt)
+          ) {
             return rej("failed_to_start", makeError("process", "failed_to_start", "spawn boom", true));
           }
           return !checkAdmit(msg) ? rej("duplicate_conflict") : (executeBatch([msg], "prompt") as never);
@@ -778,6 +861,43 @@ const waitLaunchOk = (h: ContractHarness, launchId: string) =>
     ),
   );
 
+async function startWarmHarness(
+  harnessOpts?: HarnessOptions,
+  beforeCleanup?: (h: ContractHarness) => void,
+) {
+  const h = await openHarness(harnessOpts, beforeCleanup);
+  emitAgentEvent(h, "l_warm_boot", "warm-boot");
+  await waitPrompts(h, 1);
+  await h.sessions[0]!.completeTurn();
+  h.sessions[0]!.deliveredPrompts.length = 0;
+  return h;
+}
+
+async function startWarmTurn(
+  ch: string,
+  text: string,
+  harnessOpts?: HarnessOptions,
+  opts?: PushOpts & { seq?: number; beforeCleanup?: (h: ContractHarness) => void },
+) {
+  const h = await startWarmHarness(harnessOpts, opts?.beforeCleanup);
+  pushAndWake(h, ch, opts?.seq ?? 1, text, opts);
+  await waitPrompts(h, 1);
+  return h;
+}
+
+async function startWarmBurst(
+  ch: string,
+  toSeq: number,
+  makeText: (seq: number) => string,
+  harnessOpts?: HarnessOptions,
+) {
+  const h = await startWarmHarness(harnessOpts);
+  addMsgRange(h, ch, 1, toSeq, makeText);
+  h.wake(ch, toSeq, nextLaunch());
+  await waitPrompts(h, 1);
+  return h;
+}
+
 async function startTurn(
   ch: string,
   text: string,
@@ -956,7 +1076,7 @@ afterEach(async () => {
 describe("Unread delivery & explicit ack behavioral contract (architecture-agnostic)", () => {
   it("1. idle atomic pull+ack omits beacon (0-tool silence + 409 on newer msg) while mid-turn steer keeps read-only pre-pull + [ack:<id>]", async () => {
     const ch = CH("general");
-    const h = await startTurn(ch, "first msg", undefined, { seq: 10 });
+    const h = await startWarmTurn(ch, "first msg", undefined, { seq: 10 });
     const idlePrompt = promptText(h, 0);
     expect(idlePrompt).toContain("first msg");
     expect(idlePrompt).not.toContain("[ack:");
@@ -1053,7 +1173,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
   it("5. truncated delivery (>20 messages) atomically acks ONLY returned batch, fires zero mid-turn steer storms, and keeps remainder pullable", async () => {
     const ch = CH("burst");
-    const h = await startBurst(ch, 25, (i) => `b-${i}`);
+    const h = await startWarmBurst(ch, 25, (i) => `b-${i}`);
     await expectTruncatedIdlePrompt(h);
     expect(h.server.readSeq(ch)).toBe(20);
 
@@ -1065,7 +1185,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   it("5b. truncated byte-budget burst (>32 KiB) atomically acks ONLY fitted prefix, fires zero steer storms, and keeps remainder pullable", async () => {
     const ch = CH("big");
     const payload = "x".repeat(10_000);
-    const h = await startBurst(ch, 4, (i) => `m${i}-${payload}`);
+    const h = await startWarmBurst(ch, 4, (i) => `m${i}-${payload}`);
     await expectTruncatedIdlePrompt(h);
     expect(h.server.readSeq(ch)).toBeLessThan(4);
 
@@ -1260,7 +1380,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
   it("17. multi-page inbox pull (hasMore: true) NEVER fires a duplicate steer while bot is still paginating", async () => {
     const ch = CH("mp");
-    const h = await startBurst(ch, 25, (i) => `mp-${i}`);
+    const h = await startWarmBurst(ch, 25, (i) => `mp-${i}`);
     expect(promptText(h, 0)).not.toContain("[ack:");
     expect(h.server.readSeq(ch)).toBe(20);
 
@@ -1660,7 +1780,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
   it("48. bidirectional rollout safety: new daemon talking to old server ignoring ackPulled automatically falls back to [ack:<id>]", async () => {
     const ch = CH("ch-compat");
-    const h = await startTurn(ch, "legacy-server-msg", { ignoreAckPulled: true }, { seq: 10 });
+    const h = await startWarmTurn(ch, "legacy-server-msg", { ignoreAckPulled: true }, { seq: 10 });
     expect(h.server.pullRequests[0]).toMatchObject({ ackPulled: true });
     expect(h.server.readSeq(ch)).toBe(0);
 
@@ -1685,7 +1805,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
   it("50. idle 0-tool silence advances read state with zero extra pull and still enforces 409 on a subsequent newer message", async () => {
     const ch = CH("ch-silent");
-    const h = await startTurn(ch, "fyi-only", undefined, { seq: 10 });
+    const h = await startWarmTurn(ch, "fyi-only", undefined, { seq: 10 });
     expect(promptText(h, 0)).not.toContain("[ack:");
     expect(h.server.readSeq(ch)).toBe(10);
 
@@ -1699,7 +1819,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
   it("51. P0-1 regression: retryable command_returned on idle ackPulled turn retains server-acked batch and redelivers without message loss", async () => {
     const ch = CH("ch-ret");
-    const h = await startTurn(ch, "must-survive-return");
+    const h = await startWarmTurn(ch, "must-survive-return");
     expect(h.server.readSeq(ch)).toBe(1);
     expect(promptText(h, 0)).not.toContain("[ack:");
 
@@ -1711,7 +1831,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   it("52. P1-3 regression: rolling deploy against server honoring ackPulled but ignoring maxBytes never drops >32 KiB already-acked messages", async () => {
     const ch = CH("ch-roll");
     const chunk = "R".repeat(12_000);
-    const h = await startBurst(ch, 4, (i) => `roll-${i}-${chunk}`, { ignoreMaxBytes: true });
+    const h = await startWarmBurst(ch, 4, (i) => `roll-${i}-${chunk}`, { ignoreMaxBytes: true });
     expect(h.server.readSeq(ch)).toBe(4);
     const prompt = promptText(h, 0);
     expect(prompt).not.toContain("[ack:");
@@ -1721,7 +1841,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
   it("53. P1-3 regression: partial ackFailed on idle ackPulled emits [ack:<id>] ONLY for the failed channel", async () => {
     const okCh = CH("ch-ok");
     const failCh = CH("ch-fail");
-    const h = await openHarness({ failAckChannels: new Set(["/alook#5620/ch-fail"]) });
+    const h = await startWarmHarness({ failAckChannels: new Set(["/alook#5620/ch-fail"]) });
     addMsg(h, okCh, 2, "ok-msg");
     await deliverPrompt(h, failCh, 3, "fail-msg");
 
@@ -1740,7 +1860,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
   it("54. P0-1 / Claudette P1-1 regression: retry while stash is non-empty pulls read-only and never over-acks or strands #21..#25", async () => {
     const ch = CH("ch-strand");
-    const h = await startBurst(ch, 15, (i) => `msg-${i}`);
+    const h = await startWarmBurst(ch, 15, (i) => `msg-${i}`);
     expect(h.server.readSeq(ch)).toBe(15);
     expect(h.server.pullRequests[0]?.ackPulled).toBe(true);
 
@@ -1763,7 +1883,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
   it("55. Cecilia P1-1 / Claudette P2-2 regression: retryable command_returned racing epoch bump preserves server-acked msg, and bot:removed clears stash", async () => {
     const ch = CH("ch-ep");
-    const h = await startTurn(ch, "survive-epoch-bump");
+    const h = await startWarmTurn(ch, "survive-epoch-bump");
     expect(h.server.readSeq(ch)).toBe(1);
 
     emitModelSwitch(h, "l_ms_ep");
@@ -1812,7 +1932,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     "57. Issue #3164 regression: JIT inbox pull via proxy.fetchUpstream delivers gzip-compressed responses",
     async () => {
       const ch = CH("ch-gzip");
-      const h = await startTurn(ch, "hello-from-gzip-selfhosted", {
+      const h = await startWarmTurn(ch, "hello-from-gzip-selfhosted", {
         useProxyUpstreamPool: true,
         gzipPullResponses: true,
       });
@@ -2030,5 +2150,366 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     });
     await delay(50);
     expect(h.sessions[0]!.deliveredPrompts).toHaveLength(3);
+  });
+
+  it("66. mid-turn CLI inbox pull via credentialProxy never blocks urgent @mention preemption of deferred next_turn wake", async () => {
+    const h = await startTurn(CH("ch-root"), "turn-1-root");
+
+    // 1. Mid-turn steer (carries [ack:xxxx]) delivered while Turn 1 is active.
+    const steer1 = await deliverPrompt(h, CH("ch-issue"), 1, "mid-turn-steer-1", { direct: true });
+    expect(steer1.delivery).toBe("steer");
+    const ackMatch = /\[ack:([a-z0-9]+)\]/.exec(steer1.text);
+    expect(ackMatch?.[1]).toBeTruthy();
+
+    // 2. Non-direct channel message arrives while Turn 1 is busy -> deferred (inFlightDeferred = true).
+    pushAndWake(h, CH("ch-infra"), 1, "non-direct-5717", { direct: false });
+    await delay(40);
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(2);
+
+    // 3. Running bot executes CLI `inbox pull --ack <beacon>` (and a follow-up empty pull) through credentialProxy.
+    const pull1 = await h.pullViaProxy({ ack: ackMatch![1]! });
+    expect(pull1.status).toBe(200);
+    const pull2 = await h.pullViaProxy({});
+    expect(pull2.status).toBe(200);
+
+    // 4. Urgent @mention arrives while Turn 1 is STILL active -> MUST preempt deferred wake and steer immediately!
+    const urgentSteer = await deliverPrompt(h, CH("ch-infra"), 2, "urgent-mention-5719", { direct: true });
+    expect(urgentSteer.delivery).toBe("steer");
+    expect(urgentSteer.text).toContain("urgent-mention-5719");
+  });
+
+  it("67. Round 1.5 + R2 P0 D-P0-5: cold spawn (supportsBatch & !supportsBatch) omits ackPulled and survives crash, while warm established Turn 2 keeps ackPulled:true + stashed retry", async () => {
+    // 1. Production supportsBatch:true cold spawn (hasEstablished === false) MUST omit ackPulled (keeps [ack:<id>] beacon)
+    //    so a cold-spawn failure or crash+restart never loses the owner message on the server!
+    const chColdBatch = CH("ch-cold-batch");
+    const hColdFail = await openHarness({ failStartAfterPrepareOnce: true });
+    pushAndWake(hColdFail, chColdBatch, 1, "cold-spawn-must-survive");
+    await waitUntil(() => expect(hColdFail.server.pullRequests).toHaveLength(1));
+    expect(hColdFail.server.pullRequests[0]?.ackPulled).toBeUndefined();
+    expect(hColdFail.server.readSeq(chColdBatch)).toBe(0);
+    await delay(50);
+    // Reconnect / next wake delivers the still-unread message intact with beacon!
+    hColdFail.wake(chColdBatch, 1, "l_cold_retry");
+    const recovered = await waitPromptWithText(hColdFail, "cold-spawn-must-survive", 1);
+    expect(extractBeacon(recovered.text)).toBeTruthy();
+    expect(hColdFail.server.readSeq(chColdBatch)).toBe(0);
+
+    // 2. Non-batch pre-spawn pull (!supportsBatch) ALSO omits ackPulled and keeps [ack:<id>] beacon intact.
+    const chPre = CH("ch-prespawn");
+    const hPre = await startTurn(chPre, "prespawn-owner-msg", { sessionSupportsBatchPreparation: false }, { seq: 1 });
+    expect(hPre.server.pullRequests[0]?.ackPulled).toBeUndefined();
+    expect(hPre.server.readSeq(chPre)).toBe(0);
+    expect(extractBeacon(promptText(hPre, 0))).toBeTruthy();
+
+    // 3. Warm established session Turn 2 (hasEstablished === true, delivery: "prompt") STILL uses ackPulled:true
+    //    (0-tool silence), and if rejected before acceptance while server-acked batch is stashed, retries automatically!
+    const chWarm = CH("ch-warm-stash");
+    const hWarm = await startWarmHarness({ rejectBeforeAcceptAt: (idx) => idx === 1 });
+    pushAndWake(hWarm, chWarm, 1, "warm-stashed-owner-msg");
+    await waitUntil(() => expect(hWarm.server.readSeq(chWarm)).toBe(1));
+    expect(hWarm.server.pullRequests[0]?.ackPulled).toBe(true);
+    const redelivered = await waitPromptWithText(hWarm, "warm-stashed-owner-msg", 0);
+    expect(redelivered.text).not.toContain("[ack:");
+  });
+
+  it("68. R1 P1-1: real Ed25519 OwnerTrustStore gates JIT watermark on server-confirmed acks (partial ackFailed + stashed retry)", async () => {
+    const now = Date.now();
+    const ownerId = "usr_gus_p1_1";
+    const root = generateEd25519KeyPair();
+    const mkSigned = (seq: number, id: string, text: string) =>
+      signOwnerMessage({
+        signer: root,
+        ownerUserId: ownerId,
+        channel: DM,
+        sender: "@gus#1813",
+        text,
+        clientMsgId: id,
+        iat: now,
+        seq: `#${seq}`,
+        dmRecipientHandle: "contractbot#0001",
+      });
+
+    // Subcase A: warm JIT ackPulled:true with partial ackFailed (#20 applied, #21 failed).
+    const trustDirA = mkdtempSync(join(tmpdir(), "alook-p1-1a-"));
+    activeCleanups.push(async () => rmSync(trustDirA, { recursive: true, force: true }));
+    const { store: storeA } = createPinnedGateway({
+      daemonDir: trustDirA,
+      machineId: "cm_p1_1a",
+      ownerUserId: ownerId,
+      root,
+      nowMs: now,
+      ownerHandle: "gus#1813",
+      seedBotIds: ["bot_contract"],
+      revocationList: makeRevocationList({ root, ownerUserId: ownerId, rev: 0, revokedKeyIds: [], issuedAt: now }),
+    });
+    const hA = await startWarmHarness({
+      ownerTrustStore: storeA,
+      machineId: "cm_p1_1a",
+      capAckSeqByChannel: new Map([[DM, 20]]),
+    });
+    const dm20 = mkSigned(20, "cm_jit_20", "signed-20-applied");
+    const dm21 = mkSigned(21, "cm_jit_21", "signed-21-failed");
+    hA.server.addMessage({
+      channel: DM,
+      channelId: "ch_dm",
+      seq: 20,
+      sender: "@gus#1813",
+      text: "signed-20-applied",
+      wireMessage: dm20 as unknown as Record<string, unknown>,
+    });
+    hA.server.addMessage({
+      channel: DM,
+      channelId: "ch_dm",
+      seq: 21,
+      sender: "@gus#1813",
+      text: "signed-21-failed",
+      wireMessage: dm21 as unknown as Record<string, unknown>,
+    });
+    hA.wake(DM, 21, "l_p1_1a", undefined, { direct: true });
+    await waitPrompts(hA, 1);
+    expect(promptText(hA, 0)).toContain("signed-20-applied");
+    expect(promptText(hA, 0)).toContain("signed-21-failed");
+    expect(extractBeacon(promptText(hA, 0))).toBeTruthy();
+    expect(hA.server.readSeq(DM)).toBe(20);
+
+    // Subsequent CLI inbox pull MUST still receive unacked #21 without OWNER_SIG_REPLAYED!
+    const pullA = await hA.pullViaProxy({ max: 10 });
+    expect(pullA.status).toBe(200);
+    expect(pullA.json.messages).toMatchObject([
+      {
+        seq: "#21",
+        relation: "owner",
+        content: { text: "signed-21-failed" },
+      },
+    ]);
+
+    // Subcase B: warm-turn retry with hasStashedBeforePull === true (requestAutoAck === false).
+    const trustDirB = mkdtempSync(join(tmpdir(), "alook-p1-1b-"));
+    activeCleanups.push(async () => rmSync(trustDirB, { recursive: true, force: true }));
+    const { store: storeB } = createPinnedGateway({
+      daemonDir: trustDirB,
+      machineId: "cm_p1_1b",
+      ownerUserId: ownerId,
+      root,
+      nowMs: now,
+      ownerHandle: "gus#1813",
+      seedBotIds: ["bot_contract"],
+      revocationList: makeRevocationList({ root, ownerUserId: ownerId, rev: 0, revokedKeyIds: [], issuedAt: now }),
+    });
+    let hBRef: ContractHarness | null = null;
+    const dm10 = mkSigned(10, "cm_jit_10", "signed-10-stashed");
+    const dm11 = mkSigned(11, "cm_jit_11", "signed-11-unacked");
+    const hB = await startWarmHarness({
+      ownerTrustStore: storeB,
+      machineId: "cm_p1_1b",
+      rejectBeforeAcceptAt: (idx) => {
+        if (idx === 1) {
+          hBRef!.server.addMessage({
+            channel: DM,
+            channelId: "ch_dm",
+            seq: 11,
+            sender: "@gus#1813",
+            text: "signed-11-unacked",
+            wireMessage: dm11 as unknown as Record<string, unknown>,
+          });
+          return true;
+        }
+        return false;
+      },
+    });
+    hBRef = hB;
+    hB.server.addMessage({
+      channel: DM,
+      channelId: "ch_dm",
+      seq: 10,
+      sender: "@gus#1813",
+      text: "signed-10-stashed",
+      wireMessage: dm10 as unknown as Record<string, unknown>,
+    });
+    hB.wake(DM, 10, "l_p1_1b", undefined, { direct: true });
+    await waitPrompts(hB, 1);
+    expect(promptText(hB, 0)).toContain("signed-10-stashed");
+    expect(promptText(hB, 0)).toContain("signed-11-unacked");
+    expect(extractBeacon(promptText(hB, 0))).toBeTruthy();
+    expect(hB.server.readSeq(DM)).toBe(10);
+
+    // Newly pulled unacked #11 MUST NOT have advanced OwnerTrustStore watermark -> survives inbox pull!
+    const pullB = await hB.pullViaProxy({ max: 10 });
+    expect(pullB.status).toBe(200);
+    expect(pullB.json.messages).toMatchObject([
+      {
+        seq: "#11",
+        relation: "owner",
+        content: { text: "signed-11-unacked" },
+      },
+    ]);
+  });
+
+  it("69. R1 P1-3: pre-establish cold retry crash with non-empty server-acked stash strips dropLaunchId and auto-redelivers", async () => {
+    // 1. S1 is warm-established, pulls #1 with ackPulled:true (stashed), rejects before accept & crashes S1.
+    // 2. S2 cold-retries (!hasEstablished, non-null initialUnreadLaunchId) and fails start() pre-establish!
+    // 3. create-daemon.ts strips dropLaunchId when hasStashed === true -> S3 auto-spawns and delivers #1!
+    const chStash = CH("ch-stash-drop");
+    const h = await startWarmHarness({
+      rejectBeforeAcceptAt: (idx) => idx === 1,
+      crashOnRejectBeforeAccept: true,
+      failStartRetryableAtAttempt: 2,
+    });
+    pushAndWake(h, chStash, 1, "stashed-must-survive-dropLaunchId", { direct: true });
+    await waitUntil(() => expect(h.server.readSeq(chStash)).toBe(1));
+    await waitSessionsAtLeast(h, 3);
+    const delivered = await waitPromptWithText(h, "stashed-must-survive-dropLaunchId", 2);
+    expect(delivered.text).toContain("stashed-must-survive-dropLaunchId");
+    expect(delivered.text).not.toContain("[ack:");
+  });
+
+  it("69b. R2 P1-1: persistent pre-establish EPERM while stashed halts at bounded retry cap and recovers intact", async () => {
+    // S1 (warm-established) stashes direct DM #1, rejects before accept & crashes.
+    // S2, S3, S4 persistently fail start() with EPERM (spawn_failure -> 0ms backoff on direct wakes).
+    // Bounded pre-establish retry cap (2) halts storm at 4 total spawns (S1 + S2 + S3 + S4) while keeping
+    // the server-acked stash intact until runtime recovers and a subsequent wake delivers #1 without [ack:.
+    let allowStart = false;
+    const h = await startWarmHarness({
+      rejectBeforeAcceptAt: (idx) => idx === 1,
+      crashOnRejectBeforeAccept: true,
+      failStartPredicate: (attempt) => attempt >= 2 && !allowStart,
+    });
+    pushAndWake(h, DM, 1, "stashed-bounded-retry-dm", { direct: true });
+    await waitUntil(() => expect(h.server.readSeq(DM)).toBe(1));
+    await waitSessionsAtLeast(h, 4);
+    // Give plenty of time to catch any unbounded 0ms spawn loop; MUST remain halted at 4 sessions!
+    await delay(150);
+    expect(h.sessions).toHaveLength(4);
+
+    // Runtime recovers: next wake spawns S5, delivers preserved stashed DM #1 with zero [ack:, and resets budget.
+    allowStart = true;
+    h.wake(DM, 1, "l_recover_after_cap", undefined, { direct: true });
+    await waitSessionsAtLeast(h, 5);
+    const recovered = await waitPromptWithText(h, "stashed-bounded-retry-dm", 4);
+    expect(recovered.text).toContain("stashed-bounded-retry-dm");
+    expect(recovered.text).not.toContain("[ack:");
+  });
+
+  it("70. R2-P0-1: established clean exit or crash during slow ackPulled pull serializes & delivers stash", async () => {
+    // Trigger A: established idle session receives wake; child exits cleanly (code 0, unrequested)
+    // while /inbox/pull { ackPulled: true } is in flight -> daemon auto-respawns and delivers M1!
+    const hA = await startWarmHarness();
+    const releasePullA = hA.server.holdNextPullAfterCommit();
+    pushAndWake(hA, DM, 1, "clean-exit-mid-ackpulled", { direct: true });
+    await waitUntil(() => expect(hA.server.readSeq(DM)).toBe(1));
+    await hA.sessions[0]!.cleanExit();
+    await delay(30);
+    releasePullA();
+    await waitSessionsAtLeast(hA, 2);
+    const deliveredA = await waitPromptWithText(hA, "clean-exit-mid-ackpulled", 1);
+    expect(deliveredA.text).not.toContain("[ack:");
+
+    // Trigger B: L1 /inbox/pull { ackPulled: true } commits in D1 while response is slow;
+    // session crashes -> S2 finishes recovery turn and goes idle -> WakeCoordinator dispatches L2!
+    // L2 MUST await L1's pull/stash via per-agent lock instead of querying D1 early and skipping on []!
+    const hB = await startWarmHarness();
+    const releasePullB = hB.server.holdNextPullAfterCommit();
+    pushAndWake(hB, DM, 1, "slow-pull-crash-race", { direct: true });
+    await waitUntil(() => expect(hB.server.readSeq(DM)).toBe(1));
+    await hB.sessions[0]!.crash();
+    await waitSessionsAtLeast(hB, 2);
+    await waitPrompts(hB, 1, 1);
+    await hB.sessions[1]!.completeTurn();
+    await delay(40);
+    // L2 MUST wait behind L1's pull lock (still only 1 pull issued to server while L1 response is held).
+    expect(hB.server.pullRequests).toHaveLength(1);
+    releasePullB();
+    const deliveredB = await waitPromptWithText(hB, "slow-pull-crash-race", 1);
+    expect(deliveredB.text).not.toContain("[ack:");
+  });
+
+  it("71. R2-P1-1: confirmedAckWatermarkCursors & live proxy reject conflicting channelId while keeping ref-only match", async () => {
+    // 1. Unit contract: explicit channelId mismatch (ch_1 requested vs ch_2 applied) MUST NOT match!
+    expect(
+      confirmedAckWatermarkCursors(
+        [{ channel: "/s#1/general", channelId: "ch_1", seq: 10 }],
+        [{ channel: "/s#1/general", channelId: "ch_2", seq: 10 }],
+      ),
+    ).toEqual([]);
+    // Ref-only requested cursor still matches channelId-bearing applied cursor (clamped to requested seq).
+    expect(
+      confirmedAckWatermarkCursors(
+        [{ channel: "/s#1/general", seq: 10 }],
+        [{ channel: "/s#1/general", channelId: "ch_2", seq: 15 }],
+      ),
+    ).toEqual([{ channel: "/s#1/general", seq: 10 }]);
+    // Legacy ID-less applied cursor still matches channelId-bearing requested cursor.
+    expect(
+      confirmedAckWatermarkCursors(
+        [{ channel: "/s#1/general", channelId: "ch_1", seq: 10 }],
+        [{ channel: "/s#1/general", seq: 8 }],
+      ),
+    ).toEqual([{ channel: "/s#1/general", seq: 8 }]);
+
+    // 2. Live HTTP CredentialProxy + real Ed25519 OwnerTrustStore: mismatched ackApplied channelId
+    //    (requested ch_dm_1, server returns ch_dm_2) MUST NOT advance watermark or drop signed DM #10!
+    const now = Date.now();
+    const ownerId = "usr_gus_r2_p1_1";
+    const root = generateEd25519KeyPair();
+    const trustDir = mkdtempSync(join(tmpdir(), "alook-r2-p1-1-"));
+    activeCleanups.push(async () => rmSync(trustDir, { recursive: true, force: true }));
+    const { store } = createPinnedGateway({
+      daemonDir: trustDir,
+      machineId: "cm_r2_p1_1",
+      ownerUserId: ownerId,
+      root,
+      nowMs: now,
+      ownerHandle: "gus#1813",
+      seedBotIds: ["bot_contract"],
+      revocationList: makeRevocationList({ root, ownerUserId: ownerId, rev: 0, revokedKeyIds: [], issuedAt: now }),
+    });
+    const h = await openHarness({
+      ownerTrustStore: store,
+      machineId: "cm_r2_p1_1",
+      overridePreAckAppliedChannelId: "ch_dm_2",
+    });
+    const dm10 = signOwnerMessage({
+      signer: root,
+      ownerUserId: ownerId,
+      channel: DM,
+      sender: "@gus#1813",
+      text: "signed-dm-10-mismatch-id",
+      clientMsgId: "cm_r2_p1_10",
+      iat: now,
+      seq: "#10",
+      dmRecipientHandle: "contractbot#0001",
+    });
+    h.server.addMessage({
+      channel: DM,
+      channelId: "ch_dm_1",
+      seq: 10,
+      sender: "@gus#1813",
+      text: "signed-dm-10-mismatch-id",
+      wireMessage: dm10 as unknown as Record<string, unknown>,
+    });
+    h.wake(DM, 10, "l_r2_p1_1", undefined, { direct: true });
+    await waitPrompts(h, 1);
+    const beacon = extractBeacon(promptText(h, 0));
+    // Proxy sends ackCursors with ch_dm_1; upstream spoofs/mismatches ackApplied with ch_dm_2!
+    const pullRes = await h.pullViaProxy({ ack: beacon, max: 10 });
+    expect(pullRes.status).toBe(200);
+    expect(pullRes.json.messages).toMatchObject([
+      {
+        seq: "#10",
+        relation: "owner",
+        content: { text: "signed-dm-10-mismatch-id" },
+      },
+    ]);
+    // Second pull verifies OwnerTrustStore watermark did NOT advance on mismatched ch_dm_2
+    // (if R2-P1-1 regresses, pullRes2 drops signed DM #10 as OWNER_SIG_REPLAYED!).
+    const pullRes2 = await h.pullViaProxy({ max: 10 });
+    expect(pullRes2.status).toBe(200);
+    expect(pullRes2.json.messages).toMatchObject([
+      {
+        seq: "#10",
+        relation: "owner",
+        content: { text: "signed-dm-10-mismatch-id" },
+      },
+    ]);
   });
 });

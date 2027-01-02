@@ -524,7 +524,7 @@ export function spawnAgentSession(
       }
       host.enqueueDeliveryStep(agentId, async () => {
         if (abortIfBlocked(initialMsg)) return;
-        const prepared = await host.runUnreadPreparation(agentId, initialMsg, { delivery: "prompt" });
+        const prepared = await host.runUnreadPreparation(agentId, initialMsg, { delivery: "prompt", preSpawn: true });
         if (abortIfBlocked(initialMsg, prepared)) return;
         if (prepared.kind === "skip") {
           state.terminationSemantics = "idle_stop";
