@@ -276,6 +276,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getRouter: () => router,
     getBotSync: () => botSync,
+    canDeliverEmailInbound: (botId) => wakeCooldownRef?.canRunBackgroundWake(botId, "gmail_inbound") ?? true,
     onOpTelemetry: telemetry.recordOpTelemetry,
   });
 

@@ -174,6 +174,10 @@ export interface AgentRouterOpts {
     config: Extract<HostCommand, { type: "agent:event" }>["config"],
   ) => Promise<string>;
   canDeliverScheduledEvent?: (agentId: string, launchId: string) => boolean;
+  deferWakeIfCooledDown?: (
+    cmd: Extract<HostCommand, { type: "agent:wake" }>,
+    options: { immediate: boolean },
+  ) => boolean;
   deferAmbientWakeIfCooledDown?: (cmd: Extract<HostCommand, { type: "agent:wake" }>) => boolean;
   onAgentConfigOrReset?: (agentId: string, options?: { dropDeferred?: boolean }) => void;
   /**
@@ -677,7 +681,10 @@ export class AgentRouter {
           if (!(await checkWakeFence(false))) return;
           const immediate = isImmediateUnreadNotice(cmd.unreadNotice)
             || Boolean(cmd.unreadNotice.taskAutoUnblocked);
-          if (!immediate && this.opts.deferAmbientWakeIfCooledDown?.(cmd)) {
+          const deferred = this.opts.deferWakeIfCooledDown
+            ? this.opts.deferWakeIfCooledDown(cmd, { immediate })
+            : (!immediate && Boolean(this.opts.deferAmbientWakeIfCooledDown?.(cmd)));
+          if (deferred) {
             this.opts.channel.releaseInFlight?.(cmd.agentId, cmd.launchId, false);
             await this.opts.channel.reportWakeAck?.({
               agentId: cmd.agentId,

@@ -77,6 +77,7 @@ interface GmailBlockedEvent {
 export interface GmailConnectorOpts {
   onInboundEmail: (event: GmailInboundEvent) => Promise<void>;
   onBlockedEmail: (event: GmailBlockedEvent) => Promise<void>;
+  canDeliverInbound?: () => boolean;
   onStatus?: (frame: ImStatusFrame) => void;
   refreshGmailOAuth?: GmailTokenRefreshFn;
   gmailApiBaseUrl?: string;
@@ -583,6 +584,7 @@ export class GmailConnector {
   async pollOnce(): Promise<{ reanchored: boolean; delivered: number; blocked: number }> {
     const creds = this.store.loadCredentials();
     if (this.polling || this.stopped || this.tokenExpired || !this.config.enabled || !creds) return EMPTY_POLL;
+    if (this.opts.canDeliverInbound && !this.opts.canDeliverInbound()) return EMPTY_POLL;
     this.polling = true;
     const protocol = creds.authType === "oauth" ? "http" : "imap";
     try {
