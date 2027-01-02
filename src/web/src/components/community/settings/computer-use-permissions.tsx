@@ -164,7 +164,6 @@ export function ComputerUsePermissions({
   return (
     <>
       <ConfirmDialog
-        alert
         open={resetOpen}
         onOpenChange={(open) => { if (!open && !resetting) setResetOpen(false) }}
         title={community_settings_computer_use_reset_title()}

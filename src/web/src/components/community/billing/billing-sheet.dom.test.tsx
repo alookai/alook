@@ -73,7 +73,7 @@ describe("billing sheet", () => {
     expect(ui.getByText("Permanent House access")).toBeInTheDocument()
     expect(ui.getByRole("button", { name: "Choose House" })).toBeEnabled()
     fireEvent.click(ui.getByRole("button", { name: "Choose Studio" }))
-    expect(ui.getByRole("dialog")).toHaveTextContent("permanently replaces Founder access")
+    expect(ui.getByRole("alertdialog")).toHaveTextContent("permanently replaces Founder access")
     expect(billing.checkout).not.toHaveBeenCalled()
     fireEvent.click(ui.getByRole("button", { name: "Keep Founder" }))
     expect(billing.checkout).not.toHaveBeenCalled()

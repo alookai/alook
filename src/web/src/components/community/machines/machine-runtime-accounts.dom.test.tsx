@@ -8,7 +8,7 @@ import {
   type MachineAccountsSnapshot,
   type ProviderQuotaObservation,
 } from "@alook/shared"
-import { act, fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, setupUser, waitFor, within } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { communityKeys } from "@/lib/query-keys"
 import { tid } from "@/lib/community/testids"
@@ -317,6 +317,9 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Remove" })).toBeNull())
     fireEvent.click(view.getByTestId(tid.machineRuntimeAccountMenu("m1", "claude", "work")))
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }))
+    const removeDialog = await screen.findByRole("alertdialog", { name: /^Remove .+\?$/ })
+    expect(ops.at(-1)).toMatchObject({ type: "rename" })
+    fireEvent.click(within(removeDialog).getByRole("button", { name: "Remove" }))
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "remove", poolId: "claude", accountId: "work", expectedRevision: 4 }))
 
     // Auto-switch toggle & real Select threshold control (combobox + options).

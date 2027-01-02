@@ -130,7 +130,6 @@ export function renderBotListOverlaySlots(
     ) : null,
     deleteDialog: (
       <ConfirmDialog
-        alert
         open={!!controller.confirmDelete}
         onOpenChange={(open) => !open && controller.setConfirmDelete(null)}
         title={community_bots_local_triggers_delete_title({
@@ -143,7 +142,6 @@ export function renderBotListOverlaySlots(
     ),
     resetDialog: (
       <ConfirmDialog
-        alert
         open={!!controller.confirmReset}
         onOpenChange={(open) => !open && controller.setConfirmReset(null)}
         title={community_bots_list_restart_title()}
@@ -155,7 +153,6 @@ export function renderBotListOverlaySlots(
     ),
     resetMachineDialog: (
       <ConfirmDialog
-        alert
         open={!!controller.confirmResetMachine}
         onOpenChange={(open) => !open && controller.setConfirmResetMachine(null)}
         title={community_bots_list_restart_all_title({

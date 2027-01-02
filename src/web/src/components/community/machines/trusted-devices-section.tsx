@@ -1,12 +1,31 @@
 "use client"
 
-import { useState, useSyncExternalStore } from "react"
+import { useRef, useState, useSyncExternalStore } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import * as m from "#paraglide/messages"
+import { common_action_remove } from "#paraglide/messages/common_action_remove"
+import {
+  community_machines_trusted_remove_confirm_desc,
+} from "#paraglide/messages/community_machines_trusted_remove_confirm_desc"
+import { community_machines_trusted_remove_err } from "#paraglide/messages/community_machines_trusted_remove_err"
+import { community_machines_trusted_switch_busy } from "#paraglide/messages/community_machines_trusted_switch_busy"
+import {
+  community_machines_trusted_switch_confirm_action,
+} from "#paraglide/messages/community_machines_trusted_switch_confirm_action"
+import {
+  community_machines_trusted_switch_confirm_desc,
+} from "#paraglide/messages/community_machines_trusted_switch_confirm_desc"
+import {
+  community_machines_trusted_switch_confirm_title,
+} from "#paraglide/messages/community_machines_trusted_switch_confirm_title"
+import { community_machines_trusted_switch_err } from "#paraglide/messages/community_machines_trusted_switch_err"
+import { community_members_remove_confirm_title } from "#paraglide/messages/community_members_remove_confirm_title"
+import { community_members_removing } from "#paraglide/messages/community_members_removing"
 import { HelpCircle, RefreshCw, Shield } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -107,8 +126,8 @@ export function TrustedDevicesSection({
   removing?: boolean
   switchingComputer?: boolean
   onEnableProtection?: () => void
-  onRemoveDevice?: (id: string) => void
-  onSwitchToThisComputer?: () => void
+  onRemoveDevice?: (id: string) => void | Promise<unknown>
+  onSwitchToThisComputer?: () => void | Promise<unknown>
   onOpenHowItWorks?: () => void
   securityBlocks?: readonly OwnerSecurityBlockItem[]
   defaultExpandedSecurityBlockId?: string
@@ -116,6 +135,36 @@ export function TrustedDevicesSection({
   onApproveSecurityBlockDevice?: (item: OwnerSecurityBlockItem) => void
 }) {
   const [helpOpen, setHelpOpen] = useState(false)
+  const [pendingAction, setPendingAction] = useState<
+    { kind: "remove"; device: TrustedDeviceItem } | { kind: "switch" } | null
+  >(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
+  const confirmLoading = submitting || (pendingAction?.kind === "remove" ? removing : switchingComputer)
+
+  const handleConfirmAction = async () => {
+    if (!pendingAction || submittingRef.current) return
+    submittingRef.current = true
+    setSubmitting(true)
+    setActionError(null)
+    try {
+      if (pendingAction.kind === "remove") {
+        await onRemoveDevice?.(pendingAction.device.deviceKeyId)
+      } else {
+        await onSwitchToThisComputer?.()
+      }
+      setPendingAction(null)
+    } catch (err) {
+      const fallback = pendingAction.kind === "remove"
+        ? community_machines_trusted_remove_err()
+        : community_machines_trusted_switch_err()
+      setActionError(err instanceof Error && err.message ? err.message : fallback)
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
+    }
+  }
   const isMain = viewerRole === "main_computer"
   const primarySubtitle =
     isMain || primaryDevice.current
@@ -251,8 +300,11 @@ export function TrustedDevicesSection({
                               type="button"
                               variant="outline"
                               size="sm"
-                              disabled={removing}
-                              onClick={() => onRemoveDevice?.(device.deviceKeyId)}
+                              disabled={removing || submitting}
+                              onClick={() => {
+                                setActionError(null)
+                                setPendingAction({ kind: "remove", device })
+                              }}
                               className="h-9 shrink-0 px-3 text-muted-foreground hover:text-destructive @sm:h-8"
                             >
                               {m.common_action_remove()}
@@ -302,7 +354,10 @@ export function TrustedDevicesSection({
                   loading={switchingComputer}
                   loadingText={m.community_machines_trusted_switch_busy()}
                   className="w-full shrink-0 text-muted-foreground hover:text-destructive @sm:w-auto"
-                  onClick={() => onSwitchToThisComputer?.()}
+                  onClick={() => {
+                    setActionError(null)
+                    setPendingAction({ kind: "switch" })
+                  }}
                 >
                   {m.community_machines_trusted_switch_action()}
                 </Button>
@@ -313,6 +368,41 @@ export function TrustedDevicesSection({
       </Card>
 
       <DeviceProtectionHelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
+      <ConfirmDialog
+        open={pendingAction !== null}
+        onOpenChange={(next) => {
+          if (!next && !confirmLoading) {
+            setPendingAction(null)
+            setActionError(null)
+          }
+        }}
+        title={
+          pendingAction?.kind === "remove"
+            ? community_members_remove_confirm_title({ name: pendingAction.device.deviceLabel })
+            : community_machines_trusted_switch_confirm_title()
+        }
+        description={
+          pendingAction?.kind === "remove"
+            ? community_machines_trusted_remove_confirm_desc()
+            : community_machines_trusted_switch_confirm_desc({ computer: primaryDevice.deviceLabel })
+        }
+        confirmLabel={
+          pendingAction?.kind === "remove"
+            ? common_action_remove()
+            : community_machines_trusted_switch_confirm_action()
+        }
+        loadingLabel={
+          pendingAction?.kind === "remove"
+            ? community_members_removing()
+            : community_machines_trusted_switch_busy()
+        }
+        confirmVariant="destructive"
+        loading={confirmLoading}
+        error={actionError}
+        onConfirm={() => {
+          void handleConfirmAction()
+        }}
+      />
     </section>
   )
 

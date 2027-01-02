@@ -17,23 +17,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Alert } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 
 interface ConfirmDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
   cancelLabel?: string;
   confirmLabel?: string;
   loadingLabel?: string;
@@ -41,7 +32,6 @@ interface ConfirmDialogProps {
   loading?: boolean;
   confirmDisabled?: boolean;
   onConfirm: () => void;
-  alert?: boolean;
   confirmTestId?: string;
   actionClassName?: string;
   error?: ReactNode;
@@ -62,7 +52,6 @@ export function ConfirmDialog({
   loading = false,
   confirmDisabled = false,
   onConfirm,
-  alert = false,
   confirmTestId,
   actionClassName,
   error,
@@ -73,69 +62,44 @@ export function ConfirmDialog({
   const actionLabel = loading ? (loadingLabel ?? `${confirmLabel}…`) : confirmLabel;
   const spinner = loading && showLoadingSpinner ? <Spinner /> : null;
 
-  if (alert) {
-    return (
-      <AlertDialog open={open} onOpenChange={onOpenChange}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="wrap-anywhere">{title}</AlertDialogTitle>
-            <AlertDialogDescription className="wrap-anywhere">{description}</AlertDialogDescription>
-          </AlertDialogHeader>
-          {children}
-          {error ? <Alert variant="error" compact>{error}</Alert> : null}
-          {status ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
-          <AlertDialogFooter>
-            <AlertDialogCancel className={actionClassName} disabled={loading}>
-              {cancelLabel}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              variant={confirmVariant}
-              data-testid={confirmTestId}
-              onClick={onConfirm}
-              disabled={loading || confirmDisabled}
-              className={actionClassName}
-            >
-              {spinner}
-              <span>{actionLabel}</span>
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    );
-  }
-
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
-          <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
-        </DialogHeader>
+    <AlertDialog
+      open={open}
+      onOpenChange={(next, details) => {
+        if (!next && loading) {
+          details?.cancel?.();
+          return;
+        }
+        onOpenChange(next);
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="wrap-anywhere">{title}</AlertDialogTitle>
+          {description ? (
+            <AlertDialogDescription className="wrap-anywhere">{description}</AlertDialogDescription>
+          ) : null}
+        </AlertDialogHeader>
         {children}
         {error ? <Alert variant="error" compact>{error}</Alert> : null}
         {status ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
-        <DialogFooter>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenChange(false)}
-            disabled={loading}
-          >
+        <AlertDialogFooter>
+          <AlertDialogCancel className={actionClassName} disabled={loading}>
             {cancelLabel}
-          </Button>
-          <Button
+          </AlertDialogCancel>
+          <AlertDialogAction
             variant={confirmVariant}
-            size="sm"
             data-testid={confirmTestId}
             onClick={onConfirm}
             disabled={loading || confirmDisabled}
+            className={actionClassName}
           >
             {spinner}
             <span>{actionLabel}</span>
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 

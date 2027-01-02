@@ -40,7 +40,6 @@ export function MachineDeleteDialog({
   const isBlocked = blockedBots.length > 0
   return (
     <ConfirmDialog
-      alert
       open={open}
       onOpenChange={onOpenChange}
       title={isBlocked

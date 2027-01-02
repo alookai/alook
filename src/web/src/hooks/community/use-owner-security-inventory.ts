@@ -328,6 +328,7 @@ export async function executeDesktopPrimarySetup(
     isLive: () => boolean
     surface: "privacy" | "device_approval"
     onCommitted?: () => void
+    throwOnError?: boolean
   },
 ): Promise<void> {
   const isEnable = opts.mode === "enable"
@@ -370,11 +371,15 @@ export async function executeDesktopPrimarySetup(
       outcome: "error",
       errorCode,
     })
-    toast.error(isEnable ? m.community_machines_trusted_enable_err() : m.community_machines_trusted_switch_err())
+    const errMsg = isEnable
+      ? m.community_machines_trusted_enable_err()
+      : m.community_machines_trusted_switch_err()
     if (isEnable) {
       // ARCH-P2-1: Refresh inventory so a Desktop #2 403 race updates out of the stale off-state card.
       void qc.invalidateQueries({ queryKey: communityKeys.ownerSecurityInventory() })
     }
+    if (opts.throwOnError) throw new Error(errMsg)
+    toast.error(errMsg)
   }
 }
 
@@ -584,8 +589,7 @@ export function useOwnerSecurityInventory({
   const runAction = async (kind: "enable" | "remove" | "switch", deviceKeyId?: string) => {
     if (busy === kind) return
     if (kind === "remove" && viewerRole !== "main_computer") {
-      toast.error(m.community_machines_trusted_remove_main_only())
-      return
+      throw new Error(m.community_machines_trusted_remove_main_only())
     }
     const startViewer = viewerRef.current
     const isLive = () => viewerRef.current === startViewer
@@ -597,6 +601,7 @@ export function useOwnerSecurityInventory({
           viewerId: startViewer,
           isLive,
           surface: "privacy",
+          throwOnError: kind === "switch",
         })
         return
       }
@@ -623,6 +628,7 @@ export function useOwnerSecurityInventory({
       void qc.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
     } catch (err) {
       if (!isLive()) return
+      if (kind === "switch") throw err
       const errorCode = err instanceof Error && err.message === "unavailable" ? "unavailable" : "remove_failed"
       trackAnalyticsEvent({
         kind: "interaction",
@@ -631,7 +637,7 @@ export function useOwnerSecurityInventory({
         outcome: "error",
         errorCode,
       })
-      toast.error(m.community_machines_trusted_remove_err())
+      throw new Error(m.community_machines_trusted_remove_err())
     } finally {
       if (isLive()) setBusy(null)
     }
@@ -660,7 +666,7 @@ export function useOwnerSecurityInventory({
     switchingComputer: busy === "switch",
     primaryDevice: { deviceLabel: primaryLabel, current: viewerRole === "main_computer" },
     onEnableProtection: viewerRole !== "mobile_or_web" ? () => { void runAction("enable") } : undefined,
-    onRemoveDevice: (id: string) => { void runAction("remove", id) },
-    onSwitchToThisComputer: () => { void runAction("switch") },
+    onRemoveDevice: (id: string) => runAction("remove", id),
+    onSwitchToThisComputer: () => runAction("switch"),
   }
 }

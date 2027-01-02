@@ -530,6 +530,10 @@ describe("FriendsPage explicit friend removal with confirmation", () => {
       expect(blockItem).not.toBeNull()
       expect(blockItem?.textContent).toContain("Block")
       fireEvent.click(blockItem!)
+      expect(onBlock).not.toHaveBeenCalled()
+      const blockDialog = view.getByRole("alertdialog", { name: "Block Bob?" })
+      fireEvent.click(within(blockDialog).getByRole("button", { name: "Block" }))
+      await act(async () => { await Promise.resolve() })
       expect(onBlock).toHaveBeenCalledWith("u_bob")
 
       // Touching a self-bot row must clear the previous target and NOT open a context menu.

@@ -310,18 +310,18 @@ describe("DM sidebar pure-reuse sidechats", () => {
     fireEvent.pointerEnter(soleRow)
     fireEvent.contextMenu(soleRow)
     fireEvent.click(await screen.findByTestId(tid.dmBotSidechatDelete("ch-sole-1")))
-    const dialogEl = await screen.findByRole("dialog")
+    const dialogEl = await screen.findByRole("alertdialog")
     fireEvent.click(screen.getByRole("button", { name: "Delete chat" }))
 
     // Optimistic delete removes the sole row, yet ConfirmDialog keeps the exact same DOM node with Deleting… state.
     await waitFor(() => expect(screen.queryByTestId(tid.dmBotTasksRow("ch-sole-1"))).toBeNull())
-    expect(screen.getByRole("dialog")).toBe(dialogEl)
+    expect(screen.getByRole("alertdialog")).toBe(dialogEl)
     expect(screen.getByRole("button", { name: "Deleting…" })).toBeDisabled()
 
     // Rejecting rolls back the row and re-enables confirm cleanly without unmounting/remounting the dialog.
     await act(async () => { rejectDelete(new Error("")) })
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Failed to delete chat"))
-    expect(screen.getByRole("dialog")).toBe(dialogEl)
+    expect(screen.getByRole("alertdialog")).toBe(dialogEl)
     expect(screen.getByRole("button", { name: "Delete chat" })).toBeEnabled()
     expect(screen.getByTestId(tid.dmBotTasksRow("ch-sole-1"))).toBeInTheDocument()
 

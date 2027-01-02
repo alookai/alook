@@ -143,7 +143,6 @@ export function renderMessageListView(
       )}
       {controller.deletingMessage && (
         <ConfirmDialog
-          alert
           open
           onOpenChange={(open) => { if (!open) controller.closeDeleteDialog() }}
           title={

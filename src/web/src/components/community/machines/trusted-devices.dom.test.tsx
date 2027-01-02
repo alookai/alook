@@ -172,7 +172,9 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     }
   })
 
-  it("renders TrustedDevicesSection with zero dividers, no inline verify card, and Make this my main computer on secondary desktop", () => {
+  it(
+    "renders TrustedDevicesSection with zero dividers, no inline verify card, and Make this my main computer",
+    async () => {
     const onRemove = vi.fn()
     const onSwitch = vi.fn()
     const onHelp = vi.fn()
@@ -192,6 +194,10 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     expect(view.queryByRole("button", { name: "Use standalone" })).toBeNull()
     expect(view.queryByRole("button", { name: "Switch to this computer" })).toBeNull()
     fireEvent.click(view.getAllByRole("button", { name: "Remove" })[0]!)
+    expect(onRemove).not.toHaveBeenCalled()
+    const removeDialog = view.getByRole("alertdialog", { name: `Remove ${SAMPLE_DEVICES[0]!.deviceLabel}?` })
+    fireEvent.click(removeDialog.querySelector('[data-slot="alert-dialog-action"]')!)
+    await waitFor(() => expect(view.queryByRole("alertdialog")).toBeNull())
     expect(onRemove).toHaveBeenCalledWith("k-phone-1")
 
     fireEvent.click(view.getByRole("button", { name: "How device protection works" }))
@@ -209,6 +215,10 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     )
     expect(view.queryByRole("button", { name: "Remove" })).toBeNull()
     fireEvent.click(view.getByRole("button", { name: "Make this my main computer" }))
+    expect(onSwitch).not.toHaveBeenCalled()
+    const switchDialog = view.getByRole("alertdialog", { name: "Make this your main computer?" })
+    fireEvent.click(switchDialog.querySelector('[data-slot="alert-dialog-action"]')!)
+    await waitFor(() => expect(view.queryByRole("alertdialog")).toBeNull())
     expect(onSwitch).toHaveBeenCalledTimes(1)
 
     view.rerender(
@@ -244,6 +254,58 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     )
     expect(view.queryByRole("button", { name: "Verify this device" })).toBeNull()
     expect(view.queryByRole("button", { name: "Switch to this computer" })).toBeNull()
+    view.unmount()
+  })
+
+  it(
+    "keeps TrustedDevicesSection confirmation open with inline Alert and zero toast on remove/switch failure",
+    async () => {
+    mocks.toastError.mockClear()
+    const onRemove = vi.fn()
+      .mockRejectedValueOnce(new Error("Could not remove device"))
+      .mockResolvedValueOnce(undefined)
+    const onSwitch = vi.fn()
+      .mockRejectedValueOnce(new Error("Could not switch main computer"))
+      .mockResolvedValueOnce(undefined)
+
+    const view = render(
+      <TrustedDevicesSection
+        primaryDevice={{ deviceLabel: "MacBook Pro", current: true }}
+        trustedDevices={SAMPLE_DEVICES}
+        viewerRole="main_computer"
+        onRemoveDevice={onRemove}
+        onSwitchToThisComputer={onSwitch}
+      />,
+    )
+
+    fireEvent.click(view.getAllByRole("button", { name: "Remove" })[0]!)
+    const removeDialog = view.getByRole("alertdialog", { name: `Remove ${SAMPLE_DEVICES[0]!.deviceLabel}?` })
+    fireEvent.click(removeDialog.querySelector('[data-slot="alert-dialog-action"]')!)
+    await waitFor(() => expect(view.getByRole("alert")).toHaveTextContent("Could not remove device"))
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    expect(view.getByRole("alertdialog")).toBeVisible()
+
+    // Retry succeeds and closes the dialog cleanly.
+    fireEvent.click(removeDialog.querySelector('[data-slot="alert-dialog-action"]')!)
+    await waitFor(() => expect(view.queryByRole("alertdialog")).toBeNull())
+    expect(onRemove).toHaveBeenCalledTimes(2)
+
+    view.rerender(
+      <TrustedDevicesSection
+        primaryDevice={{ deviceLabel: "MacBook Pro", current: false }}
+        trustedDevices={SAMPLE_DEVICES}
+        viewerRole="secondary_desktop"
+        onRemoveDevice={onRemove}
+        onSwitchToThisComputer={onSwitch}
+      />,
+    )
+    fireEvent.click(view.getByRole("button", { name: "Make this my main computer" }))
+    const switchDialog = view.getByRole("alertdialog", { name: "Make this your main computer?" })
+    fireEvent.click(switchDialog.querySelector('[data-slot="alert-dialog-action"]')!)
+    await waitFor(() => expect(view.getByRole("alert")).toHaveTextContent("Could not switch main computer"))
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    fireEvent.click(switchDialog.querySelector('[data-slot="alert-dialog-cancel"]')!)
+    await waitFor(() => expect(view.queryByRole("alertdialog")).toBeNull())
     view.unmount()
   })
 
@@ -531,15 +593,34 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     mocks.commitPrimaryOnDesktop.mockResolvedValueOnce({ status: "rebound", keyId: otherKey.keyId })
 
     let latest!: ReturnType<typeof useOwnerSecurityInventory>
+    let lastHookError: Error | null = null
     function Probe({ enabled = true, viewerId }: { enabled?: boolean; viewerId?: string }) {
       latest = useOwnerSecurityInventory({ enabled, ...(viewerId ? { viewerId } : {}) })
       return (
         <div>
           <button type="button" onClick={latest.onRetry}>retry</button>
-          <button type="button" onClick={() => latest.onRemoveDevice("D".repeat(22))}>remove</button>
+          <button
+            type="button"
+            onClick={() => {
+              void latest.onRemoveDevice("D".repeat(22)).catch((err: unknown) => {
+                lastHookError = err instanceof Error ? err : new Error(String(err))
+              })
+            }}
+          >
+            remove
+          </button>
           {latest.onEnableProtection && <button type="button" onClick={latest.onEnableProtection}>enable</button>}
           {latest.onSwitchToThisComputer && (
-            <button type="button" onClick={latest.onSwitchToThisComputer}>switch</button>
+            <button
+              type="button"
+              onClick={() => {
+                void latest.onSwitchToThisComputer().catch((err: unknown) => {
+                  lastHookError = err instanceof Error ? err : new Error(String(err))
+                })
+              }}
+            >
+              switch
+            </button>
           )}
         </div>
       )
@@ -605,8 +686,11 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     expect(latest.trustedDevices[0]!.current).toBe(true)
     expect(latest.trustedDevices[1]!.needsUpdate).toBe(false)
     expect(latest.trustedDevices[2]!.needsUpdate).toBe(true)
+    lastHookError = null
+    mocks.toastError.mockClear()
     fireEvent.click(webProofView.getByText("remove"))
-    expect(mocks.toastError).toHaveBeenCalled()
+    await waitFor(() => expect(lastHookError?.message).toContain("Open Alook on your main computer"))
+    expect(mocks.toastError).not.toHaveBeenCalled()
     fireEvent.click(webProofView.getByText("retry"))
     webProofView.unmount()
 
@@ -680,9 +764,16 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
       { res: { status: "cancelled" }, assert: () => expect(mocks.revokeDeviceOnDesktop).toHaveBeenCalledTimes(1) },
       { res: { status: "revoked" }, assert: () => expect(mocks.toastSuccess).toHaveBeenCalledTimes(1) },
       { res: { status: "revoked" }, failPut: true, assert: () => expect(mocks.toastWarning).toHaveBeenCalledTimes(2) },
-      { res: null, assert: () => expect(mocks.toastError).toHaveBeenCalledTimes(2) },
+      {
+        res: null,
+        assert: () => {
+          expect(lastHookError?.message).toBeTruthy()
+          expect(mocks.toastError).toHaveBeenCalledTimes(1)
+        },
+      },
     ]
     for (const c of revokeCases) {
+      lastHookError = null
       mocks.revokeDeviceOnDesktop.mockResolvedValueOnce(c.res)
       if (c.failPut) {
         mocks.apiFetch.mockImplementationOnce(async (_url: string, init?: { method?: string }) => {
@@ -707,9 +798,11 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     mocks.commitPrimaryOnDesktop.mockResolvedValueOnce({ status: "rebound", daemonSynced: false })
     fireEvent.click(errView.getByText("switch"))
     await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalledTimes(3))
+    lastHookError = null
     mocks.prepareDesktopPrimarySetup.mockRejectedValueOnce(new Error("switch boom"))
     fireEvent.click(errView.getByText("switch"))
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(lastHookError?.message).toBeTruthy())
+    expect(mocks.toastError).toHaveBeenCalledTimes(1)
     errView.unmount()
 
     // Explicit opt-in: unpinned Desktop skips Keychain until Turn on device protection is clicked

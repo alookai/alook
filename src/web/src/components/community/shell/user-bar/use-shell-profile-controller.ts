@@ -52,7 +52,6 @@ import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { useAccountSignOut } from "@/hooks/community/use-account-sign-out"
 import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { SIGN_OUT_ENTRY_PATH } from "@/lib/sign-out-navigation"
-import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { disposeAccountReadStateReconciliation } from "@/lib/community/ws/read-state-reconciliation"
 import { disposeReadCoordinator } from "@/hooks/community/read-coordinator"
 
@@ -612,18 +611,10 @@ export function useShellProfileController({
 
   const logout = useAccountSignOut()
   const logoutAsync = logout.mutateAsync
-  const onLogout = useCallback(() => {
-    const token = captureCommunityLiveSnapshotToken(queryClient)
-    void logoutAsync()
-      .then((ok) => { if (ok) globalThis.location.replace(SIGN_OUT_ENTRY_PATH) })
-      .catch((error) => {
-        toastApiError(
-          error,
-          m.community_shell_profile_logout_failed(),
-          () => assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined),
-        )
-      })
-  }, [logoutAsync, queryClient])
+  const onLogout = useCallback(async () => {
+    const ok = await logoutAsync()
+    if (ok) globalThis.location.replace(SIGN_OUT_ENTRY_PATH)
+  }, [logoutAsync])
 
   const onAccountDeleted = useCallback(async () => {
     clearVolatileAccountState()

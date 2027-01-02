@@ -92,8 +92,8 @@ describe("DialogContent", () => {
         onConfirm: () => {},
       }),
     )
-    expect(dialogRendered.baseElement.querySelector('[data-slot="dialog-header"]')).toHaveClass("min-w-0")
-    expect(dialogRendered.baseElement.querySelector('[data-slot="dialog-title"]')).toHaveClass("wrap-anywhere")
+    expect(dialogRendered.baseElement.querySelector('[data-slot="alert-dialog-header"]')).toHaveClass("min-w-0")
+    expect(dialogRendered.baseElement.querySelector('[data-slot="alert-dialog-title"]')).toHaveClass("wrap-anywhere")
     dialogRendered.unmount()
 
     const alertRendered = render(

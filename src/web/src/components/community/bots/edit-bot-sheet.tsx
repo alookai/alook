@@ -35,16 +35,7 @@ import { toastApiError, type FeatureErrorMap } from "@/lib/api/client"
 import { WifiOff } from "@/components/icons/lucide"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Button } from "@/components/ui/button"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import {
   type AvatarDraft,
   isPhotoAvatarUrl,
@@ -434,31 +425,21 @@ export function EditBotSheet({
             </div>
           )}
       </CommunitySheet>
-      <AlertDialog open={confirmProviderSwitch} onOpenChange={setConfirmProviderSwitch}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{community_bots_edit_switch_runtime_title()}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {community_bots_edit_switch_runtime_desc({
-                from: runtimeLabel(bot?.runtime ?? ""),
-                to: runtimeLabel(runtime),
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{common_action_cancel()}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                setConfirmProviderSwitch(false)
-                void performSubmit()
-              }}
-            >
-              {community_bots_edit_switch_runtime_confirm()}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={confirmProviderSwitch}
+        onOpenChange={setConfirmProviderSwitch}
+        title={community_bots_edit_switch_runtime_title()}
+        description={community_bots_edit_switch_runtime_desc({
+          from: runtimeLabel(bot?.runtime ?? ""),
+          to: runtimeLabel(runtime),
+        })}
+        confirmLabel={community_bots_edit_switch_runtime_confirm()}
+        confirmVariant="destructive"
+        onConfirm={() => {
+          setConfirmProviderSwitch(false)
+          void performSubmit()
+        }}
+      />
     </>
   )
 }
