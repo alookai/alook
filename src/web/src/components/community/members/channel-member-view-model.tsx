@@ -110,7 +110,7 @@ const inviteDialogLazy = createPreloadableLazy(
   () => import("@/components/community/shell/shell-overlays-bundle").then((module) => module.InviteDialog),
 )
 const addMembersDialogLazy = createPreloadableLazy(
-  () => import("@/components/community/shell/shell-overlays-bundle").then((module) => module.AddMembersDialog),
+  () => import("./add-members-dialog").then((module) => module.AddMembersDialog),
 )
 export const preloadAddMembersDialog = addMembersDialogLazy.preload
 

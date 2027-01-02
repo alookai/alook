@@ -57,7 +57,7 @@ vi.mock("@/components/community/bots/create-bot-sheet", () => ({
     return null
   },
 }))
-vi.mock("./shell-overlays-bundle", () => ({
+vi.mock("@/components/community/channels/dm/create-group-dm-dialog", () => ({
   CreateGroupDmDialog: (props: {
     onCreated?: (c: { id: string }) => void
     onOpenChange?: (open: boolean) => void

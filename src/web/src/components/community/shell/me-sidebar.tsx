@@ -25,7 +25,7 @@ import type { DM } from "@/lib/community/models/people"
 import { toastApiError } from "@/lib/api/client"
 
 const createGroupDmDialogLazy = createPreloadableLazy(
-  () => import("./shell-overlays-bundle").then((module) => module.CreateGroupDmDialog),
+  () => import("@/components/community/channels/dm/create-group-dm-dialog").then((module) => module.CreateGroupDmDialog),
 )
 const createBotSheetLazy = createPreloadableLazy(
   () => import("@/components/community/bots/create-bot-sheet").then((module) => module.CreateBotSheet),
