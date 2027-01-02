@@ -313,6 +313,8 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       boxShadow: "none",
     })
     await expect(bob.page.getByRole("button", { name: "Close Inbox" })).toHaveCount(1)
+    await expect(mobileSurface.getByTestId(tid.inboxTabList)).toBeVisible()
+    await expect(mobileSurface.getByTestId(tid.inboxUnreadCard(channelId))).toBeVisible()
     await expect(mobileSurface.getByRole("button", { name: /^Dismiss / })).toHaveCount(0)
     await expect(mobileSurface).toBeFocused()
     await bob.page.keyboard.press("Tab")
@@ -911,6 +913,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     const card = bob.page.getByTestId(tid.userBarExtension)
     await expect(card).toBeVisible()
     await expect(card).toHaveAttribute("data-presentation", "popup")
+    await expect(card.getByTestId(tid.inboxTabList)).toBeVisible()
     await waitForElementMotion(card)
 
     const before = await card.evaluate((el, userBarId) => {
