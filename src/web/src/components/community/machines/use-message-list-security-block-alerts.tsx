@@ -21,7 +21,7 @@ import {
   type OwnerSecurityBlockEvent,
 } from "@/lib/owner-auth/security-blocks"
 import { cn } from "@/lib/utils"
-import { renderHighlightedEntity } from "../highlighted-entity-text"
+import { renderHighlightedEntity } from "@/lib/community/highlighted-entity-text"
 
 export type OwnerSecurityBlockItem = OwnerSecurityBlockEvent
 type ItemHandler = (item: OwnerSecurityBlockItem) => void

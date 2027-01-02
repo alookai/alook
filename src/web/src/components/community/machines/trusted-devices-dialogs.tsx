@@ -23,7 +23,7 @@ import {
   type DeviceKind,
 } from "@/hooks/community/use-owner-security-inventory"
 import { cn } from "@/lib/utils"
-import { renderHighlightedEntity } from "../highlighted-entity-text"
+import { renderHighlightedEntity } from "@/lib/community/highlighted-entity-text"
 import { PresenceStatus } from "../presence-status"
 
 export function formatMatchCode(code: string): string {

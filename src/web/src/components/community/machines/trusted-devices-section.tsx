@@ -23,7 +23,7 @@ import {
 } from "@/lib/owner-auth/security-blocks"
 import { cn } from "@/lib/utils"
 import { useCommunityWsStore } from "@/stores/community/ws"
-import { renderHighlightedEntity } from "../highlighted-entity-text"
+import { renderHighlightedEntity } from "@/lib/community/highlighted-entity-text"
 import {
   DeviceProtectionHelpDialog,
   DeviceRow,

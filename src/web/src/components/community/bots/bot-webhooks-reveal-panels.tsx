@@ -60,7 +60,7 @@ import { getErrorMessage, type FeatureErrorMap } from "@/lib/api/client"
 import { getWebhookProviderCopy } from "@/lib/community/bots/webhook-provider-copy"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
-import { renderHighlightedEntity } from "../highlighted-entity-text"
+import { renderHighlightedEntity } from "@/lib/community/highlighted-entity-text"
 import {
   CopyableWellField, ExternalSecretSaveForm, SetupStepsList,
   triggerUrlLabel, WeChatQrStage,
