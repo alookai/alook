@@ -3,6 +3,7 @@ import { errors_ipc_action_cancelled } from "#paraglide/messages/errors_ipc_acti
 import {
   errors_ipc_active_account_required,
 } from "#paraglide/messages/errors_ipc_active_account_required"
+import { errors_ipc_attest_failed } from "#paraglide/messages/errors_ipc_attest_failed"
 import {
   errors_ipc_auto_pair_check_failed,
 } from "#paraglide/messages/errors_ipc_auto_pair_check_failed"
@@ -16,8 +17,12 @@ import {
 import {
   errors_ipc_autostart_unsupported,
 } from "#paraglide/messages/errors_ipc_autostart_unsupported"
+import {
+  errors_ipc_bridge_bootstrap_failed,
+} from "#paraglide/messages/errors_ipc_bridge_bootstrap_failed"
 import { errors_ipc_bridge_rejected } from "#paraglide/messages/errors_ipc_bridge_rejected"
 import { errors_ipc_bridge_unavailable } from "#paraglide/messages/errors_ipc_bridge_unavailable"
+import { errors_ipc_command_failed } from "#paraglide/messages/errors_ipc_command_failed"
 import { errors_ipc_connection_busy } from "#paraglide/messages/errors_ipc_connection_busy"
 import { errors_ipc_crl_refresh_failed } from "#paraglide/messages/errors_ipc_crl_refresh_failed"
 import {
@@ -31,6 +36,7 @@ import { errors_ipc_file_too_large } from "#paraglide/messages/errors_ipc_file_t
 import { errors_ipc_invalid_machine_id } from "#paraglide/messages/errors_ipc_invalid_machine_id"
 import { errors_ipc_invalid_pair_token } from "#paraglide/messages/errors_ipc_invalid_pair_token"
 import { errors_ipc_invalid_permission } from "#paraglide/messages/errors_ipc_invalid_permission"
+import { errors_ipc_invalid_request } from "#paraglide/messages/errors_ipc_invalid_request"
 import { errors_ipc_keychain_locked } from "#paraglide/messages/errors_ipc_keychain_locked"
 import {
   errors_ipc_keychain_unavailable,
@@ -89,6 +95,8 @@ export function formatTauriCommandErrorCode(code: string | null | undefined): st
       return errors_ipc_account_switched()
     case "active_account_required":
       return errors_ipc_active_account_required()
+    case "attest_failed":
+      return errors_ipc_attest_failed()
     case "auto_pair_check_failed":
       return errors_ipc_auto_pair_check_failed()
     case "autostart_dev_build":
@@ -101,6 +109,8 @@ export function formatTauriCommandErrorCode(code: string | null | undefined): st
       return errors_ipc_autostart_unsupported()
     case "boot_state_unavailable":
       return errors_ipc_runtime_state_unavailable()
+    case "bridge_bootstrap_failed":
+      return errors_ipc_bridge_bootstrap_failed()
     case "bridge_rejected":
       return errors_ipc_bridge_rejected()
     case "bridge_unavailable":
@@ -131,6 +141,10 @@ export function formatTauriCommandErrorCode(code: string | null | undefined): st
       return errors_ipc_invalid_pair_token()
     case "invalid_permission":
       return errors_ipc_invalid_permission()
+    case "invalid_request":
+      return errors_ipc_invalid_request()
+    case "ipc_failed":
+      return errors_ipc_command_failed()
     case "keychain_locked":
       return errors_ipc_keychain_locked()
     case "keychain_unavailable":

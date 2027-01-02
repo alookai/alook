@@ -2217,11 +2217,8 @@ fn map_daemon_ipc_error(message: impl Into<String>) -> crate::ipc_error::TauriCo
         return crate::ipc_error::TauriCommandError::new("untrusted_caller", "Caller is not trusted");
     }
     let lower = msg.to_ascii_lowercase();
-    let code = if msg.starts_with("[account_switched]")
-        || lower.contains("active account")
-        || lower.contains("account changed")
-    {
-        "account_switched"
+    let code = if let Some(acct_code) = crate::local_bridge::classify_active_account_error(&msg) {
+        acct_code
     } else if msg == "Alook local data folder is unavailable." {
         "data_dir_unavailable"
     } else if lower.contains("timed out") {
@@ -2501,6 +2498,18 @@ mod tests {
         assert_eq!(
             classify_daemon_pair_telemetry(&Err(map_daemon_ipc_error("boom"))),
             Some(("error", Some("pair_failed")))
+        );
+        assert_eq!(
+            map_daemon_ipc_error("active desktop account is required").code,
+            "active_account_required"
+        );
+        assert_eq!(
+            map_daemon_ipc_error("expected desktop account is required").code,
+            "active_account_required"
+        );
+        assert_eq!(
+            map_daemon_ipc_error("active desktop account changed").code,
+            "account_switched"
         );
     }
 

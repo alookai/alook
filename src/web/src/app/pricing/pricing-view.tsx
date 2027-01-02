@@ -222,7 +222,8 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
       </h2>
       <dl className={styles.faqGrid}>
         {PRICING_FAQS.map((item) => {
-          const suffix = "linkHref" in item ? `${m.pricing_faq_link_read_prefix()}${item.linkLabel}.` : null
+          const period = m.common_sentence_period()
+          const suffix = "linkHref" in item ? `${m.pricing_faq_link_read_prefix()}${item.linkLabel}${period}` : null
           const body = suffix && item.answer.endsWith(suffix)
             ? item.answer.slice(0, -suffix.length)
             : item.answer
@@ -237,7 +238,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
                     <ZoneLink zone="main" href={item.linkHref} prefetch={false} className={styles.includedLink}>
                       {item.linkLabel}
                     </ZoneLink>
-                    <span>.</span>
+                    <span>{period}</span>
                   </span>
                 ) : null}
               </dd>

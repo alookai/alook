@@ -100,6 +100,7 @@ const IPC_ERROR_CODES = new Set([
   "keychain_locked", "keychain_unavailable", "devices_store_corrupt", "outdated_native",
   "bridge_unavailable", "bridge_rejected", "sign_failed", "renew_failed", "attest_failed", "device_revoked",
   "crl_refresh_failed", "ipc_failed", "bridge_bootstrap_failed",
+  "active_account_required", "account_switched", "untrusted_caller", "data_dir_unavailable", "invalid_request",
 ])
 
 let outdatedBinary = false

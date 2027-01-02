@@ -1495,4 +1495,47 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     await new Promise((r) => setTimeout(r, 20))
     expect(sent).toHaveLength(0)
   })
+
+  it("preserves structured owner_auth IPC codes in analytics and user-facing sign errors", async () => {
+    const m = await import("#paraglide/messages")
+
+    for (const [code, message] of [
+      ["active_account_required", "active desktop account is required"],
+      ["account_switched", "active desktop account changed"],
+      ["untrusted_caller", "Caller is not trusted"],
+      ["data_dir_unavailable", "[data_dir_unavailable] app data dir unavailable"],
+      ["invalid_request", "invalid deviceKeyId"],
+      ["attest_failed", "[attest_failed] invalid machineId"],
+    ] as const) {
+      runtime.trackAnalyticsEvent.mockClear()
+      runtime.invoke.mockRejectedValueOnce({ code, message })
+      expect(await getDesktopOwnerState()).toBeNull()
+      expect(runtime.trackAnalyticsEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "owner_auth.desktop_ipc", outcome: "error", errorCode: code }),
+      )
+    }
+
+    setAccountProtectionEnabled("u-desk-acct", true)
+    runtime.trackAnalyticsEvent.mockClear()
+    runtime.invoke
+      .mockResolvedValueOnce({ ownerUserId: "u-desk-acct", rootKeyId: ROOT_ID, rootPubKey: ROOT_PUB, isPrimary: true })
+      .mockRejectedValueOnce({
+        code: "active_account_required",
+        message: "active desktop account is required",
+      })
+    await expect(
+      deleteMachineReq("u-desk-acct", async () => ({ inventory: { rootKeyId: ROOT_ID } })),
+    ).rejects.toMatchObject({
+      code: "OWNER_SIGN_FAILED",
+      userFacing: true,
+      message: m.errors_ipc_active_account_required(),
+    })
+    expect(runtime.trackAnalyticsEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "owner_auth.desktop_ipc",
+        outcome: "error",
+        errorCode: "active_account_required",
+      }),
+    )
+  })
 })

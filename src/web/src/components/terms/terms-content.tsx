@@ -55,7 +55,7 @@ export function TermsContent({ className }: { className?: string }) {
             <a href="mailto:support@alook.ai" className={linkClass} translate="no">
               support@alook.ai
             </a>
-            {"."}
+            {m.common_sentence_period()}
           </p>
         </section>
       </div>

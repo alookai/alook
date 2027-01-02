@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 import {
   countHardcodedCopyInSource,
   findChineseGlossaryViolations,
+  findCjkTrailingAsciiPeriodViolations,
   findDoublePeriodViolations,
   scanHardcodedCopyInSource,
   scanParaglideUsageAndIsolationInSource,
@@ -576,5 +577,98 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
 
     expect(findDoublePeriodViolations("messages/en.json", "k", "Wait...")).toEqual([])
     expect(findDoublePeriodViolations("messages/en.json", "k", "Wait..")).toHaveLength(1)
+  })
+
+  it("blocks trailing ASCII periods in CJK catalogs and hardcoded terminal punctuation in localized JSX", () => {
+    for (const locale of ["zh-CN", "zh-TW", "ja"] as const) {
+      expect(
+        findCjkTrailingAsciiPeriodViolations(
+          `messages/${locale}.json`,
+          locale,
+          "common_bad",
+          "\u540c\u610f\u9690\u79c1\u653f\u7b56.",
+        ),
+      ).toHaveLength(1)
+      expect(
+        findCjkTrailingAsciiPeriodViolations(
+          `messages/${locale}.json`,
+          locale,
+          "common_ok_cjk",
+          "\u540c\u610f\u9690\u79c1\u653f\u7b56\u3002",
+        ),
+      ).toEqual([])
+      expect(
+        findCjkTrailingAsciiPeriodViolations(
+          `messages/${locale}.json`,
+          locale,
+          "common_ok_ellipsis",
+          "\u52a0\u8f7d\u4e2d...",
+        ),
+      ).toEqual([])
+      expect(
+        findCjkTrailingAsciiPeriodViolations(
+          `messages/${locale}.json`,
+          locale,
+          "common_ok_corp",
+          "\u00a9 2026 MEMODB PTE. LTD.",
+        ),
+      ).toEqual([])
+      expect(
+        findCjkTrailingAsciiPeriodViolations(
+          `messages/${locale}.json`,
+          locale,
+          "common_ok_cjk_corp",
+          "\u7531 Alook Inc.",
+        ),
+      ).toEqual([])
+    }
+    expect(
+      findCjkTrailingAsciiPeriodViolations("messages/ko.json", "ko", "common_ko", "\uc57d\uad00."),
+    ).toEqual([])
+    expect(
+      findCjkTrailingAsciiPeriodViolations("messages/en.json", "en", "common_en", "Privacy Policy."),
+    ).toEqual([])
+
+    const badExpr = scanParaglideUsageAndIsolationInSource(
+      "src/web/src/app/(auth)/sign-in/demo.tsx",
+      [
+        'import * as m from "#paraglide/messages"',
+        'export const C = () => (',
+        '  <p>{m.auth_terms_prefix()}<a href="/p">{m.legal_privacy_title()}</a>{"."}</p>',
+        ")",
+      ].join("\n"),
+    )
+    expect(badExpr.violations.some((v) => v.includes('hardcodes trailing ASCII punctuation {"."}'))).toBe(true)
+
+    const badQuestion = scanParaglideUsageAndIsolationInSource(
+      "src/web/src/components/home/demo.tsx",
+      [
+        'import * as m from "#paraglide/messages"',
+        "export const C = () => (",
+        "  <h2>{m.home_use_cases_heading_prefix()}<span>{m.home_use_cases_heading_accent()}</span>?</h2>",
+        ")",
+      ].join("\n"),
+    )
+    expect(badQuestion.violations.some((v) => v.includes('hardcodes trailing ASCII punctuation "?"'))).toBe(true)
+
+    const goodLocalized = scanParaglideUsageAndIsolationInSource(
+      "src/web/src/app/(auth)/sign-in/demo.tsx",
+      [
+        'import * as m from "#paraglide/messages"',
+        "export const C = () => (",
+        '  <p>{m.auth_terms_prefix()}<a href="/p">{m.legal_privacy_title()}</a>{m.common_sentence_period()}</p>',
+        ")",
+      ].join("\n"),
+    )
+    expect(goodLocalized.violations).toEqual([])
+
+    const toolsSeoExempt = scanParaglideUsageAndIsolationInSource(
+      "src/web/src/app/tools/demo/page.tsx",
+      [
+        'import { tools_guide_link_try_alook_free } from "#paraglide/messages/tools_guide_link_try_alook_free"',
+        'export const P = () => <p><a href="/">{tools_guide_link_try_alook_free()}</a>.</p>',
+      ].join("\n"),
+    )
+    expect(toolsSeoExempt.violations).toEqual([])
   })
 })

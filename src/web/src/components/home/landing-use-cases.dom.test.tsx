@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { aroundEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { setLocale } from "#paraglide/runtime"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { MAX_HOMEPAGE_USE_CASES, USE_CASE_BUBBLES, useCases } from "@/lib/usecases"
 import * as usecasesMod from "@/lib/usecases"
@@ -378,6 +379,31 @@ describe("LandingUseCases retro keyboard picker", () => {
       expect(screen.getByText("2 matches")).toBeVisible()
     } finally {
       spy.mockRestore()
+    }
+  })
+
+  it("renders locale-appropriate heading question mark across all 5 locales without doubled Japanese marks", () => {
+    try {
+      for (const [locale, expectedEnd] of [
+        ["en", "?"],
+        ["ko", "?"],
+        ["zh-CN", "\uff1f"],
+        ["zh-TW", "\uff1f"],
+        ["ja", "\uff1f"],
+      ] as const) {
+        setLocale(locale, { reload: false })
+        const view = render(<LandingUseCases isLoggedIn={false} />)
+        const headingText = screen.getByRole("heading", { level: 2 }).textContent ?? ""
+        expect(headingText.endsWith(expectedEnd), `${locale}: ${headingText}`).toBe(true)
+        expect(headingText).not.toContain("\uff1f?")
+        expect(headingText).not.toContain("\uff1f\uff1f")
+        if (expectedEnd === "\uff1f") {
+          expect(headingText.endsWith("?"), `${locale}: ${headingText}`).toBe(false)
+        }
+        view.unmount()
+      }
+    } finally {
+      setLocale("en", { reload: false })
     }
   })
 })

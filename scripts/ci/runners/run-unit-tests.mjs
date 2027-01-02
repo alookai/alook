@@ -60,6 +60,7 @@ export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
   "scripts/ci/contracts/shared-extensionless-import-contract.test.ts",
   "scripts/ci/contracts/soft-delete-message-fk-contract.test.ts",
   "scripts/ci/contracts/system-message-type-contract.test.ts",
+  "scripts/ci/contracts/tauri-ipc-error-parity-contract.test.ts",
   "scripts/ci/contracts/test-tamper-pattern-contract.test.ts",
   "scripts/ci/contracts/vitest-fake-timers-idb-contract.test.ts",
   "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",

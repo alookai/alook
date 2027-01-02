@@ -1,6 +1,6 @@
 use crate::owner_auth::{
-    enforce_device_capacity, is_primary_account, now_unix_ms, revoke_device_in_acct,
-    validate_device_label, validate_req_id, with_account_mut_opt,
+    enforce_device_capacity, is_primary_account, map_owner_auth_error, now_unix_ms,
+    revoke_device_in_acct, validate_device_label, validate_req_id, with_account_mut_opt,
 };
 use crate::owner_auth::owner_auth_bridge::send_bridge_request;
 use crate::owner_auth::owner_auth_crypto::{
@@ -32,7 +32,11 @@ impl<'a> CmdCtx<'a> {
     pub(super) fn guard(window: &'a WebviewWindow) -> Result<Self, String> {
         crate::native_command_guard::guard(window)?;
         let (owner_id, auth_gen) = crate::local_bridge::require_active_account_snapshot()?;
-        let dir = window.app_handle().path().app_data_dir().map_err(|e| format!("app data dir unavailable: {e}"))?;
+        let dir = window
+            .app_handle()
+            .path()
+            .app_data_dir()
+            .map_err(|e| format!("[data_dir_unavailable] app data dir unavailable: {e}"))?;
         Ok(Self { window, owner_id, dir, auth_gen })
     }
 
@@ -160,6 +164,14 @@ pub(crate) fn discard_qr_device_in(
 #[tauri::command]
 pub async fn owner_auth_stage_qr_device(
     window: WebviewWindow, device_pub_key: String, device_label: String,
+) -> Result<Value, crate::ipc_error::TauriCommandError> {
+    owner_auth_stage_qr_device_inner(window, device_pub_key, device_label)
+        .await
+        .map_err(|err| map_owner_auth_error(err, "ipc_failed"))
+}
+
+async fn owner_auth_stage_qr_device_inner(
+    window: WebviewWindow, device_pub_key: String, device_label: String,
 ) -> Result<Value, String> {
     let ctx = CmdCtx::guard(&window)?;
     decode_ed25519_pubkey(&device_pub_key)?;
@@ -177,7 +189,15 @@ pub async fn owner_auth_stage_qr_device(
 }
 
 #[tauri::command]
-pub async fn owner_auth_commit_qr_device(window: WebviewWindow, stage_id: String) -> Result<Value, String> {
+pub async fn owner_auth_commit_qr_device(
+    window: WebviewWindow, stage_id: String,
+) -> Result<Value, crate::ipc_error::TauriCommandError> {
+    owner_auth_commit_qr_device_inner(window, stage_id)
+        .await
+        .map_err(|err| map_owner_auth_error(err, "ipc_failed"))
+}
+
+async fn owner_auth_commit_qr_device_inner(window: WebviewWindow, stage_id: String) -> Result<Value, String> {
     let ctx = CmdCtx::guard(&window)?;
     let ok = ctx.run_blocking(move |d, o| {
         commit_qr_device_in(&d, &o, &stage_id, default_key_store(), now_unix_ms())
@@ -186,7 +206,15 @@ pub async fn owner_auth_commit_qr_device(window: WebviewWindow, stage_id: String
 }
 
 #[tauri::command]
-pub async fn owner_auth_discard_qr_device(window: WebviewWindow, stage_id: String) -> Result<Value, String> {
+pub async fn owner_auth_discard_qr_device(
+    window: WebviewWindow, stage_id: String,
+) -> Result<Value, crate::ipc_error::TauriCommandError> {
+    owner_auth_discard_qr_device_inner(window, stage_id)
+        .await
+        .map_err(|err| map_owner_auth_error(err, "ipc_failed"))
+}
+
+async fn owner_auth_discard_qr_device_inner(window: WebviewWindow, stage_id: String) -> Result<Value, String> {
     let ctx = CmdCtx::guard(&window)?;
     let revoked_crl = ctx.run_blocking(move |d, o| {
         discard_qr_device_in(&d, &o, &stage_id, default_key_store(), now_unix_ms())

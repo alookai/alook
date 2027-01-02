@@ -470,7 +470,7 @@ export function ClaudeContextCalculatorWorkbench() {
                 <Link href="/tools/ai-agent-cost-calculator" className={TOOL_BRIDGE_LINK_CLASS}>
                   {m.campaign_ai_team_chat_pillar_rel_4_title()}
                 </Link>
-                {"."}
+                {m.common_sentence_period()}
               </p>
             </ToolStep>
           </ToolSteps>
