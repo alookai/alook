@@ -101,6 +101,7 @@ export interface ImConnectorManagerOpts {
   onEmailConnectResult?: (frame: EmailConnectResultFrame) => void;
   onEmailApproveSendResult?: (frame: EmailApproveSendResultFrame) => void;
   onDeliverImEvent: (botId: string, promptLine: string) => Promise<void>;
+  canDeliverEmailInbound?: (botId: string) => boolean;
   onReportDelivery: (report: DaemonImDeliveryReport) => Promise<void>;
   fetchImpl?: typeof fetch;
   qrPollIntervalMs?: number;
@@ -195,6 +196,9 @@ export class ImConnectorManager {
           });
         },
         onStatus: (frame) => this.opts.onStatus(frame),
+        ...(this.opts.canDeliverEmailInbound
+          ? { canDeliverInbound: () => this.opts.canDeliverEmailInbound!(config.botId) }
+          : {}),
         refreshGmailOAuth: this.opts.refreshGmailOAuth,
         gmailApiBaseUrl: this.opts.gmailApiBaseUrl,
         imapTestTransport: this.opts.gmailImapTestTransport,

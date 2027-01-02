@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonImDeliveryReport, ImStatusFrame } from "../server/contract.js";
 import { ImConnectorManager } from "./im-connector-manager.js";
+import { EmailStore } from "./email/email-store.js";
+import { WakeCooldownController } from "../daemon/wake-cooldown.js";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import {
   WeChatIlinkAdapter,
   decryptIlinkMedia,
@@ -915,5 +918,148 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
       status: "dispatched",
       lastError: "partial_attachments_failed: 1/2",
     });
+  });
+
+  it("gates Gmail pollOnce before polling during cooldown with zero cursor loss and drains after clear", async () => {
+    const ops: DaemonOpEvent[] = [];
+    const delivered: Array<{ botId: string; line: string }> = [];
+    const cooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "claude", accountId: "acc_1", hasCustomEndpoint: false }),
+      onOpTelemetry: (ev) => ops.push(ev),
+    });
+
+    const server = await import("node:http").then(async ({ createServer }) => {
+      let restCalls = 0;
+      const rawEmail = [
+        "From: Boss <boss@example.com>",
+        "To: owner@gmail.com",
+        "Subject: Cooldown Drain Test",
+        "Message-ID: <msg-cd-1@example.com>",
+        "Authentication-Results: mx.google.com; dkim=pass header.d=example.com; spf=pass",
+        "Date: Thu, 02 Jan 2027 02:00:00 +0000",
+        "Content-Type: text/plain; charset=utf-8",
+        "",
+        "Hello after cooldown!",
+      ].join("\r\n");
+      const rawB64 = Buffer.from(rawEmail, "utf8").toString("base64url");
+      const srv = createServer((req, res) => {
+        restCalls += 1;
+        const url = new URL(req.url ?? "/", "http://127.0.0.1");
+        res.setHeader("content-type", "application/json");
+        if (url.pathname.endsWith("/labels")) {
+          res.end(JSON.stringify({ labels: [{ id: "INBOX", name: "INBOX" }] }));
+          return;
+        }
+        if (url.pathname.endsWith("/history")) {
+          res.end(JSON.stringify({
+            historyId: "200",
+            history: [{ messagesAdded: [{ message: { id: "m_cd_1", labelIds: ["INBOX"] } }] }],
+          }));
+          return;
+        }
+        if (url.pathname.endsWith("/messages/m_cd_1")) {
+          if (url.searchParams.get("format") === "metadata") {
+            res.end(JSON.stringify({
+              id: "m_cd_1",
+              threadId: "th_cd_1",
+              sizeEstimate: rawEmail.length,
+              payload: {
+                headers: [
+                  { name: "From", value: "Boss <boss@example.com>" },
+                  { name: "To", value: "owner@gmail.com" },
+                  { name: "Subject", value: "Cooldown Drain Test" },
+                  {
+                    name: "Authentication-Results",
+                    value: "mx.google.com; dkim=pass header.d=example.com; spf=pass",
+                  },
+                ],
+              },
+            }));
+            return;
+          }
+          res.end(JSON.stringify({ id: "m_cd_1", threadId: "th_cd_1", raw: rawB64 }));
+          return;
+        }
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: "not found" }));
+      });
+      await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      return {
+        url: `http://127.0.0.1:${port}`,
+        getRestCalls: () => restCalls,
+        close: () => new Promise<void>((r) => srv.close(() => r())),
+      };
+    });
+
+    try {
+      const store = new EmailStore(rootDir, "bot_1", "tr_gm_cd");
+      store.saveOAuthCredentials("owner@gmail.com", "rt_cd_1", [
+        "https://www.googleapis.com/auth/gmail.readonly",
+      ]);
+      store.saveHistoryCursor("100");
+
+      const manager = new ImConnectorManager({
+        stateRootDir: rootDir,
+        onStatus: () => {},
+        onDeliverImEvent: async (botId, line) => {
+          delivered.push({ botId, line });
+        },
+        onReportDelivery: async () => {},
+        canDeliverEmailInbound: (botId) => cooldown.canRunBackgroundWake(botId, "gmail_inbound"),
+        refreshGmailOAuth: async () => ({
+          ok: true,
+          accessToken: "at_cd_1",
+          expiresAtMs: Date.now() + 3600_000,
+        }),
+        gmailApiBaseUrl: server.url,
+        disableEmailBackgroundLoop: true,
+        onOpTelemetry: (ev) => ops.push(ev),
+      });
+      manager.syncTriggers([
+        makeTrigger({
+          triggerId: "tr_gm_cd",
+          botId: "bot_1",
+          provider: "gmail",
+          name: "Gmail Cooldown",
+          allowedSenders: ["boss@example.com"],
+        }),
+      ]);
+      const connector = manager.resolveGmailConnector("bot_1", { account: "owner@gmail.com" })!;
+
+      // Arm cooldown -> pollOnce must skip before any REST call, cursor advance, or error telemetry.
+      cooldown.observeRuntimeError({
+        agentId: "bot_1",
+        backendId: "claude",
+        code: "claude.usage_limit_exceeded",
+        message: "Usage limit exceeded",
+      });
+      expect(await connector.pollOnce()).toEqual({ reanchored: false, delivered: 0, blocked: 0 });
+      expect(server.getRestCalls()).toBe(0);
+      expect(store.loadHistoryCursor()?.historyId).toBe("100");
+      expect(connector.getAccountSummary().status).toBe("connected");
+      expect(delivered).toHaveLength(0);
+      expect(ops.filter((e) => e.name === "daemon.im" && e.outcome === "error")).toHaveLength(0);
+      expect(ops).toContainEqual(expect.objectContaining({
+        name: "daemon.wake_cooldown",
+        surface: "gmail_inbound",
+        target: "usage_limit",
+        outcome: "cancelled",
+        errorCode: "usage_limit",
+      }));
+
+      // Clear cooldown -> next pollOnce drains the unread email cleanly and advances cursor.
+      cooldown.observeTurnSuccess("bot_1");
+      expect(await connector.pollOnce()).toEqual({ reanchored: false, delivered: 1, blocked: 0 });
+      expect(server.getRestCalls()).toBeGreaterThan(0);
+      expect(store.loadHistoryCursor()?.historyId).toBe("200");
+      expect(delivered).toHaveLength(1);
+      expect(delivered[0]!.botId).toBe("bot_1");
+      expect(delivered[0]!.line).toContain("Cooldown Drain Test");
+      manager.stopAll();
+    } finally {
+      await server.close();
+    }
   });
 });
