@@ -260,9 +260,25 @@ describe("CursorDriver persistent ACP transport", () => {
     }));
   });
 
-  it("keeps runtime health healthy when ACP catalog discovery fails", async () => {
+  it("keeps runtime health healthy when ACP catalog discovery fails and attaches modelDiscoveryError", async () => {
     await expect(new CursorDriver(async () => { throw new Error("ETIMEDOUT"); }).probe(process.execPath))
-      .resolves.toMatchObject({ status: "healthy", reasoning: undefined });
+      .resolves.toMatchObject({
+        status: "healthy",
+        reasoning: undefined,
+        modelDiscoveryError: {
+          reason: "timeout",
+          code: "cursor_model_probe_timeout",
+        },
+      });
+    await expect(new CursorDriver(async () => undefined).probe(process.execPath))
+      .resolves.toMatchObject({
+        status: "healthy",
+        reasoning: undefined,
+        modelDiscoveryError: {
+          reason: "parse_empty",
+          code: "cursor_model_catalog_empty",
+        },
+      });
   });
 
   it("spawns cursor-agent acp once with piped stdin and performs the strict handshake before prompt", async () => {

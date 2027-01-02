@@ -4,6 +4,7 @@ import type {
 } from "../../internal/adapter.js";
 import type {
   AgentDriverError,
+  ModelDiscoveryError,
   RuntimeReasoningCatalog,
   RuntimeSettingsUpdate,
   RuntimeSettingsUpdateResult,
@@ -22,12 +23,17 @@ import {
 } from "./launch.js";
 import { ClaudeEventNormalizer } from "./normalizer.js";
 import {
+  classifyCommandOutputProbeError,
+  computeRemainingModelDiscoveryTimeoutMs,
+} from "../../internal/model-discovery-error.js";
+import {
   probeCommandOutputAsync,
   probeCommandVersionAsync,
   resolveClaudeCommand,
   resolveSpawnSpec,
   SAFE_EFFORT_ARG_RE,
   SAFE_MODEL_ARG_RE,
+  type ProbeDeps,
 } from "../../internal/probe.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
@@ -96,10 +102,20 @@ function buildClaudeModelCatalog(
 
 async function probeClaudeEffortOptions(
   command: string,
-): Promise<readonly { readonly value: string }[]> {
-  const helpResult = await probeCommandOutputAsync(command, ["--help"]);
-  if (!helpResult.ok) return [];
-  return parseClaudeEffortOptions(helpResult.output);
+  platform: NodeJS.Platform,
+  deps: ProbeDeps,
+): Promise<{
+  readonly efforts: readonly { readonly value: string }[];
+  readonly modelDiscoveryError?: ModelDiscoveryError;
+}> {
+  const helpResult = await probeCommandOutputAsync(command, ["--help"], platform, deps);
+  if (!helpResult.ok) {
+    return {
+      efforts: [],
+      modelDiscoveryError: classifyCommandOutputProbeError("claude_effort", helpResult.error),
+    };
+  }
+  return { efforts: parseClaudeEffortOptions(helpResult.output) };
 }
 
 export class ClaudeDriver implements BackendAdapter {
@@ -157,11 +173,13 @@ export class ClaudeDriver implements BackendAdapter {
     includeModels = true,
     options?: { readonly env?: Readonly<Record<string, string | undefined>> },
   ): Promise<ProbeResult> {
+    const startedAt = Date.now();
+    const env = options?.env as NodeJS.ProcessEnv | undefined;
     const resolvedCommand = command?.trim()
-      || (options?.env ? resolveClaudeCommand({ env: options.env as NodeJS.ProcessEnv }) : resolveClaudeCommand());
+      || (env ? resolveClaudeCommand({ env }) : resolveClaudeCommand());
     if (!resolvedCommand) return { status: "unhealthy", lastError: "not_on_path" };
-    const versionResult = options?.env
-      ? await probeCommandVersionAsync(resolvedCommand, [], { baseEnv: options.env as NodeJS.ProcessEnv })
+    const versionResult = env
+      ? await probeCommandVersionAsync(resolvedCommand, [], { env, baseEnv: env })
       : await probeCommandVersionAsync(resolvedCommand);
     if (!versionResult.ok) {
       return {
@@ -180,8 +198,20 @@ export class ClaudeDriver implements BackendAdapter {
     }
     const base: ProbeResult = { status: "healthy", version: versionResult.version };
     if (!includeModels) return base;
-    const efforts = await probeClaudeEffortOptions(resolvedCommand);
-    return { ...base, reasoning: buildClaudeModelCatalog(efforts) };
+    const helpDeps: ProbeDeps = {
+      timeoutMs: computeRemainingModelDiscoveryTimeoutMs(startedAt, this.platform),
+      ...(env ? { env, baseEnv: env } : {}),
+    };
+    const { efforts, modelDiscoveryError } = await probeClaudeEffortOptions(
+      resolvedCommand,
+      this.platform,
+      helpDeps,
+    );
+    return {
+      ...base,
+      reasoning: buildClaudeModelCatalog(efforts),
+      ...(modelDiscoveryError ? { modelDiscoveryError } : {}),
+    };
   }
 
   async openLane(ctx: AdapterLaunchContext, options?: RuntimeLaneOpenOptions): Promise<RuntimeLane> {

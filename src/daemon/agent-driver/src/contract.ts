@@ -751,12 +751,29 @@ export type RecentContextDiscoveryResult =
   | ({ readonly ok: true } & RecentContextDiscoveryData)
   | { readonly ok: false; readonly error: AgentDriverError };
 
+export type ModelDiscoveryFailureReason =
+  | "timeout"
+  | "exit_nonzero"
+  | "spawn_error"
+  | "output_limit"
+  | "parse_empty"
+  | "protocol_error"
+  | "auth_required"
+  | "probe_failed";
+
+export interface ModelDiscoveryError {
+  readonly reason: ModelDiscoveryFailureReason;
+  readonly code: string;
+  readonly message: string;
+}
+
 export type BackendProbe<Capabilities> =
   | {
       readonly status: "healthy";
       readonly version?: string;
       readonly capabilities: Capabilities;
       readonly reasoning?: RuntimeReasoningCatalog;
+      readonly modelDiscoveryError?: ModelDiscoveryError;
       readonly installMethod?: BackendInstallMethod;
       readonly updateCapability?: BackendUpdateCapability;
     }

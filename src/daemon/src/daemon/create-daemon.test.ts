@@ -6909,6 +6909,52 @@ describe("local triggers daemon lifecycle wiring", () => {
       });
       expect(discoverModels).toHaveBeenCalledExactlyOnceWith("opencode");
     });
+
+    const recordedOps: Array<{ name: string; target?: string; outcome?: string; errorCode?: string }> = [];
+    const origRecord = OpTelemetryBuffer.prototype.record;
+    const recordSpy = vi.spyOn(OpTelemetryBuffer.prototype, "record").mockImplementation(function (
+      this: OpTelemetryBuffer,
+      ev,
+    ) {
+      recordedOps.push({
+        name: ev.name,
+        target: ev.target,
+        outcome: ev.outcome,
+        errorCode: ev.errorCode,
+      });
+      return origRecord.call(this, ev);
+    });
+    try {
+      await withDaemon({
+        machineKey: "cmk_opencode_telemetry",
+        machineId: "cm_opencode_telemetry",
+        minimal: true,
+        runtimeReport: [{ id: "opencode", status: "healthy", version: "1.4.0" }],
+        discoverModels: vi.fn(async () => ({
+          status: "healthy" as const,
+          version: "1.4.0",
+          capabilities: probeCapabilities,
+          reasoning: opencodeCatalog,
+        })),
+      }, async ({ frames }) => {
+        await vi.waitFor(() => {
+          const readyFrames = frames().filter((f) => f.type === "ready") as Array<{
+            runtimeReport?: Array<{ id: string; reasoning?: typeof opencodeCatalog }>;
+          }>;
+          expect(readyFrames.some((f) =>
+            f.runtimeReport?.some((r) => r.id === "opencode" && r.reasoning?.models?.length === 1),
+          )).toBe(true);
+        });
+      });
+      expect(recordedOps).toContainEqual({
+        name: "daemon.model_discovery",
+        target: "opencode",
+        outcome: "ok",
+        errorCode: undefined,
+      });
+    } finally {
+      recordSpy.mockRestore();
+    }
   });
 
   it("reports live auto-update busyness, operational activity, and op telemetry flush", async () => {

@@ -9,6 +9,7 @@ import {
 import {
   parseCursorAcpModelCatalog,
   probeCursorAcpCatalog,
+  probeCursorAcpCatalogWithResult,
 } from "./catalog-probe.js";
 
 function fakeProcess(onMessage: (process: FakeProcess, message: Record<string, unknown>) => void): FakeProcess {
@@ -297,4 +298,134 @@ it.each([false, true])("waits for catalog cleanup and discards otherwise valid o
   if (failCleanup) await expect(pending).resolves.toBeUndefined();
   else await expect(pending).resolves.toMatchObject({ models: [{ id: "live-model" }] });
   expect(cleanup).toHaveBeenCalledOnce();
+});
+
+describe("probeCursorAcpCatalogWithResult error classification and deadlines", () => {
+  it.each([
+    ["linux", 12_000],
+    ["win32", 30_000],
+  ] as const)(
+    "uses %s default deadline (%dms) and classifies timeout explicitly",
+    async (platform, timeoutMs) => {
+      vi.useFakeTimers();
+      const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+      try {
+        let settled = false;
+        const pending = probeCursorAcpCatalogWithResult(undefined, {
+          cwd: "/safe/workspace",
+          spawn: () => fakeProcess(() => {}),
+          cleanup: async () => {},
+        }).then((value) => {
+          settled = true;
+          return value;
+        });
+        await vi.advanceTimersByTimeAsync(timeoutMs - 1);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        const res = await pending;
+        expect(res.reasoning).toBeUndefined();
+        expect(res).toMatchObject({
+          modelDiscoveryError: {
+            reason: "timeout",
+            code: "cursor_model_probe_timeout",
+          },
+        });
+      } finally {
+        platformSpy.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it(
+    "classifies authenticate failure as auth_required, empty as parse_empty, and spawn/protocol/output_limit errors",
+    async () => {
+    const authFail = fakeProcess((proc, msg) => {
+      if (msg.method === "initialize") {
+        respond(proc, msg, { protocolVersion: 1, authMethods: [{ id: "cursor_login" }] });
+      } else if (msg.method === "authenticate") {
+        const errorFrame = JSON.stringify({
+          jsonrpc: "2.0",
+          id: msg.id,
+          error: { code: 401, message: "secret token" },
+        });
+        proc.stdout.write(`${errorFrame}\n`);
+      }
+    });
+    const authRes = await probeCursorAcpCatalogWithResult(undefined, {
+      cwd: "/safe/workspace",
+      spawn: () => authFail,
+      cleanup: async () => {},
+      timeoutMs: 50,
+    });
+    expect(authRes).toMatchObject({
+      modelDiscoveryError: {
+        reason: "auth_required",
+        code: "cursor_model_probe_auth_required",
+      },
+    });
+    expect(authRes.modelDiscoveryError?.message).not.toContain("secret token");
+
+    const emptyCatalog = fakeProcess((proc, msg) => {
+      if (msg.method === "initialize") {
+        respond(proc, msg, { protocolVersion: 1, authMethods: [{ id: "cursor_login" }] });
+      } else if (msg.method === "authenticate") {
+        respond(proc, msg, null);
+      } else if (msg.method === "session/new") {
+        respond(proc, msg, { sessionId: "empty", configOptions: [] });
+      }
+    });
+    await expect(probeCursorAcpCatalogWithResult(undefined, {
+      cwd: "/safe/workspace",
+      spawn: () => emptyCatalog,
+      cleanup: async () => {},
+      timeoutMs: 50,
+    })).resolves.toMatchObject({
+      modelDiscoveryError: {
+        reason: "parse_empty",
+        code: "cursor_model_catalog_empty",
+      },
+    });
+
+    await expect(probeCursorAcpCatalogWithResult(undefined, {
+      cwd: "/safe/workspace",
+      spawn: () => { throw new Error("ENOENT"); },
+    })).resolves.toMatchObject({
+      modelDiscoveryError: {
+        reason: "spawn_error",
+        code: "cursor_model_probe_spawn_error",
+      },
+    });
+
+    const oversized = fakeProcess((proc) => proc.stdout.write("x".repeat(65)));
+    await expect(probeCursorAcpCatalogWithResult(undefined, {
+      cwd: "/safe/workspace",
+      spawn: () => oversized,
+      cleanup: async () => {},
+      timeoutMs: 50,
+      outputMaxBytes: 64,
+    })).resolves.toMatchObject({
+      modelDiscoveryError: {
+        reason: "output_limit",
+        code: "cursor_model_probe_output_limit",
+      },
+    });
+
+    const noResult = fakeProcess((proc, msg) => {
+      if (msg.method === "initialize") {
+        proc.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id })}\n`);
+      }
+    });
+    await expect(probeCursorAcpCatalogWithResult(undefined, {
+      cwd: "/safe/workspace",
+      spawn: () => noResult,
+      cleanup: async () => {},
+      timeoutMs: 50,
+    })).resolves.toMatchObject({
+      modelDiscoveryError: {
+        reason: "protocol_error",
+        code: "cursor_model_probe_protocol_error",
+      },
+    });
+  });
 });

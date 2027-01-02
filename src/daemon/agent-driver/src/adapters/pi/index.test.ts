@@ -126,8 +126,16 @@ describe("PiDriver startup model catalog", () => {
       ModelRegistry: { create: () => { throw new Error("registry failed"); } },
     }) as unknown as PiSdkModule;
 
-    expect(await new PiDriver(undefined, loadSdk, () => "0.80.3").probe())
-      .toEqual({ status: "healthy", version: "0.80.3", reasoning: undefined });
+    expect(await new PiDriver(undefined, loadSdk, () => "0.80.3").probe()).toEqual({
+      status: "healthy",
+      version: "0.80.3",
+      reasoning: undefined,
+      modelDiscoveryError: {
+        reason: "probe_failed",
+        code: "pi_model_probe_failed",
+        message: "Couldn't load models for this AI agent.",
+      },
+    });
   });
 
   it("keeps runtime health healthy when SDK catalog discovery fails", async () => {
@@ -136,7 +144,16 @@ describe("PiDriver startup model catalog", () => {
       async () => { throw new Error("catalog failed"); },
       () => "1.2.3",
     ).probe();
-    expect(result).toEqual({ status: "healthy", version: "1.2.3", reasoning: undefined });
+    expect(result).toEqual({
+      status: "healthy",
+      version: "1.2.3",
+      reasoning: undefined,
+      modelDiscoveryError: {
+        reason: "probe_failed",
+        code: "pi_model_probe_failed",
+        message: "Couldn't load models for this AI agent.",
+      },
+    });
   });
 
   it("keeps the existing health policy when native model runtime creation fails", async () => {
@@ -146,28 +163,148 @@ describe("PiDriver startup model catalog", () => {
     const result = await new PiDriver(undefined, loadSdk, () => "1.2.3").probe();
 
     expect(create).toHaveBeenCalledOnce();
-    expect(result).toEqual({ status: "healthy", version: "1.2.3", reasoning: undefined });
+    expect(result).toEqual({
+      status: "healthy",
+      version: "1.2.3",
+      reasoning: undefined,
+      modelDiscoveryError: {
+        reason: "probe_failed",
+        code: "pi_model_probe_failed",
+        message: "Couldn't load models for this AI agent.",
+      },
+    });
   });
 
-  it("keeps runtime health healthy when SDK catalog discovery times out", async () => {
-    vi.useFakeTimers();
-    try {
-      const result = new PiDriver(
-        undefined,
-        () => new Promise<PiSdkModule>(() => {}),
-        () => "1.2.3",
-      ).probe();
+  it.each([
+    ["linux", 12_000],
+    ["win32", 30_000],
+  ] as const)(
+    "keeps runtime health healthy and reports timeout when SDK catalog discovery times out on %s after %dms",
+    async (platform, timeoutMs) => {
+      vi.useFakeTimers();
+      const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+      try {
+        let settled = false;
+        const result = new PiDriver(
+          undefined,
+          () => new Promise<PiSdkModule>(() => {}),
+          () => "1.2.3",
+        ).probe().then((value) => {
+          settled = true;
+          return value;
+        });
 
-      await vi.advanceTimersByTimeAsync(5_000);
-      await expect(result).resolves.toEqual({
-        status: "healthy",
-        version: "1.2.3",
-        reasoning: undefined,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+        await vi.advanceTimersByTimeAsync(timeoutMs - 1);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(result).resolves.toEqual({
+          status: "healthy",
+          version: "1.2.3",
+          reasoning: undefined,
+          modelDiscoveryError: {
+            reason: "timeout",
+            code: "pi_model_probe_timeout",
+            message: "Model discovery timed out; retry the request.",
+          },
+        });
+      } finally {
+        platformSpy.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("reports parse_empty when Pi SDK returns zero available models", async () => {
+    const result = await new PiDriver(undefined, loader(() => []), () => "1.2.3").probe();
+    expect(result).toEqual({
+      status: "healthy",
+      version: "1.2.3",
+      reasoning: undefined,
+      modelDiscoveryError: {
+        reason: "parse_empty",
+        code: "pi_model_catalog_empty",
+        message: "No models were returned by the runtime.",
+      },
+    });
   });
+
+  it.skipIf(process.platform === "win32")(
+    "classifies Pi subprocess probe failures (missing entry, exit_nonzero, parse_empty, output_limit)",
+    async () => {
+      // Missing entry path -> spawn_error
+      vi.stubEnv("PATH", path.join(tmpDir, "empty-bin"));
+      try {
+        expect(await new PiDriver(undefined, undefined, () => "9.9.9").probe()).toMatchObject({
+          status: "healthy",
+          reasoning: undefined,
+          modelDiscoveryError: {
+            reason: "spawn_error",
+            code: "pi_model_probe_spawn_error",
+          },
+        });
+
+        const fakeBinDir = path.join(tmpDir, "sub-bin");
+        const pkgDir = path.join(tmpDir, "node_modules", "@earendil-works", "pi-coding-agent");
+        fs.mkdirSync(fakeBinDir, { recursive: true });
+        fs.mkdirSync(pkgDir, { recursive: true });
+        fs.writeFileSync(path.join(fakeBinDir, "pi"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        fs.writeFileSync(
+          path.join(pkgDir, "package.json"),
+          JSON.stringify({
+            name: "@earendil-works/pi-coding-agent",
+            version: "9.9.9",
+            type: "module",
+            exports: { ".": { import: "./index.mjs" } },
+          }),
+        );
+        vi.stubEnv("PATH", `${fakeBinDir}:${process.env.PATH ?? ""}`);
+
+        // Non-zero exit
+        fs.writeFileSync(path.join(pkgDir, "index.mjs"), "process.exit(2);\n");
+        expect(await new PiDriver(undefined, undefined, () => "9.9.9").probe()).toMatchObject({
+          status: "healthy",
+          reasoning: undefined,
+          modelDiscoveryError: {
+            reason: "exit_nonzero",
+            code: "pi_model_probe_exit_nonzero",
+          },
+        });
+
+        // Exit 0 with empty array -> parse_empty
+        fs.writeFileSync(
+          path.join(pkgDir, "index.mjs"),
+          "export const ModelRuntime = { create: async () => ({ getAvailable: async () => [] }) };\n",
+        );
+        expect(await new PiDriver(undefined, undefined, () => "9.9.9").probe()).toMatchObject({
+          status: "healthy",
+          reasoning: undefined,
+          modelDiscoveryError: {
+            reason: "parse_empty",
+            code: "pi_model_catalog_empty",
+          },
+        });
+
+        // Oversized stdout -> output_limit
+        fs.writeFileSync(
+          path.join(pkgDir, "index.mjs"),
+          [
+            "process.stdout.write('x'.repeat(1_050_000));",
+            "export const ModelRuntime = { create: async () => ({ getAvailable: async () => [] }) };",
+          ].join("\n"),
+        );
+        expect(await new PiDriver(undefined, undefined, () => "9.9.9").probe()).toMatchObject({
+          status: "healthy",
+          reasoning: undefined,
+          modelDiscoveryError: {
+            reason: "output_limit",
+            code: "pi_model_probe_output_limit",
+          },
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   it.skipIf(process.platform === "win32")("probes Pi SDK models out-of-process with scrubbed env and never imports third-party JS in-process (RedTeam P0-2)", async () => {
     const fakeBinDir = path.join(tmpDir, "bin");
