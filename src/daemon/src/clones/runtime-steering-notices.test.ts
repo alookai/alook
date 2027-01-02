@@ -777,6 +777,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       );
       sessions[0]!.emit({ type: "turn_started" });
       sessions[0]!.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(runtime.hasWorkingClones("bot-1")).toBe(false));
 
       // 4. Hibernated duplicate wake <= admittedSeq (#2) does NOT cold-spawn (P1-2)
       await runtime.hibernateAgentClones("bot-1");

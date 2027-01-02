@@ -880,8 +880,10 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     const mainApi3 = apiFor(sessions[4]!);
     expect(await hasMember(cloneHandle, mainApi3)).toBe(true);
 
-    // Main's idle local wake already auto-acked, so wake hibernated clone1 directly -> resumes with gpt-5.4!
-    expect(/\[ack:(l[0-9a-f]{3})\]/.exec(mainSession.sentPrompts.at(-1)!)).toBeNull();
+    // Main idle wake retains [ack:lxxx] until explicitly acked (C-P0-3), then wakes hibernated clone1 on gpt-5.4!
+    const mainIdleBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(mainSession.sentPrompts.at(-1)!)?.[1] ?? null;
+    expect(mainIdleBeacon).not.toBeNull();
+    await mainApi3.inboxPull({ agentId: "", ack: mainIdleBeacon! });
     const resumedSameBackend = await wakeAndAssertClone(mainApi3, 6, {
       backend: "codex",
       model: "gpt-5.4",
@@ -1497,14 +1499,16 @@ describe("createDaemon — merge local clones working status and token usage int
     expect(sB1.stopped).toBe(false);
     expectBothStateFiles();
 
-    // 8. onBotCommand("model_switch") hibernates live Clone B while preserving BOTH clones + .alook/ + resumable sessions
+    // 8. onBotCommand("model_switch") defers working Clone B until turn boundary (C-P1-1), then converges to gpt-5.4!
     await manager.switchModel("bot-parent", {
       runtimeConfig: namedCfg("codex-cli", "gpt-5.4", 2),
       launchId: "ms-1",
       rewakePrompt: "model switched",
     });
     await daemonLocalClones.onBotCommand("bot-parent", "model_switch");
-    expect(sB1.stopped).toBe(true);
+    expect(sB1.stopped).toBe(false);
+    sB1.finishTurn();
+    await vi.waitFor(() => expect(sB1.stopped).toBe(true));
     expect(localClones.hasWorkingClones("bot-parent")).toBe(false);
     expect(localClones.store.listClones("bot-parent")).toHaveLength(2);
     expectBothStateFiles();
@@ -1600,7 +1604,7 @@ describe("createDaemon — merge local clones working status and token usage int
       "@HelperBot#0001 critical report must survive cold-spawn crash",
     ]);
 
-    // 2. Live warm-idle main (status === "running" && !turnActive) -> autoAck: true (no beacon)
+    // 2. Live warm-idle main (status === "running" && !turnActive) also retains [ack:lxxx] on enqueue (C-P0-3)
     failParentOpen = false;
     manager.deliver("bot-cold", { id: "warmup-1", text: "warmup" });
     await vi.waitFor(() => expect(parentSessions).toHaveLength(1));
@@ -1611,7 +1615,10 @@ describe("createDaemon — merge local clones working status and token usage int
     sendFromClone("@HelperBot#0001 warm-idle report");
     await vi.waitFor(() => expect(parentSessions[0]!.sentPrompts).toHaveLength(2));
     expect(parentSessions[0]!.sentPrompts[1]).toContain("warm-idle report");
-    expect(/\[ack:(l[0-9a-f]{3})\]/.exec(parentSessions[0]!.sentPrompts[1]!)).toBeNull();
+    const warmBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(parentSessions[0]!.sentPrompts[1]!)?.[1] ?? null;
+    expect(warmBeacon).not.toBeNull();
+    expect(runtime.store.checkAlignment("bot-cold", "HelperBot#0001", null, true).blocked).toBe(true);
+    runtime.pullInbox("bot-cold", { isMain: true }, { ack: warmBeacon! });
     expect(runtime.store.checkAlignment("bot-cold", "HelperBot#0001", null, true).blocked).toBe(false);
   });
 
@@ -1712,7 +1719,7 @@ describe("createDaemon — merge local clones working status and token usage int
       },
     });
     const {
-      sessions, parentSession, sendLocal, dispatchToClone, activityFrames,
+      sessions, parentSession, dispatchToClone, activityFrames,
       pushFrame, pushWake, proxyJson, createClone, recoverClone,
     } = env;
     parentSession.finishTurn();
@@ -1814,8 +1821,18 @@ describe("createDaemon — merge local clones working status and token usage int
     });
 
     // Lazy wake of hibernated cross2 while codex-cli is unhealthy fails closed (0 fallback clone sessions opened!)
+    const failNoticeBeacon = await vi.waitFor(() => {
+      const m = /\[ack:(l[0-9a-f]{3})\]/.exec(resumedParent.sentPrompts.at(-1) ?? "");
+      expect(m?.[1]).toBeTruthy();
+      return m![1]!;
+    });
     const cloneSessionsBeforeWake = sessions.filter((s) => s.isClone).length;
-    await sendLocal("/.local/clones", `@${cross2.handle} wake while unhealthy`);
+    await env.parentApi.send({
+      agentId: "",
+      channel: "/.local/clones",
+      content: { text: `@${cross2.handle} wake while unhealthy` },
+      ack: failNoticeBeacon,
+    });
     await vi.waitFor(async () => {
       const history = await proxyJson<{ items: Array<{ content: { text: string } }> }>(
         `clones/messages?ref=${encodeURIComponent("/.local/clones")}&limit=10`,

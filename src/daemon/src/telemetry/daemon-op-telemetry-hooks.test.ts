@@ -776,6 +776,7 @@ describe("Track 3 daemon op telemetry hooks", () => {
 
       // Hibernate, then wake on message -> cold TTFT includes 120ms spawn.
       await runtime.hibernateAgentClones("bot_j23");
+      runtime.pullInbox("bot_j23", { isMain: true });
       runtime.sendMessage("bot_j23", { isMain: true }, { threadSeq: null, text: `@${created.handle} cold wake` });
       await vi.advanceTimersByTimeAsync(150);
       const coldClone = cloneFakes[1]!;

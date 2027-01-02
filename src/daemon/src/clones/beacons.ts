@@ -14,6 +14,49 @@ export interface LocalBeaconEntry {
   cursors: Map<number | null, number>;
 }
 
+export interface CloudUnreadEntry {
+  channelId: string;
+  channel: string;
+  latestSeq: number;
+  admittedSeq: number;
+  confirmedSeq: number;
+  time: string;
+}
+
+export function settleCloudUnreadInMap(
+  cloudUnread: Map<string, CloudUnreadEntry>,
+  mKey: string,
+  outcome: "confirm" | "rollback",
+): boolean {
+  const cloud = cloudUnread.get(mKey);
+  if (!cloud) return false;
+  if (outcome === "confirm") {
+    cloud.confirmedSeq = Math.max(cloud.confirmedSeq, cloud.admittedSeq);
+    return false;
+  }
+  if (cloud.admittedSeq <= cloud.confirmedSeq) return false;
+  cloud.admittedSeq = cloud.confirmedSeq;
+  return cloud.latestSeq > cloud.admittedSeq;
+}
+
+export function revertMemberDeliveredToCursors(
+  deliveredSeqs: Map<string, number>,
+  cursors: ReadonlyMap<string, number>,
+  mKey: string,
+): boolean {
+  const prefix = `${mKey}::`;
+  let reverted = false;
+  for (const [cKey, seq] of [...deliveredSeqs]) {
+    if (!cKey.startsWith(prefix)) continue;
+    const cur = cursors.get(cKey) ?? 0;
+    if (seq > cur) {
+      setOrDeleteSeq(deliveredSeqs, cKey, cur);
+      reverted = true;
+    }
+  }
+  return reverted;
+}
+
 export class LocalClonesError extends Error {
   readonly hint?: string;
   readonly details?: Record<string, unknown>;
