@@ -13,7 +13,8 @@ vi.mock("./landing-reach-motion", () => ({ LandingReachMotion: () => null }))
 vi.mock("./marketing-nav", () => ({ MarketingNav: () => null }))
 vi.mock("./landing-shell-motion", () => ({ LandingShellMotion: () => null }))
 vi.mock("./landing-footer", () => ({ LandingFooter: () => null }))
-import { LandingPage } from "./landing-page"
+import { LandingPage, LandingPageShell } from "./landing-page"
+import { MULTIPLAYER_AI_HERO } from "./multiplayer-ai-content"
 
 beforeEach(() => {
   mocks.capture.mockReset()
@@ -61,5 +62,43 @@ describe("landing closing funnel entrance", () => {
         surface: "closing",
       }))
     }
+  })
+
+  it("attributes multiplayer-ai host download and web CTAs with ?ref params without altering / defaults", () => {
+    render(createElement("div", { onClick: (event: ReactMouseEvent) => event.preventDefault() },
+      createElement(LandingPageShell, {
+        isLoggedIn: false,
+        hero: {
+          headline: "Multiplayer AI",
+          subline: MULTIPLAYER_AI_HERO.subline,
+          loggedOutCta: MULTIPLAYER_AI_HERO.loggedOutCta,
+          loggedInCta: MULTIPLAYER_AI_HERO.loggedInCta,
+          trustPoints: MULTIPLAYER_AI_HERO.trustPoints,
+          desktopBenefitNote: MULTIPLAYER_AI_HERO.desktopBenefitNote,
+          desktopDownloadSurface: MULTIPLAYER_AI_HERO.desktopDownloadSurface,
+          desktopDownloadRef: MULTIPLAYER_AI_HERO.desktopDownloadRef,
+          webCtaLabel: MULTIPLAYER_AI_HERO.webCtaLabel,
+          webCtaHref: MULTIPLAYER_AI_HERO.webCtaHref,
+          webCtaName: MULTIPLAYER_AI_HERO.webCtaName,
+          expectationNote: MULTIPLAYER_AI_HERO.expectationNote,
+        },
+      })))
+    const closing = screen.getByTestId("landing-closing")
+    const downloadBtn = within(closing).getByTestId("landing-closing-download")
+    expect(downloadBtn.getAttribute("href")).toMatch(/^\/download\?ref=multiplayer_ai_host(?:#.+)?$/)
+    expect(within(closing).getByTestId("landing-closing-benefit-note")).toHaveTextContent("Host local agents")
+    fireEvent.click(downloadBtn)
+    expect(mocks.trackDownload).toHaveBeenCalledWith(expect.objectContaining({
+      surface: "multiplayer_ai_host",
+    }))
+
+    const webLink = within(closing).getByTestId("landing-closing-open")
+    expect(webLink).toHaveAttribute("href", "/sign-in?ref=multiplayer_ai_web")
+    expect(webLink).toHaveTextContent("Join or Chat on Web")
+    fireEvent.click(webLink, { metaKey: true })
+    expect(mocks.capture).toHaveBeenCalledWith(
+      { cta_name: "multiplayer_ai_web" },
+      expect.objectContaining({ type: "click", metaKey: true }),
+    )
   })
 })

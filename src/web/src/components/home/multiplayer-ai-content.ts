@@ -13,6 +13,13 @@ export const MULTIPLAYER_AI_HERO = {
   loggedOutCta: m.common_action_start_free(),
   loggedInCta: m.common_open_alook(),
   trustPoints: LANDING_HERO.trustPoints,
+  desktopBenefitNote: m.campaign_multiplayer_desktop_benefit(),
+  desktopDownloadSurface: "multiplayer_ai_host",
+  desktopDownloadRef: "multiplayer_ai_host",
+  webCtaLabel: m.campaign_multiplayer_web_cta(),
+  webCtaHref: "/sign-in?ref=multiplayer_ai_web",
+  webCtaName: "multiplayer_ai_web",
+  expectationNote: m.campaign_multiplayer_hero_role_note(),
 } as const
 
 export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [

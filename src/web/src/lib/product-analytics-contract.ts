@@ -2,6 +2,7 @@ export const LANDING_CTA_NAMES = [
   "open_app", "get_started", "templates", "public_nav_open_app", "public_nav_get_started",
   "pricing_open_app", "pricing_get_started", "templates_open_app", "templates_get_started", "closing_open_app", "closing_get_started",
   "blog_topbar_get_started", "blog_sidebar_get_started", "blog_mid_get_started", "blog_end_get_started", "blog_end_use_cases",
+  "multiplayer_ai_web",
   ...["product", "identity", "continuity", "reach", "ownership", "value_context", "value_flows", "value_attention", "use_cases", "recently_shipped"].flatMap(section => [`${section}_open_app`, `${section}_get_started`]),
 ] as const
 
@@ -33,7 +34,10 @@ export type OnboardingAnalyticsContext = {
 export const AUTH_ENTRY_SOURCES = ["web_landing", "invite", "desktop", "web_direct"] as const
 export type AuthEntrySource = typeof AUTH_ENTRY_SOURCES[number]
 
-export const DESKTOP_DOWNLOAD_SURFACES = ["hero", "closing", "download_page", "web_prompt", "server_rail", "machines_empty", "blog_sidebar", "blog_mid", "blog_end"] as const
+export const DESKTOP_DOWNLOAD_SURFACES = [
+  "hero", "closing", "download_page", "web_prompt", "server_rail", "machines_empty",
+  "blog_sidebar", "blog_mid", "blog_end", "multiplayer_ai_host",
+] as const
 export type DesktopDownloadSurface = typeof DESKTOP_DOWNLOAD_SURFACES[number]
 export const DESKTOP_DOWNLOAD_PLATFORMS = ["macos", "windows", "linux", "android", "ios", "unknown"] as const
 export type DesktopDownloadPlatform = typeof DESKTOP_DOWNLOAD_PLATFORMS[number]

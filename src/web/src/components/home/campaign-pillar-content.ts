@@ -9,6 +9,7 @@ import type { CampaignLandingVariant } from "./campaign-landing-content"
 
 const CAMPAIGN_PILLAR_LAST_MODIFIED = "2026-12-21"
 const GEO_BATCH1_PILLAR_LAST_MODIFIED = "2026-12-29"
+const MULTIPLAYER_AI_PILLAR_LAST_MODIFIED = "2027-01-01"
 
 type CampaignComparisonRow = {
   readonly factor: string
@@ -96,7 +97,7 @@ export type CampaignPillarContent = {
 }
 
 const MULTIPLAYER_AI_PILLAR: CampaignPillarContent = {
-  lastModified: CAMPAIGN_PILLAR_LAST_MODIFIED,
+  lastModified: MULTIPLAYER_AI_PILLAR_LAST_MODIFIED,
   breadcrumbLabel: m.nav_multiplayer_ai(),
   opener: {
     eyebrow: m.campaign_multiplayer_pillar_opener_eyebrow(),
@@ -186,6 +187,32 @@ const MULTIPLAYER_AI_PILLAR: CampaignPillarContent = {
         summary: m.campaign_multiplayer_pillar_wf_3_summary(),
         detail: m.campaign_multiplayer_pillar_wf_3_detail(),
       },
+    ],
+  },
+  setupSteps: {
+    eyebrow: m.campaign_multiplayer_pillar_setup_eyebrow(),
+    heading: m.campaign_multiplayer_pillar_setup_heading(),
+    lead: m.campaign_multiplayer_pillar_setup_lead(),
+    steps: [
+      {
+        step: m.campaign_pillar_step_label({ step: "1" }),
+        title: m.campaign_multiplayer_pillar_setup_1_title(),
+        detail: m.campaign_multiplayer_pillar_setup_1_detail(),
+      },
+      {
+        step: m.campaign_pillar_step_label({ step: "2" }),
+        title: m.campaign_multiplayer_pillar_setup_2_title(),
+        detail: m.campaign_multiplayer_pillar_setup_2_detail(),
+      },
+      {
+        step: m.campaign_pillar_step_label({ step: "3" }),
+        title: m.campaign_multiplayer_pillar_setup_3_title(),
+        detail: m.campaign_multiplayer_pillar_setup_3_detail(),
+      },
+    ],
+    notes: [
+      m.campaign_multiplayer_pillar_setup_note_1(),
+      m.campaign_multiplayer_pillar_setup_note_2(),
     ],
   },
   decisionSplit: {
@@ -293,6 +320,14 @@ const MULTIPLAYER_AI_PILLAR: CampaignPillarContent = {
       {
         question: m.campaign_multiplayer_pillar_faq_8_q(),
         answer: m.campaign_multiplayer_pillar_faq_8_a(),
+      },
+      {
+        question: m.campaign_multiplayer_pillar_faq_9_q(),
+        answer: m.campaign_multiplayer_pillar_faq_9_a(),
+      },
+      {
+        question: m.campaign_multiplayer_pillar_faq_10_q(),
+        answer: m.campaign_multiplayer_pillar_faq_10_a(),
       },
     ],
   },
