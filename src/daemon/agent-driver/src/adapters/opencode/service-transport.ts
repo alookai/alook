@@ -147,7 +147,10 @@ export async function openSseStream(
       headers: buildAuthHeaders(transport.password, { accept: "text/event-stream" }),
       signal: AbortSignal.any([lifecycle.signal, deadline.signal]),
     });
-    if (!response.ok || !response.body) throw new OpenCodeHttpError(response.status, operation);
+    if (!response.ok || !response.body) {
+      void response.body?.cancel().catch(() => {});
+      throw new OpenCodeHttpError(response.status, operation);
+    }
     return response;
   } finally {
     clearTimeout(timeout);

@@ -2,11 +2,14 @@ import type { EventEmitter } from "node:events";
 import type { JsonRecord } from "../../internal/acp-lane-base.js";
 import type { AdapterEvent } from "../../internal/adapter.js";
 import {
+  computeReconnectDelayMs,
   delay,
   isProtocolOrClientHttpError,
   makeGate,
   OpenCodeHttpError,
   OpenCodeProtocolError,
+  RECONNECT_MAX_DELAY_MS,
+  RECONNECT_RESET_AFTER_MS,
   record,
   type ServiceIdentity,
   type StreamGate,
@@ -42,6 +45,10 @@ export interface StreamLoopHost {
   readonly events: EventEmitter;
   readonly streamState: ServiceStreamState;
   readonly reconnectDelayMs: number;
+  readonly reconnectMaxDelayMs?: number;
+  readonly reconnectResetAfterMs?: number;
+  readonly now?: () => number;
+  readonly random?: () => number;
   isStopping(): boolean;
   isIdentity(identity: ServiceIdentity): boolean;
   getSessionId(): string | null;
@@ -72,36 +79,72 @@ export interface StreamLoopHost {
   protocolFailure(message: string, cause?: unknown): void;
 }
 
+interface ReconnectSchedule {
+  now(): number;
+  next(establishedAt: number | null): { attempt: number; waitMs: number };
+}
+
+function createReconnectSchedule(host: StreamLoopHost): ReconnectSchedule {
+  const now = host.now ?? Date.now;
+  const random = host.random ?? Math.random;
+  const maxDelayMs = host.reconnectMaxDelayMs ?? Math.max(host.reconnectDelayMs, RECONNECT_MAX_DELAY_MS);
+  const resetAfterMs = host.reconnectResetAfterMs ?? RECONNECT_RESET_AFTER_MS;
+  let attempt = 0;
+  return {
+    now,
+    next(establishedAt) {
+      if (establishedAt !== null && now() - establishedAt >= resetAfterMs) {
+        attempt = 0;
+      }
+      attempt += 1;
+      return {
+        attempt,
+        waitMs: computeReconnectDelayMs(attempt, host.reconnectDelayMs, maxDelayMs, random),
+      };
+    },
+  };
+}
+
+function isLoopStopped(
+  host: StreamLoopHost,
+  identity: ServiceIdentity,
+  signal: AbortSignal,
+): boolean {
+  return host.isStopping() || !host.isIdentity(identity) || signal.aborted;
+}
+
 export async function runDurableStreamLoop(
   host: StreamLoopHost,
   identity: ServiceIdentity,
 ): Promise<void> {
   const state = host.streamState;
+  const reconnect = createReconnectSchedule(host);
   while (!host.isStopping() && host.isIdentity(identity)) {
     host.setDurableGap(true);
     const gate = state.durableGate;
     const controller = new AbortController();
     state.durableAbort = controller;
+    let establishedAt: number | null = null;
+    let transportFailure = false;
     try {
       const path = `/api/session/${encodeURIComponent(host.getSessionId()!)}/event?after=${host.getLastDurableSeq()}`;
       const response = await host.openStream(path, controller, "durable event stream");
       await host.catchUpHistory(true);
       if (!host.isIdentity(identity)) return;
+      establishedAt = reconnect.now();
       host.setDurableGap(false);
       gate.resolve();
       host.scheduleEvaluation();
       await host.consumeSse(response, async (value) => { await host.handleDurableEvent(value, true); });
-      if (!host.isStopping()) {
-        host.diagnostic("warning", "OpenCode durable event stream disconnected; replaying from its cursor");
-      }
     } catch (error) {
-      if (host.isStopping() || !host.isIdentity(identity) || controller.signal.aborted) return;
+      if (isLoopStopped(host, identity, controller.signal)) return;
       if (isProtocolOrClientHttpError(error)) {
         host.protocolFailure("OpenCode durable event stream violated the v2 protocol", error);
         return;
       }
-      host.diagnostic("warning", "OpenCode durable event stream reconnecting after transport failure");
+      transportFailure = true;
     }
+    if (isLoopStopped(host, identity, controller.signal)) return;
     host.setDurableGap(true);
     if (state.durableGate === gate) {
       state.durableGate = makeGate();
@@ -109,12 +152,21 @@ export async function runDurableStreamLoop(
       // so they can observe the generation change and bind to the retry.
       gate.resolve();
     }
+    const { attempt, waitMs } = reconnect.next(establishedAt);
+    const detail = `(attempt=${attempt}, backoffMs=${waitMs})`;
+    host.diagnostic(
+      "warning",
+      transportFailure
+        ? `OpenCode durable event stream reconnecting after transport failure ${detail}`
+        : `OpenCode durable event stream disconnected; replaying from its cursor ${detail}`,
+    );
     host.events.emit("runtime_event", {
       kind: "runtime_metric",
       name: "sse_reconnect",
       increment: 1,
     } satisfies AdapterEvent);
-    await delay(host.reconnectDelayMs);
+    await delay(waitMs, controller.signal);
+    if (isLoopStopped(host, identity, controller.signal)) return;
   }
 }
 
@@ -123,37 +175,48 @@ export async function runLiveStreamLoop(
   identity: ServiceIdentity,
 ): Promise<void> {
   const state = host.streamState;
+  const reconnect = createReconnectSchedule(host);
   while (!host.isStopping() && host.isIdentity(identity)) {
     const gate = state.liveGate;
     const controller = new AbortController();
     state.liveAbort = controller;
+    let establishedAt: number | null = null;
+    let transportFailure = false;
     try {
       const response = await host.openStream("/api/event", controller, "live event stream");
       await host.recoverPendingPermissions();
       if (!host.isIdentity(identity)) return;
+      establishedAt = reconnect.now();
       gate.resolve();
       await host.consumeSse(response, (value) => host.handleLiveEvent(value));
-      if (!host.isStopping()) {
-        host.diagnostic("warning", "OpenCode live event stream disconnected; reconnecting");
-      }
     } catch (error) {
-      if (host.isStopping() || !host.isIdentity(identity) || controller.signal.aborted) return;
+      if (isLoopStopped(host, identity, controller.signal)) return;
       if (isProtocolOrClientHttpError(error)) {
         host.protocolFailure("OpenCode live event stream violated the v2 protocol", error);
         return;
       }
-      host.diagnostic("warning", "OpenCode live event stream reconnecting after transport failure");
+      transportFailure = true;
     }
+    if (isLoopStopped(host, identity, controller.signal)) return;
     if (state.liveGate === gate) {
       state.liveGate = makeGate();
       gate.resolve();
     }
+    const { attempt, waitMs } = reconnect.next(establishedAt);
+    const detail = `(attempt=${attempt}, backoffMs=${waitMs})`;
+    host.diagnostic(
+      "warning",
+      transportFailure
+        ? `OpenCode live event stream reconnecting after transport failure ${detail}`
+        : `OpenCode live event stream disconnected; reconnecting ${detail}`,
+    );
     host.events.emit("runtime_event", {
       kind: "runtime_metric",
       name: "sse_reconnect",
       increment: 1,
     } satisfies AdapterEvent);
-    await delay(host.reconnectDelayMs);
+    await delay(waitMs, controller.signal);
+    if (isLoopStopped(host, identity, controller.signal)) return;
   }
 }
 

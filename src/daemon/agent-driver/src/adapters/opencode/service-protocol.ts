@@ -12,6 +12,8 @@ export const HOST = "127.0.0.1";
 export const START_TIMEOUT_MS = 15_000;
 export const REQUEST_TIMEOUT_MS = 15_000;
 export const RECONNECT_DELAY_MS = 100;
+export const RECONNECT_MAX_DELAY_MS = 10_000;
+export const RECONNECT_RESET_AFTER_MS = 10_000;
 export const ACTIVE_POLL_MS = 50;
 export const PORT_ATTEMPTS = 3;
 export const HISTORY_PAGE_LIMIT = 100;
@@ -68,6 +70,10 @@ export interface OpenCodeServiceLaneOptions {
   readonly startTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
   readonly reconnectDelayMs?: number;
+  readonly reconnectMaxDelayMs?: number;
+  readonly reconnectResetAfterMs?: number;
+  readonly now?: () => number;
+  readonly random?: () => number;
   readonly activePollMs?: number;
   readonly portAttempts?: number;
   readonly password?: string;
@@ -113,10 +119,36 @@ export function makeGate(): StreamGate {
   return { promise, resolve, reject };
 }
 
-export function delay(ms: number): Promise<void> {
+export function computeReconnectDelayMs(
+  attempt: number,
+  baseDelayMs: number,
+  maxDelayMs: number,
+  random: () => number = Math.random,
+): number {
+  const safeBase = Number.isFinite(baseDelayMs) && baseDelayMs > 0 ? baseDelayMs : 0;
+  if (safeBase === 0) return 0;
+  const safeMax = Number.isFinite(maxDelayMs) && maxDelayMs > safeBase ? maxDelayMs : safeBase;
+  const exponent = Math.min(Math.max(Math.floor(attempt) - 1, 0), 30);
+  const ceiling = Math.min(safeMax, safeBase * (2 ** exponent));
+  const half = ceiling / 2;
+  const rawSample = random();
+  const sample = Number.isFinite(rawSample) ? Math.min(1, Math.max(0, rawSample)) : 0.5;
+  return Math.max(0, Math.min(safeMax, Math.round(half + sample * (ceiling - half))));
+}
+
+export function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted || ms <= 0) return Promise.resolve();
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
     timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 

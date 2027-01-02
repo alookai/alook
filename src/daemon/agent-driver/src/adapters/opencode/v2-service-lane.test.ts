@@ -89,11 +89,26 @@ class NativeV2 {
     throw new Error(`Unexpected v2 route ${url.pathname}`);
   };
 
-  lane(model: string | null = "opencode/space-bunny-free") {
+  lane(
+    model: string | null = "opencode/space-bunny-free",
+    options: ConstructorParameters<typeof OpenCodeV2ServiceLane>[2] = {},
+  ) {
     const lane = new OpenCodeV2ServiceLane(
       { spawnService: async () => ({ process: this.child }) },
-      fakeLaunchContext("opencode", process.cwd(), { config: { runtimeConfig: { model: model === null ? { kind: "default" } : { kind: "named", name: model } } } }),
-      { fetch: this.fetch, allocatePort: async () => 43_123, activePollMs: 2, reconnectDelayMs: 2 },
+      fakeLaunchContext("opencode", process.cwd(), {
+        config: {
+          runtimeConfig: {
+            model: model === null ? { kind: "default" } : { kind: "named", name: model },
+          },
+        },
+      }),
+      {
+        fetch: this.fetch,
+        allocatePort: async () => 43_123,
+        activePollMs: 2,
+        reconnectDelayMs: 2,
+        ...options,
+      },
     );
     lane.on("runtime_event", (event) => this.events.push(event));
     lane.on("error", (error) => this.errors.push(error));
@@ -523,5 +538,63 @@ describe("OpenCode CLI v2 persisted message authority", () => {
       .map((event) => event.model);
     expect(observedModels).toEqual(expectedModels);
     expect(usageModels).toEqual(expectedModels);
+  });
+
+  it("escalates backoff on short server.connected flaps, resets when healthy, and aborts sleep on stop", async () => {
+    let nowMs = 1_000;
+    const native = new NativeV2();
+    const lane = native.lane("opencode/space-bunny-free", {
+      reconnectDelayMs: 5,
+      reconnectMaxDelayMs: 10_000,
+      reconnectResetAfterMs: 10_000,
+      now: () => nowMs,
+      random: () => 1,
+    });
+    await lane.start({ text: "one", terminalOwner: "msg_root" });
+    const waitForLiveStream = () =>
+      (lane as unknown as { waitForLiveStream(): Promise<void> }).waitForLiveStream();
+
+    native.emit("server.connected");
+    nowMs += 200;
+    native.stream?.close();
+    await vi.waitFor(() => expect(native.connections).toBe(2));
+    await waitForLiveStream();
+
+    native.emit("server.connected");
+    nowMs += 200;
+    native.stream?.close();
+    await vi.waitFor(() => expect(native.connections).toBe(3));
+    await waitForLiveStream();
+
+    nowMs += 10_000;
+    native.stream?.close();
+    await vi.waitFor(() => expect(native.connections).toBe(4));
+
+    const diags = native.events
+      .filter((event): event is Extract<AdapterEvent, { kind: "runtime_diagnostic" }> =>
+        event.kind === "runtime_diagnostic" && event.message.includes("live event stream"))
+      .map((event) => event.message);
+    expect(diags).toEqual([
+      expect.stringContaining("(attempt=1, backoffMs=5)"),
+      expect.stringContaining("(attempt=2, backoffMs=10)"),
+      expect.stringContaining("(attempt=1, backoffMs=5)"),
+    ]);
+
+    const slowNative = new NativeV2();
+    const slowLane = slowNative.lane("opencode/space-bunny-free", {
+      reconnectDelayMs: 10_000,
+      reconnectMaxDelayMs: 10_000,
+      now: () => 0,
+      random: () => 1,
+    });
+    await slowLane.start({ text: "two", terminalOwner: "msg_slow" });
+    slowNative.stream?.close();
+    await vi.waitFor(() =>
+      expect(slowNative.events.filter((event) => event.kind === "runtime_metric")).toHaveLength(1));
+
+    await slowLane.stop({ reason: "shutdown" });
+    await (slowLane as unknown as { liveTask?: Promise<void> }).liveTask;
+    expect(slowNative.connections).toBe(1);
+    expect(slowNative.events.filter((event) => event.kind === "runtime_metric")).toHaveLength(1);
   });
 });
