@@ -132,6 +132,8 @@ vi.mock("./machine-card", async () => {
       latestRuntimeVersions,
       onTriggerMachineRuntimeUpdates,
       suppressEmptyRuntimeNotice,
+      isLocalMachine,
+      onBotApproved,
     }: {
       machine: Parameters<typeof getUpgradableRuntimeIds>[0]
       onDelete?: () => void
@@ -144,6 +146,8 @@ vi.mock("./machine-card", async () => {
       latestRuntimeVersions?: Readonly<Record<string, string | null>>
       onTriggerMachineRuntimeUpdates?: (machineId: string, runtimeIds: readonly string[]) => unknown
       suppressEmptyRuntimeNotice?: boolean
+      isLocalMachine?: boolean
+      onBotApproved?: () => void
     }) => {
       const upgradableIds = getUpgradableRuntimeIds(machine, latestRuntimeVersions)
       return React.createElement(
@@ -153,6 +157,7 @@ vi.mock("./machine-card", async () => {
           "data-status": machine.status,
           "data-updating": updating ? "true" : "false",
           "data-suppress-empty-notice": suppressEmptyRuntimeNotice ? "true" : "false",
+          "data-local-machine": isLocalMachine ? "true" : "false",
         },
         onDelete ? React.createElement("button", { onClick: onDelete }, "Delete machine") : null,
         onStop ? React.createElement("button", { onClick: onStop, disabled: stopping || refreshing || updating }, "Stop") : null,
@@ -164,6 +169,12 @@ vi.mock("./machine-card", async () => {
               { onClick: () => void onTriggerMachineRuntimeUpdates(machine.id, upgradableIds) },
               upgradableIds.length === 1 ? "Update agent" : `Update ${upgradableIds.length} agents`,
             )
+          : null,
+        onBotApproved
+          ? React.createElement("span", {
+            "data-testid": `bot-approved-${machine.id}`,
+            onClick: onBotApproved,
+          })
           : null,
       )
     },
@@ -1498,6 +1509,64 @@ describe("machine daemon update UI", () => {
       hidden.unmount()
     } finally {
       trackSpy.mockRestore()
+    }
+  })
+
+  it("marks localMachines and autoPairedMachine as isLocalMachine and invalidates machines query on onBotApproved", async () => {
+    const mode = await import("@alook/shared")
+    const localDaemon = await import("@/lib/community/desktop-local-daemon")
+    const { communityKeys } = await import("@/lib/query-keys")
+    localDaemon.resetDesktopLocalDaemonForTest()
+
+    const prevTauri = mocks.tauri.current
+    mocks.tauri.current = true
+    const isTauriSpy = vi.spyOn(mode, "isTauri").mockReturnValue(true)
+    const isDesktopSpy = vi.spyOn(mode, "isDesktop").mockReturnValue(true)
+    const invokeSpy = vi.spyOn(mode, "tauriInvoke").mockImplementation(async (cmd: string) => {
+      if (cmd === "daemon_local_machines") {
+        return {
+          status: "known",
+          machines: [{
+            machineId: "cm_local_01",
+            ownerUserId: "user-1",
+            running: true,
+            busy: false,
+            hasLaunchRecord: true,
+          }],
+        }
+      }
+      return undefined
+    })
+
+    const owner = await createCommunityQueryOwner("user-1")
+    const invalidateSpy = vi.spyOn(owner.client, "invalidateQueries")
+    try {
+      await localDaemon.discoverLocalDaemonMachines()
+      localDaemon.recordAutoPairedLocalMachine("user-1", "cm_autopaired_02")
+      mocks.machines.current = [
+        machine({ id: "cm_local_01", status: "online" }),
+        machine({ id: "cm_autopaired_02", status: "online" }),
+        machine({ id: "cm_remote_03", status: "online" }),
+      ]
+      const view = renderOwnedMachineList(owner)
+      expect(view.getByTestId("machine-row-cm_local_01")).toHaveAttribute("data-local-machine", "true")
+      expect(view.getByTestId("machine-row-cm_autopaired_02")).toHaveAttribute("data-local-machine", "true")
+      expect(view.getByTestId("machine-row-cm_remote_03")).toHaveAttribute("data-local-machine", "false")
+
+      fireEvent.click(view.getByTestId("bot-approved-cm_remote_03"))
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: communityKeys.machines(),
+        exact: true,
+      })
+      view.unmount()
+    } finally {
+      mocks.tauri.current = prevTauri
+      invalidateSpy.mockRestore()
+      owner.client.clear()
+      localDaemon.resetDesktopLocalDaemonForTest()
+      invokeSpy.mockRestore()
+      isDesktopSpy.mockRestore()
+      isTauriSpy.mockRestore()
     }
   })
 })

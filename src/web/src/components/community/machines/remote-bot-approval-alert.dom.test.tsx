@@ -31,7 +31,7 @@ const ROOT_KEY_ID = "Rk91a2B3c4D5e6F7g8H9j0"
 const OLD_ROOT_KEY_ID = "OldKeyId1234567890abcd"
 const ROOT_PUB_KEY = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg"
 const VERIFIED_ROOT = { rootKeyId: ROOT_KEY_ID, rootPubKey: ROOT_PUB_KEY } as const
-const SAMPLE_COMMAND = "alook daemon pair-bots --code 482913 --id cm_remote_01"
+const SAMPLE_COMMAND = "npx --yes @alook/daemon@latest daemon pair-bots --code 482913 --id cm_remote_01"
 
 const REMOTE_MACHINE: MachineSummary = {
   id: "cm_remote_01",
@@ -213,6 +213,23 @@ describe("RemoteBotApprovalAlert in MachineCard", () => {
     expect(mismatchView.getByText(m.community_machines_rebind_title())).toBeInTheDocument()
     expect(mismatchView.queryByText(m.community_machines_bot_approve_title())).toBeNull()
     expect(mismatchView.container.querySelectorAll('[data-slot="alert"]').length).toBe(1)
+    mismatchView.unmount()
+
+    // 9. Online unpinned machine (no pinnedRootKeyId) -> hidden (cannot complete bot pairing before root pin)
+    const unpinnedView = render(
+      <MachineCard
+        machine={{
+          ...REMOTE_MACHINE,
+          ownerSecurity: { ...REMOTE_MACHINE.ownerSecurity!, pinnedRootKeyId: undefined },
+        }}
+        verifiedOwnerRoot={VERIFIED_ROOT}
+        canApproveRemoteBot
+        onDelete={() => {}}
+        onReconnect={() => {}}
+      />,
+    )
+    expect(unpinnedView.queryByText(m.community_machines_bot_approve_title())).toBeNull()
+    unpinnedView.unmount()
   })
 
   it("drives in-place waiting command, countdown, copy, wrong-code feedback, approval, and 0-PII WAE telemetry", async () => {
@@ -602,5 +619,62 @@ describe("RemoteBotApprovalAlert in MachineCard", () => {
     })
     expect(onBotApproved).not.toHaveBeenCalled()
     expect(view3.queryByRole("alert")).toBeNull()
+  })
+
+  it("resets waiting and error state to idle when eligibility flips active true -> false -> true without remount", async () => {
+    enableMainDesktopProtection()
+    const d1 = createDeferredApproval()
+    const d2 = createDeferredApproval()
+    const startFlow = vi.fn<StartRemoteBotApprovalFn>()
+      .mockResolvedValueOnce(d1.handle)
+      .mockResolvedValueOnce(d2.handle)
+
+    const renderCard = (overrides: { canApproveRemoteBot?: boolean; hasCert?: boolean } = {}) => (
+      <MachineCard
+        machine={{
+          ...REMOTE_MACHINE,
+          ownerSecurity: {
+            ...REMOTE_MACHINE.ownerSecurity!,
+            ...(overrides.hasCert ? { machineBotCertExpiresAt: Date.now() + 86_400_000 } : {}),
+          },
+        }}
+        verifiedOwnerRoot={VERIFIED_ROOT}
+        canApproveRemoteBot={overrides.canApproveRemoteBot ?? true}
+        startRemoteBotApproval={startFlow}
+        onDelete={() => {}}
+        onReconnect={() => {}}
+      />
+    )
+
+    // 1. Waiting -> active=false cancels handle & clears waiting -> active=true resumes at clean idle
+    const view = render(renderCard())
+    fireEvent.click(view.getByRole("button", { name: m.auth_mobile_action_approve() }))
+    await act(async () => { await Promise.resolve() })
+    expect(view.container.querySelector("code")?.textContent).toBe(SAMPLE_COMMAND)
+
+    view.rerender(renderCard({ hasCert: true }))
+    expect(d1.cancel).toHaveBeenCalledOnce()
+    expect(view.queryByText(m.community_machines_bot_approve_title())).toBeNull()
+
+    view.rerender(renderCard({ hasCert: false }))
+    expect(view.container.querySelector("code")).toBeNull()
+    expect(view.getByRole("button", { name: m.auth_mobile_action_approve() })).toBeInTheDocument()
+
+    // 2. Error -> active=false clears stale error -> active=true resumes at clean idle
+    fireEvent.click(view.getByRole("button", { name: m.auth_mobile_action_approve() }))
+    await act(async () => { await Promise.resolve() })
+    await act(async () => {
+      d2.reject(new Error("Remote bot approval machine_unsupported"))
+      await Promise.resolve()
+    })
+    expect(view.getByRole("alert")).toHaveTextContent(m.community_machines_bot_approve_err_unsupported())
+
+    view.rerender(renderCard({ canApproveRemoteBot: false }))
+    expect(view.queryByRole("alert")).toBeNull()
+
+    view.rerender(renderCard({ canApproveRemoteBot: true }))
+    expect(view.queryByRole("alert")).toBeNull()
+    expect(view.getByRole("button", { name: m.auth_mobile_action_approve() })).toBeInTheDocument()
+    view.unmount()
   })
 })

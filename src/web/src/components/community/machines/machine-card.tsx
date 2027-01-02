@@ -281,7 +281,7 @@ function MachineCardBody({
     && !isLocalMachine
     && (
       initialRemoteBotApproval !== undefined
-      || (protectionEnabled && isMainDesktop && !hasValidMachineBotCert)
+      || (protectionEnabled && isMainDesktop && hasPinnedRoot && !hasValidMachineBotCert)
     ),
   )
   const remoteBotApproval = useRemoteBotApproval({

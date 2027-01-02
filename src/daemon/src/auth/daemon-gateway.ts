@@ -282,6 +282,7 @@ export class DaemonGateway {
   private readonly getPrevImConfig?: (botId: string, triggerId: string) => DaemonImTriggerConfig | undefined;
   private readonly nativeRebindSecret?: string;
   private readonly onTelemetry?: (event: DaemonOpEvent) => void;
+  private readonly onMachineAuthRotated?: () => void;
   private readonly nowFn: () => number;
   private readonly blockLog?: OwnerSecurityBlockLog;
   private readonly reportedUnsignedDrift = new Map<string, string>();
@@ -292,6 +293,7 @@ export class DaemonGateway {
       getPrevImConfig?: (botId: string, triggerId: string) => DaemonImTriggerConfig | undefined;
       nativeRebindSecret?: string;
       onTelemetry?: (event: DaemonOpEvent) => void;
+      onMachineAuthRotated?: () => void;
       now?: () => number;
       machineLabel?: string;
       onSecurityBlock?: (item: OwnerSecurityBlockEvent) => void;
@@ -301,6 +303,7 @@ export class DaemonGateway {
     this.getPrevImConfig = opts?.getPrevImConfig;
     this.nativeRebindSecret = opts?.nativeRebindSecret;
     this.onTelemetry = opts?.onTelemetry;
+    this.onMachineAuthRotated = opts?.onMachineAuthRotated;
     this.nowFn = opts?.now ?? Date.now;
     if (store?.trustFilePath && store.machineId) {
       this.blockLog = new OwnerSecurityBlockLog({
@@ -426,7 +429,10 @@ export class DaemonGateway {
   createRevocationSyncController(
     opts: RevocationSyncControllerOpts,
   ): { start: (fromLocalBootstrap?: boolean) => void; clear: () => void } {
-    return createOwnerRevocationSyncController(this.store, this.onTelemetry, opts);
+    return createOwnerRevocationSyncController(this.store, this.onTelemetry, {
+      onMachineAuthRotated: this.onMachineAuthRotated,
+      ...opts,
+    });
   }
   createBotCertController(opts: Omit<OwnerBotCertControllerOpts, "store">): OwnerBotCertController | undefined {
     return this.store
@@ -699,6 +705,7 @@ export class DaemonGateway {
       readyChanged = outcome.ok;
     } else {
       outcome = store.applyRevocationList("revocationList" in record ? record.revocationList : record);
+      readyChanged = outcome.ok && outcome.machineAuthRotated === true;
     }
     if (!outcome.ok) {
       if (args.pathname === "/v1/owner-trust/bootstrap" && outcome.code === "OWNER_TRUST_ALREADY_PINNED") {
@@ -906,6 +913,7 @@ export class DaemonGateway {
       const res = this.store.applyRevocationList(command.revocationList);
       if (!res.ok) return reject(policy, res.code, res.error, cmdType);
       this.emitOk("owner_auth.ws_control", cmdType, performance.now() - t0);
+      if (res.machineAuthRotated) this.onMachineAuthRotated?.();
       return { ok: true, policy, command, mode: "enforced" };
     }
     if (command.type === "owner:bot_cert_challenge" || command.type === "owner:bot_cert_reject") {
@@ -948,6 +956,7 @@ export function createDaemonOwnerGateway(opts: {
   nativeRebindSecret?: string;
   getPrevImConfig: (botId: string, triggerId: string) => DaemonImTriggerConfig | undefined;
   onTelemetry: (event: DaemonOpEvent) => void;
+  onMachineAuthRotated?: () => void;
 }): DaemonGateway | undefined {
   const store = opts.ownerTrustStore ?? (opts.machineId
     ? new OwnerTrustStore({
@@ -962,6 +971,7 @@ export function createDaemonOwnerGateway(opts: {
     ...(opts.nativeRebindSecret ? { nativeRebindSecret: opts.nativeRebindSecret } : {}),
     ...(opts.machineLabel ? { machineLabel: opts.machineLabel } : {}),
     onTelemetry: opts.onTelemetry,
+    ...(opts.onMachineAuthRotated ? { onMachineAuthRotated: opts.onMachineAuthRotated } : {}),
     ...(opts.clockNow ? { now: opts.clockNow } : {}),
   });
 }

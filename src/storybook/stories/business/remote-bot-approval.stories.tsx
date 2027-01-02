@@ -134,7 +134,7 @@ const OFFLINE_ERROR_REMOTE_MACHINE: MachineWithOptionalCapabilities = {
   },
 }
 
-const SAMPLE_COMMAND = "alook daemon pair-bots --code 482913 --id cm_srv_build_01"
+const SAMPLE_COMMAND = "npx --yes @alook/daemon@latest daemon pair-bots --code 482913 --id cm_srv_build_01"
 const WAITING_STATE: RemoteBotApprovalState = {
   phase: "waiting",
   command: SAMPLE_COMMAND,

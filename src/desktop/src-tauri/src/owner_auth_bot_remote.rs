@@ -16,7 +16,7 @@ pub(crate) const BOT_CERT_OFFLINE_RENEW_GRACE_MS: u64 = 30 * 86_400_000;
 #[allow(clippy::too_many_arguments)]
 fn issue_remote_cert(
     prefix: &str, dir: &Path, owner_user_id: &str, store: &dyn OwnerKeyStore, src_cert: &OwnerDeviceCert,
-    iat: u64, nonce: &str, nonce_key: String, now_ms: u64, require_primary: bool, mark_primary: bool,
+    iat: u64, nonce: &str, nonce_key: String, now_ms: u64,
     verify_extra: impl FnOnce(
         &[u8], &DeviceAllowedScopes, &StoredDevicesState,
     ) -> Result<(String, String, DeviceAllowedScopes, u64, u64), String>,
@@ -29,7 +29,7 @@ fn issue_remote_cert(
         let (raw_pub, cid) = decode_ed25519_pubkey(&src_cert.device_pub_key)?;
         if cid != src_cert.device_key_id { return Err("device cert keyId mismatch".into()); }
         with_account_mut_opt(dir, owner_user_id, store, false, |acct| {
-            if require_primary && !is_primary_account(&acct.devices) {
+            if !is_primary_account(&acct.devices) {
                 return Err("this computer is not your main computer".into());
             }
             if src_cert.issuer_key_id != acct.identity.key_id { return Err("device cert issuer mismatch".into()); }
@@ -38,30 +38,31 @@ fn issue_remote_cert(
             if acct.devices.revoked_entries.iter().any(|r| r.key == src_cert.device_key_id) {
                 return Err("[device_revoked] device key has been revoked".into());
             }
-            acct.devices.recent_renew_nonces.retain(|e| e.expires_at > now_ms);
-            if acct.devices.recent_renew_nonces.iter().any(|e| e.key == nonce_key) {
-                return Err("nonce already used".into());
-            }
-            let (pub_key, label, out_scopes, approved_at, init_cnt) = verify_extra(&raw_pub, &scopes, &acct.devices)?;
-            let cert = sign_device_cert(
-                &acct.identity.key_pair, &acct.identity.key_id, owner_user_id, &pub_key, &label, &out_scopes, now_ms,
-                now_ms.saturating_add(OWNER_DEVICE_MAX_LIFETIME_MS), Some(OWNER_DEVICE_CERT_ISSUE_TTL_MS), now_ms,
-            )?;
-            if let Some(ex) = acct.devices.trusted_devices.iter_mut().find(|d| d.device_key_id == cert.device_key_id) {
-                *ex = TrustedDeviceRecord::from_cert(&cert, ex.approved_at, now_ms, ex.renew_counter.saturating_add(1));
-            } else {
-                enforce_device_capacity(&mut acct.devices, Some(&cert.device_key_id), now_ms)?;
-                acct.devices.trusted_devices.push(TrustedDeviceRecord::from_cert(&cert, approved_at, now_ms, init_cnt));
-            }
-            if acct.devices.recent_renew_nonces.len() >= MAX_RECENT_RENEW_NONCES {
-                acct.devices.recent_renew_nonces.remove(0);
-            }
-            acct.devices.recent_renew_nonces.push(TimedKey {
-                key: nonce_key, expires_at: now_ms.saturating_add(OWNER_AUTH_CLOCK_SKEW_MS * 2),
-            });
-            if mark_primary { acct.devices.is_primary = true; }
-            acct.save_devices()?;
-            Ok((cert, acct.devices.revocation_rev))
+            acct.transact_devices(|acct| {
+                acct.devices.recent_renew_nonces.retain(|e| e.expires_at > now_ms);
+                if acct.devices.recent_renew_nonces.iter().any(|e| e.key == nonce_key) {
+                    return Err("nonce already used".into());
+                }
+                let (pub_key, label, out_scopes, approved_at, init_cnt) = verify_extra(&raw_pub, &scopes, &acct.devices)?;
+                let cert = sign_device_cert(
+                    &acct.identity.key_pair, &acct.identity.key_id, owner_user_id, &pub_key, &label, &out_scopes, now_ms,
+                    now_ms.saturating_add(OWNER_DEVICE_MAX_LIFETIME_MS), Some(OWNER_DEVICE_CERT_ISSUE_TTL_MS), now_ms,
+                )?;
+                if let Some(ex) = acct.devices.trusted_devices.iter_mut().find(|d| d.device_key_id == cert.device_key_id) {
+                    *ex = TrustedDeviceRecord::from_cert(&cert, ex.approved_at, now_ms, ex.renew_counter.saturating_add(1));
+                } else {
+                    enforce_device_capacity(&mut acct.devices, Some(&cert.device_key_id), now_ms)?;
+                    acct.devices.trusted_devices.push(TrustedDeviceRecord::from_cert(&cert, approved_at, now_ms, init_cnt));
+                }
+                if acct.devices.recent_renew_nonces.len() >= MAX_RECENT_RENEW_NONCES {
+                    acct.devices.recent_renew_nonces.remove(0);
+                }
+                acct.devices.recent_renew_nonces.push(TimedKey {
+                    key: nonce_key, expires_at: now_ms.saturating_add(OWNER_AUTH_CLOCK_SKEW_MS * 2),
+                });
+                acct.save_devices()?;
+                Ok((cert, acct.devices.revocation_rev))
+            })
         })?.ok_or_else(|| "device protection is not enabled on this computer".to_string())
     })().map_err(|e: String| if e.starts_with('[') { e } else { format!("[{prefix}] {e}") })
 }
@@ -74,7 +75,7 @@ pub(crate) fn renew_device_in(
     let expired = current_cert.expires_at <= now_ms;
     let nk = format!("{}:{nonce}", current_cert.device_key_id);
     issue_remote_cert(
-        "renew_failed", dir, owner_user_id, store, current_cert, iat, nonce, nk, now_ms, false, true,
+        "renew_failed", dir, owner_user_id, store, current_cert, iat, nonce, nk, now_ms,
         |raw_pub, scopes, devices| {
             if expired && !is_bot_message_scopes(scopes) { return Err("device cert has expired".into()); }
             if expired && current_cert.expires_at.saturating_add(BOT_CERT_OFFLINE_RENEW_GRACE_MS) <= now_ms {
@@ -112,7 +113,7 @@ pub(crate) fn attest_remote_bot_in(
     let (_, bot_key_id) = decode_ed25519_pubkey(bot_pub_key).map_err(|e| format!("[attest_failed] {e}"))?;
     let nk = format!("attest:{}:{nonce}", attest_cert.device_key_id);
     issue_remote_cert(
-        "attest_failed", dir, owner_user_id, store, attest_cert, iat, nonce, nk, now_ms, true, false,
+        "attest_failed", dir, owner_user_id, store, attest_cert, iat, nonce, nk, now_ms,
         |raw_pub, scopes, devices| {
             if !matches!(scopes, DeviceAllowedScopes::Preset(ref s) if s == "all_delegatable") {
                 return Err("attesting cert requires all_delegatable scope".into());

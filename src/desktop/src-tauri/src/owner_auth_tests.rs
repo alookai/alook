@@ -1750,3 +1750,51 @@ fn attest_remote_bot_verifies_secondary_cert_and_rejects_escalation_revocation_o
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn renew_device_rejects_non_primary_and_rolls_back_on_save_io_error() {
+    let _guard = OWNER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    clear_identity_cache_for_account_switch();
+    let dir = make_temp_dir("renew_primary_and_tx");
+    let ks = InMemoryKeyStore::new();
+    let owner_uid = "u_renew_primary_guard";
+    let now = 1_760_000_000_000u64;
+
+    // 1. Account exists but is NOT promoted to primary (is_primary == false, trusted_devices empty).
+    let init = get_state_in(&dir, owner_uid, Some("Secondary Mac"), &ks, now).unwrap();
+    assert!(!init.is_primary);
+    let (dev_kp, dev_pub, dev_key_id) = kp_from_byte(0x73);
+    let id = load_identity(&dir, owner_uid, &ks, false).unwrap().unwrap();
+    let scopes = DeviceAllowedScopes::Preset("all_delegatable".into());
+    let cert = sign_device_cert(
+        &id.key_pair, &id.key_id, owner_uid, &dev_pub, "Phone", &scopes, now,
+        now + OWNER_DEVICE_MAX_LIFETIME_MS, Some(OWNER_DEVICE_CERT_ISSUE_TTL_MS), now,
+    ).unwrap();
+    let renew_at = now + 8 * 86_400_000;
+    let nonce = "renew_non_primary_nonce_1234";
+    let pop_in = signing_input(OWNER_AUTH_RENEW_DOMAIN, &serde_json::json!({
+        "v": 1, "ownerUserId": owner_uid, "deviceKeyId": dev_key_id, "iat": renew_at, "nonce": nonce,
+    })).unwrap();
+    let pop_sig = URL_SAFE_NO_PAD.encode(dev_kp.sign(pop_in.as_bytes()).as_ref());
+
+    let non_primary_err = renew_device_in(&dir, owner_uid, &cert, &pop_sig, renew_at, nonce, &ks, renew_at)
+        .unwrap_err();
+    assert!(non_primary_err.contains("this computer is not your main computer"), "got: {non_primary_err}");
+    let after_reject = get_existing_state_in(&dir, owner_uid, None, &ks, renew_at).unwrap().unwrap();
+    assert!(!after_reject.is_primary, "renew_device_in MUST NOT self-promote is_primary");
+
+    // 2. Once promoted to primary, save_devices() I/O failure rolls back trusted_devices & recent_renew_nonces.
+    mark_primary_in(&dir, owner_uid, None, &ks).unwrap();
+    let devices_file = dir.join(format!("owner-devices-{owner_uid}.json"));
+    std::fs::remove_file(&devices_file).unwrap();
+    std::fs::create_dir(&devices_file).unwrap();
+    assert!(renew_device_in(&dir, owner_uid, &cert, &pop_sig, renew_at, nonce, &ks, renew_at).is_err());
+    std::fs::remove_dir(&devices_file).unwrap();
+
+    // Same nonce succeeds once disk recovers because transact_devices rolled back recent_renew_nonces.
+    let (renewed, _) = renew_device_in(&dir, owner_uid, &cert, &pop_sig, renew_at, nonce, &ks, renew_at).unwrap();
+    assert_eq!(renewed.device_key_id, dev_key_id);
+    assert_eq!(renewed.expires_at, renew_at + OWNER_DEVICE_CERT_ISSUE_TTL_MS);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

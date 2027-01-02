@@ -356,6 +356,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     nativeRebindSecret: opts.nativeRebindSecret,
     getPrevImConfig: (botId, triggerId) => imConnectorManager.getTriggerConfig(botId, triggerId),
     onTelemetry: telemetry.recordOpTelemetry,
+    onMachineAuthRotated: () => router?.notifyOwnerTrustChanged(),
   });
   const e2eeKeyFile = opts.machineId ? `e2ee-key-${opts.machineId}.json` : "e2ee-key.json";
   const e2eeKey = loadOrCreateMachineE2eeKey(

@@ -108,7 +108,7 @@ export type OwnerTrustStatus =
   | { pinned: true; trust: null; corrupt: true };
 
 export type OwnerTrustMutationResult =
-  | { ok: true; status: 200; trust: OwnerTrustRecord }
+  | { ok: true; status: 200; trust: OwnerTrustRecord; machineAuthRotated?: boolean }
   | { ok: false; status: 400 | 403 | 409 | 500; code: OwnerAuthErrorCode; error: string };
 
 export type OwnerVerifyCommandResult =
@@ -116,8 +116,18 @@ export type OwnerVerifyCommandResult =
   | { ok: true; mode: "enforced"; signerKind: "root" | "delegated"; keyId: string }
   | { ok: false; code: OwnerAuthErrorCode; error: string };
 
-const toPublicMachineAuth = (ma?: OwnerMachineAuthRecord): OwnerMachineAuthPublicInfo | null =>
-  ma ? { keyId: ma.keyId, pubKey: ma.pubKey, ...(ma.cert ? { certExpiresAt: ma.cert.expiresAt } : {}) } : null;
+const toPublicMachineAuth = (
+  ma?: OwnerMachineAuthRecord,
+  revokedKeyIds?: readonly string[],
+): OwnerMachineAuthPublicInfo | null => {
+  if (!ma) return null;
+  const revoked = revokedKeyIds?.includes(ma.keyId) === true;
+  return {
+    keyId: ma.keyId,
+    pubKey: ma.pubKey,
+    ...(ma.cert && !revoked ? { certExpiresAt: ma.cert.expiresAt } : {}),
+  };
+};
 
 export const toMachineBotWireFields = (
   ma?: OwnerMachineAuthPublicInfo | null,
@@ -136,8 +146,9 @@ export function stripPrivateMachineAuth(
 }
 
 const fail = (code: OwnerAuthErrorCode, error: string): OwnerVerifyCommandResult => ({ ok: false, code, error });
-const mutFail = (status: 400 | 403 | 409 | 500, code: OwnerAuthErrorCode, error: string): OwnerTrustMutationResult =>
-  ({ ok: false, status, code, error });
+const mutFail = (
+  status: 400 | 403 | 409 | 500, code: OwnerAuthErrorCode, error: string,
+): Extract<OwnerTrustMutationResult, { ok: false }> => ({ ok: false, status, code, error });
 const imKey = (botId: string, triggerId: string): string => `${botId}:${triggerId}`;
 const normSender = (s: string): string => normalizeOwnerHandle(s) ?? "";
 const capBotMap = (bots: Record<string, OwnerBotEntry>): Record<string, OwnerBotEntry> => {
@@ -472,25 +483,33 @@ export class OwnerTrustStore {
   ensureMachineAuthKey(): OwnerMachineAuthPublicInfo | null {
     const s = this.loadTrustState();
     if (s.state !== "pinned") return null;
-    if (!s.trust.machineAuth) {
+    const ma = s.trust.machineAuth;
+    if (!ma || s.trust.revokedKeyIds.includes(ma.keyId)) {
       const created = generateEd25519KeyPairSync();
       this.writeTrustAtomic({ ...s.trust, machineAuth: created });
+      this.cachedMachKey = null;
       return toPublicMachineAuth(created);
     }
-    return toPublicMachineAuth(s.trust.machineAuth);
+    return toPublicMachineAuth(ma, s.trust.revokedKeyIds);
   }
 
   getMachineAuthPublicInfo(): OwnerMachineAuthPublicInfo | null {
     const s = this.loadTrustState();
-    return s.state === "pinned" ? toPublicMachineAuth(s.trust.machineAuth) : null;
+    return s.state === "pinned" ? toPublicMachineAuth(s.trust.machineAuth, s.trust.revokedKeyIds) : null;
   }
 
-  installMachineBotCert(rawCert: unknown, nowMs = this.nowFn()): OwnerTrustMutationResult {
+  validateMachineBotCert(
+    rawCert: unknown,
+    nowMs = this.nowFn(),
+  ):
+    | { ok: true; trust: OwnerTrustRecord; cert: OwnerDeviceCert; unchanged: boolean }
+    | { ok: false; status: 400 | 403 | 409 | 500; code: OwnerAuthErrorCode; error: string } {
     const s = this.loadTrustState(true);
     if (s.state === "corrupt") return mutFail(500, "OWNER_TRUST_CORRUPT", "Owner trust store is corrupt.");
     if (s.state === "unpinned") return mutFail(409, "OWNER_TRUST_UNPINNED", "Owner trust is not pinned.");
     const { trust } = s;
-    if (!trust.machineAuth) return mutFail(409, "OWNER_CERT_INVALID", "Machine bot keypair is not initialized.");
+    const ma = trust.machineAuth;
+    if (!ma) return mutFail(409, "OWNER_CERT_INVALID", "Machine bot keypair is not initialized.");
     const parsed = OwnerDeviceCertSchema.safeParse(rawCert);
     if (!parsed.success) return mutFail(400, "OWNER_CERT_INVALID", "Malformed machine bot cert.");
     const cert = parsed.data;
@@ -500,17 +519,24 @@ export class OwnerTrustStore {
     const verdict = this.verifyCertAgainstTrust(
       cert,
       trust,
-      { keyId: trust.machineAuth.keyId, pubKey: trust.machineAuth.pubKey, scope: "bot:message" },
+      { keyId: ma.keyId, pubKey: ma.pubKey, scope: "bot:message" },
       nowMs,
       { skipSyncStateCheck: true },
     );
     if (!verdict.ok) return mutFail(403, verdict.code, verdict.error);
-    if (trust.machineAuth.cert?.issuerSig === cert.issuerSig) return { ok: true, status: 200, trust };
-    const prev = trust.machineAuth.cert;
+    if (ma.cert?.issuerSig === cert.issuerSig) return { ok: true, trust, cert, unchanged: true };
+    const prev = ma.cert;
     if (prev && (cert.issuedAt < prev.issuedAt || cert.expiresAt < prev.expiresAt)) {
       return mutFail(409, "OWNER_CERT_INVALID", "Machine bot cert downgrade rejected.");
     }
-    const next: OwnerTrustRecord = { ...trust, machineAuth: { ...trust.machineAuth, cert } };
+    return { ok: true, trust, cert, unchanged: false };
+  }
+
+  installMachineBotCert(rawCert: unknown, nowMs = this.nowFn()): OwnerTrustMutationResult {
+    const v = this.validateMachineBotCert(rawCert, nowMs);
+    if (!v.ok) return v;
+    if (v.unchanged) return { ok: true, status: 200, trust: v.trust };
+    const next: OwnerTrustRecord = { ...v.trust, machineAuth: { ...v.trust.machineAuth!, cert: v.cert } };
     this.writeTrustAtomic(next);
     return { ok: true, status: 200, trust: next };
   }
@@ -862,17 +888,18 @@ export class OwnerTrustStore {
     }
     const sameRev = list.rev === trust.revocationRev;
     const dedupIds = [...new Set(list.revokedKeyIds)];
+    const selfRevoked = Boolean(trust.machineAuth && dedupIds.includes(trust.machineAuth.keyId));
     const samePayload = sameRev && list.issuedAt === trust.revocationIssuedAt
       && list.expiresAt === trust.revocationExpiresAt && dedupIds.length === trust.revokedKeyIds.length
       && dedupIds.every((id) => trust.revokedKeyIds.includes(id));
-    if (samePayload) {
+    if (samePayload && !selfRevoked) {
       if (list.expiresAt > nowMs + OWNER_AUTH_CLOCK_SKEW_MS) this.markRevSynced();
       return { ok: true, status: 200, trust };
     }
     const fresherSameRev = sameRev && list.issuedAt >= trust.revocationIssuedAt
       && list.expiresAt >= trust.revocationExpiresAt
       && (list.issuedAt > trust.revocationIssuedAt || list.expiresAt > trust.revocationExpiresAt);
-    if (list.rev < trust.revocationRev || (sameRev && !fresherSameRev)) {
+    if (!samePayload && (list.rev < trust.revocationRev || (sameRev && !fresherSameRev))) {
       return mutFail(409, "OWNER_REVOCATION_STALE", `Revocation rev ${list.rev} <= ${trust.revocationRev}.`);
     }
     const next: OwnerTrustRecord = {
@@ -881,10 +908,12 @@ export class OwnerTrustStore {
       revocationIssuedAt: list.issuedAt,
       revocationExpiresAt: list.expiresAt,
       revokedKeyIds: dedupIds,
+      ...(selfRevoked ? { machineAuth: generateEd25519KeyPairSync() } : {}),
     };
     this.writeTrustAtomic(next);
-    this.markRevSynced();
-    return { ok: true, status: 200, trust: next };
+    if (selfRevoked) this.cachedMachKey = null;
+    if (!samePayload || list.expiresAt > nowMs + OWNER_AUTH_CLOCK_SKEW_MS) this.markRevSynced();
+    return { ok: true, status: 200, trust: next, ...(selfRevoked ? { machineAuthRotated: true } : {}) };
   }
 
   verifyCommand(input: {

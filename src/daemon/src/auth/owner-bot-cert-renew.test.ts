@@ -8,6 +8,7 @@ import {
   OWNER_AUTH_CERT_DOMAIN,
   OWNER_AUTH_CLOCK_SKEW_MS,
   OWNER_AUTH_RENEW_DOMAIN,
+  OWNER_AUTH_REVOKE_DOMAIN,
   OWNER_BOT_CERT_CAPABILITY,
   base64UrlToBytes,
   buildOwnerSigningInput,
@@ -21,6 +22,7 @@ import {
 } from "@alook/shared/owner-auth";
 import { DaemonGateway } from "./daemon-gateway.js";
 import { verifyBotCertInstallWsCommand } from "./owner-bot-cert-renew.js";
+import { KNOWN_LOCAL_TRUST_PATHS } from "./owner-revocation-sync.js";
 import { OwnerTrustStore } from "./owner-trust-store.js";
 import { daemonPairBotsViaLocalBridge } from "./owner-trust-cli.js";
 import { resolveLocalBridgePath, resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
@@ -807,5 +809,184 @@ describe("daemon #7 remote bot:message SPAKE2 pairing, capability gating, and si
       ctrl.clear();
       await bridge!.close();
     }
+  }, 30_000);
+
+  it("rotates machineAuth on self-revoking CRL, refreshes ready without looping, allows re-approval, and recovers pre-revoked trust", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-bot-cert-revoke-"));
+    tmpDirs.push(baseDir);
+    const machineId = "cm_revoke_1";
+    const daemonDir = path.join(baseDir, "daemons", machineId);
+    fs.mkdirSync(daemonDir, { recursive: true });
+
+    const root = makeEd25519();
+    let nowMs = 1_760_000_000_000;
+    const makeCrl = (rev: number, revokedKeyIds: string[]) => {
+      const body = {
+        v: 1 as const,
+        ownerUserId: "u_alice",
+        rev,
+        revokedKeyIds,
+        issuedAt: nowMs,
+        expiresAt: nowMs + 7 * 86_400_000,
+        issuerKeyId: root.keyId,
+      };
+      return {
+        ...body,
+        issuerSig: root.sign(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, body)),
+      };
+    };
+
+    const store = new OwnerTrustStore({ daemonDir, machineId, now: () => nowMs });
+    const onMachineAuthRotated = vi.fn();
+    const gateway = new DaemonGateway(store, { now: () => nowMs, onMachineAuthRotated });
+    expect(KNOWN_LOCAL_TRUST_PATHS.has("/v1/owner-trust/complete-bot-pair")).toBe(true);
+
+    expect(store.bootstrap({
+      ownerUserId: "u_alice",
+      ownerRootPubKey: root.pubKey,
+      ownerHandle: "alice#1234",
+    }).ok).toBe(true);
+
+    // 1. Approve initial machineAuth key -> signer works & ready advertises certExpiresAt.
+    const ma1 = store.ensureMachineAuthKey()!;
+    const cert1 = issueBotCert(root, "u_alice", ma1.keyId, ma1.pubKey, nowMs, nowMs + 14 * 86_400_000);
+    expect(store.installMachineBotCert(cert1, nowMs).ok).toBe(true);
+    expect(store.getMachineBotSigner(nowMs)?.keyId).toBe(ma1.keyId);
+    expect(gateway.getReadySecurityFields()).toMatchObject({
+      machineBotKeyId: ma1.keyId,
+      machineBotPubKey: ma1.pubKey,
+      machineBotCertExpiresAt: cert1.expiresAt,
+    });
+
+    // 2. Unrelated CRL rev=1 does NOT rotate machineAuth or trigger onMachineAuthRotated.
+    const unrelatedCrl = makeCrl(1, ["UnrelatedKey1234567890"]);
+    expect(gateway.gateWsCommand({ type: "owner:revocation_list", revocationList: unrelatedCrl }).ok).toBe(true);
+    expect(onMachineAuthRotated).not.toHaveBeenCalled();
+    expect(store.getMachineAuthPublicInfo()?.keyId).toBe(ma1.keyId);
+
+    // 3. CRL rev=2 revoking own machineAuth.keyId stops signing, rotates keypair, drops certExpiresAt in ready,
+    //    and triggers onMachineAuthRotated exactly once.
+    const selfRevokeCrl = makeCrl(2, [ma1.keyId]);
+    expect(gateway.gateWsCommand({ type: "owner:revocation_list", revocationList: selfRevokeCrl }).ok).toBe(true);
+    expect(onMachineAuthRotated).toHaveBeenCalledTimes(1);
+    expect(store.getMachineBotSigner(nowMs)).toBeNull();
+    const ma2 = store.getMachineAuthPublicInfo()!;
+    expect(ma2.keyId).not.toBe(ma1.keyId);
+    expect(ma2.pubKey).not.toBe(ma1.pubKey);
+    expect(ma2.certExpiresAt).toBeUndefined();
+    const readyAfterRevoke = gateway.getReadySecurityFields();
+    expect(readyAfterRevoke.machineBotKeyId).toBe(ma2.keyId);
+    expect(readyAfterRevoke.machineBotPubKey).toBe(ma2.pubKey);
+    expect(readyAfterRevoke.machineBotCertExpiresAt).toBeUndefined();
+
+    // 4. Re-applying the exact same CRL is idempotent and does NOT fire onMachineAuthRotated again (0 loop).
+    expect(gateway.gateWsCommand({ type: "owner:revocation_list", revocationList: selfRevokeCrl }).ok).toBe(true);
+    expect(onMachineAuthRotated).toHaveBeenCalledTimes(1);
+
+    // 5. Old key remains permanently in revokedKeyIds and cannot be re-installed.
+    const statusAfter = store.getStatus(true);
+    if (!statusAfter.pinned || "corrupt" in statusAfter) throw new Error("expected pinned");
+    expect(statusAfter.trust.revokedKeyIds).toContain(ma1.keyId);
+    expect(store.installMachineBotCert(cert1, nowMs).ok).toBe(false);
+
+    // 6. Re-approval via SPAKE2 succeeds with the rotated keypair ma2 while old key stays rejected.
+    const sentFrames: OwnerBotCertMachineFrame[] = [];
+    const ctrl = gateway.createBotCertController({
+      sendFrame: (f) => {
+        sentFrames.push(f);
+        return true;
+      },
+      onCertInstalled: vi.fn(),
+      isStopping: () => false,
+      refreshIntervalMs: 0,
+    })!;
+    const sp = await makeDesktopSpake2("519283", "rbot_reapprove_1", "u_alice", root.keyId);
+    expect(ctrl.handleChallenge({
+      type: "owner:bot_cert_challenge",
+      requestId: "rbot_reapprove_1",
+      ownerRootPubKey: root.pubKey,
+      rootKeyId: root.keyId,
+      pakeA: sp.pakeA,
+      deviceLabel: "Linux Box",
+    })).toBe(true);
+    const pairPromise = ctrl.completePairingWithCode("519283");
+    await vi.waitFor(() => expect(sentFrames).toHaveLength(1));
+    const sub = sentFrames[0]!;
+    if (sub.type !== "owner:bot_cert_submit") throw new Error("expected submit");
+    expect(sub.devicePubKey).toBe(ma2.pubKey);
+    const { confirmA } = await sp.finish(sub.pakeB, sub.devicePubKey);
+    const cert2 = issueBotCert(root, "u_alice", ma2.keyId, ma2.pubKey, nowMs + 1000, nowMs + 14 * 86_400_000);
+    expect(await ctrl.handleInstall({
+      type: "owner:bot_cert_install",
+      requestId: "rbot_reapprove_1",
+      cert: cert2,
+      confirmA,
+    })).toBe(true);
+    expect(await pairPromise).toEqual({ ok: true, certExpiresAt: cert2.expiresAt });
+    expect(store.getMachineBotSigner(nowMs + 1000)?.keyId).toBe(ma2.keyId);
+    expect(gateway.getReadySecurityFields().machineBotCertExpiresAt).toBe(cert2.expiresAt);
+    ctrl.clear();
+
+    // 7. Local bridge /v1/owner-trust/revoke sets readyChanged=true only when own machineAuth rotates.
+    nowMs += 2000;
+    const bridgeRevokeOther = gateway.handleLocalTrustRequest({
+      method: "POST",
+      pathname: "/v1/owner-trust/revoke",
+      req: { headers: {} } as never,
+      record: { revocationList: makeCrl(3, [ma1.keyId, "AnotherKey123456789012"]) },
+      machineId,
+      daemonOwnerUserId: "u_alice",
+    });
+    expect(bridgeRevokeOther.status).toBe(200);
+    expect(bridgeRevokeOther.readyChanged).toBe(false);
+
+    const bridgeRevokeSelf = gateway.handleLocalTrustRequest({
+      method: "POST",
+      pathname: "/v1/owner-trust/revoke",
+      req: { headers: {} } as never,
+      record: { revocationList: makeCrl(4, [ma1.keyId, ma2.keyId]) },
+      machineId,
+      daemonOwnerUserId: "u_alice",
+    });
+    expect(bridgeRevokeSelf.status).toBe(200);
+    expect(bridgeRevokeSelf.readyChanged).toBe(true);
+    const ma3 = store.getMachineAuthPublicInfo()!;
+    expect(ma3.keyId).not.toBe(ma2.keyId);
+    expect(ma3.certExpiresAt).toBeUndefined();
+
+    // 8. Pre-persisted self-revoked trust on disk recovers cleanly on same-payload CRL AND on ensureMachineAuthKey().
+    const cert3 = issueBotCert(root, "u_alice", ma3.keyId, ma3.pubKey, nowMs, nowMs + 14 * 86_400_000);
+    expect(store.installMachineBotCert(cert3, nowMs).ok).toBe(true);
+    const diskTrust = JSON.parse(fs.readFileSync(store.trustFilePath, "utf8")) as Record<string, unknown>;
+    const samePayloadSelfCrl = makeCrl(5, [ma1.keyId, ma2.keyId, ma3.keyId]);
+    fs.writeFileSync(store.trustFilePath, JSON.stringify({
+      ...diskTrust,
+      revocationRev: samePayloadSelfCrl.rev,
+      revocationIssuedAt: samePayloadSelfCrl.issuedAt,
+      revocationExpiresAt: samePayloadSelfCrl.expiresAt,
+      revokedKeyIds: samePayloadSelfCrl.revokedKeyIds,
+    }));
+    const restartedStore = new OwnerTrustStore({ daemonDir, machineId, now: () => nowMs });
+    // Even before rotation, getMachineAuthPublicInfo MUST hide certExpiresAt for a revoked key.
+    expect(restartedStore.getMachineAuthPublicInfo()?.certExpiresAt).toBeUndefined();
+    // Re-applying samePayload CRL still rotates instead of early-returning!
+    const sameRes = restartedStore.applyRevocationList(samePayloadSelfCrl);
+    expect(sameRes.ok).toBe(true);
+    if (!sameRes.ok) throw new Error("expected ok");
+    expect(sameRes.machineAuthRotated).toBe(true);
+    const ma4 = restartedStore.getMachineAuthPublicInfo()!;
+    expect(ma4.keyId).not.toBe(ma3.keyId);
+    expect(ma4.certExpiresAt).toBeUndefined();
+
+    // Also verify ensureMachineAuthKey() rotates a pre-revoked key directly.
+    const diskTrust2 = JSON.parse(fs.readFileSync(store.trustFilePath, "utf8")) as Record<string, unknown>;
+    fs.writeFileSync(store.trustFilePath, JSON.stringify({
+      ...diskTrust2,
+      revokedKeyIds: [ma1.keyId, ma2.keyId, ma3.keyId, ma4.keyId],
+    }));
+    const restartedStore2 = new OwnerTrustStore({ daemonDir, machineId, now: () => nowMs });
+    const ma5 = restartedStore2.ensureMachineAuthKey()!;
+    expect(ma5.keyId).not.toBe(ma4.keyId);
+    expect(ma5.certExpiresAt).toBeUndefined();
   }, 30_000);
 });

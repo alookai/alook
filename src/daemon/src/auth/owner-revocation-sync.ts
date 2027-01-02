@@ -19,6 +19,7 @@ export interface RevocationSyncControllerOpts {
     warn: (m: string, f?: Record<string, unknown>) => void;
   };
   onOpTelemetry?: (event: DaemonOpEvent) => void;
+  onMachineAuthRotated?: () => void;
 }
 
 export function createOwnerRevocationSyncController(
@@ -66,6 +67,7 @@ export function createOwnerRevocationSyncController(
     const applied = store!.applyRevocationList(revocationList);
     if (applied.ok) {
       opts.log.info("synced owner revocation list on reconnect", { rev: applied.trust.revocationRev });
+      if (applied.machineAuthRotated) opts.onMachineAuthRotated?.();
       return null;
     }
     if (applied.code === "OWNER_REVOCATION_STALE") return null;
@@ -236,6 +238,7 @@ const MIN_NATIVE_REBIND_SECRET_LEN = 32;
 export const KNOWN_LOCAL_TRUST_PATHS = new Set<string>([
   "/v1/owner-trust/status", "/v1/owner-trust/bootstrap", "/v1/owner-trust/rebind",
   "/v1/owner-trust/machine-cert", "/v1/owner-trust/revoke",
+  "/v1/owner-trust/complete-bot-pair",
 ]);
 
 export function emitLocalTrustBridgeReject(

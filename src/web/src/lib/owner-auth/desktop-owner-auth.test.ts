@@ -932,7 +932,7 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     })
     expect(handle).not.toBeNull()
     expect(handle!.code).toBe("123456")
-    expect(handle!.command).toBe("alook daemon pair-bots --code 123456 --id cm_linux_1")
+    expect(handle!.command).toBe("npx --yes @alook/daemon@latest daemon pair-bots --code 123456 --id cm_linux_1")
     expect(sent[0]).toMatchObject({
       type: "owner_device:challenge",
       requestId: handle!.requestId,

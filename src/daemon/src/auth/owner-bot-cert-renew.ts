@@ -41,30 +41,8 @@ export function verifyBotCertInstallWsCommand(
   cert: OwnerDeviceCert,
   nowMs: number,
 ): { ok: true } | { ok: false; code: OwnerAuthErrorCode; error: string } {
-  const st = store.getStatus();
-  if ("corrupt" in st) {
-    return { ok: false, code: "OWNER_TRUST_CORRUPT", error: "Owner trust store is corrupt." };
-  }
-  const ma = st.pinned ? st.trust.machineAuth : undefined;
-  if (!st.pinned || !ma) {
-    return { ok: false, code: "OWNER_TRUST_UNPINNED", error: "Machine bot key unavailable." };
-  }
-  const v = store.verifyCertAgainstTrust(
-    cert,
-    st.trust,
-    { keyId: ma.keyId, pubKey: ma.pubKey, scope: "bot:message" },
-    nowMs,
-    { skipSyncStateCheck: true },
-  );
-  if (!v.ok) return { ok: false, code: v.code, error: v.error };
-  const prev = ma.cert;
-  if (
-    prev && prev.issuerSig !== cert.issuerSig
-    && (cert.issuedAt < prev.issuedAt || cert.expiresAt < prev.expiresAt)
-  ) {
-    return { ok: false, code: "OWNER_CERT_INVALID", error: "Machine bot cert downgrade rejected." };
-  }
-  return { ok: true };
+  const v = store.validateMachineBotCert(cert, nowMs);
+  return v.ok ? { ok: true } : { ok: false, code: v.code, error: v.error };
 }
 
 export function createOwnerBotCertController(opts: OwnerBotCertControllerOpts) {

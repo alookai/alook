@@ -79,10 +79,18 @@ export function useRemoteBotApproval({
   initialState?: RemoteBotApprovalState
 }) {
   const [state, setState] = useState<RemoteBotApprovalState>(() => initialState ?? { phase: "idle" })
+  const [prevActive, setPrevActive] = useState(active)
   const [copiedCommand, setCopiedCommand] = useTransientState<boolean>(2000, machineId)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const activeHandleRef = useRef<RemoteMachineBotApprovalHandle | null>(null)
   const runIdRef = useRef(0)
+
+  if (prevActive !== active) {
+    setPrevActive(active)
+    if (!active && state.phase !== "idle") {
+      setState({ phase: "idle" })
+    }
+  }
 
   const cancelActive = useCallback(() => {
     runIdRef.current += 1

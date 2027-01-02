@@ -536,7 +536,7 @@ export async function startRemoteMachineBotApproval(input: {
   }
   return {
     requestId, machineId, code: started.code, expiresAt: Date.now() + ttlMs, promise,
-    command: `alook daemon pair-bots --code ${started.code} --id ${machineId}`,
+    command: `npx --yes @alook/daemon@latest daemon pair-bots --code ${started.code} --id ${machineId}`,
     cancel: () => failRemoteBot(requestId, new Error("Remote bot approval cancelled"), "cancelled"),
   }
 }

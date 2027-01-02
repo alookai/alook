@@ -417,6 +417,7 @@ export function registerDaemonWsHandlers(
     refreshIntervalMs: deps.revocationRefreshIntervalMs,
     log,
     onOpTelemetry: deps.onOpTelemetry,
+    ...(deps.onBotCertInstalled ? { onMachineAuthRotated: () => deps.onBotCertInstalled?.() } : {}),
   });
   let channelOpen = false;
   const botCertCtrl = deps.ownerIngress?.createBotCertController({
