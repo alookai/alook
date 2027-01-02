@@ -174,6 +174,13 @@ describe("markdown mirror builders and static-export routes", () => {
       }
     }
 
+    const multiplayerBody = await getMultiplayerAiMd().text();
+    expect(multiplayerBody).toContain("Last updated: 2027-01-01");
+    expect(multiplayerBody).toContain("## Start a multiplayer AI room in three steps");
+    expect(multiplayerBody).toContain("Bring your own AI:");
+    expect(multiplayerBody).toContain("without per-seat or 2-person caps?");
+    expect(multiplayerBody).toContain("solo coding agent orchestrator");
+
     const chatgptBody = await getChatgptGroupChatMd().text();
     expect(chatgptBody).toContain("Last updated: 2026-12-29");
     expect(chatgptBody).toContain("https://alook.ai/blog/chatgpt-group-chat-retired-alternatives");

@@ -62,6 +62,7 @@ import {
   type InboxAckBeaconStore,
 } from "../credentials/inbox-ack-beacon-store.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
+import { sleepWithSignal } from "../im/wechat-ilink-protocol.js";
 import type { Logger } from "../logger.js";
 import {
   type AgentProcessManager,
@@ -96,6 +97,8 @@ import type { OwnerBotProfilePin } from "../auth/owner-trust-store.js";
 import { tagServerText } from "../auth/owner-message-trust.js";
 import type { DaemonGateway } from "../auth/daemon-gateway.js";
 import { OWNER_VERIFY_MAX_BUFFER_BYTES } from "../credentials/json-response-pipeline.js";
+
+const JIT_PULL_503_RETRY_DELAYS_MS = [150, 300] as const;
 
 type RunningCredentialProxy = Awaited<ReturnType<typeof startCredentialProxy>>;
 
@@ -444,6 +447,7 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
         excludeDmChildThreads: true,
         ...(excludeChannelIds.length > 0 ? { excludeChannelIds } : {}),
       };
+      const signal = AbortSignal.any([deps.stopSignal, AbortSignal.timeout(JIT_INBOX_PULL_TIMEOUT_MS)]);
       const init = {
         method: "POST",
         headers: {
@@ -459,13 +463,27 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
             ? { max: MAX_INLINE_UNREAD_MESSAGES, maxBytes: MAX_INLINE_UNREAD_BYTES, ackPulled: true, ...scopeFields }
             : { max: MAX_INLINE_UNREAD_MESSAGES + 1, ...scopeFields },
         ),
-        signal: AbortSignal.any([deps.stopSignal, AbortSignal.timeout(JIT_INBOX_PULL_TIMEOUT_MS)]),
+        signal,
       };
       const serverBase = stripTrailingSlashes(deps.serverUrl);
-      const res = deps.useProxyUpstreamPool
-        ? await deps.proxy.fetchUpstream("/api/community/users/me/inbox/pull", init)
-        : await fetch(`${serverBase}/api/community/users/me/inbox/pull`, init);
-      if (!res.ok) return null;
+      let res: Response | Awaited<ReturnType<typeof deps.proxy.fetchUpstream>>;
+      for (let attempt = 0; ; attempt += 1) {
+        if (deps.isStopping() || signal.aborted) return null;
+        const candidate = deps.useProxyUpstreamPool
+          ? await deps.proxy.fetchUpstream("/api/community/users/me/inbox/pull", init)
+          : await fetch(`${serverBase}/api/community/users/me/inbox/pull`, init);
+        if (candidate.status === 503 && attempt < JIT_PULL_503_RETRY_DELAYS_MS.length) {
+          void (candidate as { body?: { cancel?: () => Promise<void> } }).body?.cancel?.().catch(() => {});
+          await sleepWithSignal(JIT_PULL_503_RETRY_DELAYS_MS[attempt]!, signal);
+          continue;
+        }
+        res = candidate;
+        break;
+      }
+      if (!res.ok) {
+        void (res as { body?: { cancel?: () => Promise<void> } }).body?.cancel?.().catch(() => {});
+        return null;
+      }
       const rawEnc = (res.headers?.get?.("content-encoding") ?? "").trim().toLowerCase();
       if (deps.ownerIngress?.isPinned() && rawEnc && rawEnc !== "identity") return null;
       const parsed = await readBoundedFetchJson(res, OWNER_VERIFY_MAX_BUFFER_BYTES);

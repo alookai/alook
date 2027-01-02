@@ -63,7 +63,30 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
         )
 
         assertSublineWithinWordLimit(content.hero.subline)
-        assertStandardHeroLinks(hero!, isLoggedIn)
+        assertStandardHeroLinks(hero!, isLoggedIn, {
+          downloadHref: content.hero.desktopDownloadRef
+            ? `/download?ref=${content.hero.desktopDownloadRef}`
+            : undefined,
+          webHref: content.hero.webCtaHref,
+          webLabel: content.hero.webCtaLabel,
+        })
+        if (content.hero.desktopBenefitNote) {
+          expect(hero!.querySelector('[data-testid="hero-desktop-benefit-note"]')?.textContent?.trim()).toBe(
+            content.hero.desktopBenefitNote,
+          )
+        }
+        if (content.hero.expectationNote) {
+          expect(hero!.textContent).toContain(content.hero.expectationNote)
+          const noteEl = Array.from(hero!.querySelectorAll("p")).find(
+            (el) => el.textContent?.trim() === content.hero.expectationNote,
+          )
+          expect(noteEl?.className).toContain("mx-auto")
+          expect(noteEl?.className).toContain("lg:mx-0")
+        }
+        const ctaRow = hero!.querySelector(".hero-cta-row")
+        expect(ctaRow?.getAttribute("data-wrap-cta")).toBe(
+          !isLoggedIn && content.hero.wrapCtaRow ? "true" : null,
+        )
 
         const trustItems = Array.from(hero!.querySelectorAll('ul[aria-label="Key highlights"] li')).map(li => li.textContent?.trim())
         expect(trustItems).toEqual([...content.hero.trustPoints, "100% Open Source↗"])
@@ -151,9 +174,11 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
         const closing = doc.querySelector('[data-testid="landing-closing"]')
         expect(closing?.querySelector("h2")?.textContent).toContain(content.closing.headingLead)
         expect(closing?.querySelector("h2")?.textContent).toContain(content.closing.headingAccent)
-        expect(closing?.querySelector('[data-testid="landing-closing-open"]')?.getAttribute("href")).toBe(isLoggedIn ? "/c/me" : "/sign-in")
+        expect(closing?.querySelector('[data-testid="landing-closing-open"]')?.getAttribute("href")).toBe(
+          isLoggedIn ? "/c/me" : (content.hero.webCtaHref ?? "/sign-in"),
+        )
         expect(closing?.querySelector('[data-testid="landing-closing-open"]')?.textContent).toContain(
-          isLoggedIn ? content.hero.loggedInCta : content.hero.loggedOutCta,
+          isLoggedIn ? content.hero.loggedInCta : (content.hero.webCtaLabel ?? content.hero.loggedOutCta),
         )
 
         // Zero trailing periods on rendered headings
@@ -244,9 +269,7 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
           }
 
           const stepLabels = Array.from(doc.querySelectorAll('section[aria-labelledby="pillar-setup-heading"] span.font-mono'))
-          if (variant !== "multiplayer-ai") {
-            expect(stepLabels.length).toBeGreaterThan(0)
-          }
+          expect(stepLabels.length).toBeGreaterThan(0)
           for (const label of stepLabels) {
             const classes = (label.getAttribute("class") ?? "").split(/\s+/)
             expect(classes).toContain("text-(--landing-accent-dim)")

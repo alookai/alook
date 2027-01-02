@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CAMPAIGN_PILLAR_CONTENT } from "@/components/home/campaign-pillar-content";
 import { AGENT_RUNTIME_PAGES } from "./agents";
 import { LATEST_CHANGELOG_DATE } from "./changelog";
 import { COMPARE_PAGES } from "./compare";
@@ -127,7 +128,7 @@ describe("sitemap", () => {
       .toHaveProperty("lastModified", LATEST_CHANGELOG_DATE);
     for (const [pillarUrl, expectedDate] of [
       ["https://alook.ai/discord-alternative", "2026-12-29"],
-      ["https://alook.ai/multiplayer-ai", "2026-12-21"],
+      ["https://alook.ai/multiplayer-ai", CAMPAIGN_PILLAR_CONTENT["multiplayer-ai"].lastModified],
       ["https://alook.ai/chatgpt-group-chat", "2026-12-29"],
       ["https://alook.ai/claude-group-chat", "2026-12-21"],
       ["https://alook.ai/ai-team-chat", "2026-12-29"],

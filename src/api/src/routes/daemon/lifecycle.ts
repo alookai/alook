@@ -189,19 +189,32 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
     const serverTimeMs = Date.now()
     const db = includeInactive ? getPrimaryDb(c.env.DB) : getDb(c.env.DB)
     const [bots, allowedRemoteBotIds, ownerMachines, earliestScheduleRunMs] = await Promise.all([
-      queries.communityBot.listBotsForMachine(db, daemon.machineId, { includeInactive }),
+      withD1Retry(
+        () => queries.communityBot.listBotsForMachine(db, daemon.machineId, { includeInactive }),
+        { route: "community/daemon/bots:list" },
+      ),
       typeof queries.communityBot.listAllowedRemoteBotIdsForMachine === "function"
-        ? queries.communityBot.listAllowedRemoteBotIdsForMachine(
-            getPrimaryDb(c.env.DB),
-            daemon.userId,
-            daemon.machineId,
+        ? withD1Retry(
+            () =>
+              queries.communityBot.listAllowedRemoteBotIdsForMachine(
+                getPrimaryDb(c.env.DB),
+                daemon.userId,
+                daemon.machineId,
+              ),
+            { route: "community/daemon/bots:remote-allowed" },
           )
         : Promise.resolve(undefined),
       typeof queries.communityMachine?.listMachinesForUser === "function"
-        ? queries.communityMachine.listMachinesForUser(getPrimaryDb(c.env.DB), daemon.userId)
+        ? withD1Retry(
+            () => queries.communityMachine.listMachinesForUser(getPrimaryDb(c.env.DB), daemon.userId),
+            { route: "community/daemon/bots:owner-machines" },
+          )
         : Promise.resolve(undefined),
       typeof queries.communitySchedule?.getEarliestNextRunMs === "function"
-        ? queries.communitySchedule.getEarliestNextRunMs(db, daemon.userId)
+        ? withD1Retry(
+            () => queries.communitySchedule.getEarliestNextRunMs(db, daemon.userId),
+            { route: "community/daemon/bots:schedules" },
+          )
         : Promise.resolve(undefined),
     ])
     const allowedPeerMachineIds = Array.isArray(ownerMachines)
@@ -273,11 +286,15 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
       }
     }
 
-    const { runnerKey } = await queries.communityMachine.mintAgentRunnerKey(db, {
-      userId: daemon.userId,
-      machineId: daemon.machineId,
-      agentId: parsed.data.agentId,
-    })
+    const { runnerKey } = await withD1Retry(
+      () =>
+        queries.communityMachine.mintAgentRunnerKey(db, {
+          userId: daemon.userId,
+          machineId: daemon.machineId,
+          agentId: parsed.data.agentId,
+        }),
+      { route: "community/daemon/enroll-agent:mint" },
+    )
     const body: CommunityDaemonEnrollAgentResponse = { runnerKey, expiresAt: null }
     return c.json(body, 200)
   })

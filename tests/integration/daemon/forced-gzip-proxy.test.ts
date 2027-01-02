@@ -223,6 +223,9 @@ describe("forced-gzip reverse proxy E2E against real web/API + ws-do (#3164)", (
         forcedProxy.observed.some(
           (r) => r.pathname === "/api/community/daemon/bots" && r.status === 200 && r.forcedGzip,
         )
+        && forcedProxy.observed.some(
+          (r) => r.method === "POST" && r.pathname === "/api/community/daemon/resync-wakes" && r.status === 200,
+        )
           ? true
           : undefined
       ))
@@ -236,7 +239,18 @@ describe("forced-gzip reverse proxy E2E against real web/API + ws-do (#3164)", (
       })
       await assertResOk(postRes, "post message for createDaemon forced-gzip wake")
 
-      await waitForAsync(async () => (deliveredPrompts.some((p) => p.includes(daemonText)) ? true : undefined))
+      await waitForAsync(
+        async () => (deliveredPrompts.some((p) => p.includes(daemonText)) ? true : undefined),
+        15_000,
+        200,
+        () => {
+          const summary = forcedProxy.observed
+            .slice(obsBeforeWake)
+            .map((r) => `${r.method} ${r.pathname} ${r.status} gzip=${r.forcedGzip}`)
+            .join(", ")
+          return `deliveredPrompts=${deliveredPrompts.length} observed=[${summary}]`
+        },
+      )
 
       const jitPullObs = forcedProxy.observed
         .slice(obsBeforeWake)

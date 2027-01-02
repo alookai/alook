@@ -13,7 +13,8 @@ vi.mock("./landing-reach-motion", () => ({ LandingReachMotion: () => null }))
 vi.mock("./marketing-nav", () => ({ MarketingNav: () => null }))
 vi.mock("./landing-shell-motion", () => ({ LandingShellMotion: () => null }))
 vi.mock("./landing-footer", () => ({ LandingFooter: () => null }))
-import { LandingPage } from "./landing-page"
+import { LandingPage, LandingPageShell } from "./landing-page"
+import { MULTIPLAYER_AI_HERO } from "./multiplayer-ai-content"
 
 beforeEach(() => {
   mocks.capture.mockReset()
@@ -61,5 +62,55 @@ describe("landing closing funnel entrance", () => {
         surface: "closing",
       }))
     }
+  })
+
+  it("attributes multiplayer-ai host download and web CTAs with ?ref params without altering / defaults", () => {
+    render(createElement("div", { onClick: (event: ReactMouseEvent) => event.preventDefault() },
+      createElement(LandingPageShell, {
+        isLoggedIn: false,
+        hero: {
+          ...MULTIPLAYER_AI_HERO,
+          headline: "Multiplayer AI",
+        },
+      })))
+    const closing = screen.getByTestId("landing-closing")
+    const downloadBtn = within(closing).getByTestId("landing-closing-download")
+    expect(downloadBtn.getAttribute("href")).toMatch(/^\/download\?ref=multiplayer_ai_host(?:#.+)?$/)
+    expect(within(closing).getByTestId("landing-closing-benefit-note")).toHaveTextContent("Host local agents")
+    fireEvent.click(downloadBtn)
+    expect(mocks.trackDownload).toHaveBeenCalledWith(expect.objectContaining({
+      surface: "multiplayer_ai_host",
+    }))
+
+    const webLink = within(closing).getByTestId("landing-closing-open")
+    expect(webLink).toHaveAttribute("href", "/sign-in?ref=multiplayer_ai_web")
+    expect(webLink).toHaveTextContent("Join or Chat on Web")
+    expect(webLink.className).toContain("min-h-11")
+    fireEvent.click(webLink, { metaKey: true })
+    expect(mocks.capture).toHaveBeenCalledWith(
+      { cta_name: "multiplayer_ai_web" },
+      expect.objectContaining({ type: "click", metaKey: true }),
+    )
+  })
+
+  it("supports primaryCtaMode='app' closing entrance with custom web CTA attribution", () => {
+    render(createElement("div", { onClick: (event: ReactMouseEvent) => event.preventDefault() },
+      createElement(LandingPageShell, {
+        isLoggedIn: false,
+        primaryCtaMode: "app",
+        hero: {
+          ...MULTIPLAYER_AI_HERO,
+          headline: "Multiplayer AI",
+        },
+      })))
+    const closing = screen.getByTestId("landing-closing")
+    expect(within(closing).queryByTestId("landing-closing-download")).toBeNull()
+    const openLink = within(closing).getByTestId("landing-closing-open")
+    expect(openLink).toHaveAttribute("href", "/sign-in?ref=multiplayer_ai_web")
+    fireEvent.click(openLink)
+    expect(mocks.capture).toHaveBeenCalledWith(
+      { cta_name: "multiplayer_ai_web" },
+      expect.objectContaining({ type: "click", button: 0 }),
+    )
   })
 })

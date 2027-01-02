@@ -11,7 +11,7 @@ import {
   type DaemonAgentSession,
   type ManagerTraceRecord,
 } from "../manager/index.js";
-import { UnknownBotError } from "../manager/agent-router.js";
+import { BotEnrollFailedError, UnknownBotError } from "../manager/agent-router.js";
 import { fakeSession, taggedStubLogger } from "../test-utils/daemon-test-harness.js";
 import { createDaemonBotSync } from "./daemon-bot-sync.js";
 import { createDaemonRecovery } from "./daemon-recovery.js";
@@ -2528,5 +2528,75 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
     expect(await botSync.coldStartWarmup()).toBe(true);
     expect(seededMemories).toEqual([{ botId: "bot_seed_ok", content: "# Verified Template" }]);
+  });
+
+  it("retries enrollAgent strictly on transient 502/503 with abort and bot-removal fencing", async () => {
+    // 1. Recovers across 503 -> 502 -> 200 within the 3-attempt cap and updates broker.
+    const broker = { updateRunnerKey: vi.fn() } as unknown as CredentialBroker;
+    let attempts = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      attempts += 1;
+      if (attempts === 1) return new Response("service temporarily unavailable", { status: 503 });
+      if (attempts === 2) return new Response("bad gateway", { status: 502 });
+      return Response.json({ runnerKey: "crk_recovered" });
+    }));
+    const botSync = makeBotSync({ getBroker: () => broker });
+    await expect(botSync.enrollAgent("bot_retry_ok")).resolves.toBe("crk_recovered");
+    expect(attempts).toBe(3);
+    expect(broker.updateRunnerKey).toHaveBeenCalledWith("bot_retry_ok", "crk_recovered");
+
+    // 2. Fails fast in 1 attempt on 404, 504, 429, and 401 (never retries non-502/503).
+    for (const [status, expectedErr] of [
+      [404, UnknownBotError],
+      [504, BotEnrollFailedError],
+      [429, BotEnrollFailedError],
+      [401, BotEnrollFailedError],
+    ] as const) {
+      let calls = 0;
+      vi.stubGlobal("fetch", vi.fn(async () => {
+        calls += 1;
+        return new Response(`status ${status}`, { status });
+      }));
+      const failFastSync = makeBotSync();
+      await expect(failFastSync.enrollAgent(`bot_ff_${status}`)).rejects.toBeInstanceOf(expectedErr);
+      expect(calls).toBe(1);
+    }
+
+    // 3. Exhausts after 3 attempts on persistent 503 and logs agent enroll failed once.
+    const warnLog = taggedStubLogger();
+    let persistentCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      persistentCalls += 1;
+      return new Response("still unavailable", { status: 503 });
+    }));
+    const exhaustSync = makeBotSync({ log: warnLog });
+    await expect(exhaustSync.enrollAgent("bot_exhaust")).rejects.toThrow(/503.*still unavailable/);
+    expect(persistentCalls).toBe(3);
+    expect(warnLog.calls.warn.filter(([, m]) => m === "agent enroll failed")).toHaveLength(1);
+
+    // 4. Aborts mid-sleep immediately when stopSignal fires after a 503 response.
+    const stopAc = new AbortController();
+    let abortCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      abortCalls += 1;
+      queueMicrotask(() => stopAc.abort(new Error("shutdown")));
+      return new Response("unavailable", { status: 503 });
+    }));
+    const abortSync = makeBotSync({ stopSignal: stopAc.signal });
+    const startedAt = Date.now();
+    await expect(abortSync.enrollAgent("bot_abort")).rejects.toThrow("daemon is stopping");
+    expect(abortCalls).toBe(1);
+    expect(Date.now() - startedAt).toBeLessThan(120);
+
+    // 5. Skips retry when bot:removed advances enrollEpochs mid-sleep after a 503 response.
+    let removedCalls = 0;
+    const removedSync = makeBotSync();
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      removedCalls += 1;
+      queueMicrotask(() => emitBotRemoved(removedSync, "bot_removed_mid_sleep"));
+      return new Response("unavailable", { status: 503 });
+    }));
+    await expect(removedSync.enrollAgent("bot_removed_mid_sleep")).rejects.toBeInstanceOf(UnknownBotError);
+    expect(removedCalls).toBe(1);
   });
 });

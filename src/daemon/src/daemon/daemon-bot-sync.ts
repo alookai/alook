@@ -5,6 +5,7 @@ import type { Logger } from "../logger.js";
 import type { AgentProcessManager } from "../manager/index.js";
 import { BotEnrollFailedError, UnknownBotError } from "../manager/agent-router.js";
 import { isValidBotPiiId } from "../pii/store.js";
+import { sleepWithSignal } from "../im/wechat-ilink-protocol.js";
 import { runtimeModelName, type RuntimeConfig } from "../runtime-config.js";
 import type { HostCommand } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
@@ -13,6 +14,8 @@ import type { DaemonBot } from "./daemon-types.js";
 import { createStateReconciler, DaemonHttpError, fetchDaemonJson } from "./state-reconciler.js";
 
 const BOT_SYNC_BACKOFF_MS = [250, 500, 1_000, 2_000, 4_000, 15_000, 30_000] as const;
+const ENROLL_TRANSIENT_RETRY_DELAYS_MS = [150, 300] as const;
+const ENROLL_RETRYABLE_STATUSES = new Set([502, 503]);
 const REMOTE_BOT_REFRESH_COOLDOWN_MS = 5_000;
 const REMOTE_BOT_CACHE_TTL_MS = 60_000;
 const NON_AUTHORITATIVE_REASONS = new Set(["bot:added", "bot:updated", "remote_auth"]);
@@ -476,31 +479,50 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
 
     const epoch = enrollEpochs.get(agentId) ?? 0;
     const promise = (async () => {
+      const signal = AbortSignal.any([deps.stopSignal, AbortSignal.timeout(10_000)]);
       try {
-        const res = await fetch(`${deps.serverUrl}/api/community/daemon/enroll-agent`, {
-          method: "POST",
-          headers: { "content-type": "application/json", authorization: `Bearer ${deps.machineKey}` },
-          body: JSON.stringify({ agentId }),
-          signal: AbortSignal.any([deps.stopSignal, AbortSignal.timeout(10_000)]),
-        });
-        const text = await res.text();
-        let json: { runnerKey?: string; error?: string } = {};
-        try { json = text ? (JSON.parse(text) as { runnerKey?: string; error?: string }) : {}; } catch {}
-        if (!res.ok || !json.runnerKey) {
-          if (res.status === 404) throw new UnknownBotError(agentId);
-          throw new BotEnrollFailedError(
-            agentId,
-            new Error(json.error ?? `enroll failed (${res.status})${text ? `: ${text.slice(0, 512)}` : ""}`),
-          );
+        for (let attempt = 0; ; attempt += 1) {
+          if (deps.isStopping() || deps.stopSignal.aborted) {
+            throw new BotEnrollFailedError(agentId, new Error("daemon is stopping"));
+          }
+          if ((enrollEpochs.get(agentId) ?? 0) !== epoch) throw new UnknownBotError(agentId);
+          if (signal.aborted) {
+            throw new BotEnrollFailedError(agentId, signal.reason ?? new Error("enroll timed out"));
+          }
+          const res = await fetch(`${deps.serverUrl}/api/community/daemon/enroll-agent`, {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: `Bearer ${deps.machineKey}` },
+            body: JSON.stringify({ agentId }),
+            signal,
+          });
+          if (
+            !res.ok
+            && ENROLL_RETRYABLE_STATUSES.has(res.status)
+            && attempt < ENROLL_TRANSIENT_RETRY_DELAYS_MS.length
+          ) {
+            void res.body?.cancel?.().catch(() => {});
+            await sleepWithSignal(ENROLL_TRANSIENT_RETRY_DELAYS_MS[attempt]!, signal);
+            continue;
+          }
+          const text = await res.text();
+          let json: { runnerKey?: string; error?: string } = {};
+          try { json = text ? (JSON.parse(text) as { runnerKey?: string; error?: string }) : {}; } catch {}
+          if (!res.ok || !json.runnerKey) {
+            if (res.status === 404) throw new UnknownBotError(agentId);
+            throw new BotEnrollFailedError(
+              agentId,
+              new Error(json.error ?? `enroll failed (${res.status})${text ? `: ${text.slice(0, 512)}` : ""}`),
+            );
+          }
+          if (deps.isStopping() || deps.stopSignal.aborted) {
+            throw new BotEnrollFailedError(agentId, new Error("daemon is stopping"));
+          }
+          if ((enrollEpochs.get(agentId) ?? 0) !== epoch) throw new UnknownBotError(agentId);
+          enrolledKeys.set(agentId, json.runnerKey);
+          deps.getBroker()?.updateRunnerKey(agentId, json.runnerKey);
+          void deps.getLocalClones?.()?.runtime.drainPendingOwnerDmDeletes(agentId);
+          return json.runnerKey;
         }
-        if (deps.isStopping() || deps.stopSignal.aborted) {
-          throw new BotEnrollFailedError(agentId, new Error("daemon is stopping"));
-        }
-        if ((enrollEpochs.get(agentId) ?? 0) !== epoch) throw new UnknownBotError(agentId);
-        enrolledKeys.set(agentId, json.runnerKey);
-        deps.getBroker()?.updateRunnerKey(agentId, json.runnerKey);
-        void deps.getLocalClones?.()?.runtime.drainPendingOwnerDmDeletes(agentId);
-        return json.runnerKey;
       } catch (err) {
         const out = err instanceof UnknownBotError || err instanceof BotEnrollFailedError
           ? err
