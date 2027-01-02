@@ -122,12 +122,29 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
         // Independent RSC pillar sections rendered below values
         const pillar = doc.querySelector('[data-testid="campaign-pillar-sections"]')
         expect(pillar).not.toBeNull()
-        expect(pillar!.querySelector("#pillar-opener-heading")?.textContent).toBe(pillarData.opener.heading)
+        const openerEl = pillar!.querySelector("#pillar-opener-heading")
+        const setupEl = pillar!.querySelector("#pillar-setup-heading")
+        const comparisonEl = pillar!.querySelector("#pillar-comparison-heading")
+        const workflowsEl = pillar!.querySelector("#pillar-workflows-heading")
+        expect(openerEl?.textContent).toBe(pillarData.opener.heading)
+        if (pillarData.setupSteps) {
+          expect(setupEl).not.toBeNull()
+          if (pillarData.setupStepsFirst) {
+            expect(openerEl!.compareDocumentPosition(setupEl!) & 4).toBe(4)
+            expect(setupEl!.compareDocumentPosition(comparisonEl!) & 4).toBe(4)
+          } else {
+            expect(workflowsEl!.compareDocumentPosition(setupEl!) & 4).toBe(4)
+          }
+        }
         expect(pillar!.querySelector("table")).not.toBeNull()
         expect(pillar!.textContent).toContain(pillarData.opener.directAnswer)
         expect(pillar!.textContent).toContain(pillarData.comparison.boundaryNote)
         for (const guide of pillarData.relatedGuides.items) {
           expect(pillar!.querySelector(`a[href="${guide.href}"]`)).not.toBeNull()
+        }
+        if (variant === "chatgpt-group-chat") {
+          expect(pillar!.querySelector('a[href="/ai-team-chat"]')).not.toBeNull()
+          expect(pillar!.querySelector('a[href*="/tools/"]')).toBeNull()
         }
 
         // Route-level WebPage + BreadcrumbList JSON-LD

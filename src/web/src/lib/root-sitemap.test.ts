@@ -129,7 +129,7 @@ describe("sitemap", () => {
     for (const [pillarUrl, expectedDate] of [
       ["https://alook.ai/discord-alternative", "2026-12-29"],
       ["https://alook.ai/multiplayer-ai", CAMPAIGN_PILLAR_CONTENT["multiplayer-ai"].lastModified],
-      ["https://alook.ai/chatgpt-group-chat", "2026-12-29"],
+      ["https://alook.ai/chatgpt-group-chat", CAMPAIGN_PILLAR_CONTENT["chatgpt-group-chat"].lastModified],
       ["https://alook.ai/claude-group-chat", "2026-12-21"],
       ["https://alook.ai/ai-team-chat", "2026-12-29"],
       ["https://alook.ai/slack-alternative", "2026-12-29"],

@@ -443,6 +443,21 @@ function buildPillarMirrorMd({
       `| ${escapeTableCell(row.factor)} | ${row.cells.map(escapeTableCell).join(" | ")} |`,
   );
 
+  const setupStepsMd = pillar.setupSteps
+    ? [
+        `## ${pillar.setupSteps.heading}`,
+        "",
+        pillar.setupSteps.lead,
+        "",
+        ...pillar.setupSteps.steps.map(
+          (step) => `- **${step.step} (${step.title})**: ${step.detail}`,
+        ),
+        "",
+        ...pillar.setupSteps.notes.map((note) => `- ${note}`),
+        "",
+      ]
+    : [];
+
   return [
     `# ${title}`,
     "",
@@ -457,6 +472,7 @@ function buildPillarMirrorMd({
     pillar.opener.directAnswer,
     "",
     ...pillar.opener.paragraphs.flatMap((paragraph) => [paragraph, ""]),
+    ...(pillar.setupStepsFirst ? setupStepsMd : []),
     `## ${highlightsHeading}`,
     "",
     ...renderValueSectionsMd(values),
@@ -482,20 +498,7 @@ function buildPillarMirrorMd({
       item.detail,
       "",
     ]),
-    ...(pillar.setupSteps
-      ? [
-          `## ${pillar.setupSteps.heading}`,
-          "",
-          pillar.setupSteps.lead,
-          "",
-          ...pillar.setupSteps.steps.map(
-            (step) => `- **${step.step} (${step.title})**: ${step.detail}`,
-          ),
-          "",
-          ...pillar.setupSteps.notes.map((note) => `- ${note}`),
-          "",
-        ]
-      : []),
+    ...(!pillar.setupStepsFirst ? setupStepsMd : []),
     `## ${pillar.decisionSplit.heading}`,
     "",
     pillar.decisionSplit.lead,
