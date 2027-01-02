@@ -51,10 +51,21 @@ const doneTurn = (s: FakeCloneDaemonSession, turnId: string, cmdId: string, back
   });
 
 afterEach(async () => {
-  while (closers.length > 0) await closers.pop()!();
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-  while (tmpDirs.length > 0) fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+  let closerError: unknown;
+  try {
+    while (closers.length > 0) {
+      try {
+        await closers.pop()!();
+      } catch (err) {
+        closerError ??= err;
+      }
+    }
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    while (tmpDirs.length > 0) fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+  }
+  if (closerError !== undefined) throw closerError;
 });
 
 describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
@@ -110,23 +121,38 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
       getSupervisor: () => manager, main: { workingDirectory: ws }, openSession: async () => session.asDaemonSession(),
     });
     const c = await rt.createClone("bot-1", "Cleanup");
-    send(rt, "bot-1", c.handle, "run");
-    await vi.waitFor(() => expect(session.sent).toHaveLength(1));
-    await expect(manager.stopAll()).rejects.toThrow(/shutdown did not complete cleanly/i);
+    try {
+      send(rt, "bot-1", c.handle, "run");
+      await vi.waitFor(() => expect(session.sent).toHaveLength(1));
+      await expect(manager.stopAll()).rejects.toThrow(/shutdown did not complete cleanly/i);
+    } finally {
+      await manager.stopAll().catch(() => {});
+    }
 
     const mgr2 = mkManager(ws, {}, false);
-    let resolveOpen!: (s: FakeCloneDaemonSession) => void;
+    let resolveOpen: ((s: FakeCloneDaemonSession) => void) | undefined;
+    let resolvedOpen = false;
     const { rt: rt2 } = mkRuntime("p3b-midspawn", {
       getSupervisor: () => mgr2, main: { workingDirectory: ws },
-      openSession: () => new Promise((r) => { resolveOpen = (s) => r(s.asDaemonSession()); }),
+      openSession: () => new Promise((r) => {
+        resolveOpen = (s) => {
+          resolvedOpen = true;
+          r(s.asDaemonSession());
+        };
+      }),
     });
     const createP = rt2.createClone("bot-2", "Mid-spawn").catch(() => null);
-    await vi.waitFor(() => expect(resolveOpen).toBeDefined());
-    const stopP = mgr2.stopAll();
-    const late = new FakeCloneDaemonSession();
-    resolveOpen(late);
-    await Promise.all([stopP, createP]);
-    expect(late.closed).toBe(true);
+    try {
+      await vi.waitFor(() => expect(resolveOpen).toBeDefined());
+      const stopP = mgr2.stopAll();
+      const late = new FakeCloneDaemonSession();
+      resolveOpen!(late);
+      await Promise.all([stopP, createP]);
+      expect(late.closed).toBe(true);
+    } finally {
+      if (!resolvedOpen) resolveOpen?.(new FakeCloneDaemonSession());
+      await mgr2.stopAll().catch(() => {});
+    }
   });
 
   it("enforces handshakeTimeoutMs, tool-aware stall lease, single agent_turn, and stuck_turn (P0-4)", async () => {
@@ -312,25 +338,35 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
     await vi.waitFor(() => expect(resetSessions.length).toBeGreaterThanOrEqual(3));
     await vi.waitFor(() => expect(resetSessions[2]!.sent[0]).toContain("must-not-drop"));
 
-    let resolveStart!: (s: FakeCloneDaemonSession) => void;
+    let resolveStart: ((s: FakeCloneDaemonSession) => void) | undefined;
+    let resolvedStart = false;
     const mgrDel = mkManager(ws);
     let openCount = 0;
     const { rt: rtDel } = mkRuntime("p3b-del-starting", {
       getSupervisor: () => mgrDel, main: { workingDirectory: ws },
       openSession: () => (++openCount === 1
         ? Promise.resolve(new FakeCloneDaemonSession().asDaemonSession())
-        : new Promise((r) => { resolveStart = (s) => r(s.asDaemonSession()); })),
+        : new Promise((r) => {
+            resolveStart = (s) => {
+              resolvedStart = true;
+              r(s.asDaemonSession());
+            };
+          })),
     });
     const cDel = await rtDel.createClone("bot-1", "Delete starting");
     await rtDel.hibernateAgentClones("bot-1");
     send(rtDel, "bot-1", cDel.handle, "wake-starting");
-    await vi.waitFor(() => expect(resolveStart).toBeDefined());
-    const deleteP = rtDel.deleteClone("bot-1", cDel.handle);
-    const zombie = new FakeCloneDaemonSession();
-    resolveStart(zombie);
-    await deleteP;
-    expect(zombie.closed).toBe(true);
-    expect(mgrDel.liveAgentActivities()).toEqual([]);
+    try {
+      await vi.waitFor(() => expect(resolveStart).toBeDefined());
+      const deleteP = rtDel.deleteClone("bot-1", cDel.handle);
+      const zombie = new FakeCloneDaemonSession();
+      resolveStart!(zombie);
+      await deleteP;
+      expect(zombie.closed).toBe(true);
+      expect(mgrDel.liveAgentActivities()).toEqual([]);
+    } finally {
+      if (!resolvedStart) resolveStart?.(new FakeCloneDaemonSession());
+    }
   });
 
   it("guards selectLocalUnreadBatch against misaligned rowsBySeq entries", () => {
@@ -386,25 +422,37 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
     expect(rt.store.hasUndeliveredForClone("bot-1", c.handle)).toBe(true);
 
     // P0-2: hibernateAgentClones + wakeClone during pending createClone never spin-locks event loop
-    let resolvePreopen!: (s: FakeCloneDaemonSession) => void;
+    let resolvePreopen: ((s: FakeCloneDaemonSession) => void) | undefined;
+    let resolvedPreopen = false;
     let releaseStop!: () => void;
     const stopGate = new Promise<void>((r) => { releaseStop = r; });
     const { rt: rtSpin } = mkRuntime("p3b-r2-p02", {
       main: { workingDirectory: ws },
-      openSession: () => new Promise((r) => { resolvePreopen = (s) => r(s.asDaemonSession()); }),
+      openSession: () => new Promise((r) => {
+        resolvePreopen = (s) => {
+          resolvedPreopen = true;
+          r(s.asDaemonSession());
+        };
+      }),
     });
     const createP = rtSpin.createClone("bot-spin", "Preopen race");
-    await vi.waitFor(() => expect(resolvePreopen).toBeDefined());
-    const pendingRecord = rtSpin.store.listClones("bot-spin")[0]!;
-    const hibP = rtSpin.hibernateAgentClones("bot-spin");
-    rtSpin.wakeClone("bot-spin", pendingRecord.handle);
-    const sSpin = new FakeCloneDaemonSession();
-    sSpin.closeDelay = stopGate;
-    resolvePreopen(sSpin);
-    await new Promise((r) => setTimeout(r, 15));
-    releaseStop();
-    await expect(createP).rejects.toThrow(/clone_cancelled|stopped or removed/i);
-    await hibP;
+    try {
+      await vi.waitFor(() => expect(resolvePreopen).toBeDefined());
+      const pendingRecord = rtSpin.store.listClones("bot-spin")[0]!;
+      const hibP = rtSpin.hibernateAgentClones("bot-spin");
+      rtSpin.wakeClone("bot-spin", pendingRecord.handle);
+      const sSpin = new FakeCloneDaemonSession();
+      sSpin.closeDelay = stopGate;
+      resolvePreopen!(sSpin);
+      await new Promise((r) => setTimeout(r, 15));
+      releaseStop();
+      await expect(createP).rejects.toThrow(/clone_cancelled|stopped or removed/i);
+      await hibP;
+    } finally {
+      releaseStop();
+      if (!resolvedPreopen) resolvePreopen?.(new FakeCloneDaemonSession());
+      await createP.catch(() => {});
+    }
   });
 
   it("handles pre-start 429 recovery, delete-during-preopen, and concurrent closeAll (R2 P1-2/3/4)", async () => {
@@ -447,19 +495,30 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
     await vi.waitFor(() => expect(sessions.length).toBeGreaterThanOrEqual(3));
 
     // P1-3: deleteClone during pending preopenWorkload awaits openSession and closes late session
-    let resolvePre!: (s: FakeCloneDaemonSession) => void;
+    let resolvePre: ((s: FakeCloneDaemonSession) => void) | undefined;
+    let resolvedPre = false;
     const { rt: rtPre } = mkRuntime("p3b-r2-pre-del", {
       main: { workingDirectory: ws },
-      openSession: () => new Promise((r) => { resolvePre = (s) => r(s.asDaemonSession()); }),
+      openSession: () => new Promise((r) => {
+        resolvePre = (s) => {
+          resolvedPre = true;
+          r(s.asDaemonSession());
+        };
+      }),
     });
     const createPreP = rtPre.createClone("bot-pre", "Del preopen").catch(() => null);
-    await vi.waitFor(() => expect(resolvePre).toBeDefined());
-    const recPre = rtPre.store.listClones("bot-pre")[0]!;
-    const delPreP = rtPre.deleteClone("bot-pre", recPre.handle);
-    const latePre = new FakeCloneDaemonSession();
-    resolvePre(latePre);
-    await Promise.all([delPreP, createPreP]);
-    expect(latePre.closed).toBe(true);
+    try {
+      await vi.waitFor(() => expect(resolvePre).toBeDefined());
+      const recPre = rtPre.store.listClones("bot-pre")[0]!;
+      const delPreP = rtPre.deleteClone("bot-pre", recPre.handle);
+      const latePre = new FakeCloneDaemonSession();
+      resolvePre!(latePre);
+      await Promise.all([delPreP, createPreP]);
+      expect(latePre.closed).toBe(true);
+    } finally {
+      if (!resolvedPre) resolvePre?.(new FakeCloneDaemonSession());
+      await createPreP;
+    }
 
     // P1-4: concurrent closeAll awaits in-flight lifecycle and propagates cleanup error
     let releaseClose!: () => void;
@@ -477,15 +536,20 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
       main: { workingDirectory: ws },
       openSession: async () => sConc.asDaemonSession(),
     });
-    const cConc = await rtConc.createClone("bot-conc", "Concurrent close");
-    send(rtConc, "bot-conc", cConc.handle, "go");
-    await vi.waitFor(() => expect(sConc.sent).toHaveLength(1));
-    const hibP = rtConc.hibernateAgentClones("bot-conc");
-    await vi.waitFor(() => expect(sConc.closed).toBe(true));
-    const closeAllP = rtConc.closeAll();
-    releaseClose();
-    await hibP;
-    await expect(closeAllP).rejects.toThrow(/did not finish cleanly/i);
+    try {
+      const cConc = await rtConc.createClone("bot-conc", "Concurrent close");
+      send(rtConc, "bot-conc", cConc.handle, "go");
+      await vi.waitFor(() => expect(sConc.sent).toHaveLength(1));
+      const hibP = rtConc.hibernateAgentClones("bot-conc");
+      await vi.waitFor(() => expect(sConc.closed).toBe(true));
+      const closeAllP = rtConc.closeAll();
+      releaseClose();
+      await hibP;
+      await expect(closeAllP).rejects.toThrow(/did not finish cleanly/i);
+    } finally {
+      releaseClose();
+      await mgrConc.stopAll().catch(() => {});
+    }
   });
 
   it("emits live model onWorkloadActivity, skips main hooks, dedups stall op (R2 P1-5/6/7)", async () => {
@@ -532,19 +596,23 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
       openSession: async () => sRace.asDaemonSession(),
       onOpTelemetry: (ev) => stallOps.push(ev),
     });
-    const cRace = await rtRace.createClone("bot-race", "Stall race");
-    send(rtRace, "bot-race", cRace.handle, "hang");
-    await vi.advanceTimersByTimeAsync(10);
-    sRace.emit({ type: "session_started", sessionId: "ext-race-1" });
-    sRace.emit({ type: "turn_started", turnId: "t-race" });
-    await vi.advanceTimersByTimeAsync(150);
-    expect(sRace.closed).toBe(true);
-    sRace.emit({ type: "turn_completed", turnId: "t-race" });
-    releaseRaceStop();
-    await vi.advanceTimersByTimeAsync(50);
-    const turnOps = stallOps.filter((e) => e.kind === "operation" && e.name === "daemon.agent_turn");
-    expect(turnOps).toHaveLength(1);
-    expect(turnOps[0]).toMatchObject({ target: "clone_turn", errorCode: "stuck_turn", endReason: "stall_timeout" });
+    try {
+      const cRace = await rtRace.createClone("bot-race", "Stall race");
+      send(rtRace, "bot-race", cRace.handle, "hang");
+      await vi.advanceTimersByTimeAsync(10);
+      sRace.emit({ type: "session_started", sessionId: "ext-race-1" });
+      sRace.emit({ type: "turn_started", turnId: "t-race" });
+      await vi.advanceTimersByTimeAsync(150);
+      expect(sRace.closed).toBe(true);
+      sRace.emit({ type: "turn_completed", turnId: "t-race" });
+      releaseRaceStop();
+      await vi.advanceTimersByTimeAsync(50);
+      const turnOps = stallOps.filter((e) => e.kind === "operation" && e.name === "daemon.agent_turn");
+      expect(turnOps).toHaveLength(1);
+      expect(turnOps[0]).toMatchObject({ target: "clone_turn", errorCode: "stuck_turn", endReason: "stall_timeout" });
+    } finally {
+      releaseRaceStop();
+    }
   });
 
   it("guards msg-429/handshake_timeout recovery and failed_to_start 429 clone retention (R3 P1-1/2)", async () => {
@@ -641,28 +709,46 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
 
   it("protects pending-lifecycle clones from GC expiry and drains stopAgent safely (R3 P1-3/4)", async () => {
     const ws = mkTmp("p3b-r3-p34");
+    vi.useFakeTimers();
     let releaseClose!: () => void;
     const closeGate = new Promise<void>((r) => { releaseClose = r; });
     const sDrain = new FakeCloneDaemonSession();
-    sDrain.closeDelay = closeGate;
+    const rawDrainStop = sDrain.stop.bind(sDrain);
+    sDrain.stop = async (opts) => {
+      sDrain.closed = true;
+      void closeGate.then(() => rawDrainStop(opts));
+      return { status: "accepted", requestId: "req-drain" };
+    };
     const mgr = mkManager(ws, {}, false);
-    const { rt } = mkRuntime("p3b-r3-gc", {
-      getSupervisor: () => mgr,
-      main: { workingDirectory: ws },
-      inactivityDeleteMs: 100,
-      openSession: async () => sDrain.asDaemonSession(),
-    });
-    const c = await rt.createClone("bot-1", "Drain GC");
-    send(rt, "bot-1", c.handle, "work");
-    await vi.waitFor(() => expect(sDrain.sent).toHaveLength(1));
-    const hibP = rt.hibernateAgentClones("bot-1");
-    await vi.waitFor(() => expect(sDrain.closed).toBe(true));
-    // Force lastSpokeAt into the past while sessionLifecycle is still draining closeDelay
-    const rec = rt.store.getClone("bot-1", c.handle)!;
-    rec.lastSpokeAt = Date.now() - 10_000;
-    expect(rt.listActiveClones("bot-1").map((x) => x.handle)).toContain(c.handle);
-    releaseClose();
-    await hibP;
+    try {
+      const { rt } = mkRuntime("p3b-r3-gc", {
+        getSupervisor: () => mgr,
+        main: { workingDirectory: ws },
+        inactivityDeleteMs: 100,
+        openSession: async () => sDrain.asDaemonSession(),
+      });
+      const c = await rt.createClone("bot-1", "Drain GC");
+      send(rt, "bot-1", c.handle, "work");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sDrain.sent).toHaveLength(1);
+      const hibP = rt.hibernateAgentClones("bot-1");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sDrain.closed).toBe(true);
+      const drainWid = `clone:bot-1:${c.handle.toLowerCase()}`;
+      expect(mgr.workloadSnapshot(drainWid)).toMatchObject({ live: false, working: false, hasPendingLifecycle: true });
+      // Advance virtual time past inactivityDeleteMs while sessionLifecycle is still draining
+      await vi.advanceTimersByTimeAsync(150);
+      expect(rt.listActiveClones("bot-1").map((x) => x.handle)).toContain(c.handle);
+      releaseClose();
+      await hibP;
+      // Once lifecycle drain completes, re-armed GC timer expires the past-due idle clone
+      await vi.advanceTimersByTimeAsync(10);
+      expect(rt.store.getClone("bot-1", c.handle)).toBeNull();
+    } finally {
+      releaseClose();
+      await mgr.stopAll().catch(() => {});
+      vi.useRealTimers();
+    }
 
     // P1-4: failed stop receipt on clone still deletes host.sessions and drains lifecycle before rejecting
     let releaseFail!: () => void;
@@ -688,16 +774,19 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
       main: { workingDirectory: ws },
       openSession: async () => sFail.asDaemonSession(),
     });
-    const cFail = await rtFail.createClone("bot-f", "Stop fail");
-    send(rtFail, "bot-f", cFail.handle, "run");
-    await vi.waitFor(() => expect(sFail.sent).toHaveLength(1));
-    const closeP = rtFail.closeAll();
-    releaseFail();
-    await expect(closeP).rejects.toThrow(/Agent stop failed|Agent session stop failed|did not finish cleanly/i);
-    expect(sFail.closed).toBe(true);
-    expect(mgrFail.hasLiveSession(`clone:bot-f:${cFail.handle.toLowerCase()}`)).toBe(false);
-    await mgr.stopAll();
-    await mgrFail.stopAll();
+    try {
+      const cFail = await rtFail.createClone("bot-f", "Stop fail");
+      send(rtFail, "bot-f", cFail.handle, "run");
+      await vi.waitFor(() => expect(sFail.sent).toHaveLength(1));
+      const closeP = rtFail.closeAll();
+      releaseFail();
+      await expect(closeP).rejects.toThrow(/Agent stop failed|Agent session stop failed|did not finish cleanly/i);
+      expect(sFail.closed).toBe(true);
+      expect(mgrFail.hasLiveSession(`clone:bot-f:${cFail.handle.toLowerCase()}`)).toBe(false);
+    } finally {
+      releaseFail();
+      await mgrFail.stopAll().catch(() => {});
+    }
   });
 
   it("preserves recovered clone voucher and live state across concurrent deleteClone (R4 P1-1)", async () => {
@@ -756,6 +845,7 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
   });
 
   it("delivers non-DM notice and arms Owner-DM GC on wedged force_exit without hanging (R4 P1-2)", async () => {
+    vi.useFakeTimers();
     const ws = mkTmp("p3b-r4-p2");
     const delivered: string[] = [];
     const mgr = mkManager(ws, {
@@ -763,68 +853,85 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
       stoppingStuckThresholdMs: 40,
     }, false);
     mgr.start();
+    const wedgedSessions: FakeCloneDaemonSession[] = [];
     const makeWedged = () => {
       const s = new FakeCloneDaemonSession();
       s.stop = async () => {
         s.closed = true;
         return { status: "accepted", requestId: "req-wedged" };
       };
+      wedgedSessions.push(s);
       return s;
     };
-    const sessions: FakeCloneDaemonSession[] = [];
-    const { rt } = mkRuntime("p3b-r4-p2-rt", {
-      getSupervisor: () => mgr,
-      main: { workingDirectory: ws },
-      stuckTurnTimeoutMs: 40,
-      inactivityDeleteMs: 40,
-      deliverToMain: (_agentId, msg) => {
-        delivered.push(typeof msg === "string" ? msg : msg.text);
-      },
-      openSession: async () => {
-        const s = makeWedged();
-        sessions.push(s);
-        return s.asDaemonSession();
-      },
-    });
-    const cNonDm = await rt.createClone("bot-1", "Wedged non-DM");
-    send(rt, "bot-1", cNonDm.handle, "stuck");
-    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
-    sessions[0]!.emit({ type: "session_started", sessionId: "ext-w1" });
-    sessions[0]!.emit({ type: "turn_started", turnId: "t-w1" });
+    try {
+      const sessions: FakeCloneDaemonSession[] = [];
+      const { rt } = mkRuntime("p3b-r4-p2-rt", {
+        getSupervisor: () => mgr,
+        main: { workingDirectory: ws },
+        stuckTurnTimeoutMs: 40,
+        inactivityDeleteMs: 40,
+        deliverToMain: (_agentId, msg) => {
+          delivered.push(typeof msg === "string" ? msg : msg.text);
+        },
+        openSession: async () => {
+          const s = makeWedged();
+          sessions.push(s);
+          return s.asDaemonSession();
+        },
+      });
+      const cNonDm = await rt.createClone("bot-1", "Wedged non-DM");
+      send(rt, "bot-1", cNonDm.handle, "stuck");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sessions[0]!.sent).toHaveLength(1);
+      sessions[0]!.emit({ type: "session_started", sessionId: "ext-w1" });
+      sessions[0]!.emit({ type: "turn_started", turnId: "t-w1" });
 
-    await vi.waitFor(() => expect(delivered.some((m) => m.includes(cNonDm.handle))).toBe(true), { timeout: 2_000 });
-    expect(rt.store.getClone("bot-1", cNonDm.handle)).toBeNull();
-    expect(mgr.workloadSnapshot(`clone:bot-1:${cNonDm.handle.toLowerCase()}`)).toBeNull();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(delivered.some((m) => m.includes(cNonDm.handle))).toBe(true);
+      expect(rt.store.getClone("bot-1", cNonDm.handle)).toBeNull();
+      expect(mgr.workloadSnapshot(`clone:bot-1:${cNonDm.handle.toLowerCase()}`)).toBeNull();
 
-    // Owner-DM clone: force_exit detaches wedged lifecycle & arms GC timer instead of hanging
-    const dmSessions: FakeCloneDaemonSession[] = [];
-    const { rt: rtDm } = mkRuntime("p3b-r4-p2-dm", {
-      getSupervisor: () => mgr,
-      main: { workingDirectory: ws },
-      stuckTurnTimeoutMs: 40,
-      inactivityDeleteMs: 40,
-      ownerDmHttp: {
-        retryDelaysMs: [],
-        fetchImpl: async (_url, init) => init?.method === "POST"
-          ? new Response(JSON.stringify({ id: "dm-wedge-1", ref: "/.dm/gus#1813/#77" }), { status: 200 })
-          : new Response(null, { status: 204 }),
-      },
-      openSession: async () => {
-        const s = makeWedged();
-        dmSessions.push(s);
-        return s.asDaemonSession();
-      },
-    });
-    const cDm = await rtDm.createClone("bot-2", "Wedged Owner DM");
-    send(rtDm, "bot-2", cDm.handle, "stuck-dm");
-    await vi.waitFor(() => expect(dmSessions[0]!.sent).toHaveLength(1));
-    dmSessions[0]!.emit({ type: "session_started", sessionId: "ext-w2" });
-    dmSessions[0]!.emit({ type: "turn_started", turnId: "t-w2" });
+      // Owner-DM clone: force_exit detaches wedged lifecycle & arms GC timer instead of hanging
+      const dmSessions: FakeCloneDaemonSession[] = [];
+      const { rt: rtDm } = mkRuntime("p3b-r4-p2-dm", {
+        getSupervisor: () => mgr,
+        main: { workingDirectory: ws },
+        stuckTurnTimeoutMs: 40,
+        inactivityDeleteMs: 200,
+        ownerDmHttp: {
+          retryDelaysMs: [],
+          fetchImpl: async (_url, init) => init?.method === "POST"
+            ? new Response(JSON.stringify({ id: "dm-wedge-1", ref: "/.dm/gus#1813/#77" }), { status: 200 })
+            : new Response(null, { status: 204 }),
+        },
+        openSession: async () => {
+          const s = makeWedged();
+          dmSessions.push(s);
+          return s.asDaemonSession();
+        },
+      });
+      const cDm = await rtDm.createClone("bot-2", "Wedged Owner DM");
+      send(rtDm, "bot-2", cDm.handle, "stuck-dm");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(dmSessions[0]!.sent).toHaveLength(1);
+      dmSessions[0]!.emit({ type: "session_started", sessionId: "ext-w2" });
+      dmSessions[0]!.emit({ type: "turn_started", turnId: "t-w2" });
 
-    const dmWid = `clone:bot-2:${cDm.handle.toLowerCase()}`;
-    await vi.waitFor(() => expect(mgr.workloadSnapshot(dmWid)?.hasPendingLifecycle).toBe(false), { timeout: 2_000 });
-    await vi.waitFor(() => expect(rtDm.store.getClone("bot-2", cDm.handle)).toBeNull(), { timeout: 2_000 });
-    await mgr.stopAll();
+      const dmWid = `clone:bot-2:${cDm.handle.toLowerCase()}`;
+      await vi.advanceTimersByTimeAsync(130);
+      expect(mgr.workloadSnapshot(dmWid)?.hasPendingLifecycle).toBe(false);
+      expect(rtDm.store.getClone("bot-2", cDm.handle)).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(rtDm.store.getClone("bot-2", cDm.handle)).toBeNull();
+      await mgr.stopAll();
+    } finally {
+      for (const s of wedgedSessions) {
+        s.finishClosed({
+          outcome: "stopped", requested: true, exitCode: 0, signal: null, cleanup: { status: "released" },
+        });
+      }
+      await mgr.stopAll().catch(() => {});
+    }
   });
 
   it("rolls back persisted clone, Owner DM, and pre-minted voucher on sync preopen throw (R4 P1-3/P2-1)", async () => {
@@ -995,7 +1102,8 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
   it("flushes queued wakes on unstarted preopened clone when account reverts A->B->A (P1-1)", async () => {
     const ws = mkTmp("p3b-r1-p11");
     let activeAccount = "acc-A";
-    let releasePreopen!: (s: FakeCloneDaemonSession) => void;
+    let releasePreopen: ((s: FakeCloneDaemonSession) => void) | undefined;
+    let releasedPreopen = false;
     const sessions: FakeCloneDaemonSession[] = [];
     const manager = mkManager(ws, {
       activeAccountIdFor: () => activeAccount,
@@ -1008,6 +1116,7 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
         if (sessions.length === 0) {
           return new Promise((resolve) => {
             releasePreopen = (s) => {
+              releasedPreopen = true;
               sessions.push(s);
               resolve(s.asDaemonSession());
             };
@@ -1020,20 +1129,25 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
     });
 
     const createP = rt.createClone("bot-1", "Preopen A->B->A");
-    await vi.waitFor(() => expect(releasePreopen).toBeDefined());
-    // Switch A -> B while openSession is in flight so attach sets pendingAccountRollover on preopened clone.
-    activeAccount = "acc-B";
-    const preopened = new FakeCloneDaemonSession();
-    releasePreopen(preopened);
-    const c = await createP;
+    try {
+      await vi.waitFor(() => expect(releasePreopen).toBeDefined());
+      // Switch A -> B while openSession is in flight so attach sets pendingAccountRollover on preopened clone.
+      activeAccount = "acc-B";
+      const preopened = new FakeCloneDaemonSession();
+      releasePreopen!(preopened);
+      const c = await createP;
 
-    // Revert B -> A before first message: clone must wake immediately on the SAME preopened session.
-    activeAccount = "acc-A";
-    send(rt, "bot-1", c.handle, "wake-on-preopened-A");
-    await vi.waitFor(() => expect(preopened.sent).toHaveLength(1));
-    expect(preopened.sent[0]).toContain("wake-on-preopened-A");
-    expect(sessions).toHaveLength(1);
-    expect(preopened.closed).toBe(false);
+      // Revert B -> A before first message: clone must wake immediately on the SAME preopened session.
+      activeAccount = "acc-A";
+      send(rt, "bot-1", c.handle, "wake-on-preopened-A");
+      await vi.waitFor(() => expect(preopened.sent).toHaveLength(1));
+      expect(preopened.sent[0]).toContain("wake-on-preopened-A");
+      expect(sessions).toHaveLength(1);
+      expect(preopened.closed).toBe(false);
+    } finally {
+      if (!releasedPreopen) releasePreopen?.(new FakeCloneDaemonSession());
+      await createP.catch(() => {});
+    }
 
     // Also verify desiredRevision <= appliedRevision short-circuit flushes queued wakes on preopened clone.
     const pre2 = new FakeCloneDaemonSession();
@@ -1060,55 +1174,77 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
     });
     const revokeSpy = vi.spyOn(broker, "revokeClone");
     const manager = mkManager(ws);
-    let rejectOpen!: (err: Error) => void;
+    let rejectOpen: ((err: Error) => void) | undefined;
+    let rejectedOpen = false;
     const { rt } = mkRuntime("p3b-r1-p12-rt", {
       broker,
       getSupervisor: () => manager,
       main: { workingDirectory: ws },
-      openSession: () => new Promise((_res, rej) => { rejectOpen = rej; }),
+      openSession: () => new Promise((_res, rej) => {
+        rejectOpen = (err) => {
+          rejectedOpen = true;
+          rej(err);
+        };
+      }),
     });
 
     const createP = rt.createClone("bot-1", "Hard-delete during rejecting preopen");
-    await vi.waitFor(() => expect(rejectOpen).toBeDefined());
-    const rec = rt.store.listClones("bot-1")[0]!;
-    const wid = `clone:bot-1:${rec.handle.toLowerCase()}`;
-    const actualWorkspaceDir = cloneWorkspaceDir(
-      (rt as unknown as { workspaceRootDir: string }).workspaceRootDir,
-      "bot-1",
-      rec.handle,
-    );
-    // Confirm workspace exists on disk before concurrent rejection + hardDeleteClone.
-    expect(fs.existsSync(actualWorkspaceDir)).toBe(true);
+    try {
+      await vi.waitFor(() => expect(rejectOpen).toBeDefined());
+      const rec = rt.store.listClones("bot-1")[0]!;
+      const wid = `clone:bot-1:${rec.handle.toLowerCase()}`;
+      const actualWorkspaceDir = cloneWorkspaceDir(
+        (rt as unknown as { workspaceRootDir: string }).workspaceRootDir,
+        "bot-1",
+        rec.handle,
+      );
+      // Confirm workspace exists on disk before concurrent rejection + hardDeleteClone.
+      expect(fs.existsSync(actualWorkspaceDir)).toBe(true);
 
-    // Reject openSession concurrently with hardDeleteClone.
-    const hardDelP = (rt as unknown as { hardDeleteClone(a: string, h: string): Promise<unknown> })
-      .hardDeleteClone("bot-1", rec.handle);
-    rejectOpen(new Error("preopen failed concurrently"));
-    await expect(createP).rejects.toThrow(/preopen failed concurrently/);
-    await hardDelP;
+      // Reject openSession concurrently with hardDeleteClone.
+      const hardDelP = (rt as unknown as { hardDeleteClone(a: string, h: string): Promise<unknown> })
+        .hardDeleteClone("bot-1", rec.handle);
+      rejectOpen!(new Error("preopen failed concurrently"));
+      await expect(createP).rejects.toThrow(/preopen failed concurrently/);
+      await hardDelP;
 
-    expect(fs.existsSync(actualWorkspaceDir)).toBe(false);
-    expect(revokeSpy).toHaveBeenCalledWith("bot-1", rec.handle);
-    expect(manager.workloadSnapshot(wid)).toBeNull();
-    expect(rt.activeCloneCount()).toBe(0);
-    expect((rt as unknown as { workloadConfigs: Map<string, unknown> }).workloadConfigs.size).toBe(0);
-    expect((rt as unknown as { inFlightPreopens: Map<string, unknown> }).inFlightPreopens.size).toBe(0);
+      expect(fs.existsSync(actualWorkspaceDir)).toBe(false);
+      expect(revokeSpy).toHaveBeenCalledWith("bot-1", rec.handle);
+      expect(manager.workloadSnapshot(wid)).toBeNull();
+      expect(rt.activeCloneCount()).toBe(0);
+      expect((rt as unknown as { workloadConfigs: Map<string, unknown> }).workloadConfigs.size).toBe(0);
+      expect((rt as unknown as { inFlightPreopens: Map<string, unknown> }).inFlightPreopens.size).toBe(0);
+    } finally {
+      if (!rejectedOpen) rejectOpen?.(new Error("cleanup"));
+      await createP.catch(() => {});
+    }
 
     // Also verify wipeAgent awaits inFlightPreopens cleanly.
-    let rejectWipeOpen!: (err: Error) => void;
+    let rejectWipeOpen: ((err: Error) => void) | undefined;
+    let rejectedWipeOpen = false;
     const { rt: rtWipe } = mkRuntime("p3b-r1-p12-wipe", {
       getSupervisor: () => manager,
       main: { workingDirectory: ws },
-      openSession: () => new Promise((_res, rej) => { rejectWipeOpen = rej; }),
+      openSession: () => new Promise((_res, rej) => {
+        rejectWipeOpen = (err) => {
+          rejectedWipeOpen = true;
+          rej(err);
+        };
+      }),
     });
     const createWipeP = rtWipe.createClone("bot-wipe", "Wipe during preopen");
-    await vi.waitFor(() => expect(rejectWipeOpen).toBeDefined());
-    const wipeP = rtWipe.wipeAgent("bot-wipe");
-    rejectWipeOpen(new Error("wipe preopen fail"));
-    await expect(createWipeP).rejects.toThrow(/wipe preopen fail/);
-    await wipeP;
-    expect((rtWipe as unknown as { inFlightPreopens: Map<string, unknown> }).inFlightPreopens.size).toBe(0);
-    expect((rtWipe as unknown as { workloadConfigs: Map<string, unknown> }).workloadConfigs.size).toBe(0);
+    try {
+      await vi.waitFor(() => expect(rejectWipeOpen).toBeDefined());
+      const wipeP = rtWipe.wipeAgent("bot-wipe");
+      rejectWipeOpen!(new Error("wipe preopen fail"));
+      await expect(createWipeP).rejects.toThrow(/wipe preopen fail/);
+      await wipeP;
+      expect((rtWipe as unknown as { inFlightPreopens: Map<string, unknown> }).inFlightPreopens.size).toBe(0);
+      expect((rtWipe as unknown as { workloadConfigs: Map<string, unknown> }).workloadConfigs.size).toBe(0);
+    } finally {
+      if (!rejectedWipeOpen) rejectWipeOpen?.(new Error("cleanup"));
+      await createWipeP.catch(() => {});
+    }
   });
 
   it("keeps billable token_usage on discarded clone session while skipping milestone pollution (P2-1)", async () => {
@@ -1138,35 +1274,39 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
       },
     });
 
-    const c = await rt.createClone("bot-1", "Late token_usage milestone guard");
-    send(rt, "bot-1", c.handle, "turn-1");
-    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
-    sessions[0]!.emit({ type: "session_started", sessionId: "ext-tok-1" });
-    sessions[0]!.emit({ type: "turn_started", turnId: "t-1" });
-    sessions[0]!.emit({ type: "turn_completed", turnId: "t-1" });
-    await vi.waitFor(() => expect(rt.store.getClone("bot-1", c.handle)?.status).toBe("idle"));
+    try {
+      const c = await rt.createClone("bot-1", "Late token_usage milestone guard");
+      send(rt, "bot-1", c.handle, "turn-1");
+      await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+      sessions[0]!.emit({ type: "session_started", sessionId: "ext-tok-1" });
+      sessions[0]!.emit({ type: "turn_started", turnId: "t-1" });
+      sessions[0]!.emit({ type: "turn_completed", turnId: "t-1" });
+      await vi.waitFor(() => expect(rt.store.getClone("bot-1", c.handle)?.status).toBe("idle"));
 
-    // Trigger account rollover (marks old owner discardEvents = true & clears tokenCounters).
-    activeAccount = "acc-2";
-    const rollP = rt.rolloverIdleSessions(["codex-cli"]);
-    await vi.waitFor(() => expect(sessions[0]!.closed).toBe(true));
-    // Emit late billable token_usage (>200k milestone) from the discarded session before it finishes closing.
-    sessions[0]!.pushAgentEvent({
-      type: "token_usage",
-      usage: { input: 250_000, output: 5_000 },
-      model: "gpt-5",
-    } as never);
-    releaseOldClose();
-    await rollP;
+      // Trigger account rollover (marks old owner discardEvents = true & clears tokenCounters).
+      activeAccount = "acc-2";
+      const rollP = rt.rolloverIdleSessions(["codex-cli"]);
+      await vi.waitFor(() => expect(sessions[0]!.closed).toBe(true));
+      // Emit late billable token_usage (>200k milestone) from the discarded session before it finishes closing.
+      sessions[0]!.pushAgentEvent({
+        type: "token_usage",
+        usage: { input: 250_000, output: 5_000 },
+        model: "gpt-5",
+      } as never);
+      releaseOldClose();
+      await rollP;
 
-    expect(usageEvents).toContain(250_000);
-    // Next turn on fresh session must NOT receive a polluted memory token reminder from the discarded session.
-    send(rt, "bot-1", c.handle, "turn-2-clean");
-    await vi.waitFor(() => expect(sessions).toHaveLength(2));
-    await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
-    expect(sessions[1]!.sent[0]).toContain("turn-2-clean");
-    expect(sessions[1]!.sent[0]).not.toMatch(/token|milestone|memory/i);
-    expect(milestoneEvents).toEqual([]);
+      expect(usageEvents).toContain(250_000);
+      // Next turn on fresh session must NOT receive a polluted memory token reminder from the discarded session.
+      send(rt, "bot-1", c.handle, "turn-2-clean");
+      await vi.waitFor(() => expect(sessions).toHaveLength(2));
+      await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
+      expect(sessions[1]!.sent[0]).toContain("turn-2-clean");
+      expect(sessions[1]!.sent[0]).not.toMatch(/token|milestone|memory/i);
+      expect(milestoneEvents).toEqual([]);
+    } finally {
+      releaseOldClose();
+    }
   });
 
   it("fences beginShutdown across stopAll to preserve clones and roll back mid-shutdown creates (R2 P1-1)", async () => {
@@ -1175,7 +1315,9 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
     const notices: string[] = [];
     const manager = mkManager(ws, {}, false);
     const sessions: FakeCloneDaemonSession[] = [];
-    let resolveLateOpen!: (s: DaemonAgentSession) => void;
+    let resolveLateOpen: ((s: DaemonAgentSession) => void) | undefined;
+    let resolvedLateOpen = false;
+    let releaseSurvivingClose: (() => void) | undefined;
     let openCalls = 0;
     const { runtime: rt } = createSimpleCloneRuntime(rtWs, {
       getSupervisor: () => manager,
@@ -1188,66 +1330,77 @@ describe("Pillar 3b unified AgentSupervisor local clone cutover", () => {
           sessions.push(s);
           return s.asDaemonSession();
         }
-        return new Promise<DaemonAgentSession>((res) => { resolveLateOpen = res; });
+        return new Promise<DaemonAgentSession>((res) => {
+          resolveLateOpen = (s) => {
+            resolvedLateOpen = true;
+            res(s);
+          };
+        });
       },
     });
 
-    // (1) Live non-DM clone whose session exits abnormally during manager.stopAll() must hibernate, NOT hard-delete.
-    const surviving = await rt.createClone("bot-1", "Survive graceful shutdown");
-    const survivingDir = cloneWorkspaceDir(
-      (rt as unknown as { workspaceRootDir: string }).workspaceRootDir,
-      "bot-1",
-      surviving.handle,
-    );
-    expect(fs.existsSync(survivingDir)).toBe(true);
-    send(rt, "bot-1", surviving.handle, "start-work");
-    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
-    sessions[0]!.emit({ type: "session_started", sessionId: "ext-survive-1" });
-    sessions[0]!.emit({ type: "turn_started", turnId: "t-survive" });
-    // Delay close slightly so we can emit an abnormal exit mid-shutdown drain.
-    let releaseSurvivingClose!: () => void;
-    sessions[0]!.closeDelay = new Promise<void>((r) => { releaseSurvivingClose = r; });
-
-    // (2) Second createClone whose openSession resolves during manager.stopAll must reject 503 and roll back.
-    const lateCreateP = rt.createClone("bot-1", "Create racing shutdown");
-    await vi.waitFor(() => expect(resolveLateOpen).toBeDefined());
-    const lateRec = rt.store.listClones("bot-1").find((c) => c.handle !== surviving.handle)!;
-    const lateDir = cloneWorkspaceDir(
-      (rt as unknown as { workspaceRootDir: string }).workspaceRootDir,
-      "bot-1",
-      lateRec.handle,
-    );
-    expect(fs.existsSync(lateDir)).toBe(true);
-
-    // Mirror create-daemon.ts shutdown sequence: sync beginShutdown() on both, await stopAll(), then closeAll().
-    manager.beginShutdown();
-    rt.beginShutdown();
-    const stopAllP = manager.stopAll();
-    sessions[0]!.emit({ type: "exited", abnormal: true, reason: "shutdown_crash" });
-    releaseSurvivingClose();
-    const lateSession = new FakeCloneDaemonSession();
-    resolveLateOpen(lateSession.asDaemonSession());
-    await stopAllP;
-
-    let closeResolved = false;
-    const closeP = rt.closeAll().then(() => { closeResolved = true; });
-    await expect(lateCreateP).rejects.toThrow(/daemon is shutting down/);
-    await closeP;
-    expect(closeResolved).toBe(true);
-    expect((rt as unknown as { inFlightPreopens: Map<string, unknown> }).inFlightPreopens.size).toBe(0);
-
-    // Reopen persisted store from disk: surviving clone preserved (not hard-deleted), late create rolled back.
-    const reopened = new LocalClonesStore(
-      path.dirname((rt as unknown as { workspaceRootDir: string }).workspaceRootDir),
-    );
     try {
-      expect(reopened.getClone("bot-1", surviving.handle)?.handle).toBe(surviving.handle);
-      expect(reopened.getClone("bot-1", lateRec.handle)).toBeNull();
+      // (1) Live non-DM clone whose session exits abnormally during manager.stopAll() must hibernate, NOT hard-delete.
+      const surviving = await rt.createClone("bot-1", "Survive graceful shutdown");
+      const survivingDir = cloneWorkspaceDir(
+        (rt as unknown as { workspaceRootDir: string }).workspaceRootDir,
+        "bot-1",
+        surviving.handle,
+      );
+      expect(fs.existsSync(survivingDir)).toBe(true);
+      send(rt, "bot-1", surviving.handle, "start-work");
+      await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+      sessions[0]!.emit({ type: "session_started", sessionId: "ext-survive-1" });
+      sessions[0]!.emit({ type: "turn_started", turnId: "t-survive" });
+      // Delay close slightly so we can emit an abnormal exit mid-shutdown drain.
+      sessions[0]!.closeDelay = new Promise<void>((r) => { releaseSurvivingClose = r; });
+
+      // (2) Second createClone whose openSession resolves during manager.stopAll must reject 503 and roll back.
+      const lateCreateP = rt.createClone("bot-1", "Create racing shutdown");
+      await vi.waitFor(() => expect(resolveLateOpen).toBeDefined());
+      const lateRec = rt.store.listClones("bot-1").find((c) => c.handle !== surviving.handle)!;
+      const lateDir = cloneWorkspaceDir(
+        (rt as unknown as { workspaceRootDir: string }).workspaceRootDir,
+        "bot-1",
+        lateRec.handle,
+      );
+      expect(fs.existsSync(lateDir)).toBe(true);
+
+      // Mirror create-daemon.ts shutdown sequence: sync beginShutdown() on both, await stopAll(), then closeAll().
+      manager.beginShutdown();
+      rt.beginShutdown();
+      const stopAllP = manager.stopAll();
+      sessions[0]!.emit({ type: "exited", abnormal: true, reason: "shutdown_crash" });
+      releaseSurvivingClose!();
+      const lateSession = new FakeCloneDaemonSession();
+      resolveLateOpen!(lateSession.asDaemonSession());
+      await stopAllP;
+
+      let closeResolved = false;
+      const closeP = rt.closeAll().then(() => { closeResolved = true; });
+      await expect(lateCreateP).rejects.toThrow(/daemon is shutting down/);
+      await closeP;
+      expect(closeResolved).toBe(true);
+      expect((rt as unknown as { inFlightPreopens: Map<string, unknown> }).inFlightPreopens.size).toBe(0);
+
+      // Reopen persisted store from disk: surviving clone preserved (not hard-deleted), late create rolled back.
+      const reopened = new LocalClonesStore(
+        path.dirname((rt as unknown as { workspaceRootDir: string }).workspaceRootDir),
+      );
+      try {
+        expect(reopened.getClone("bot-1", surviving.handle)?.handle).toBe(surviving.handle);
+        expect(reopened.getClone("bot-1", lateRec.handle)).toBeNull();
+      } finally {
+        reopened.closeAll();
+      }
+      expect(fs.existsSync(survivingDir)).toBe(true);
+      expect(fs.existsSync(lateDir)).toBe(false);
+      expect(notices).toEqual([]);
     } finally {
-      reopened.closeAll();
+      releaseSurvivingClose?.();
+      if (!resolvedLateOpen) resolveLateOpen?.(new FakeCloneDaemonSession().asDaemonSession());
+      await manager.stopAll().catch(() => {});
+      await rt.closeAll().catch(() => {});
     }
-    expect(fs.existsSync(survivingDir)).toBe(true);
-    expect(fs.existsSync(lateDir)).toBe(false);
-    expect(notices).toEqual([]);
   });
 });
