@@ -200,7 +200,7 @@ describe("blogTopics", () => {
       "paperclip-alternatives":
         "Choose a Paperclip alternative for direct agent work, coding review, reusable research, or shared team conversations",
       "multica-alternatives":
-        "Compare 6 active Multica alternatives across Paperclip, Orca, Tulsk, Linear, OpenHands, and Alook by workflow, license, and 8-person cost",
+        "Compare 6 Multica alternatives by workflow, license, local CLIs, and 8-person cost",
       "grok-bot-alternatives":
         "Compare local, open-source, and team-ready Grok Bot alternatives by runtime control and monthly cost",
       "grok-bot-group-chat-removed-alternatives":
