@@ -13,10 +13,53 @@ import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
-import type { CommunityProfile } from "@/lib/community/models/people"
+import type { CommunityRole as Role } from "@alook/shared"
+import type { HiddenBotScope } from "@/components/community/members/hidden-bot-badge"
+import type { ReadOnlyPostersConfig } from "@/hooks/community/use-channel-posters"
+import type { MemberManageContext } from "@/components/community/members/member-management-types"
+import type { OpenProfile } from "@/components/community/social/profile-types"
+import type { RightPanel } from "@/components/community/shell/panel-types"
+import type { Thread } from "@/lib/community/models/message"
+import type { CommunityProfile, Member } from "@/lib/community/models/people"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
-import type { CommunityPanelKind, CommunityPanelProps } from "./community-panel"
 import { ThreadsPanelList } from "./threads-panel-list"
+
+export type CommunityPanelKind = Exclude<RightPanel, "pinned">
+
+export type CommunityPanelProps = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  kind: CommunityPanelKind
+  members: Member[]
+  memberScopeId?: string
+  membersLoading?: boolean
+  membersKnown?: boolean
+  memberActionsEnabled?: boolean
+  membersFailed?: boolean
+  membersError?: unknown
+  membersRefreshing?: boolean
+  onRetryMembers?: () => void
+  membersLoadingMore?: boolean
+  membersHasMore?: boolean
+  onLoadMoreMembers?: () => void
+  onSearchMembers?: (query: string) => void
+  onAddMember?: () => void
+  manageContext?: MemberManageContext
+  readOnlyPosters?: ReadOnlyPostersConfig
+  threads: Thread[]
+  threadsLoading?: boolean
+  threadsKnown?: boolean
+  threadsError?: boolean
+  onRetryThreads?: () => unknown
+  onOpenThread: (id: string) => void
+  onOpenProfile?: OpenProfile
+  onSetRole?: (memberId: string, role: Role) => void
+  onKickMember?: (memberId: string) => Promise<unknown> | void
+  myRole?: Role
+  currentUserId?: string
+  hiddenBotIds?: ReadonlySet<string>
+  hiddenBotScope?: HiddenBotScope
+}
 
 const EMPTY_PROFILES: ReadonlyMap<string, CommunityProfile> = new Map()
 

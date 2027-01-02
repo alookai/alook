@@ -14,7 +14,7 @@ const NON_WEB_GUARDED_ROOTS = [
   "src/queue-worker/src",
 ] as const
 
-const CANONICAL_SHARED_CONTRACT_PATH = "src/shared/src/community/cli-contract.ts"
+const CANONICAL_SHARED_CONTRACT_PATH = "src/shared/src/community/channel-ref.ts"
 
 const SOURCE_EXT_RE = /\.(?:ts|tsx)$/
 const TEST_FILE_RE = /\.(?:test|spec)\.(?:ts|tsx)$/

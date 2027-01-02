@@ -5,35 +5,9 @@ import type { Msg } from "@/lib/community/models/message"
 import {
   dispatchIncomingOwnerSecurityBlockFrame,
   resetOwnerSecurityBlocks,
-  type OwnerSecurityBlockEvent,
 } from "@/lib/owner-auth/security-blocks"
 import { resetOwnerStubForTest } from "@/lib/owner-auth/egress-stub"
 import { useMessageListSecurityBlockAlerts } from "./use-message-list-security-block-alerts"
-
-const mocks = vi.hoisted(() => ({
-  noticeLoaded: 0,
-  noticeRendered: vi.fn(),
-}))
-
-vi.mock("../shell/shell-overlays-bundle", () => ({
-  OwnerMessageBlockedNotice: (props: {
-    item: OwnerSecurityBlockEvent
-    onRetry?: () => void
-    onApproveDevice?: () => void
-    onViewLog?: () => void
-  }) => {
-    mocks.noticeLoaded += 1
-    mocks.noticeRendered(props)
-    return (
-      <div data-testid="lazy-owner-blocked-notice">
-        <span>{props.item.referenceId}</span>
-        {props.onRetry ? <button type="button" onClick={props.onRetry}>Retry</button> : null}
-        {props.onApproveDevice ? <button type="button" onClick={props.onApproveDevice}>Approve</button> : null}
-        {props.onViewLog ? <button type="button" onClick={props.onViewLog}>View log</button> : null}
-      </div>
-    )
-  },
-}))
 
 function makeRegistry(navigatePath: ReturnType<typeof vi.fn>) {
   return {
@@ -71,15 +45,13 @@ function Host({
   return <div>{renderNotice?.(message) ?? null}</div>
 }
 
-describe("useMessageListSecurityBlockAlerts lazy notice path", () => {
+describe("useMessageListSecurityBlockAlerts", () => {
   beforeEach(() => {
     resetOwnerSecurityBlocks()
     resetOwnerStubForTest()
-    mocks.noticeLoaded = 0
-    mocks.noticeRendered.mockClear()
   })
 
-  it("skips lazy notice loading when there are no security blocks and loads on match", async () => {
+  it("renders inline notice synchronously on match and wires Retry, Approve, and View log", () => {
     const navigatePath = vi.fn()
     const registry = makeRegistry(navigatePath)
     const message: Msg = {
@@ -95,8 +67,7 @@ describe("useMessageListSecurityBlockAlerts lazy notice path", () => {
     const view = render(
       <Host channelId="grp_1" viewerId="u1" registry={registry} message={message} onResend={onResend} />,
     )
-    expect(screen.queryByTestId("lazy-owner-blocked-notice")).toBeNull()
-    expect(mocks.noticeLoaded).toBe(0)
+    expect(screen.queryByRole("status")).toBeNull()
 
     const nowMs = Date.now()
     act(() => {
@@ -111,7 +82,7 @@ describe("useMessageListSecurityBlockAlerts lazy notice path", () => {
             category: "message",
             hint: "unexpected",
             count: 1,
-            referenceId: "blk_lazy_01",
+            referenceId: "blk_sync_01",
             targetLabel: "Chat message",
             channelRef: "/.group/grp_1",
             messageSeq: 7,
@@ -120,13 +91,36 @@ describe("useMessageListSecurityBlockAlerts lazy notice path", () => {
       }, nowMs)
     })
 
-    const notice = await screen.findByTestId("lazy-owner-blocked-notice")
-    expect(notice).toHaveTextContent("blk_lazy_01")
+    const notice = screen.getByRole("status")
+    expect(notice).toHaveTextContent("Not delivered to your bots")
+    expect(notice).toHaveTextContent("Test Mac")
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))
     expect(onResend).toHaveBeenCalledExactlyOnceWith("Retry this payload")
-    fireEvent.click(screen.getByRole("button", { name: "Approve" }))
     fireEvent.click(screen.getByRole("button", { name: "View log" }))
     expect(navigatePath).toHaveBeenCalledWith("/c/me/privacy?tab=devices")
+
+    act(() => {
+      dispatchIncomingOwnerSecurityBlockFrame({
+        type: "community:owner.security_blocks_snapshot",
+        items: [
+          {
+            eventId: "ev-grp-2",
+            occurredAt: nowMs + 1,
+            machineId: "cm_test_1",
+            machineLabel: "Test Mac",
+            category: "message",
+            hint: "device_reapproval",
+            count: 1,
+            referenceId: "blk_sync_02",
+            targetLabel: "Chat message",
+            channelRef: "/.group/grp_1",
+            messageSeq: 7,
+          },
+        ],
+      }, nowMs + 1)
+    })
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve device" }))
     view.unmount()
   })
 })

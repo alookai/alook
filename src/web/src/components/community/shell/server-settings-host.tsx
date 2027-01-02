@@ -1,14 +1,16 @@
 "use client"
 
 import * as m from "#paraglide/messages"
-import { community_shell_rail_server_settings } from "#paraglide/messages/community_shell_rail_server_settings"
-import { useCallback, type MouseEvent } from "react"
+import { useCallback, type ComponentType, type ComponentProps, type MouseEvent, type RefObject } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import type { ServerDefaultNotificationLevel, ServerPolicyScope } from "@alook/shared"
-import { canManageServer, isServerOwner } from "@alook/shared/utils/community-roles"
+import {
+  canManageServer,
+  isServerOwner,
+  type ServerDefaultNotificationLevel,
+  type ServerPolicyScope,
+} from "@alook/shared"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import {
@@ -43,9 +45,8 @@ import { INVITE_ERROR_MAP } from "@/lib/community/social/social-error-map"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import { LazyImageCropDialog } from "../image-crop-dialog-lazy"
-import { SettingsDialogSkeleton } from "../settings/settings-dialog-skeleton"
 import { useServerSettingsEditor } from "../settings/server-settings-editor"
-import { LazyServerSettings as ServerSettings } from "../settings/server-settings-lazy"
+import type { ServerSettings as ServerSettingsType } from "../settings/server-settings"
 import type { SettingsSection } from "../settings/settings-types"
 import { useCommunityRouteFrame } from "./community-route-context"
 
@@ -60,6 +61,10 @@ export interface ServerSettingsHostProps {
     | NonNullable<ReturnType<typeof useCommunityRouteFrame>["ownerDeleteRouteScope"]>["token"]
     | undefined
   cancelPendingNavigation: () => void
+  dialogOpenChangeRef?: RefObject<
+    ((nextOpen: boolean, details?: { cancel?: () => void; reason?: string }) => void) | null
+  >
+  ServerSettingsComponent: ComponentType<ComponentProps<typeof ServerSettingsType>>
 }
 
 export function ServerSettingsHost({
@@ -71,6 +76,8 @@ export function ServerSettingsHost({
   onCloseSettings,
   ownerDeleteRouteToken,
   cancelPendingNavigation,
+  dialogOpenChangeRef,
+  ServerSettingsComponent,
 }: ServerSettingsHostProps) {
   const { navigation } = useCommunityRouteFrame()
   const queryClient = useQueryClient()
@@ -188,6 +195,7 @@ export function ServerSettingsHost({
     dirty: isAdmin && settingsEditor.dirty,
     disabled: settingsEditor.pending,
     onClose: closeSettings,
+    onOpenChangeRef: dialogOpenChangeRef,
   })
 
   const toastIfActive = (assert: () => void, message: string) => {
@@ -199,26 +207,7 @@ export function ServerSettingsHost({
 
   return (
     <>
-      <Dialog open={settingsAdmitted} onOpenChange={settingsCloseGuard.onOpenChange}>
-        <DialogContent
-          data-alook="settings-dialog"
-          className={[
-            "flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0",
-            "sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl",
-          ].join(" ")}
-          showCloseButton={false}
-        >
-          <ServerSettings
-            loadControl={{
-              active: settingsAdmitted,
-              dismiss: () => settingsCloseGuard.requestClose(),
-              fallback: (
-                <SettingsDialogSkeleton
-                  onClose={() => settingsCloseGuard.requestClose()}
-                  label={community_shell_rail_server_settings()}
-                />
-              ),
-            }}
+      <ServerSettingsComponent
             isAdmin={isAdmin}
             isOwner={isOwner}
             myRole={role}
@@ -344,8 +333,6 @@ export function ServerSettingsHost({
             captureSaveFeedback={settingsView.capture}
             onOpenProfile={openProfile}
           />
-        </DialogContent>
-      </Dialog>
       {settingsEditor.dirty || settingsCloseGuard.confirmOpen ? (
         <UnsavedChangesDialog
           open={settingsCloseGuard.confirmOpen}

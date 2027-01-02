@@ -202,8 +202,8 @@ vi.mock("@/components/community/channels/sidebar/channel-sidebar-tree-owner", ()
     return <div data-testid="mock-sidebar" />
   },
 }))
-vi.mock("../settings/server-settings-lazy", () => ({
-  LazyServerSettings: (props: SettingsCapturedProps) => {
+vi.mock("../settings/server-settings", () => ({
+  ServerSettings: (props: SettingsCapturedProps) => {
     mocks.settingsProps = props
     return <div data-testid="mock-settings" />
   },

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState, type RefObject } from "react"
 import { useAutoReloadBlocker } from "./use-auto-reload-blocker"
 
 type CloseChangeDetails = {
@@ -14,6 +14,7 @@ interface UseUnsavedCloseGuardOptions {
   disabled?: boolean
   onClose: () => void
   onOpen?: () => void
+  onOpenChangeRef?: RefObject<((nextOpen: boolean, details?: CloseChangeDetails) => void) | null>
 }
 
 interface UnsavedCloseGuard {
@@ -41,6 +42,7 @@ export function useUnsavedCloseGuard({
   disabled = false,
   onClose,
   onOpen,
+  onOpenChangeRef,
 }: UseUnsavedCloseGuardOptions): UnsavedCloseGuard {
   const [state, setState] = useState({ open, pending: false })
   if (state.open !== open) {
@@ -75,6 +77,14 @@ export function useUnsavedCloseGuard({
     },
     [onOpen, requestClose],
   )
+
+  useEffect(() => {
+    if (!onOpenChangeRef) return
+    onOpenChangeRef.current = onOpenChange
+    return () => {
+      onOpenChangeRef.current = null
+    }
+  }, [onOpenChange, onOpenChangeRef])
 
   const confirmDiscard = useCallback(() => {
     setState({ open, pending: false })

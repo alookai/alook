@@ -4744,7 +4744,6 @@
       "application": "Web",
       "candidates": [
         "CopyLogButton",
-        "OwnerMessageBlockedNotice",
         "RecentSecurityBlocksSection",
         "SecurityBlockListRow"
       ],
@@ -4882,11 +4881,16 @@
       "source": "src/web/src/components/community/machines/use-message-list-security-block-alerts.tsx",
       "application": "Web",
       "candidates": [
-        "LazyOwnerMessageBlockedNotice"
+        "OwnerMessageBlockedNotice"
       ],
-      "kind": "nonvisual",
-      "examples": [],
-      "reason": "Message-list security block hook that lazily delegates OwnerMessageBlockedNotice only when a block matches. The visual notice is cataloged under owner-security-block-alerts.tsx and runtime gating is verified in DOM tests."
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-owner-security-block-alerts--chat-inline-after",
+          "region": "OwnerMessageBlockedNotice inline chat warning and message-list hook"
+        }
+      ],
+      "reason": "The authored story mounts OwnerMessageBlockedNotice across desktop light/dark and mobile viewports; message-list hook wiring is verified in DOM tests."
     },
     {
       "source": "src/web/src/components/community/members/add-members-dialog.tsx",
@@ -8837,7 +8841,6 @@
       "source": "src/web/src/components/community/shell/server-sidebar-slot.tsx",
       "application": "Web",
       "candidates": [
-        "LazyServerSettingsHost",
         "MemoServerSidebar",
         "ServerSidebar",
         "ServerSidebarSlot"

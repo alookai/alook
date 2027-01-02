@@ -5,12 +5,18 @@ import {
   community_shell_err_thread_pin_limit,
 } from "#paraglide/messages/community_shell_err_thread_pin_limit"
 import {
+  community_shell_rail_server_settings,
+} from "#paraglide/messages/community_shell_rail_server_settings"
+import {
   community_shell_sidebar_load_channels_error,
 } from "#paraglide/messages/community_shell_sidebar_load_channels_error"
 import {
   community_shell_sidebar_load_threads_error,
 } from "#paraglide/messages/community_shell_sidebar_load_threads_error"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
+import { SettingsDialogSkeleton } from "../settings/settings-dialog-skeleton"
+import { LazyServerSettingsHost } from "../settings/server-settings-lazy"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
@@ -40,14 +46,14 @@ import { ServerFollowingBotsProvider } from "@/components/community/channels/cha
 import { ChannelSidebarRevealBoundary } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import type { SettingsSection } from "@/components/community/settings/settings-types"
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
-import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import {
   APP_ACTION_SERVER_SETTINGS_TABS,
   type AppActionServerSettingsTab,
 } from "@alook/shared/app-action"
 import { evaluateServerCapability } from "@alook/shared/community-capabilities"
-import { canManageServer, isServerOwner } from "@alook/shared/utils/community-roles"
 import {
+  canManageServer,
+  isServerOwner,
   notifLevelDisplay,
   type ChannelBotDefaultPermission,
   type ChannelDefaultNotificationLevel,
@@ -86,12 +92,6 @@ import {
   useOptionalCommunityDbRegistry,
   useRouteChannelProjection,
 } from "@/lib/community-db/projections"
-
-const LazyServerSettingsHost = createPreloadableLazy(
-  () => import("./server-settings-host").then((mod) => mod.ServerSettingsHost),
-  undefined,
-  { silent: true },
-).Component
 
 type ServerSidebarProps = {
   serverId: string
@@ -603,6 +603,9 @@ function ServerSidebar({
   ])
 
   const [settingsMountedServerId, setSettingsMountedServerId] = useState<string | null>(null)
+  const settingsOpenChangeRef = useRef<
+    ((nextOpen: boolean, details?: { cancel?: () => void; reason?: string }) => void) | null
+  >(null)
   if (settingsAdmitted && settingsMountedServerId !== serverId) {
     setSettingsMountedServerId(serverId)
   }
@@ -624,16 +627,47 @@ function ServerSidebar({
       />
     </aside>
   ) : sidebar()}{mountSettingsHost ? (
-    <LazyServerSettingsHost
-      key={serverId}
-      serverId={serverId}
-      currentServer={currentServer}
-      settingsAdmitted={settingsAdmitted}
-      settingsSection={settingsSection}
-      setSettingsSection={setSettingsSection}
-      onCloseSettings={onCloseSettings}
-      ownerDeleteRouteToken={ownerDeleteRouteToken}
-      cancelPendingNavigation={cancelPendingNavigation}
-    />
+    <Dialog
+      open={settingsAdmitted}
+      onOpenChange={(nextOpen, details) => {
+        if (settingsOpenChangeRef.current) {
+          settingsOpenChangeRef.current(nextOpen, details)
+        } else if (!nextOpen) {
+          onCloseSettings()
+        }
+      }}
+    >
+      <DialogContent
+        data-alook="settings-dialog"
+        className={[
+          "flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0",
+          "sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl",
+        ].join(" ")}
+        showCloseButton={false}
+      >
+        <LazyServerSettingsHost
+          key={serverId}
+          loadControl={{
+            active: settingsAdmitted,
+            dismiss: onCloseSettings,
+            fallback: (
+              <SettingsDialogSkeleton
+                onClose={onCloseSettings}
+                label={community_shell_rail_server_settings()}
+              />
+            ),
+          }}
+          serverId={serverId}
+          currentServer={currentServer}
+          settingsAdmitted={settingsAdmitted}
+          settingsSection={settingsSection}
+          setSettingsSection={setSettingsSection}
+          onCloseSettings={onCloseSettings}
+          ownerDeleteRouteToken={ownerDeleteRouteToken}
+          cancelPendingNavigation={cancelPendingNavigation}
+          dialogOpenChangeRef={settingsOpenChangeRef}
+        />
+      </DialogContent>
+    </Dialog>
   ) : null}</>
 }

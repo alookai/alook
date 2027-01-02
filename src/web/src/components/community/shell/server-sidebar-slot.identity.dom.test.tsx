@@ -214,7 +214,7 @@ it("scopes dialogs to serverId on frame 0 without fetching Server B members and 
   fireEvent.click(view.getByRole("button", { name: "Server A" }))
   fireEvent.click(await view.findByTestId(tid.serverSettingsOpen))
   await waitFor(() => expect(document.querySelector('[data-alook="settings-dialog"]')).not.toBeNull())
-  expect(mocks.useServerMembers).toHaveBeenCalledWith("srv-a")
+  await waitFor(() => expect(mocks.useServerMembers).toHaveBeenCalledWith("srv-a"))
 
   mocks.useServerMembers.mockClear()
   mocks.pathname = "/c/channels/srv-b"
