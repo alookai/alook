@@ -3523,11 +3523,11 @@ it("supports Alook Skill upload, list --type, read with assets, and page asset C
       ["page", "access", "revoke", "--id", "page_skill_1", "--handle", "ghost#9999"], accessOverrides,
     )).error).toContain("writer not found");
 
-    // Live `page -h` hides unfinished `asset`, `access`, and `--skill`
+    // Live `page -h` exposes `asset`, `access`, and `page upload -h` exposes `--skill`
     const helpOut = (await runHelp(["page", "-h"])).out;
-    expect(helpOut).not.toContain("access");
-    expect(helpOut).not.toContain("asset");
-    expect((await runHelp(["page", "upload", "-h"])).out).not.toContain("--skill");
+    expect(helpOut).toContain("access");
+    expect(helpOut).toContain("asset");
+    expect((await runHelp(["page", "upload", "-h"])).out).toContain("--skill");
   });
 });
 

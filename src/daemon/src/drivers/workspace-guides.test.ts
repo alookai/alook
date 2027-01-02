@@ -171,7 +171,10 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("$ALOOK_CLI page upload --dashboard <dashboard.json>");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Custom static or live-KV boards/apps updated in place");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("standalone shareable HTML/CSS/JS pages");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Collaborative Markdown Docs that humans edit online");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("General-purpose, long-lived single-page Markdown Docs for human online editing or public sharing");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Alook Page — Skill");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("https://agentskills.io");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("All Alook Pages are **persistent cloud resources**");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("$ALOOK_CLI page write --id <page_id> --dir <dir>");
     const surfaceSection = ALOOK_RICH_FORMAT_GUIDE_CONTENT.slice(surfaceIdx, genuiIdx);
     expect(surfaceSection).toContain(
@@ -203,27 +206,20 @@ describe("syncWorkspaceGuides", () => {
     const pageSurfaceLine = mainPrompt.split("\n").find((l) => l.includes("reserve **Alook Page**")) ?? "";
     const capabilitiesLine = mainPrompt.split("\n").find((l) => l.includes("-> `@alook-rich-format.md`")) ?? "";
     const boundMessagingLine = boundClone.split("\n").find((l) => l.startsWith("- **Messaging**:")) ?? "";
+    const boundWakingLine = boundClone.split("\n").find((l) => l.includes("Page (Doc,")) ?? "";
 
-    // PR 1 keeps `skill` hidden from live CLI `-h` and prompts until PR 2 (Web) + PR 3 (prompts + QA) land.
-    const kindChecks: Record<
-      AlookDocPageKind,
-      { labelPattern: RegExp; uploadFlag: string; hiddenUntilUiLaunch?: boolean }
-    > = {
+    const kindChecks: Record<AlookDocPageKind, { labelPattern: RegExp; uploadFlag: string }> = {
       docs: { labelPattern: /\bdocs?\b/i, uploadFlag: "--file" },
       slides: { labelPattern: /\bslides\b/i, uploadFlag: "--slides" },
       dashboard: { labelPattern: /\bdashboards?\b/i, uploadFlag: "--dashboard" },
-      skill: { labelPattern: /\bskills?\b/i, uploadFlag: "--skill", hiddenUntilUiLaunch: true },
+      skill: { labelPattern: /\bskills?\b/i, uploadFlag: "--skill" },
     };
     for (const kind of ALOOK_DOC_PAGE_KINDS) {
       const check = kindChecks[kind];
-      if (check.hiddenUntilUiLaunch) {
-        expect(uploadHelp, `unreleased ${kind} must stay hidden from page upload -h`).not.toContain(check.uploadFlag);
-        continue;
-      }
       expect(uploadHelp, `page upload -h must document ${kind}`).toContain(check.uploadFlag);
       expect(pageSurfaceLine, `system-prompt Alook Page sentence must mention ${kind}`).toMatch(check.labelPattern);
       expect(capabilitiesLine, `system-prompt capabilities row must mention ${kind}`).toMatch(check.labelPattern);
-      expect(boundMessagingLine, `bound clone messaging must mention ${kind}`).toMatch(check.labelPattern);
+      expect(boundWakingLine, `clone waking line must mention ${kind}`).toMatch(check.labelPattern);
       expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT, `alook-rich-format.md must document ${kind}`).toContain(`page upload ${check.uploadFlag}`);
     }
     expect(boundMessagingLine).toContain("@alook-rich-format.md");
@@ -347,8 +343,8 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_DOC_GUIDE_CONTENT).toContain("$ALOOK_CLI platform trigger local test --file ./watch.ts");
   });
 
-  it("documents HTML Live KV, Alook Game, literal SDK detection, and secret scan in alook-rich-format.md", () => {
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Doc, Slides, Dashboard, HTML (static or live-KV), or Game");
+  it("documents HTML Live KV, Alook Game, Alook Skill, unified write permissions, literal SDK detection, and secret scan in alook-rich-format.md", () => {
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Doc, Slides, Dashboard, Skill, HTML (static or live-KV), or Game");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("**Alook Page — HTML**");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("**Alook Game** (`--dir <dir> --type game`)");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("- **Alook Game (static or multiplayer HTML5)**:");
@@ -373,12 +369,15 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(
       "`alook.send({ text })` notifies the creator bot (in-app only; rejects on public links).",
     );
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("· `page kv` · `page list`");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("· `page kv` · `page access` (external write grants) · `page list`");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(
       "Read/write the same KV from CLI via `$ALOOK_CLI page kv get|set|inc|del --id <page_id>`",
     );
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(
+      "external accounts and public links are read-only (multiplayer Game / live HTML `kv`/`room`/`scores` remain interactive)",
+    );
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("$ALOOK_CLI page access list|grant|revoke --id <page_id>");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).not.toContain("- **Static HTML Alook Page**:");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).not.toContain("public links are read-only");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).not.toContain("page state get");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("upload|write|kv|asset");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).not.toContain("upload|write|state|asset");

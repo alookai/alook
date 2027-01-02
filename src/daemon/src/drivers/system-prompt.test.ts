@@ -249,8 +249,11 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain(
       "or `--ui <file.jsx>` with `alook.sendReply` for trade-offs/tuning numbers",
     );
-    expect(mainRendered).toContain("reserve **Alook Page** for living boards, Dashboards, Slides/shareable URLs, or Docs");
-    expect(mainRendered).toContain("Page, Dashboard, Slides, or Doc");
+    expect(mainRendered).toContain(
+      "reserve **Alook Page** for persistent cloud resources (living boards, Dashboards, Slides/shareable URLs, "
+        + "long-lived Docs, or shared Skills — never temporary or local-only content; `@alook-rich-format.md`).",
+    );
+    expect(mainRendered).toContain("Page, Game, Dashboard, Slides, Doc, or Skill");
   });
 
   it("surfaces parallel clone orchestration, owner-requested backend/model switching, and cross-machine execution in Guides & capabilities without nudging multi-backend unprompted", () => {
@@ -259,9 +262,10 @@ describe("buildCliSystemPrompt", () => {
     expect(guidesSection).toContain(
       "Alook's UI is intentionally restrained, so your owner may not know a built-in feature exists unless "
         + "you bring it up: use fitting capabilities directly (UI, Pages, threads, clones, memory) and "
-        + "proactively offer helpful setup features (schedules, triggers — e.g. recurring checks "
-        + "your owner repeatedly asks for, IM/Gmail, bots, servers, PII, remote machines) without pushing "
-        + "what does not help. Read the guide or run `-h` before acting:",
+        + "proactively offer helpful features (Alook Skills for persistent workflows/playbooks shared with a "
+        + "team or others, schedules, triggers — e.g. recurring checks your owner repeatedly asks for, "
+        + "IM/Gmail, bots, servers, PII, remote machines) without pushing what does not help. Read the guide "
+        + "or run `-h` before acting:",
     );
     expect(guidesSection).not.toMatch(/multi-backend/i);
     expect(guidesSection).toContain("parallel background work or owner-requested backend/model switch");
@@ -270,7 +274,7 @@ describe("buildCliSystemPrompt", () => {
     );
     expect(guidesSection).not.toContain("Workbench");
     expect(guidesSection).toContain("platform machine -h");
-    expect(mainRendered).toContain("page preview|upload|asset|read|write|kv|list|delete");
+    expect(mainRendered).toContain("page preview|upload|asset|read|write|kv|access|list|delete");
     expect(mainRendered).not.toContain("write|state|list");
     expect(mainRendered).toContain("clone list|create|delete|recover");
   });
