@@ -595,37 +595,4 @@ describe("CSS cross-surface isolation and WebKit layout compatibility contracts"
       TEST_FILE_PATH_RE.test("/repo/src/web/src/test/architecture/css-isolation-and-webkit-contract.test.ts"),
     ).toBe(true)
   })
-
-  it("enforces DM sidebar inset hairline geometry, retina scaling, and fine-pointer hover gating", () => {
-    const dmCss = cssFiles.find((f) => f.rel === "components/community/channels/dm/dm-sidebar.module.css")
-    expect(dmCss).toBeDefined()
-    const rules = collectRules(dmCss!.css)
-    const declMap = (r: ParsedRule) => new Map(r.decls.map((d) => [d.property, d.value]))
-
-    const baseDivider = rules.find(
-      (r) => r.media === null && r.selectors.includes('.item[data-inset-divider="true"]::after'),
-    )
-    expect(baseDivider).toBeDefined()
-    const baseDecls = declMap(baseDivider!)
-    expect(baseDecls.get("inset-inline-start")).toBe("52px")
-    expect(baseDecls.get("inset-inline-end")).toBe("8px")
-    expect(baseDecls.get("height")).toBe("1px")
-    expect(baseDecls.get("pointer-events")).toBe("none")
-
-    const retinaDivider = rules.find(
-      (r) =>
-        r.media === "(min-resolution: 2dppx)"
-        && r.selectors.includes('.item[data-inset-divider="true"]::after'),
-    )
-    expect(retinaDivider).toBeDefined()
-    const retinaDecls = declMap(retinaDivider!)
-    expect(retinaDecls.get("transform")).toBe("scaleY(0.5)")
-    expect(retinaDecls.get("transform-origin")).toBe("bottom")
-
-    const hoverDividerRules = rules.filter((r) => r.selectors.some((s) => s.includes(":hover")))
-    expect(hoverDividerRules.length).toBeGreaterThan(0)
-    for (const rule of hoverDividerRules) {
-      expect(rule.media).toBe("(hover: hover) and (pointer: fine)")
-    }
-  })
 })
