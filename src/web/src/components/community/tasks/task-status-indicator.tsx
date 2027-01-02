@@ -1,8 +1,12 @@
 "use client"
 
 import { common_action_done } from "#paraglide/messages/common_action_done"
+import {
+  community_bots_tasks_also_waiting_on_target,
+} from "#paraglide/messages/community_bots_tasks_also_waiting_on_target"
 import { community_bots_tasks_blocked } from "#paraglide/messages/community_bots_tasks_blocked"
 import { community_bots_tasks_hold } from "#paraglide/messages/community_bots_tasks_hold"
+import { community_bots_tasks_needs_you } from "#paraglide/messages/community_bots_tasks_needs_you"
 import { community_bots_tasks_running } from "#paraglide/messages/community_bots_tasks_running"
 import {
   community_bots_tasks_waiting_on_target,
@@ -11,7 +15,15 @@ import { CircleAlert, CircleCheck, Pause } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { BotTaskSpinner } from "@/components/community/channels/dm/bot-task-spinner"
 import { avatarInitial } from "@/lib/community/media/avatar"
-import { formatTaskBlockerLabel, formatTaskBlockerTooltip, type BotTaskBlocker, type BotTaskParticipant, type BotTaskStatus } from "@/lib/community/models/bot-task"
+import {
+  formatTaskBlockerLabel,
+  formatTaskBlockerTooltip,
+  isTaskBlockedByViewer,
+  partitionTaskBlockersForViewer,
+  type BotTaskBlocker,
+  type BotTaskParticipant,
+  type BotTaskStatus,
+} from "@/lib/community/models/bot-task"
 import { cn } from "@/lib/utils"
 import styles from "./message-task-pill.module.css"
 
@@ -43,12 +55,34 @@ export function TaskStatusGlyph({ status, size = "sm", className }: { status: Bo
   return <CircleCheck isAnimated={false} aria-hidden="true" data-task-status-glyph="done" className={cn(iconSize, "shrink-0", styles.taskGlyphDone, className)} />
 }
 
-export function TaskStatusBadge({ status, className }: { status: BotTaskStatus; className?: string }) {
-  const meta = TASK_STATUS_META[status]
+export function resolveTaskStatusLabel(status: BotTaskStatus, isBlockedByViewer = false): string {
+  return status === "blocked" && isBlockedByViewer
+    ? community_bots_tasks_needs_you()
+    : TASK_STATUS_META[status].label
+}
+
+export function TaskStatusBadge({
+  status,
+  blockedBy,
+  viewerUserId,
+  className,
+}: {
+  status: BotTaskStatus
+  blockedBy?: readonly BotTaskBlocker[]
+  viewerUserId?: string | null
+  className?: string
+}) {
+  const isBlockedByViewer = isTaskBlockedByViewer({ status, blockedBy }, viewerUserId)
+  const label = resolveTaskStatusLabel(status, isBlockedByViewer)
   return (
-    <span data-slot="task-status-badge" data-task-status={status} className={cn(styles.taskStatusBadge, className)}>
+    <span
+      data-slot="task-status-badge"
+      data-task-status={status}
+      data-blocked-by-you={isBlockedByViewer ? "true" : undefined}
+      className={cn(styles.taskStatusBadge, className)}
+    >
       <TaskStatusGlyph status={status} size="sm" />
-      <span>{meta.label}</span>
+      <span>{label}</span>
     </span>
   )
 }
@@ -89,6 +123,7 @@ function BlockerAvatarStack({ blockers, size = 14, max = 2 }: BlockerAvatarStack
 
 type TaskWaitingOnProps = {
   blockers: readonly BotTaskBlocker[] | undefined
+  viewerUserId?: string | null
   dataSlot: string
   prefix?: string
   suffix?: string
@@ -99,6 +134,7 @@ type TaskWaitingOnProps = {
 
 export function TaskWaitingOn({
   blockers,
+  viewerUserId,
   dataSlot,
   prefix,
   suffix,
@@ -106,17 +142,29 @@ export function TaskWaitingOn({
   className,
   nameClassName,
 }: TaskWaitingOnProps) {
-  const namedBlockers = blockers?.filter((b) => b.name.trim().length > 0)
-  if (!namedBlockers?.length) return null
+  const { isBlockedByViewer, otherNamed: namedBlockers } = partitionTaskBlockersForViewer(
+    { status: "blocked", blockedBy: blockers },
+    viewerUserId,
+  )
+  if (namedBlockers.length === 0) return null
   const useDefaultAffixes = prefix === undefined && suffix === undefined
+  const defaultTemplate = useDefaultAffixes
+    ? (isBlockedByViewer
+      ? community_bots_tasks_also_waiting_on_target({ target: "\u0000" })
+      : community_bots_tasks_waiting_on_target({ target: "\u0000" }))
+    : ""
   const [defaultPrefixRaw = "", defaultSuffixRaw = ""] = useDefaultAffixes
-    ? community_bots_tasks_waiting_on_target({ target: "\u0000" }).split("\u0000")
+    ? defaultTemplate.split("\u0000")
     : []
   const resolvedPrefix = useDefaultAffixes ? defaultPrefixRaw.trim() : prefix
   const resolvedSuffix = useDefaultAffixes ? (defaultSuffixRaw.trim() || undefined) : suffix
   const label = formatTaskBlockerLabel(namedBlockers)
   const tooltip = useDefaultAffixes
-    ? formatTaskBlockerTooltip(namedBlockers)
+    ? (isBlockedByViewer
+      ? community_bots_tasks_also_waiting_on_target({
+          target: namedBlockers.map((b) => b.name.trim()).join(", "),
+        })
+      : formatTaskBlockerTooltip(namedBlockers))
     : resolvedSuffix
       ? `${resolvedPrefix ? `${resolvedPrefix} ` : ""}${label} ${resolvedSuffix}`.trim()
       : formatTaskBlockerTooltip(namedBlockers, resolvedPrefix)

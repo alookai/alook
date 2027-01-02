@@ -147,6 +147,7 @@ function Harness({
   onJump = vi.fn(),
   onOpenTask,
   botTasksByMessageId,
+  viewerUserId,
 }: {
   messages?: readonly Msg[]
   items?: readonly FlatItem[]
@@ -159,6 +160,7 @@ function Harness({
   onJump?: (id: string, seq?: number) => void
   onOpenTask?: (task: BotTask) => void
   botTasksByMessageId?: ReadonlyMap<string, BotTask>
+  viewerUserId?: string
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
@@ -200,7 +202,12 @@ function Harness({
             }}
             data-testid="mock-scroller"
           />
-          <MessageTimelineRail timeline={timeline} capsuleHeight={capsuleHeight} onOpenTask={onOpenTask} />
+          <MessageTimelineRail
+            timeline={timeline}
+            capsuleHeight={capsuleHeight}
+            viewerUserId={viewerUserId}
+            onOpenTask={onOpenTask}
+          />
         </div>
       </MessageOverlayHostProvider>
     </QueryClientProvider>
@@ -888,5 +895,41 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     const activeView = renderCommunity(<SlotHarness active={true} />)
     expect(getTicks(activeView.container).length).toBeGreaterThan(0)
     activeView.unmount()
+  })
+
+  it("forwards viewerUserId to timeline tick aria-label and hover preview MessageTaskPill", () => {
+    const viewerBlockedTask = makeTask({
+      id: "m4",
+      channelId: "ch-1",
+      title: "Approve release",
+      status: "blocked",
+      latestNote: "Waiting on release sign-off",
+      blockedBy: [{ id: "u-me", name: "Alex" }],
+      participants: [{
+        botId: "b1",
+        botName: "Mira",
+        status: "blocked",
+        blockedBy: [{ id: "u-me", name: "Alex" }],
+        createdAt: "2026-12-21T10:00:00.000Z",
+        updatedAt: "2026-12-21T10:05:00.000Z",
+      }],
+    })
+    const view = renderCommunity(
+      <Harness
+        viewerUserId="u-me"
+        botTasksByMessageId={new Map([["m4", viewerBlockedTask]])}
+      />,
+    )
+    const tick = getTickById(view.container, "m4")!
+    expect(tick.getAttribute("aria-label")).toContain("Needs you task")
+    expect(tick.getAttribute("aria-label")).not.toContain("Blocked task")
+
+    fireEvent.pointerEnter(tick, { pointerType: "mouse" })
+    const previewPill = view.container.querySelector<HTMLButtonElement>(
+      '[data-slot="timeline-preview-card"] [data-slot="message-task-pill"]',
+    )!
+    expect(previewPill.textContent).toContain("Needs you")
+    expect(previewPill.textContent).not.toContain("Alex")
+    view.unmount()
   })
 })

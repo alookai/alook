@@ -1,3 +1,4 @@
+import { setLocale } from "#paraglide/runtime"
 import type { ComponentProps } from "react"
 import { expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
@@ -116,4 +117,38 @@ it("shows ALLOWED rubber stamp, 0-enabled idle hint, legacy daemon fallback, byt
   expect(filled).toContain(EMAIL)
   expect(filled).toContain("415-555-0199")
   expect(filled).not.toContain("[REDACTED_")
+})
+
+it("localizes the BLOCKED rubber stamp with dedicated PII copy across all 5 locales", () => {
+  const cases = [
+    ["en", "Blocked"],
+    // cjk-fixture
+    ["zh-CN", "已拦截"],
+    // cjk-fixture
+    ["zh-TW", "已攔截"],
+    // cjk-fixture
+    ["ja", "ブロック済み"],
+    ["ko", "차단됨"],
+  ] as const
+  // cjk-fixture
+  const legacyTaskWaitingOther = "等待他人"
+  // cjk-fixture
+  const genericTaskWaiting = "等待中"
+  try {
+    for (const [locale, expected] of cases) {
+      setLocale(locale, { reload: false })
+      const view = render(pg({
+        value: `Contact ${EMAIL}`,
+        result: `Contact ${EMAIL}`,
+        triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }],
+      }))
+      const stamp = screen.getByRole("img", { name: expected })
+      expect(stamp).toHaveTextContent(expected)
+      expect(stamp.textContent).not.toContain(legacyTaskWaitingOther)
+      expect(stamp.textContent).not.toContain(genericTaskWaiting)
+      view.unmount()
+    }
+  } finally {
+    setLocale("en", { reload: false })
+  }
 })

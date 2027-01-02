@@ -1928,6 +1928,7 @@
   "community_bots_pii_loading_privacy": "プライバシーを読み込み中",
   "community_bots_pii_local_filters": "ローカルフィルター",
   "community_bots_pii_playground_allowed_desc": "一致するフィルターなし · 送信可能",
+  "community_bots_pii_playground_blocked": "ブロック済み",
   "community_bots_pii_playground_blocked_desc": "マシンの外へ送信されません",
   "community_bots_pii_playground_checking": "マシン上でチェック中…",
   "community_bots_pii_playground_desc": "下書きがブロックされるか、そのまま許可されるかを確認できます。",

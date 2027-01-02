@@ -70,6 +70,8 @@ const ENGLISH_HOMOGRAPH_ALLOWLIST: ReadonlySet<string> = new Set([
   "community_messages_action_play",
   "common_status_unavailable", // status label "Unavailable" vs pricing action button
   "pricing_action_unavailable",
+  "community_bots_tasks_blocked", // task waiting status vs local privacy filter blocked stamp
+  "community_bots_pii_playground_blocked",
 ])
 const EXPECTED_SCHEMA_URL = "https://inlang.com/schema/inlang-message-format"
 const MESSAGE_KEY_RE =

@@ -742,7 +742,7 @@ function useMessageRowView({
             )}
 
             {botTask && !compact && (
-              <MessageTaskPill task={botTask} onOpen={onOpenTask} />
+              <MessageTaskPill task={botTask} viewerUserId={viewerUserId} onOpen={onOpenTask} />
             )}
             {m.thread && !compact && onOpenThread && (
               <div className="-mt-0.5 flex w-full min-w-0 items-start gap-1">
