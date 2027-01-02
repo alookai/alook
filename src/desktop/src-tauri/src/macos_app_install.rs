@@ -551,6 +551,7 @@ fn run_command_with_timeout(
 mod tests {
     use super::*;
     use objc2_foundation::NSPropertyListFormat;
+    use std::collections::BTreeSet;
 
     #[test]
     fn parses_binary_info_plist_via_nspropertylistserialization() {
@@ -750,7 +751,14 @@ mod tests {
         let mut attempts = Vec::new();
         for attempt in 0..=ATTACH_RETRY_DELAYS.len() {
             let output = Command::new(HDIUTIL_PATH)
-                .args(["attach", dmg_str, "-nobrowse", "-readonly"])
+                .args([
+                    "attach",
+                    dmg_str,
+                    "-nobrowse",
+                    "-readonly",
+                    "-noautoopen",
+                    "-noverify",
+                ])
                 .output()
                 .unwrap();
             if output.status.success() {
@@ -774,6 +782,53 @@ mod tests {
             attempts.len(),
             attempts.join("\n"),
         );
+    }
+
+    fn wait_for_udzo_dmg_detach_settle(
+        detach_device: &str,
+        tracked_dev_entries: &BTreeSet<String>,
+        mount_point: &Path,
+        mount_str: &str,
+    ) {
+        const DETACH_SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
+        const DETACH_SETTLE_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+        let started = Instant::now();
+        let deadline = started + DETACH_SETTLE_TIMEOUT;
+        loop {
+            let images_after = query_hdiutil_images().unwrap();
+            let remaining: Vec<DiskImageInfo> = images_after
+                .into_iter()
+                .filter(|image| {
+                    image.entities.iter().any(|entity| {
+                        entity.mount_point.as_deref() == Some(mount_str)
+                            || entity
+                                .dev_entry
+                                .as_deref()
+                                .is_some_and(|dev| tracked_dev_entries.contains(dev))
+                    })
+                })
+                .collect();
+            let mount_exists = mount_point.exists();
+            if remaining.is_empty() && !mount_exists {
+                return;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                panic!(
+                    "hdiutil info still contains leftover entries for detached UDZO DMG \
+                     (detach_device={detach_device}, \
+                     tracked_dev_entries={tracked_dev_entries:?}, \
+                     mount_point={mount_str}, mount_point_exists={mount_exists}, \
+                     elapsed_ms={}, remaining={remaining:?})",
+                    started.elapsed().as_millis(),
+                );
+            }
+            let sleep_for = deadline
+                .saturating_duration_since(now)
+                .min(DETACH_SETTLE_POLL_INTERVAL);
+            thread::sleep(sleep_for);
+        }
     }
 
     #[test]
@@ -906,6 +961,23 @@ mod tests {
             target.detach_device
         );
         cleanup.detach_device = Some(target.detach_device.clone());
+        let mount_str = mount_point.to_str().unwrap();
+        let mut tracked_dev_entries: BTreeSet<String> = images
+            .iter()
+            .filter(|image| {
+                image
+                    .entities
+                    .iter()
+                    .any(|entity| entity.mount_point.as_deref() == Some(mount_str))
+            })
+            .flat_map(|image| image.entities.iter())
+            .filter_map(|entity| entity.dev_entry.clone())
+            .collect();
+        assert!(
+            !tracked_dev_entries.is_empty(),
+            "expected tracked dev_entries from hdiutil info for {mount_str}"
+        );
+        tracked_dev_entries.insert(target.detach_device.clone());
 
         let installed = install_bundle_atomically(
             &mounted_app,
@@ -962,21 +1034,14 @@ mod tests {
             detach_finished >= released_at,
             "expected busy retry to wait for open DMG handle release, finished={detach_finished:?}, released={released_at:?}"
         );
-        cleanup.detach_device = None;
 
-        let images_after = query_hdiutil_images().unwrap();
-        let mount_str = mount_point.to_str().unwrap();
-        let has_leftover = images_after.iter().any(|image| {
-            image.entities.iter().any(|entity| {
-                entity.mount_point.as_deref() == Some(mount_str)
-                    || entity.dev_entry.as_deref() == Some(target.detach_device.as_str())
-            })
-        });
-        assert!(
-            !has_leftover,
-            "hdiutil info still contains leftover entries for detached UDZO DMG"
+        wait_for_udzo_dmg_detach_settle(
+            &target.detach_device,
+            &tracked_dev_entries,
+            &mount_point,
+            mount_str,
         );
-        assert!(!mount_point.exists());
+        cleanup.detach_device = None;
 
         assert_eq!(fs::read(&dmg_path).unwrap(), dmg_bytes_before);
         assert_eq!(
