@@ -275,6 +275,48 @@ export function isUpwardScrollAwayFromTailGeometry(
   )
 }
 
+export function isStrandedFollowingTail(
+  state: ScrollState,
+  entryResolved: boolean,
+  dist: number,
+): boolean {
+  return state.mode === "following" && state.tailOffsetPx === 0 && entryResolved && dist > PHYSICAL_BOTTOM_TOLERANCE_PX
+}
+
+export function isUnshiftedUpwardFollowingGeometry(
+  prevGeo: ScrollGeometrySnapshot | null,
+  geo: ScrollGeometrySnapshot,
+  tailPaddingEnd: number,
+  maxClampDrop: number,
+): boolean {
+  return !!prevGeo && prevGeo.clientHeight === geo.clientHeight && prevGeo.clientWidth === geo.clientWidth
+    && prevGeo.tailPaddingEnd === tailPaddingEnd && Math.abs(geo.scrollHeight - prevGeo.scrollHeight) <= 0.5
+    && geo.scrollTop < Math.max(0, prevGeo.scrollTop - maxClampDrop) - 0.5
+}
+
+export type FollowingScrollAction =
+  | { kind: "detach" } | { kind: "repin" } | { kind: "keep" }
+  | { kind: "set-offset"; tailOffsetPx: number }
+
+export function resolveFollowingScrollAction(input: {
+  initialSettled: boolean; readReady: boolean; entryResolved: boolean; hasPrevGeo: boolean; canAutoPin: boolean
+  geo: ScrollGeometrySnapshot; prevTop: number; clampDrop: number; dist: number; tailOffsetPx: number
+}): FollowingScrollAction {
+  const { initialSettled, readReady, entryResolved, hasPrevGeo, canAutoPin, geo, prevTop, clampDrop, dist } = input
+  const movedUpward = hasPrevGeo && geo.scrollHeight > geo.clientHeight + 1
+    && geo.scrollTop < Math.max(0, prevTop - clampDrop) - 0.5
+  if (initialSettled && dist > CONVERSATION_TAIL_SPACE_PX && movedUpward) return { kind: "detach" }
+  if (dist > CONVERSATION_TAIL_SPACE_PX) return { kind: "keep" }
+  if (initialSettled && readReady && movedUpward) {
+    return { kind: "set-offset", tailOffsetPx: Math.max(0, Math.min(dist, CONVERSATION_TAIL_SPACE_PX)) }
+  }
+  if (input.tailOffsetPx > 0) {
+    return { kind: "set-offset", tailOffsetPx: dist <= 0.5 ? 0 : Math.min(input.tailOffsetPx, dist) }
+  }
+  if (entryResolved && dist > PHYSICAL_BOTTOM_TOLERANCE_PX && canAutoPin) return { kind: "repin" }
+  return { kind: "keep" }
+}
+
 export function clampScrollTop(root: HTMLElement, value: number): number {
   return Math.max(0, Math.min(value, Math.max(0, root.scrollHeight - root.clientHeight)))
 }

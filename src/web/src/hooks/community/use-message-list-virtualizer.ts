@@ -285,33 +285,34 @@ export function useMessageListVirtualizer({
     [getScrollElement],
   )
 
-  const applyPremeasuredBatch = useCallback(
-    (
-      instance: Virtualizer<HTMLDivElement, HTMLElement>,
-      nodes: readonly HTMLElement[],
-      batch: NonNullable<typeof premeasuredBatchRef.current>,
-      options: { remeasuring?: boolean; beforeMeasure?: () => void } = {},
-    ) => {
-      const { remeasuring = false, beforeMeasure } = options
-      if (remeasuring) isRemeasuringRef.current = true
-      else suppressSizeNotifyRef.current = true
-      premeasuredBatchRef.current = batch
-      try {
-        beforeMeasure?.()
-        for (let i = 0; i < nodes.length; i += 1) {
-          const node = nodes[i]!
-          if (node.isConnected) instance.measureElement(node)
-        }
-        syncVirtualizerHoldPositions(instance, nodes)
-        flushPendingMeasured()
-      } finally {
-        premeasuredBatchRef.current = null
-        if (remeasuring) isRemeasuringRef.current = false
-        else suppressSizeNotifyRef.current = false
+  const applyPremeasuredBatch = useCallback((
+    instance: Virtualizer<HTMLDivElement, HTMLElement>,
+    nodes: readonly HTMLElement[],
+    batch: NonNullable<typeof premeasuredBatchRef.current>,
+    { remeasuring = false, beforeMeasure }: { remeasuring?: boolean; beforeMeasure?: () => void } = {},
+  ) => {
+    if (remeasuring) isRemeasuringRef.current = true
+    else suppressSizeNotifyRef.current = true
+    premeasuredBatchRef.current = batch
+    try {
+      beforeMeasure?.()
+      let minTotal = instance.getTotalSize()
+      for (const node of nodes) {
+        if (!node.isConnected) continue
+        instance.measureElement(node)
+        minTotal = Math.min(minTotal, instance.getTotalSize())
       }
-    },
-    [flushPendingMeasured],
-  )
+      if (minTotal < lastTotalSizeRef.current) {
+        scrollBridgeControlRef.current?.notifyTotalSizeChanged({ defer: true, totalSize: minTotal })
+      }
+      syncVirtualizerHoldPositions(instance, nodes)
+      flushPendingMeasured()
+    } finally {
+      premeasuredBatchRef.current = null
+      if (remeasuring) isRemeasuringRef.current = false
+      else suppressSizeNotifyRef.current = false
+    }
+  }, [flushPendingMeasured])
 
   const shouldAdjustItemSizeChange = useCallback(
     (item: VirtualItem, delta: number, instance?: Virtualizer<HTMLDivElement, HTMLElement>) => {

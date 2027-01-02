@@ -1,9 +1,39 @@
 import { attachOnDemandTouchPointerDrag } from "@/lib/community/on-demand-pointer-drag"
 import {
+  PHYSICAL_BOTTOM_TOLERANCE_PX,
   TOUCH_DRAG_THRESHOLD_PX,
   isInteractiveScrollTarget,
   type ActiveDrag,
 } from "./use-conversation-scroll-geometry"
+
+export function scheduleDoubleRaf(
+  prevId: number | null,
+  setId: (id: number | null) => void,
+  onFire: () => void,
+): void {
+  if (prevId !== null) window.cancelAnimationFrame(prevId)
+  setId(window.requestAnimationFrame(() => {
+    setId(window.requestAnimationFrame(() => {
+      setId(null)
+      onFire()
+    }))
+  }))
+}
+
+export function markDragDirection(
+  activeTouch: ActiveDrag | null,
+  activePointers: Map<number, ActiveDrag>,
+  delta: number,
+  dist: number,
+): void {
+  const up = delta < 0 && dist > PHYSICAL_BOTTOM_TOLERANCE_PX
+  const apply = (drag: ActiveDrag) => {
+    if (up) drag.draggedUp = true
+    else if (delta > 0) drag.draggedDown = true
+  }
+  if (activeTouch) apply(activeTouch)
+  for (const pt of activePointers.values()) apply(pt)
+}
 
 export function isCompositionInputEvent(event: Event): boolean {
   return event instanceof InputEvent
