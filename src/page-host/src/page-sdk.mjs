@@ -4,15 +4,71 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
   var seq = 0, pending = new Map(), readyP = null, vid = null;
   var kvSubs = new Set(), kvConn = null, kvSnap = null, ticket = null, refreshP = null;
   var roomSubs = new Set(), roomConn = null, roomGen = 0, enc = encodeURIComponent;
+  var lastSurfaceBg = undefined;
+  var RGB_C =
+    /^rgba?\\(\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*,\\s*\\d{1,3}(?:\\s*,\\s*((?:\\d+(?:\\.\\d+)?|\\.\\d+)%?))?\\s*\\)$/i;
+  var RGB_S =
+    /^rgba?\\(\\s*\\d{1,3}\\s+\\d{1,3}\\s+\\d{1,3}(?:\\s*\\/\\s*((?:\\d+(?:\\.\\d+)?|\\.\\d+)%?))?\\s*\\)$/i;
+  function isOpaqueColor(c) {
+    if (typeof c !== "string") return false;
+    var s = c.trim();
+    if (!s || s.length > 64 || s === "transparent") return false;
+    if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(s)) return true;
+    var m = RGB_C.exec(s) || RGB_S.exec(s);
+    if (!m) return false;
+    if (m[1] === undefined) return true;
+    var a = m[1].endsWith("%") ? parseFloat(m[1]) / 100 : parseFloat(m[1]);
+    return Number.isFinite(a) && a >= 0.9;
+  }
+  function sampleSurfaceColor() {
+    try {
+      if (typeof document === "undefined" || typeof getComputedStyle !== "function") return null;
+      var readBg = function(el) {
+        if (!el) return null;
+        var cs = getComputedStyle(el);
+        return cs && isOpaqueColor(cs.backgroundColor) ? cs.backgroundColor.trim() : null;
+      };
+      var bg = readBg(document.body) || readBg(document.documentElement);
+      if (bg) return bg;
+      var first = document.body && document.body.firstElementChild;
+      if (first && typeof first.getBoundingClientRect === "function") {
+        var r = first.getBoundingClientRect();
+        var vw = window.innerWidth || 0;
+        if (vw > 0 && r.top <= 4 && r.bottom >= 40 && r.height >= 40 && r.width >= vw * 0.9) {
+          bg = readBg(first);
+          if (bg) return bg;
+        }
+      }
+      var meta = document.querySelector && document.querySelector('meta[name="theme-color"]');
+      var mc = meta && meta.getAttribute("content");
+      return isOpaqueColor(mc) ? mc.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
   function notifyFrameReady() {
     if (!window.parent || window.parent === window) return;
-    try { window.parent.postMessage({ channel: CH, event: "frame.ready" }, "*"); } catch (_) {}
+    lastSurfaceBg = sampleSurfaceColor();
+    var msg = { channel: CH, event: "frame.ready" };
+    if (lastSurfaceBg !== null) msg.backgroundColor = lastSurfaceBg;
+    try { window.parent.postMessage(msg, "*"); } catch (_) {}
+  }
+  function notifyFrameTheme() {
+    if (!window.parent || window.parent === window) return;
+    var next = sampleSurfaceColor();
+    if (next === lastSurfaceBg) return;
+    lastSurfaceBg = next;
+    var msg = { channel: CH, event: "frame.theme", backgroundColor: next };
+    try { window.parent.postMessage(msg, "*"); } catch (_) {}
   }
   if (typeof document !== "undefined") {
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", notifyFrameReady, { once: true });
     } else {
       notifyFrameReady();
+    }
+    if (document.readyState !== "complete") {
+      window.addEventListener("load", notifyFrameTheme, { once: true });
     }
   }
   function makeErr(p) {
