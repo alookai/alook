@@ -24,7 +24,7 @@ const MIXED_AVATAR_ICON_FILES: ReadonlyArray<{
   matchesJsx: (name: string) => boolean
 }> = [
   {
-    rel: "components/community/shell/server-sidebar-slot.tsx",
+    rel: "components/community/shell/server-settings-host.tsx",
     matchesDeclaration: (name) => /icon|crop/i.test(name),
     matchesJsx: (name) => (
       name === "onUploadIcon"

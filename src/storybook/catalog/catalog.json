@@ -2260,6 +2260,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/brand/openai-logo.tsx",
+      "application": "Web",
+      "candidates": [
+        "OpenAILogo"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-foundations-brand-artwork--objects-and-marks",
+          "region": "OpenAI mark mounted through ProviderLogo in the provider mark row"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component via ProviderLogo. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/brand/paper-sticker.tsx",
       "application": "Web",
       "candidates": [
@@ -2288,7 +2303,6 @@
         "GrokLogo",
         "HermesLogo",
         "KimiLogo",
-        "OpenAILogo",
         "OpenClawLogo",
         "OpenCodeLogo",
         "PiLogo",
@@ -3701,13 +3715,27 @@
       "reason": "The authored story mounts CreateGroupDmDialog and GroupDmInviteDialog inside AccountFixtures."
     },
     {
+      "source": "src/web/src/components/community/channels/dm/dm-header-skeleton.tsx",
+      "application": "Web",
+      "candidates": [
+        "DmHeaderSkeleton",
+        "RetryRecipient"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-loading-and-errors--direct-message",
+          "region": "DM header skeleton mounted inside DmLoadingFrame"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component inside DmLoadingFrame. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/channels/dm/dm-header.tsx",
       "application": "Web",
       "candidates": [
         "DmHeader",
-        "DmHeaderSkeleton",
-        "DmNotifDropdown",
-        "RetryRecipient"
+        "DmNotifDropdown"
       ],
       "kind": "composition",
       "examples": [
@@ -4716,7 +4744,6 @@
       "application": "Web",
       "candidates": [
         "CopyLogButton",
-        "OwnerMessageBlockedNotice",
         "RecentSecurityBlocksSection",
         "SecurityBlockListRow"
       ],
@@ -4849,6 +4876,21 @@
         }
       ],
       "reason": "The authored stories mount TrustedDevicesSection across all 3 viewerRole states."
+    },
+    {
+      "source": "src/web/src/components/community/machines/use-message-list-security-block-alerts.tsx",
+      "application": "Web",
+      "candidates": [
+        "OwnerMessageBlockedNotice"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-owner-security-block-alerts--chat-inline-after",
+          "region": "OwnerMessageBlockedNotice inline chat warning and message-list hook"
+        }
+      ],
+      "reason": "The authored story mounts OwnerMessageBlockedNotice across desktop light/dark and mobile viewports; message-list hook wiring is verified in DOM tests."
     },
     {
       "source": "src/web/src/components/community/members/add-members-dialog.tsx",
@@ -7772,13 +7814,28 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/shell/community-panel-sheet.tsx",
+      "application": "Web",
+      "candidates": [
+        "CommunityPanelSheet",
+        "LazyMemberList",
+        "ThreadListSkeleton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-threads-and-panels--members",
+          "region": "Lazy-loaded CommunityPanel sheet body for Members and Threads"
+        }
+      ],
+      "reason": "The authored story mounts the original visual sheet through CommunityPanel. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/shell/community-panel.tsx",
       "application": "Web",
       "candidates": [
         "CommunityPanel",
-        "CommunityPanelSheet",
-        "LazyMemberList",
-        "ThreadListSkeleton"
+        "LazyCommunityPanelSheet"
       ],
       "kind": "composition",
       "examples": [
@@ -8756,6 +8813,21 @@
       "reason": "Route resolution/redirect adapter adds no independent painted layout. Its actual pending/error leaf frames are open under Loading and errors; real document navigation is outside this isolated component catalog."
     },
     {
+      "source": "src/web/src/components/community/shell/server-settings-host.tsx",
+      "application": "Web",
+      "candidates": [
+        "ServerSettingsHost"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-community-shell--server-conversation",
+          "region": "Lazy-loaded server settings dialog host opened from ServerSidebarSlot"
+        }
+      ],
+      "reason": "The authored story mounts the server sidebar host composition; opening the lazy ServerSettings dialog and mutation handlers are verified in DOM tests."
+    },
+    {
       "source": "src/web/src/components/community/shell/server-settings-route.tsx",
       "application": "Web",
       "candidates": [
@@ -8770,7 +8842,7 @@
       "application": "Web",
       "candidates": [
         "MemoServerSidebar",
-        "ServerSettingsHost",
+        "ServerSettingsDialogShell",
         "ServerSidebar",
         "ServerSidebarSlot"
       ],
@@ -8832,8 +8904,10 @@
       "source": "src/web/src/components/community/shell/shell-frame-view.tsx",
       "application": "Web",
       "candidates": [
+        "DaemonUpdateRailAlert",
         "DesktopDestination",
         "DmRouteSlot",
+        "LazyDaemonUpdateRailAlert",
         "LazyDmRoute",
         "ShellFrameView",
         "ShellServerRail",
@@ -9019,6 +9093,21 @@
         }
       ],
       "reason": "The authored story directly mounts WebDesktopDownloadDialog and WebMobileWelcomeDialog across desktop and mobile web variants. Runtime verification is tracked separately."
+    },
+    {
+      "source": "src/web/src/components/community/shell/web-desktop-download-prompt-gate.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyPairMachineSheet",
+        "LazyWebDesktopDownloadDialog",
+        "LazyWebMobileWelcomeDialog",
+        "WebDesktopDownloadPrompt",
+        "WebDesktopDownloadPromptDismissGate",
+        "WebDesktopDownloadPromptLiveGate"
+      ],
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Lazy prompt gate that defers WebDesktopDownloadDialog, WebMobileWelcomeDialog, and PairMachineSheet until activated. The visual dialogs are cataloged under web-desktop-download-dialog.tsx and runtime gating is verified in DOM tests."
     },
     {
       "source": "src/web/src/components/community/social/approval-hidden-chars-notice.tsx",

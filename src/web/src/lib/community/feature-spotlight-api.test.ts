@@ -21,11 +21,11 @@ import {
   featureSpotlightStateQueryKey,
   fetchFeatureSpotlightCatalog,
   fetchFeatureSpotlightUserState,
-  fetchSpotlightSceneBundle,
   parseFeatureSpotlightCatalogResponse,
   parseFeatureSpotlightUserState,
   postFeatureSpotlightDismiss,
 } from "./feature-spotlight-api"
+import { fetchSpotlightSceneBundle } from "./feature-spotlight-scene-api"
 
 const VALID_ENTRY: FeatureSpotlightCatalogEntry = {
   id: "rel-26-12",

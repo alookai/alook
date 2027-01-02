@@ -1,6 +1,6 @@
 "use client"
 
-import { isMobile } from "@alook/shared"
+import { isMobile } from "@alook/shared/mode"
 import { PlusCircle, Sticker } from "@/components/icons/lucide"
 import { SendStrokeRoundedIcon } from "@/components/icons/send-stroke-rounded-icon"
 import { Skeleton } from "@/components/ui/skeleton"

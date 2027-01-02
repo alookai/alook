@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
+import { OwnerAuthEnvelopeSchema } from "./owner-auth-envelope";
 
 export const RUNTIME_UPDATE_CAPABILITY = "runtime-update-v1";
 

@@ -163,7 +163,7 @@ describe("group_dm side threads Web UI, 1:1 DM guard, and mobile fresh-tab deep-
       />,
     )
 
-    expect(screen.getByRole("heading", { name: "Threads" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: "Threads" })).toBeInTheDocument()
     fireEvent.click(screen.getByText("Release notes"))
     expect(onOpenThread).toHaveBeenCalledWith("th_gdm_1")
   })

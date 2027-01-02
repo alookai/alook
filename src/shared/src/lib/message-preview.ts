@@ -20,10 +20,7 @@ import {
   type ForwardedMessageEmbed,
 } from "../community/forward"
 import { getAlookPageEmbeds, type AlookPageEmbed } from "../community/page"
-import {
-  extractEmailSendApprovalEmbed,
-  type EmailSendApprovalEmbed,
-} from "../contracts/email-trigger-contract"
+import type { EmailSendApprovalEmbed } from "../contracts/email-trigger-contract"
 import { truncateMessagePreview } from "../constants/community"
 import {
   finalizePreviewText,
@@ -39,6 +36,7 @@ import {
   type MessagePreviewPage,
 } from "./message-preview-core"
 
+export { formatSelectionQuotePreview } from "./message-preview-core"
 export type {
   MessagePreviewAttachment,
   MessagePreviewEmailSendApproval,
@@ -63,11 +61,46 @@ export type MessagePreviewInput = Partial<Pick<CommunityMessageResource,
   forwarded?: ForwardedMessageEmbed
 }
 
+const EMAIL_APPROVAL_STATUSES = new Set(["pending", "approved", "rejected", "expired"])
+
+function extractEmailSendApprovalPreview(
+  embeds: readonly unknown[] | undefined,
+): MessagePreviewEmailSendApproval | undefined {
+  for (const item of embeds ?? []) {
+    if (!item || typeof item !== "object") continue
+    const rec = item as Record<string, unknown>
+    if (rec.kind !== "email_send_approval") continue
+    if (
+      typeof rec.approvalId !== "string" || rec.approvalId.length === 0
+      || typeof rec.triggerId !== "string" || rec.triggerId.length === 0
+      || typeof rec.botId !== "string" || rec.botId.length === 0
+      || typeof rec.accountEmail !== "string" || !rec.accountEmail.includes("@")
+      || typeof rec.digest !== "string" || !/^[a-f0-9]{64}$/i.test(rec.digest)
+      || typeof rec.status !== "string" || !EMAIL_APPROVAL_STATUSES.has(rec.status)
+      || !rec.summary || typeof rec.summary !== "object"
+    ) {
+      continue
+    }
+    const summary = rec.summary as Record<string, unknown>
+    const hasRecipient =
+      (Array.isArray(summary.to) && summary.to.length > 0)
+      || (Array.isArray(summary.cc) && summary.cc.length > 0)
+      || (Array.isArray(summary.bcc) && summary.bcc.length > 0)
+    if (!Array.isArray(summary.to) || !hasRecipient) continue
+    return {
+      summary: {
+        subject: typeof summary.subject === "string" ? summary.subject : null,
+      },
+    }
+  }
+  return undefined
+}
+
 export function messagePreviewText(
   message: MessagePreviewInput,
   options?: MessagePreviewOptions,
 ): string {
-  const emailSendApproval = message.emailSendApproval ?? extractEmailSendApprovalEmbed(message.embeds) ?? undefined
+  const emailSendApproval = message.emailSendApproval ?? extractEmailSendApprovalPreview(message.embeds)
   const structured = formatCoreStructuredSummary({ ...message, emailSendApproval })
   if (structured !== null) return finalizePreviewText(structured, options)
 

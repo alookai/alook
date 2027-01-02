@@ -1,11 +1,11 @@
 import { PiiResultSchema } from "../contracts/pii-contract"
 import { MachineAccountsErrorSchema, MachineAccountsEventSchema, MachineAccountsSnapshotSchema } from "../contracts/machine-accounts-contract"
-import { BotDaemonTriggerProviderSchema, BotImStatusFrameStatusSchema } from "../contracts/im-contract"
+import { BotDaemonTriggerProviderSchema, BotImStatusFrameStatusSchema } from "../contracts/im-enums"
 import {
   DaemonUpdateStatusCodeSchema,
   DaemonUpdateStatusPhaseSchema,
 } from "../contracts/machine-update-contract"
-import { EmailSendApprovalEmbedSchema } from "../contracts/email-trigger-contract"
+import { EmailSendApprovalEmbedSchema } from "../contracts/email-send-approval-embed"
 import {
   communityOwnerSecurityBlocksSnapshotSchema,
   communityOwnerSecurityBlockSchema,
@@ -15,7 +15,7 @@ import {
   communityOwnerSecurityChangedSchema,
   type CommunityOwnerSecurityChanged,
   type OwnerAuthEnvelope,
-} from "../contracts/owner-auth-contract"
+} from "../contracts/owner-auth-envelope"
 import { z } from "zod"
 import {
   isNonEmptyWellFormedUtf8WithinBytes,
@@ -29,13 +29,17 @@ import {
   isRecord,
   type CommunityBrowserEventFailureReason,
 } from "./contract"
-import { BotContextUsageSchema, CommunityMachineSummarySchema, RuntimeModelDiscoveryResultSchema } from "../schemas"
+import {
+  BotContextUsageSchema,
+  CommunityMachineSummarySchema,
+  RuntimeModelDiscoveryResultSchema,
+} from "../models/machine-summary-schemas"
 import { ProviderQuotaSnapshotSchema } from "../models/provider-telemetry"
 import { FriendApprovalPayloadSchema } from "./friend-approval"
 import { BotCreationPayloadSchema } from "./bot-creation"
 import { communityUserFeedbackReplySchema } from "./feedback"
 import { ServerSetupPayloadSchema } from "./server-setup"
-import { V26BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
+import { V26BotTriggerRequestPayloadSchema } from "./bot-trigger-request-embed"
 import { CommunityServerResourceSchema, CommunityCategoryResourceSchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, CommunityMemberRelationSchema, CommunityResourceProfileSchema, validateMessageProfileGraph } from "./resources"
 
 export { FriendApprovalPayloadSchema } from "./friend-approval"

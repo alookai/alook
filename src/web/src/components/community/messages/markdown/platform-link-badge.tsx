@@ -38,7 +38,7 @@ import {
 import type { PlatformLinkKind } from "@/lib/community/platform-link"
 import { matchPlatformLink } from "@/lib/community/platform-link"
 import { cn } from "@/lib/utils"
-import { OpenAILogo } from "@/components/brand/provider-logo"
+import { OpenAILogo } from "@/components/brand/openai-logo"
 import { AlookLogoMark } from "../../../brand/alook-logo-mark"
 import { sanitizeMessageLinkHref } from "@/lib/external-link"
 import { MessageExternalLink } from "./message-external-link"

@@ -11,6 +11,7 @@
 import { spawnSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { AUTH_DIR, SERVICE_STATE_PATH, STATE_DIR, WEB_URL } from "../src/test/e2e-ui/_setup/paths"
 import { createLifecycleState, readLifecycleState, writeLifecycleState } from "../src/test/e2e-ui/_setup/service-lifecycle"
 import { prepareServices, startServices, stopServicesAndRestore } from "../src/test/e2e-ui/_setup/services"
@@ -21,6 +22,35 @@ import {
   saveUiPerfSeedSnapshot,
   seedSnapshotPaths,
 } from "../../../scripts/ui-perf-check/seed-cache.mjs"
+
+export async function warmWorkerdSubIsolates(
+  webUrl: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 4_000,
+): Promise<{ realtimeStatus: number | null; messagingStatus: number | null; elapsedMs: number }> {
+  const startedAt = Date.now()
+  const probe = async (pathname: string): Promise<number | null> => {
+    try {
+      const response = await fetchImpl(`${webUrl}${pathname}`, {
+        method: "GET",
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      await response.body?.cancel().catch(() => undefined)
+      return response.status
+    } catch {
+      return null
+    }
+  }
+  const [realtimeStatus, messagingStatus] = await Promise.all([
+    probe("/api/health/realtime"),
+    probe("/api/health/messaging"),
+  ])
+  return {
+    realtimeStatus,
+    messagingStatus,
+    elapsedMs: Math.max(0, Date.now() - startedAt),
+  }
+}
 
 async function main() {
   rmSync(AUTH_DIR, { recursive: true, force: true })
@@ -74,6 +104,12 @@ async function main() {
       await startServices()
     }
 
+    const warmed = await warmWorkerdSubIsolates(WEB_URL)
+    console.log(
+      `[ui-perf-ci] Warmed workerd sub-isolates (realtime=${warmed.realtimeStatus ?? "err"}, `
+        + `messaging=${warmed.messagingStatus ?? "err"}, ${warmed.elapsedMs}ms)`,
+    )
+
     const outDir = process.env.UI_PERF_OUT_DIR ?? path.resolve(repoRoot, ".ci/ui-perf-check")
     const summaryPath = process.env.GITHUB_STEP_SUMMARY
 
@@ -112,7 +148,9 @@ async function main() {
   process.exit(exitCode)
 }
 
-main().catch((err: unknown) => {
-  console.error(err)
-  process.exit(1)
-})
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err: unknown) => {
+    console.error(err)
+    process.exit(1)
+  })
+}

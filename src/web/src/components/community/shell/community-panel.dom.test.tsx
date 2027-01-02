@@ -38,7 +38,7 @@ vi.mock("@/lib/community-db/projections", async (importOriginal) => {
 import { CommunityPanel } from "./community-panel"
 
 describe("auxiliary panel read states", () => {
-  it("keeps unknown threads separate from a successful empty snapshot during failure", () => {
+  it("keeps unknown threads separate from a successful empty snapshot during failure", async () => {
     const retry = vi.fn()
     const props = {
       open: true,
@@ -51,7 +51,7 @@ describe("auxiliary panel read states", () => {
       onRetryThreads: retry,
     }
     const view = render(<CommunityPanel {...props} threadsKnown={false} />)
-    expect(view.getByRole("alert")).toHaveTextContent("Could not load threads")
+    expect(await view.findByRole("alert")).toHaveTextContent("Could not load threads")
     expect(view.queryByText("0 threads")).toBeNull()
     expect(view.queryByText("No threads yet")).toBeNull()
     fireEvent.click(view.getByRole("button", { name: "Retry threads" }))
@@ -61,26 +61,26 @@ describe("auxiliary panel read states", () => {
     expect(view.getByText("No threads yet")).toBeVisible()
   })
 
-  it("retains the thread row and its destination while retrying a failed refresh", () => {
+  it("retains the thread row and its destination while retrying a failed refresh", async () => {
     const retry = vi.fn(), open = vi.fn()
     const view = render(<CommunityPanel open onOpenChange={vi.fn()} kind="threads" members={[]}
       threads={[{ id: "cached-thread", name: "Saved thread", messageCount: 2, lastMessageAt: "2026-11-01T00:00:00Z", parent: { text: "Saved opener", authorName: "Author" } }]}
       threadsKnown threadsError onRetryThreads={retry} onOpenThread={open} />)
-    expect(view.getByText("Saved thread")).toBeVisible()
+    expect(await view.findByText("Saved thread")).toBeVisible()
     fireEvent.click(view.getByRole("button", { name: "Retry threads" }))
     expect(retry).toHaveBeenCalledOnce()
     fireEvent.click(view.getByText("Saved thread"))
     expect(open).toHaveBeenCalledExactlyOnceWith("cached-thread")
   })
 
-  it("renders a subtle pin indicator on pinned threads inside the single row button without nested buttons", () => {
+  it("renders a subtle pin indicator on pinned threads inside the single row button", async () => {
     const view = render(<CommunityPanel open onOpenChange={vi.fn()} kind="threads" members={[]}
       threads={[
         { id: "pinned-thread", name: "Pinned side thread", pinnedAt: "2026-11-02T00:00:00Z", messageCount: 4, lastMessageAt: "2026-11-01T00:00:00Z", parent: { text: "Opener", authorName: "Author" } },
         { id: "regular-thread", name: "Regular side thread", pinnedAt: null, messageCount: 2, lastMessageAt: "2026-11-01T00:00:00Z", parent: { text: "Opener", authorName: "Author" } },
       ]}
       threadsKnown onOpenThread={vi.fn()} />)
-    const pinnedBadge = view.getByTestId("community-panel-thread-pinned-pinned-thread")
+    const pinnedBadge = await view.findByTestId("community-panel-thread-pinned-pinned-thread")
     expect(pinnedBadge).toBeInTheDocument()
     expect(pinnedBadge.closest("button")?.querySelectorAll("button")).toHaveLength(0)
     expect(view.queryByTestId("community-panel-thread-pinned-regular-thread")).toBeNull()
@@ -104,7 +104,7 @@ describe("auxiliary panel read states", () => {
     view.unmount()
   })
 
-  it("disables the outer SheetBody ScrollArea for members while keeping it for threads", () => {
+  it("disables the outer SheetBody ScrollArea for members while keeping it for threads", async () => {
     const view = render(
       <CommunityPanel
         open
@@ -115,6 +115,7 @@ describe("auxiliary panel read states", () => {
         onOpenThread={vi.fn()}
       />,
     )
+    expect(await view.findByTestId("mock-member-list")).toBeInTheDocument()
     expect(projectionCalls.lastSheetProps?.bodyScrollable).toBe(false)
     view.rerender(
       <CommunityPanel

@@ -30,7 +30,9 @@ import {
   type ReactNode,
   type Ref,
 } from "react"
-import { evaluateServerCapability, isTauri, type ServerRailEntry } from "@alook/shared"
+import { evaluateServerCapability } from "@alook/shared/community-capabilities"
+import { isTauri } from "@alook/shared/mode"
+import type { ServerRailEntry } from "@alook/shared"
 import { Download, Plus, RefreshCw, Search } from "@/components/icons/lucide";
 import { openQuickSwitcher } from "@/hooks/community/use-quick-switcher-shortcut"
 import { useRegisterCreateServerDialog } from "@/hooks/community/use-community-dialog-triggers"

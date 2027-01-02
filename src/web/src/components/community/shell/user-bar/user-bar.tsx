@@ -33,7 +33,7 @@ import {
   type ReactNode,
 } from "react"
 import { Settings } from "@/components/icons/lucide";
-import { isMobile } from "@alook/shared"
+import { isMobile } from "@alook/shared/mode"
 import { InboxUnreadIndicator } from "../inbox/inbox-unread-indicator"
 import { Avatar } from "../../community-avatar"
 import { Skeleton } from "@/components/ui/skeleton"

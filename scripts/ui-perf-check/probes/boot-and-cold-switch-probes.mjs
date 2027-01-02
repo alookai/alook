@@ -46,6 +46,88 @@ export async function collectMessageListScalingSnapshot(page, channelId = null) 
   }, channelId)
 }
 
+export function isColdSwitchBackgroundRequest(req, { baseOrigin, serverId, channelId }) {
+  try {
+    const parsed = new URL(req.url())
+    if (parsed.origin !== baseOrigin) return false
+    const method = req.method()
+    if (method === 'PUT' && parsed.pathname === `/api/community/channels/${channelId}/read`) {
+      return true
+    }
+    if (method !== 'GET') return false
+    return (
+      parsed.pathname === `/api/community/channels/${channelId}/pins`
+      || parsed.pathname === `/api/community/channels/${channelId}/permissions`
+      || parsed.pathname === `/api/community/servers/${serverId}/forum-counts`
+    )
+  } catch {
+    return false
+  }
+}
+
+export function createColdSwitchBackgroundDrain(
+  page,
+  { baseOrigin, serverId, channelId, maxWaitMs = 1_500 },
+) {
+  const canListen = typeof page?.on === 'function' && typeof page?.off === 'function'
+  if (!canListen) {
+    return {
+      drain: async () => ({ drained: 0, timedOut: false }),
+      detach: () => {},
+    }
+  }
+  const inFlight = new Set()
+  let trackedTotal = 0
+  let resolveDrained = null
+  let detached = false
+  const onRequest = req => {
+    if (!isColdSwitchBackgroundRequest(req, { baseOrigin, serverId, channelId })) return
+    inFlight.add(req)
+    trackedTotal += 1
+  }
+  const onSettled = req => {
+    if (!inFlight.delete(req)) return
+    if (inFlight.size === 0 && resolveDrained) {
+      const done = resolveDrained
+      resolveDrained = null
+      done()
+    }
+  }
+  page.on('request', onRequest)
+  page.on('requestfinished', onSettled)
+  page.on('requestfailed', onSettled)
+  const detach = () => {
+    if (detached) return
+    detached = true
+    page.off('request', onRequest)
+    page.off('requestfinished', onSettled)
+    page.off('requestfailed', onSettled)
+  }
+  const drain = async () => {
+    if (inFlight.size === 0) {
+      detach()
+      return { drained: trackedTotal, timedOut: false }
+    }
+    let timer = null
+    let timedOut = false
+    try {
+      await new Promise(resolve => {
+        resolveDrained = resolve
+        timer = setTimeout(() => {
+          timedOut = inFlight.size > 0
+          resolveDrained = null
+          resolve()
+        }, maxWaitMs)
+      })
+    } finally {
+      if (timer !== null) clearTimeout(timer)
+      detach()
+    }
+    return { drained: trackedTotal, timedOut }
+  }
+  return { drain, detach }
+}
+
 export async function runBootAndScalingProbes({
   page,
   cdp = null,
@@ -87,6 +169,11 @@ export async function runBootAndScalingProbes({
   await page.locator(largeChannelRowSelector).waitFor({ state: 'visible', timeout: 30000 })
 
   let coldSwitchRequests = []
+  const coldSwitchBgDrain = createColdSwitchBackgroundDrain(page, {
+    baseOrigin,
+    serverId: dataset.serverA.id,
+    channelId: dataset.serverA.largeCh,
+  })
   const runColdSwitch = async () => {
     let clickToPaintMs = 0
     let startMs = 0
@@ -141,58 +228,63 @@ export async function runBootAndScalingProbes({
       fetchEndToPaintMs,
     })
   }
-  if (cdp && Array.isArray(scenarioTraces)) {
-    coveredSurfaces.add('cold_channel_switch')
-    const { result: coldFloor, analysis } = await withCdpTraceFn(
-      cdp,
-      page,
-      'cold_channel_switch',
-      runColdSwitch,
-      { confirmTimingBreach: false },
-    )
-    if (coldFloor) {
-      analysis.coldChannelSwitchFloor = coldFloor
-      analysis.hazards.push(...coldFloor.hazards)
+  try {
+    if (cdp && Array.isArray(scenarioTraces)) {
+      coveredSurfaces.add('cold_channel_switch')
+      const { result: coldFloor, analysis } = await withCdpTraceFn(
+        cdp,
+        page,
+        'cold_channel_switch',
+        runColdSwitch,
+        { confirmTimingBreach: false },
+      )
+      if (coldFloor) {
+        analysis.coldChannelSwitchFloor = coldFloor
+        analysis.hazards.push(...coldFloor.hazards)
+      }
+      scenarioTraces.push(analysis)
+    } else {
+      await runColdSwitch()
     }
-    scenarioTraces.push(analysis)
-  } else {
-    await runColdSwitch()
+    const coldSwitchWaterfall = analyzeBootApis({
+      route: '/c/channels/* (cold switch)',
+      requests: coldSwitchRequests,
+      budget: COLD_SWITCH_WATERFALL_BUDGET,
+      apiLabel: '/api/community/*',
+      ruleIds: COMMUNITY_BOOT_API_RULE_IDS,
+    })
+    communityBootApis.serialWaterfalls.push(...coldSwitchWaterfall.serialWaterfalls)
+    communityBootApis.errorResponses.push(...coldSwitchWaterfall.errorResponses)
+    communityBootApis.hazards.push(...coldSwitchWaterfall.hazards)
+    const largeSnap = await collectMessageListScalingSnapshot(page, dataset.serverA.largeCh)
+
+    coveredSurfaces.add('channel_message_list')
+    scalingProbes.push(
+      analyzeListScaling({
+        surface: 'channel_message_list',
+        smallItems: dataset.smallCount,
+        smallDomNodes: smallSnap.domNodes,
+        smallMountedRows: smallSnap.mountedRows,
+        largeItems: dataset.largeCount,
+        largeDomNodes: largeSnap.domNodes,
+        largeMountedRows: largeSnap.mountedRows,
+      }),
+    )
+
+    coveredSurfaces.add('community_shell_cssom')
+    const liveCssom = await collectLiveCssomFn(page, {
+      rootHasPattern: COMMUNITY_LIVE_ROOT_HAS_PATTERN,
+      unrelatedContainerPattern: COMMUNITY_UNRELATED_CONTAINER_PATTERN,
+    })
+    const cssomAnalysis = analyzeLiveCssom({
+      route: '/c',
+      rootHasRules: liveCssom.rootHasRules,
+      leakedContainerRules: liveCssom.leakedContainerRules,
+    })
+
+    await coldSwitchBgDrain.drain()
+    return { communityBootBundle, communityBootApis, cssomAnalysis }
+  } finally {
+    coldSwitchBgDrain.detach()
   }
-  const coldSwitchWaterfall = analyzeBootApis({
-    route: '/c/channels/* (cold switch)',
-    requests: coldSwitchRequests,
-    budget: COLD_SWITCH_WATERFALL_BUDGET,
-    apiLabel: '/api/community/*',
-    ruleIds: COMMUNITY_BOOT_API_RULE_IDS,
-  })
-  communityBootApis.serialWaterfalls.push(...coldSwitchWaterfall.serialWaterfalls)
-  communityBootApis.errorResponses.push(...coldSwitchWaterfall.errorResponses)
-  communityBootApis.hazards.push(...coldSwitchWaterfall.hazards)
-  const largeSnap = await collectMessageListScalingSnapshot(page, dataset.serverA.largeCh)
-
-  coveredSurfaces.add('channel_message_list')
-  scalingProbes.push(
-    analyzeListScaling({
-      surface: 'channel_message_list',
-      smallItems: dataset.smallCount,
-      smallDomNodes: smallSnap.domNodes,
-      smallMountedRows: smallSnap.mountedRows,
-      largeItems: dataset.largeCount,
-      largeDomNodes: largeSnap.domNodes,
-      largeMountedRows: largeSnap.mountedRows,
-    }),
-  )
-
-  coveredSurfaces.add('community_shell_cssom')
-  const liveCssom = await collectLiveCssomFn(page, {
-    rootHasPattern: COMMUNITY_LIVE_ROOT_HAS_PATTERN,
-    unrelatedContainerPattern: COMMUNITY_UNRELATED_CONTAINER_PATTERN,
-  })
-  const cssomAnalysis = analyzeLiveCssom({
-    route: '/c',
-    rootHasRules: liveCssom.rootHasRules,
-    leakedContainerRules: liveCssom.leakedContainerRules,
-  })
-
-  return { communityBootBundle, communityBootApis, cssomAnalysis }
 }

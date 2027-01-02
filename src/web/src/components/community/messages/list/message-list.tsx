@@ -1,7 +1,7 @@
 "use client"
 
 import { community_settings_channels_deleted_user } from "#paraglide/messages/community_settings_channels_deleted_user"
-import { messagePreviewText } from "@alook/shared"
+import { messagePreviewText } from "@alook/shared/message-preview"
 import type { ImagePreview } from "@/lib/community/models/message"
 import { withImageGallery } from "../media/image-preview-gallery"
 import { isConversationAccessError } from "@/lib/community/navigation/conversation-read"
@@ -48,7 +48,7 @@ import { ConversationPresentationContext, useConversationActivity } from "@/cont
 import { useChannelBotTasksMap } from "@/hooks/community/use-bot-tasks"
 import { useTrackEmptyStateShown } from "@/hooks/community/use-empty-state-telemetry"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { useMessageListSecurityBlockAlerts } from "../../machines/owner-security-block-alerts"
+import { useMessageListSecurityBlockAlerts } from "../../machines/use-message-list-security-block-alerts"
 import type { BotTask } from "@/lib/community/models/bot-task"
 
 export function MessageList({

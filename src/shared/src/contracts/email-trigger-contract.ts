@@ -1,5 +1,64 @@
 import { z } from "zod";
-import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
+import { OwnerAuthEnvelopeSchema } from "./owner-auth-envelope";
+import {
+  EMAIL_ADDRESS_MAX_LENGTH,
+  EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH,
+  EMAIL_FOLDER_MAX_LENGTH,
+  EMAIL_LOCAL_PART_MAX_LENGTH,
+  EMAIL_MAX_ATTACHMENTS,
+  EMAIL_OUTBOUND_POLICIES,
+  EMAIL_READ_SCOPES,
+  EMAIL_SNIPPET_MAX_LENGTH,
+  EMAIL_SUBJECT_MAX_LENGTH,
+  EmailIdStr,
+  EmailOutboundPolicySchema,
+  EmailReadScopeSchema,
+  EmailSendApprovalCardCreateSchema,
+  EmailSendApprovalEmbedSchema,
+  EmailSendApprovalStatusSchema,
+  EmailSha256HexSchema,
+  MailSendApprovalAttachmentSummarySchema,
+  MailSendApprovalSummarySchema,
+  SafeEmailHeaderStringSchema,
+  StrictEmailAddressSchema,
+  containsForbiddenHeaderChars,
+  extractEmailSendApprovalEmbed,
+  normalizeStrictEmailAddress,
+  safeTrimmedHeader,
+  type EmailOutboundPolicy,
+  type EmailReadScope,
+  type EmailSendApprovalEmbed,
+  type EmailSendApprovalStatus,
+  type MailSendApprovalSummary,
+} from "./email-send-approval-embed";
+export {
+  EMAIL_ADDRESS_MAX_LENGTH,
+  EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH,
+  EMAIL_FOLDER_MAX_LENGTH,
+  EMAIL_LOCAL_PART_MAX_LENGTH,
+  EMAIL_MAX_ATTACHMENTS,
+  EMAIL_OUTBOUND_POLICIES,
+  EMAIL_READ_SCOPES,
+  EMAIL_SNIPPET_MAX_LENGTH,
+  EMAIL_SUBJECT_MAX_LENGTH,
+  EmailOutboundPolicySchema,
+  EmailReadScopeSchema,
+  EmailSendApprovalCardCreateSchema,
+  EmailSendApprovalEmbedSchema,
+  EmailSendApprovalStatusSchema,
+  MailSendApprovalAttachmentSummarySchema,
+  MailSendApprovalSummarySchema,
+  SafeEmailHeaderStringSchema,
+  StrictEmailAddressSchema,
+  containsForbiddenHeaderChars,
+  extractEmailSendApprovalEmbed,
+  normalizeStrictEmailAddress,
+  type EmailOutboundPolicy,
+  type EmailReadScope,
+  type EmailSendApprovalEmbed,
+  type EmailSendApprovalStatus,
+  type MailSendApprovalSummary,
+};
 
 export const EMAIL_CONNECTOR_CAPABILITY = "email-connector-v1";
 export const EMAIL_OAUTH_CAPABILITY = "email-oauth-v1";
@@ -8,9 +67,6 @@ export const BotEmailProviderSchema = z.enum(BOT_EMAIL_PROVIDERS);
 export type BotEmailProvider = z.infer<typeof BotEmailProviderSchema>;
 
 export const EMAIL_REPLY_REF_PREFIX: Record<BotEmailProvider, string> = { gmail: "ext_gm_" };
-export const EMAIL_OUTBOUND_POLICIES = ["approval_required", "auto_send"] as const;
-export const EmailOutboundPolicySchema = z.enum(EMAIL_OUTBOUND_POLICIES);
-export type EmailOutboundPolicy = z.infer<typeof EmailOutboundPolicySchema>;
 
 export const EmailAuthTypeSchema = z.enum(["oauth", "app_password"]);
 export type EmailAuthType = z.infer<typeof EmailAuthTypeSchema>;
@@ -18,10 +74,6 @@ export const EmailReplyModeSchema = z.enum(["ask_first", "draft_only", "read_onl
 export type EmailReplyMode = z.infer<typeof EmailReplyModeSchema>;
 export const EmailGoogleAuthIntentSchema = z.enum(["connect", "reconnect", "upgrade"]);
 export type EmailGoogleAuthIntent = z.infer<typeof EmailGoogleAuthIntentSchema>;
-
-export const EMAIL_READ_SCOPES = ["allowed_senders", "folder"] as const;
-export const EmailReadScopeSchema = z.enum(EMAIL_READ_SCOPES);
-export type EmailReadScope = z.infer<typeof EmailReadScopeSchema>;
 
 export const EMAIL_ACCOUNT_STATUSES = [
   "connected", "setup_required", "auth_required", "session_expired", "machine_offline", "paused", "error",
@@ -38,19 +90,12 @@ export const mapReplyModeToOutboundPolicy = (
   currentPolicy?: EmailOutboundPolicy | null,
 ): EmailOutboundPolicy => (mode === "ask_first" && currentPolicy === "auto_send" ? "auto_send" : "approval_required");
 
-export const EMAIL_ADDRESS_MAX_LENGTH = 254;
-export const EMAIL_LOCAL_PART_MAX_LENGTH = 64;
 export const EMAIL_REPLY_REF_MAX_LENGTH = 64;
-export const EMAIL_FOLDER_MAX_LENGTH = 128;
-export const EMAIL_SUBJECT_MAX_LENGTH = 998;
 export const EMAIL_HEADER_VALUE_MAX_LENGTH = 998;
 export const EMAIL_REFERENCES_MAX_LENGTH = 4_096;
-export const EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH = 255;
-export const EMAIL_SNIPPET_MAX_LENGTH = 500;
 export const EMAIL_WAKEUP_TEXT_MAX_LENGTH = 4_096;
 export const EMAIL_BODY_MAX_LENGTH = 65_536;
 export const EMAIL_MAX_RECIPIENTS = 50;
-export const EMAIL_MAX_ATTACHMENTS = 10;
 export const EMAIL_MAX_TOTAL_ATTACHMENT_BYTES = 18 * 1024 * 1024;
 export const EMAIL_MESSAGE_LIST_DEFAULT_LIMIT = 20;
 export const EMAIL_MESSAGE_LIST_MAX_LIMIT = 50;
@@ -114,14 +159,8 @@ export const LOCAL_MAIL_PROXY_ROUTES = {
 
 const EMAIL_REPLY_REF_RE = /^ext_gm_[A-Za-z0-9._-]+$/;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
-const STRICT_LOCAL_RE = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;
-const STRICT_LABEL_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
-const STRICT_TLD_RE = /^(?:[A-Za-z]{2,63}|xn--[A-Za-z0-9-]{2,59})$/;
-const FORBIDDEN_HEADER_RE = /[\x00-\x08\x0a-\x1f\x7f]/;
 const APP_PASSWORD_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\r\n]/;
 const GMAIL_APP_PASSWORD_RE = /^[A-Za-z]{16}$/;
-
-export const containsForbiddenHeaderChars = (value: string): boolean => FORBIDDEN_HEADER_RE.test(value);
 
 export function normalizeGmailAppPassword(raw: string): string | null {
   if (typeof raw !== "string" || APP_PASSWORD_CTRL_RE.test(raw)) return null;
@@ -137,30 +176,6 @@ export function parseEmailReplyRefPlatform(ref: string): BotEmailProvider | null
 
 export const isEmailReplyRef = (ref: string): boolean => parseEmailReplyRefPlatform(ref) !== null;
 
-export function normalizeStrictEmailAddress(raw: string): string | null {
-  if (typeof raw !== "string" || containsForbiddenHeaderChars(raw)) return null;
-  const t = raw.trim();
-  if (!t || t.length > EMAIL_ADDRESS_MAX_LENGTH || /[\s<>",;:\\()]/.test(t)) return null;
-  const at = t.indexOf("@");
-  if (at <= 0 || at !== t.lastIndexOf("@")) return null;
-  const local = t.slice(0, at);
-  const domain = t.slice(at + 1);
-  if (local.length > EMAIL_LOCAL_PART_MAX_LENGTH || !domain || domain.length > 253 || !STRICT_LOCAL_RE.test(local)) return null;
-  const labels = domain.split(".");
-  if (labels.length < 2 || !labels.every((l) => STRICT_LABEL_RE.test(l))) return null;
-  return STRICT_TLD_RE.test(labels[labels.length - 1]!) ? `${local}@${domain}`.toLowerCase() : null;
-}
-
-export const SafeEmailHeaderStringSchema = z.string().refine(
-  (v) => !containsForbiddenHeaderChars(v),
-  { error: "Header value must not contain CR, LF, NUL, or control characters" },
-);
-const safeTrimmedHeader = (min: number, max: number) =>
-  SafeEmailHeaderStringSchema.transform((v) => v.trim()).pipe(z.string().min(min).max(max));
-export const StrictEmailAddressSchema = z
-  .string()
-  .refine((v) => normalizeStrictEmailAddress(v) !== null, { error: "Enter a valid email address." })
-  .transform((v) => normalizeStrictEmailAddress(v)!);
 export const EmailReplyRefSchema = z
   .string()
   .refine((v) => !containsForbiddenHeaderChars(v), { error: "Reply ref must not contain control characters" })
@@ -170,12 +185,8 @@ export const GmailAppPasswordSchema = z
   .string()
   .refine((v) => normalizeGmailAppPassword(v) !== null, { error: "Gmail App Password must be 16 ASCII letters (spaces allowed)" })
   .transform((v) => normalizeGmailAppPassword(v)!);
-const Sha256HexSchema = z
-  .string()
-  .trim()
-  .transform((v) => v.toLowerCase())
-  .refine((v) => SHA256_HEX_RE.test(v), { error: "Expected 64-char hex SHA-256" });
-const IdStr = z.string().min(1).max(128);
+const Sha256HexSchema = EmailSha256HexSchema;
+const IdStr = EmailIdStr;
 
 const EmailOAuthConnectPayloadSchema = z.strictObject({
   refreshToken: z.string().min(1).max(2048),
@@ -246,56 +257,6 @@ export const EmailConnectResultFrameSchema = z.discriminatedUnion("ok", [
   z.strictObject({ ...ConnectFrameBase, ...ConnectErrFields, authType: EmailAuthTypeSchema.optional() }),
 ]);
 export type EmailConnectResultFrame = z.infer<typeof EmailConnectResultFrameSchema>;
-
-export const MailSendApprovalAttachmentSummarySchema = z.strictObject({
-  filename: safeTrimmedHeader(1, EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH),
-  contentType: safeTrimmedHeader(1, 128),
-  size: z.number().int().nonnegative(),
-});
-
-export const MailSendApprovalSummarySchema = z.strictObject({
-  to: z.array(StrictEmailAddressSchema),
-  cc: z.array(StrictEmailAddressSchema),
-  bcc: z.array(StrictEmailAddressSchema),
-  subject: SafeEmailHeaderStringSchema.max(EMAIL_SUBJECT_MAX_LENGTH),
-  attachmentCount: z.number().int().nonnegative(),
-  attachments: z.array(MailSendApprovalAttachmentSummarySchema).max(EMAIL_MAX_ATTACHMENTS),
-  snippet: z.string().max(EMAIL_SNIPPET_MAX_LENGTH).optional(),
-  bodyTruncated: z.boolean(),
-  bodyCharLength: z.number().int().nonnegative(),
-});
-export type MailSendApprovalSummary = z.infer<typeof MailSendApprovalSummarySchema>;
-
-export const EmailSendApprovalStatusSchema = z.enum(["pending", "approved", "rejected", "expired"]);
-export type EmailSendApprovalStatus = z.infer<typeof EmailSendApprovalStatusSchema>;
-
-export const EmailSendApprovalCardCreateSchema = z.strictObject({
-  approvalId: IdStr,
-  triggerId: IdStr,
-  accountEmail: StrictEmailAddressSchema,
-  digest: Sha256HexSchema,
-  summary: MailSendApprovalSummarySchema,
-  expiresAt: z.iso.datetime(),
-});
-
-export const EmailSendApprovalEmbedSchema = EmailSendApprovalCardCreateSchema.extend({
-  kind: z.literal("email_send_approval"),
-  botId: IdStr,
-  status: EmailSendApprovalStatusSchema,
-  decidedAt: z.iso.datetime().nullable().optional(),
-  sentMessageId: z.string().min(1).max(256).nullable().optional(),
-});
-export type EmailSendApprovalEmbed = z.infer<typeof EmailSendApprovalEmbedSchema>;
-
-export function extractEmailSendApprovalEmbed(embeds: readonly unknown[] | undefined): EmailSendApprovalEmbed | null {
-  for (const item of embeds ?? []) {
-    if (item && typeof item === "object" && (item as { kind?: unknown }).kind === "email_send_approval") {
-      const parsed = EmailSendApprovalEmbedSchema.safeParse(item);
-      if (parsed.success) return parsed.data;
-    }
-  }
-  return null;
-}
 
 export const EmailSendApprovalDecideRequestSchema = z.strictObject({
   decision: z.enum(["approve", "reject"]),

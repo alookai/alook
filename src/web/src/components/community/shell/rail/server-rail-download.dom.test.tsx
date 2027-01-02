@@ -12,8 +12,8 @@ const mocks = vi.hoisted(() => ({
   hydrated: true,
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/mode", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/mode")>("@alook/shared/mode")
   return {
     ...actual,
     isTauri: () => mocks.tauri,

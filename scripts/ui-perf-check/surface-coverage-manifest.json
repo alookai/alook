@@ -64,7 +64,7 @@
     "overlay:src/web/src/components/community/pages/alook-slides-sheet-body.tsx": [
       "docs_sheet"
     ],
-    "overlay:src/web/src/components/community/shell/community-panel.tsx": [
+    "overlay:src/web/src/components/community/shell/community-panel-sheet.tsx": [
       "member_sidebar"
     ],
     "overlay:src/web/src/components/community/shell/desktop-onboarding-dialog.tsx": [
@@ -210,7 +210,7 @@
     "overlay:src/web/src/components/community/onboarding-tiles/help-gallery-dialog.tsx": [
       "[data-testid=\"machine-help-gallery\"]"
     ],
-    "overlay:src/web/src/components/community/shell/community-panel.tsx": [
+    "overlay:src/web/src/components/community/shell/community-panel-sheet.tsx": [
       "header button[aria-label=\"Member list\"]"
     ],
     "overlay:src/web/src/components/community/shell/quick-switcher-dialog-content.tsx": [

@@ -28,7 +28,7 @@ import {
 import { QueryClientContext } from "@tanstack/react-query"
 import { EditorContent, type Editor } from "@tiptap/react"
 import { Camera, FileIcon, ImageIcon, LoaderCircle, PlusCircle, Sticker, X } from "@/components/icons/lucide";
-import { isMobile } from "@alook/shared"
+import { isMobile } from "@alook/shared/mode"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ScrollArea } from "@/components/ui/scroll-area"

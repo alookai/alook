@@ -423,4 +423,21 @@ describe("FeatureSpotlightDialog (Option C)", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2)
     first.unmount()
   })
+
+  it("validates async resolveSceneBundle promises cleanly", async () => {
+    const view = render(
+      <FeatureSpotlightDialog
+        open
+        onOpenChange={vi.fn()}
+        spotlight={MULTI_SLIDE_SPOTLIGHT}
+        locale="en"
+        resolveSceneBundle={(key) => Promise.resolve(SCENE_HTML_BY_KEY[key] ?? null)}
+      />,
+    )
+    await waitFor(() => {
+      const iframe = document.querySelector('[data-slot="spotlight-scene-bundle"] iframe')
+      expect(iframe?.getAttribute("srcdoc")).toContain('data-scene-id="partner-themes"')
+    })
+    view.unmount()
+  })
 })

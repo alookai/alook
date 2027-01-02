@@ -1,6 +1,8 @@
 import * as msg from "#paraglide/messages"
-import { BOT_WEBHOOK_PROVIDER_META, parseNameAndTag, type BotMemoryUpdateEmbed, type BotWebhookProvider } from "@alook/shared"
-import { getWebhookProviderLabel } from "@/lib/community/bots/webhook-provider-copy"
+import { isBotWebhookProvider, type BotWebhookProvider } from "@alook/shared/bot-webhook-providers"
+import { parseNameAndTag } from "@alook/shared/lib/discriminator"
+import type { BotMemoryUpdateEmbed } from "@alook/shared"
+import { getWebhookProviderLabel } from "@/lib/community/bots/webhook-provider-label"
 import type { AuditEvent } from "@/lib/community/models/audit"
 import type { Msg } from "@/lib/community/models/message"
 
@@ -48,7 +50,7 @@ const OPAQUE_ID_PREFIX_RE = /^(?:ou|on|oc|cli|wxid|user)[_-][A-Za-z0-9_-]{8,}$/i
 const OPAQUE_ASCII_TOKEN_RE = /^[A-Za-z0-9._-]+$/
 
 function isKnownProvider(key: string): key is BotWebhookProvider {
-  return Object.prototype.hasOwnProperty.call(BOT_WEBHOOK_PROVIDER_META, key)
+  return isBotWebhookProvider(key)
 }
 
 function cleanText(value: unknown, maxLen: number): string {

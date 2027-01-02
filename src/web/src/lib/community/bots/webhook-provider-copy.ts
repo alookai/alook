@@ -1,5 +1,8 @@
 import * as m from "#paraglide/messages"
-import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared"
+import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared/bot-webhook-meta"
+import { getWebhookProviderLabel } from "./webhook-provider-label"
+
+export { getWebhookProviderLabel }
 
 export interface WebhookProviderCopy {
   readonly label: string
@@ -8,12 +11,6 @@ export interface WebhookProviderCopy {
   readonly secretLabel: string
   readonly secretPlaceholder: string
   readonly setupSteps: readonly string[]
-}
-
-export function getWebhookProviderLabel(provider: BotWebhookProvider): string {
-  return provider === "generic"
-    ? m.community_bots_webhook_provider_generic_label()
-    : BOT_WEBHOOK_PROVIDER_META[provider].label
 }
 
 function buildCopy(

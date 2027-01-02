@@ -15,7 +15,7 @@ import { community_channels_pinned_retry_aria } from "#paraglide/messages/commun
 import { community_channels_unpin_message } from "#paraglide/messages/community_channels_unpin_message"
 import { useMemo, useRef, useState } from "react"
 import { PinOff } from "lucide-react"
-import { messagePreviewText } from "@alook/shared"
+import { messagePreviewText } from "@alook/shared/message-preview"
 import { ChevronDown, Pin, X } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { EmptyState } from "@/components/community/empty-state"

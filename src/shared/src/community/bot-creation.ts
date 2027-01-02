@@ -2,23 +2,15 @@ import { z } from "zod"
 import { CommunityResourceProfileSchema } from "./profile-resource"
 import { formatReasoningEffortLabel, resolveReasoningEffort } from "./bot-reasoning-effort"
 import { requiresExplicitModel, validateRuntimeModelFormat } from "./bot-model"
-import type { CommunityMachineRuntime } from "../schemas"
-import { CommunityBotCreateRequestSchema } from "../schemas"
-import { OwnerAuthEnvelopeSchema } from "../contracts/owner-auth-contract"
+import type { CommunityMachineRuntime } from "../models/machine-summary-schemas"
+import { BotCreateBaseShape } from "./bot-create-fields"
+import { OwnerAuthEnvelopeSchema } from "../contracts/owner-auth-envelope"
 import { OwnerApprovalRequestError, OwnerApprovalStatusSchema } from "./owner-approval"
 
 export const BOT_CREATION_MAX_ITEMS = 20
 export const BOT_CREATION_BODY_MAX_BYTES = 131072
 
-const BotCreationBaseShape = CommunityBotCreateRequestSchema.omit({
-  runtime: true,
-  image: true,
-  greet: true,
-  allowRemoteMachines: true,
-  memoryMd: true,
-  botId: true,
-  ownerAuth: true,
-}).shape
+const BotCreationBaseShape = BotCreateBaseShape
 
 export const BotCreationCliInputSchema = z.strictObject({
   ...BotCreationBaseShape,

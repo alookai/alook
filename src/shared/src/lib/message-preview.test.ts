@@ -3,6 +3,11 @@ import type { Root } from "mdast"
 import { MESSAGE_PREVIEW_LENGTH } from "../constants/community"
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../community/decision-card"
 import { chatMarkdownProcessor } from "./chat-markdown"
+import {
+  BOT_WEBHOOK_PROVIDER_LABELS,
+  BOT_WEBHOOK_PROVIDERS,
+  isBotWebhookProvider,
+} from "../community/bot-webhook-providers"
 import { messagePreview, messagePreviewText } from "./message-preview"
 import { stripHtmlMarkup, stripOrphanPreviewMarkers } from "./notification-preview"
 import { REDACTED } from "./redaction"
@@ -454,5 +459,49 @@ describe("semantic message previews", () => {
     expect(messagePreviewText({ content: "[@a](x)".repeat(200) }).length).toBeGreaterThan(0)
     expect(messagePreviewText({ content: `<https://example.com/${"a".repeat(2_000)}>` }).length).toBeGreaterThan(0)
     expect(performance.now() - tFallback).toBeLessThan(2000)
+  })
+
+  it("extracts email send approval previews without pulling full email contract validators", () => {
+    const validBase = {
+      kind: "email_send_approval",
+      approvalId: "apr_1",
+      triggerId: "trg_1",
+      botId: "bot_1",
+      accountEmail: "bot@example.test",
+      digest: "a".repeat(64),
+      status: "pending",
+    }
+    expect(messagePreviewText({
+      embeds: [
+        null,
+        "invalid",
+        { ...validBase, kind: "other", summary: { to: ["a@example.test"], subject: "Ignored" } },
+        { ...validBase, status: "sent", summary: { to: ["a@example.test"], subject: "Invalid status" } },
+        { ...validBase, status: "failed", summary: { to: ["a@example.test"], subject: "Invalid status" } },
+        { ...validBase, digest: "short", summary: { to: ["a@example.test"], subject: "Bad digest" } },
+        { ...validBase, summary: "not-an-object" },
+        { ...validBase, summary: { to: [], cc: [], bcc: [], subject: "Empty recipients" } },
+        {
+          ...validBase,
+          summary: { to: ["alice@example.test"], subject: "Quarterly update" },
+        },
+      ],
+    })).toBe("Email approval: Quarterly update")
+
+    expect(messagePreviewText({
+      embeds: [{ ...validBase, status: "expired", summary: { to: [], cc: ["cc@example.test"], subject: "CC note" } }],
+    })).toBe("Email approval: CC note")
+
+    expect(messagePreviewText({
+      embeds: [{ ...validBase, summary: { to: [], bcc: ["bcc@example.test"], subject: "" } }],
+    })).toBe("Email send request")
+  })
+
+  it("exposes lightweight webhook provider lookup and labels", () => {
+    for (const provider of BOT_WEBHOOK_PROVIDERS) {
+      expect(isBotWebhookProvider(provider)).toBe(true)
+      expect(BOT_WEBHOOK_PROVIDER_LABELS[provider].length).toBeGreaterThan(0)
+    }
+    expect(isBotWebhookProvider("unknown_provider")).toBe(false)
   })
 })

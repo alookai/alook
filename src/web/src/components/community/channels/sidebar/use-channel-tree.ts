@@ -1,7 +1,8 @@
 "use client"
 
 import { useCallback, useMemo, useState } from "react"
-import { UNCATEGORIZED_CATEGORY_ID, type ChannelCategoryMove } from "@alook/shared"
+import { UNCATEGORIZED_CATEGORY_ID } from "@alook/shared/constants/community"
+import type { ChannelCategoryMove } from "@alook/shared"
 import type { Category, NavigationChannel } from "@/lib/community/models/navigation"
 
 export type ChannelOrder = Record<string, NavigationChannel[]>

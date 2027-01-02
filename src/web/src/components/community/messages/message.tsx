@@ -61,7 +61,7 @@ import {
   shouldAdoptDesktopMenuInput,
   shouldSuppressTouchMenuOpen,
 } from "./message-interaction-helpers"
-import { messagePreviewText } from "@alook/shared"
+import { messagePreviewText } from "@alook/shared/message-preview"
 import { selectEmbeddedPreviewIds } from "@/lib/community/media/embedded-preview-attachments"
 import { formatMessageTime } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"

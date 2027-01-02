@@ -24,6 +24,10 @@ import {
   runThemeSwitchProbe,
 } from '../runtime-probe.mjs'
 import {
+  createColdSwitchBackgroundDrain,
+  isColdSwitchBackgroundRequest,
+} from '../probes/boot-and-cold-switch-probes.mjs'
+import {
   runBootAndScalingProbes,
   runChannelInteractionProbes,
   runMemberForumAndDmProbes,
@@ -1610,4 +1614,99 @@ test('installOfflineMachineBackdateRoute handles teardown races fail-closed and 
     { async close() { closedAfterReject = true } },
   )
   assert.equal(closedAfterReject, true)
+})
+
+test('isColdSwitchBackgroundRequest matches only cold_channel_switch background requests', () => {
+  const scope = { baseOrigin: 'http://localhost:3000', serverId: 'srv-a', channelId: 'ch-large' }
+  const req = (method, url) => ({ method: () => method, url: () => url })
+  assert.equal(
+    isColdSwitchBackgroundRequest(req('PUT', 'http://localhost:3000/api/community/channels/ch-large/read'), scope),
+    true,
+  )
+  assert.equal(
+    isColdSwitchBackgroundRequest(req('GET', 'http://localhost:3000/api/community/channels/ch-large/pins'), scope),
+    true,
+  )
+  assert.equal(
+    isColdSwitchBackgroundRequest(
+      req('GET', 'http://localhost:3000/api/community/channels/ch-large/permissions'),
+      scope,
+    ),
+    true,
+  )
+  assert.equal(
+    isColdSwitchBackgroundRequest(
+      req('GET', 'http://localhost:3000/api/community/servers/srv-a/forum-counts?x=1'),
+      scope,
+    ),
+    true,
+  )
+  // Never track inbox attention/messages, other origins, or unrelated channels
+  assert.equal(
+    isColdSwitchBackgroundRequest(req('GET', 'http://localhost:3000/api/community/users/me/attention'), scope),
+    false,
+  )
+  assert.equal(
+    isColdSwitchBackgroundRequest(req('GET', 'http://localhost:3000/api/community/channels/ch-large/messages'), scope),
+    false,
+  )
+  assert.equal(
+    isColdSwitchBackgroundRequest(req('PUT', 'http://localhost:3000/api/community/channels/ch-other/read'), scope),
+    false,
+  )
+  assert.equal(
+    isColdSwitchBackgroundRequest(req('PUT', 'http://other.local/api/community/channels/ch-large/read'), scope),
+    false,
+  )
+  assert.equal(isColdSwitchBackgroundRequest(req('GET', 'not-a-valid-url'), scope), false)
+})
+
+test('createColdSwitchBackgroundDrain drains only in-flight requests and bounds timeouts', async () => {
+  const scope = { baseOrigin: 'http://localhost:3000', serverId: 'srv-a', channelId: 'ch-large' }
+  const emitter = new EventEmitter()
+  const req = (method, url) => ({ method: () => method, url: () => url })
+
+  // 0. Non-listener page fallback
+  const noopDrain = createColdSwitchBackgroundDrain({}, scope)
+  assert.deepEqual(await noopDrain.drain(), { drained: 0, timedOut: false })
+  noopDrain.detach()
+
+  // 1. Idle case: resolves immediately without any blanket timer and detaches listeners
+  const idleDrain = createColdSwitchBackgroundDrain(emitter, { ...scope, maxWaitMs: 500 })
+  assert.deepEqual(await idleDrain.drain(), { drained: 0, timedOut: false })
+  assert.equal(emitter.listenerCount('request'), 0)
+  assert.equal(emitter.listenerCount('requestfinished'), 0)
+  assert.equal(emitter.listenerCount('requestfailed'), 0)
+
+  // 2. Active in-flight case: waits strictly for tracked requests to finish/fail
+  const activeDrain = createColdSwitchBackgroundDrain(emitter, { ...scope, maxWaitMs: 500 })
+  const readReq = req('PUT', 'http://localhost:3000/api/community/channels/ch-large/read')
+  const pinsReq = req('GET', 'http://localhost:3000/api/community/channels/ch-large/pins')
+  const inboxReq = req('GET', 'http://localhost:3000/api/community/channels/ch-inbox/messages')
+  emitter.emit('request', readReq)
+  emitter.emit('request', pinsReq)
+  emitter.emit('request', inboxReq)
+
+  let settled = false
+  const waitPromise = activeDrain.drain().then((res) => {
+    settled = true
+    return res
+  })
+  await Promise.resolve()
+  assert.equal(settled, false)
+  emitter.emit('requestfinished', readReq)
+  await Promise.resolve()
+  assert.equal(settled, false)
+  emitter.emit('requestfailed', pinsReq)
+  assert.deepEqual(await waitPromise, { drained: 2, timedOut: false })
+  assert.equal(emitter.listenerCount('request'), 0)
+
+  // 3. Stalled request case: bounds wait at maxWaitMs and still detaches listeners
+  const boundedDrain = createColdSwitchBackgroundDrain(emitter, { ...scope, maxWaitMs: 25 })
+  const hungReq = req('GET', 'http://localhost:3000/api/community/servers/srv-a/forum-counts')
+  emitter.emit('request', hungReq)
+  assert.deepEqual(await boundedDrain.drain(), { drained: 1, timedOut: true })
+  assert.equal(emitter.listenerCount('request'), 0)
+  assert.equal(emitter.listenerCount('requestfinished'), 0)
+  assert.equal(emitter.listenerCount('requestfailed'), 0)
 })
