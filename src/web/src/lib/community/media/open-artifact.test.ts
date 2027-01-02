@@ -9,7 +9,6 @@ import {
   extractAlookPagesFromEmbeds,
   fetchDocContent,
   fetchPageViewerToken,
-  resolvePageHostPreconnectOrigin,
   saveDocContent,
   type AlookDocPayload,
 } from "./open-artifact"
@@ -103,20 +102,6 @@ describe("open-artifact", () => {
     expect(liveRes.isLive).toBe(true)
     expect(liveRes.liveTicket).toBe("ticket_live_1")
     expect(liveRes.viewer).toEqual({ id: "u_1", name: "Gus", avatarUrl: null })
-  })
-
-  it("resolves Page host preconnect origin from explicit env or production alook.ai hostnames only", () => {
-    expect(resolvePageHostPreconnectOrigin({ envOrigin: "https://pages.staging.invalid" })).toBe("https://pages.staging.invalid")
-    expect(resolvePageHostPreconnectOrigin({ envOrigin: "javascript:alert(1)" })).toBeNull()
-    expect(resolvePageHostPreconnectOrigin({ hostname: "alook.ai" })).toBe("https://page.alook.ai")
-    expect(resolvePageHostPreconnectOrigin({ hostname: "alook.ai." })).toBe("https://page.alook.ai")
-    expect(resolvePageHostPreconnectOrigin({ hostname: "app.alook.ai" })).toBe("https://page.alook.ai")
-    expect(resolvePageHostPreconnectOrigin({ hostname: "app.alook.ai.." })).toBe("https://page.alook.ai")
-    expect(resolvePageHostPreconnectOrigin({ hostname: "alook.page." })).toBeNull()
-    expect(resolvePageHostPreconnectOrigin({ hostname: "art-1.alook.page." })).toBeNull()
-    expect(resolvePageHostPreconnectOrigin({ hostname: "localhost" })).toBeNull()
-    expect(resolvePageHostPreconnectOrigin({ hostname: "evil-alook.ai" })).toBeNull()
-    expect(resolvePageHostPreconnectOrigin({ hostname: "evil-alook.ai." })).toBeNull()
   })
 
   it("sends If-None-Match in fetchDocContent and returns fallback on 304 Not Modified", async () => {

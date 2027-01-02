@@ -1443,4 +1443,87 @@ describe("OpenArtifactSheet", () => {
       else Reflect.deleteProperty(document, "elementFromPoint")
     }
   })
+
+  it("reveals SDK pages early on frame.ready/init before onLoad and avoids warm ui.span.chunk stamp", async () => {
+    resetAnalyticsFoundationForTests()
+    const sendBeacon = stubSendBeacon()
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
+      cb(0)
+      return 1
+    }))
+    let resolveToken: ((value: ReturnType<typeof viewerTokenFixture>) => void) | null = null
+    vi.spyOn(apiClient, "apiFetch").mockImplementationOnce(
+      () => new Promise((resolve) => { resolveToken = resolve }),
+    )
+
+    // Ensure lazy sheet chunk is already loaded (warm chunk) before opening
+    const { preloadOpenArtifactSheet } = await import("./open-artifact-lazy")
+    await preloadOpenArtifactSheet()
+
+    const sdkPage = { ...samplePage, id: "pg_sdk_early" }
+    startPageOpenTimer(sdkPage)
+    const view = renderCommunity(<OpenArtifactSheet page={sdkPage} open onOpenChange={vi.fn()} />)
+    await waitFor(() => expect(resolveToken).not.toBeNull())
+    act(() => { resolveToken!(viewerTokenFixture("sig-early", { staticDirect: true })) })
+
+    const frame = (await waitFor(() => screen.getByTestId(tid.openArtifactFrame))) as HTMLIFrameElement
+    expect(frame.className).toContain("opacity-0")
+    expect(screen.getByTestId(tid.publicPageLoading)).toBeInTheDocument()
+
+    // Hostile origin frame.ready must be ignored
+    const fakeWin = { postMessage: vi.fn() } as unknown as Window
+    Object.defineProperty(frame, "contentWindow", { configurable: true, value: fakeWin })
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://evil.example",
+        source: fakeWin,
+        data: { channel: "alook-page-v1", event: "frame.ready" },
+      }))
+    })
+    expect(frame.className).toContain("opacity-0")
+
+    // Trusted origin frame.ready reveals iframe immediately BEFORE <iframe onLoad> fires
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeWin,
+        data: { channel: "alook-page-v1", event: "frame.ready" },
+      }))
+    })
+    expect(frame.className).toContain("opacity-100")
+    expect(screen.queryByTestId(tid.publicPageLoading)).toBeNull()
+
+    // Subsequent iframe onLoad must be a no-op (no duplicate page.open)
+    fireEvent.load(frame)
+    flushAnalyticsEvents()
+    const events = await readBeaconEvents(sendBeacon, 0)
+    expect(events.filter((e) => e.name === "page.open")).toHaveLength(1)
+    expect(events.map((e) => e.name)).toContain("ui.span.fetch")
+    // Warm chunk + async viewer-token MUST NOT falsely emit ui.span.chunk
+    expect(events.map((e) => e.name)).not.toContain("ui.span.chunk")
+
+    // Also verify SDK `init` reveals before onLoad
+    sendBeacon.mockClear()
+    const initPage = { ...samplePage, id: "pg_sdk_init" }
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce(viewerTokenFixture("sig-init", { staticDirect: true }))
+    startPageOpenTimer(initPage)
+    view.rerender(<OpenArtifactSheet page={initPage} open onOpenChange={vi.fn()} />)
+    const frame2 = (await waitFor(() => screen.getByTestId(tid.openArtifactFrame))) as HTMLIFrameElement
+    const fakeWin2 = { postMessage: vi.fn() } as unknown as Window
+    Object.defineProperty(frame2, "contentWindow", { configurable: true, value: fakeWin2 })
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://art-launch.alook.page",
+        source: fakeWin2,
+        data: { channel: "alook-page-v1", id: "r1", method: "init", params: {} },
+      }))
+    })
+    expect(frame2.className).toContain("opacity-100")
+    expect(fakeWin2.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "alook-page-v1", id: "r1", ok: true }),
+      "https://art-launch.alook.page",
+    )
+    view.unmount()
+    resetAnalyticsFoundationForTests()
+  })
 })

@@ -9,7 +9,7 @@ import { scopeForChannel, type ActorVisibilityScope } from "./actor-egress"
 import { parseRawEmbedsArray } from "./decision-card"
 import { queries, type Database } from "../db/exports"
 import { visibilityScopeKey } from "../db/queries/community/user-profile"
-import type { ReadablePageRow } from "../db/queries/community/page"
+import type { JoinedCreatorBotFields, ReadablePageRow } from "../db/queries/community/page"
 import {
   requireMessageSurfaceCommunicationAccessBatch,
   type MessageSurfaceAccess,
@@ -840,7 +840,7 @@ export async function resolvePageAccess<
 export async function resolvePageCreatorBot(
   db: Database,
   access: {
-    page: { botId: string | null; ownerUserId: string; type?: string }
+    page: { botId: string | null; ownerUserId: string; type?: string } & Partial<JoinedCreatorBotFields>
     canWrite: boolean
     visibilityScopes: readonly ActorVisibilityScope[]
     writableChannels?: readonly PageWritableChannel[]
@@ -858,8 +858,19 @@ export async function resolvePageCreatorBot(
   const channels = access.writableChannels ?? []
   if (!isOwner && channels.length === 0) return null
 
-  const [[bot], blocked] = await Promise.all([
-    queries.user.getUsersByIdsInternal(db, [access.page.botId]),
+  const joinedBot = access.page.creatorBotName !== undefined
+    ? {
+        id: access.page.botId,
+        name: access.page.creatorBotName ?? "",
+        isBot: Boolean(access.page.creatorBotIsBot),
+        deletedAt: access.page.creatorBotDeletedAt ?? null,
+        ownerUserId: access.page.creatorBotOwnerUserId ?? null,
+      }
+    : null
+  const [bot, blocked] = await Promise.all([
+    joinedBot
+      ? Promise.resolve(joinedBot)
+      : queries.user.getUsersByIdsInternal(db, [access.page.botId]).then((rows) => rows[0] ?? null),
     isOwner ? Promise.resolve(false) : queries.communityFriendship.isBlocked(db, viewerId, access.page.botId),
   ])
   if (!bot || !bot.isBot || bot.deletedAt || bot.ownerUserId !== access.page.ownerUserId || blocked) return null

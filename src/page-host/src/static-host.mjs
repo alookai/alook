@@ -10,6 +10,7 @@ import { ALOOK_PAGE_SDK_JS } from "./page-sdk.mjs";
 import { finishPageHostAnalytics, recordPageHostAnalytics } from "./analytics.mjs";
 import {
   ARTIFACT_ID_RE,
+  contentTypeForPath,
   postPageLive,
   PRIVATE_HEADERS,
   readBodyBytes,
@@ -28,27 +29,14 @@ const VERSION_RE = /^[a-f0-9]{8,32}$/;
 const isStaticType = (t) => t === "page" || t === "game";
 const resolveStaticType = (a, b) => (isStaticType(a) ? a : isStaticType(b) ? b : "page");
 const PRIVATE_TOKEN_TTL_MS = 15 * 60_000;
+const PRIVATE_TOKEN_BUCKET_MS = 5 * 60_000;
 const PUBLIC_TOKEN_TTL_MS = 5 * 60_000;
 const PUBLIC_EDGE_CACHE_TTL_S = 15;
+const PRIVATE_EDGE_CACHE_TTL_S = 60;
+const PRIVATE_HTML_CACHE_MAX_AGE_S = 60;
 const PUBLIC_EDGE_CACHE_MAX_BYTES = 2 * 1024 * 1024;
 const PUBLIC_RESOLVE_NEG_CACHE_TTL_S = 30;
 const R2_WRITE_CONCURRENCY = 6;
-const MIME_BY_EXT = Object.fromEntries([
-  [[".html", ".htm"], "text/html; charset=utf-8"], [[".js", ".mjs"], "text/javascript; charset=utf-8"],
-  [[".css"], "text/css; charset=utf-8"], [[".json"], "application/json; charset=utf-8"],
-  [[".svg"], "image/svg+xml"], [[".png"], "image/png"], [[".webp"], "image/webp"],
-  [[".jpg", ".jpeg"], "image/jpeg"], [[".gif"], "image/gif"], [[".ico"], "image/x-icon"],
-  [[".woff"], "font/woff"], [[".woff2"], "font/woff2"], [[".ttf"], "font/ttf"], [[".otf"], "font/otf"],
-  [[".txt"], "text/plain; charset=utf-8"], [[".md"], "text/markdown; charset=utf-8"],
-  [[".xml"], "application/xml; charset=utf-8"], [[".wasm"], "application/wasm"],
-  [[".mp4"], "video/mp4"], [[".webm"], "video/webm"], [[".mp3"], "audio/mpeg"],
-  [[".wav"], "audio/wav"], [[".pdf"], "application/pdf"],
-].flatMap(([exts, mime]) => exts.map((ext) => [ext, mime])));
-const contentTypeForPath = (p) => {
-  const dot = p.lastIndexOf(".");
-  if (dot === -1) return "application/octet-stream";
-  return MIME_BY_EXT[p.slice(dot).toLowerCase()] ?? "application/octet-stream";
-};
 const publicShareTokenHash = (t) => createHash("sha256").update(t).digest("hex").slice(0, 24);
 
 const cachedUrlsByArtifact = new Map();
@@ -161,10 +149,14 @@ function publicShellCacheUrls(env, tokenHash) {
     : [];
 }
 
-function appOriginFromEnv(env) {
+function configuredAppOriginFromEnv(env) {
   const raw = typeof env?.ALOOK_PAGE_ORIGIN === "string" ? env.ALOOK_PAGE_ORIGIN.trim() : "";
-  if (!raw) return "https://page.alook.ai";
-  return new URL(raw).origin;
+  if (!raw) return null;
+  try { return new URL(raw).origin; } catch { return null; }
+}
+
+function appOriginFromEnv(env) {
+  return configuredAppOriginFromEnv(env) ?? "https://page.alook.ai";
 }
 
 function extractTitleFromHtml(htmlBytes) {
@@ -227,9 +219,51 @@ function recordCacheUrl(artifactId, url) {
   set.add(url);
 }
 
-async function purgeArtifactCache(artifactId, extraUrls = []) {
+function manifestCacheUrl(env, artifactId) {
+  const origin = configuredAppOriginFromEnv(env);
+  return origin ? `${origin}/__alook_edge/manifest/${artifactId}` : null;
+}
+
+async function readCachedManifest(env, artifactId, ctx) {
   const cache = getEdgeCache();
-  const urls = new Set(extraUrls.filter((u) => typeof u === "string" && u.length > 0));
+  const cacheUrl = cache ? manifestCacheUrl(env, artifactId) : null;
+  if (cache && cacheUrl) {
+    const hit = await cache.match(cacheUrl).catch(() => null);
+    if (hit) {
+      try {
+        const parsed = await hit.json();
+        if (parsed && parsed.artifactId === artifactId && VERSION_RE.test(parsed.ver ?? "")) {
+          return parsed;
+        }
+      } catch {}
+    }
+  }
+  const manifest = await readR2Json(env.PAGES_BUCKET, `pages/${artifactId}/manifest.json`);
+  if (manifest && cache && cacheUrl) {
+    recordCacheUrl(artifactId, cacheUrl);
+    const putTask = cache.put(
+      cacheUrl,
+      new Response(JSON.stringify(manifest), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": `public, max-age=${PUBLIC_EDGE_CACHE_TTL_S}`,
+        },
+      }),
+    ).catch(() => {});
+    if (ctx?.waitUntil) ctx.waitUntil(putTask);
+    else await putTask;
+  }
+  return manifest;
+}
+
+async function purgeArtifactCache(env, artifactId, extraUrls = []) {
+  const cache = getEdgeCache();
+  const manifestUrl = manifestCacheUrl(env, artifactId);
+  const urls = new Set([
+    ...(manifestUrl ? [manifestUrl] : []),
+    ...extraUrls.filter((u) => typeof u === "string" && u.length > 0),
+  ]);
   const tracked = cachedUrlsByArtifact.get(artifactId);
   if (tracked) {
     for (const u of tracked) urls.add(u);
@@ -263,7 +297,9 @@ function buildDirectOpenResult(env, manifest, options = {}) {
   const nowMs = options.nowMs ?? Date.now();
   const tokenHash = isPublic ? options.tokenHash : undefined;
   const contentOrigin = contentOriginForArtifact(env, manifest.artifactId);
-  const exp = nowMs + (isPublic ? PUBLIC_TOKEN_TTL_MS : PRIVATE_TOKEN_TTL_MS);
+  const exp = isPublic
+    ? nowMs + PUBLIC_TOKEN_TTL_MS
+    : Math.floor(nowMs / PRIVATE_TOKEN_BUCKET_MS) * PRIVATE_TOKEN_BUCKET_MS + PRIVATE_TOKEN_TTL_MS;
   const sig = signAccessToken(env.ALOOK_PAGE_SERVICE_KEY, {
     a: manifest.artifactId,
     v: manifest.ver,
@@ -397,9 +433,7 @@ async function handleImport(request, env, artifactId, metrics = null) {
   };
   const committed = await commitManifestAndFence(env, artifactId, manifest, prevManifest, pub, title, live);
   if (!committed.ok) return json({ error: "Failed to close active live sessions" }, 503);
-  if (prevManifest) {
-    await purgeArtifactCache(artifactId, committed.pubValid ? publicShellCacheUrls(env, pub.tokenHash) : []);
-  }
+  await purgeArtifactCache(env, artifactId, committed.pubValid ? publicShellCacheUrls(env, pub.tokenHash) : []);
   return json({ artifactId, type: pageType, title, ver, live });
 }
 
@@ -446,7 +480,7 @@ async function handleCommitManifest(request, env, artifactId, ctx) {
   };
   const committed = await commitManifestAndFence(env, artifactId, manifest, prevManifest, pub, title, live);
   if (!committed.ok) return json({ error: "Failed to close active live sessions" }, 503);
-  await purgeArtifactCache(artifactId, committed.pubValid ? publicShellCacheUrls(env, pub.tokenHash) : []);
+  await purgeArtifactCache(env, artifactId, committed.pubValid ? publicShellCacheUrls(env, pub.tokenHash) : []);
   if (evictedVer) {
     const cleanup = deletePrefix(bucket, `pages/${artifactId}/${evictedVer}/`).catch(() => {});
     if (ctx?.waitUntil) ctx.waitUntil(cleanup);
@@ -492,7 +526,7 @@ async function handleDelete(env, artifactId) {
     }
   }
   await deletePrefix(bucket, `pages/${artifactId}/`);
-  await purgeArtifactCache(artifactId, publicShellCacheUrls(env, pub?.tokenHash));
+  await purgeArtifactCache(env, artifactId, publicShellCacheUrls(env, pub?.tokenHash));
   return json({ deleted: true });
 }
 
@@ -575,7 +609,7 @@ async function handlePublicShareHost(request, url, env, ctx) {
     const tokenHash = publicShareTokenHash(token);
     const pub = await resolvePublicRecord(token, tokenHash);
     if (!pub) return json({ error: "Page not found" }, 404);
-    const manifest = await readR2Json(bucket, `pages/${pub.artifactId}/manifest.json`);
+    const manifest = await readCachedManifest(env, pub.artifactId, ctx);
     if (!manifest) return json({ error: "Page not found" }, 404);
     const minted = buildDirectOpenResult(env, manifest, { isPublic: true, tokenHash });
     return json({
@@ -614,7 +648,7 @@ async function handlePublicShareHost(request, url, env, ctx) {
 
   const pub = await resolvePublicRecord(rawToken, tokenHash);
   if (!pub) return renderPublicShareUnavailableResponse(404);
-  const manifest = await readR2Json(bucket, `pages/${pub.artifactId}/manifest.json`);
+  const manifest = await readCachedManifest(env, pub.artifactId, ctx);
   if (!manifest) {
     await bucket.delete(`pages/_public/${tokenHash}.json`).catch(() => {});
     return renderPublicShareUnavailableResponse(404);
@@ -689,14 +723,23 @@ async function handleContentHost(request, url, env, ctx, origins) {
   const normalized = (!decodedPath || decodedPath.endsWith("/")) ? `${decodedPath}index.html` : decodedPath;
   if (normalized === ".artifact.json" || !isAllowedStaticPagePath(normalized)) return plain("Not Found\n", 404);
 
-  const cache = isPublic ? getEdgeCache() : null;
-  const cacheKeyUrl = cache ? `${url.origin}/_pub/${ver}/${tokenHash}/${normalized}` : null;
+  const clientCacheControl = (isHtml) => (
+    isHtml
+      ? (isPublic ? "private, no-cache" : `private, max-age=${PRIVATE_HTML_CACHE_MAX_AGE_S}`)
+      : "private, max-age=31536000, immutable"
+  );
+  const cache = getEdgeCache();
+  const cacheKeyUrl = cache
+    ? (isPublic
+        ? `${url.origin}/_pub/${ver}/${tokenHash}/${normalized}`
+        : `${url.origin}/__alook_edge/content/${ver}/${normalized}`)
+    : null;
   if (cache && cacheKeyUrl) {
     const hit = await cache.match(cacheKeyUrl);
     if (hit) {
       const headers = new Headers(hit.headers);
       const isHtml = (headers.get("content-type") ?? "").includes("text/html");
-      headers.set("cache-control", isHtml ? "private, no-cache" : "private, max-age=31536000, immutable");
+      headers.set("cache-control", clientCacheControl(isHtml));
       headers.set("x-alook-cache", "HIT");
       if (request.method === "HEAD") {
         await Promise.resolve(hit.body?.cancel?.()).catch(() => {});
@@ -743,12 +786,19 @@ async function handleContentHost(request, url, env, ctx, origins) {
   const isJs = /\b(?:text|application)\/(?:javascript|ecmascript)\b/.test(lowerContentType);
   const isSvg = lowerContentType.includes("image/svg+xml");
   const isXml = !isSvg && /\b(?:application|text)\/xml\b|\+xml\b/.test(lowerContentType);
+  const cacheable = Boolean(
+    cache
+    && cacheKeyUrl
+    && request.method === "GET"
+    && typeof object.size === "number"
+    && object.size <= PUBLIC_EDGE_CACHE_MAX_BYTES,
+  );
   const headers = new Headers({
     "content-type": contentType,
     "x-content-type-options": "nosniff",
     "referrer-policy": "strict-origin",
-    "cache-control": isHtml ? "private, no-cache" : "private, max-age=31536000, immutable",
-    "x-alook-cache": isPublic ? "MISS" : "BYPASS",
+    "cache-control": clientCacheControl(isHtml),
+    "x-alook-cache": cache && (cacheable || request.method === "HEAD") ? "MISS" : "BYPASS",
   });
   const frameAncestors = origins.join(" ");
   const csp = isHtml
@@ -763,17 +813,12 @@ async function handleContentHost(request, url, env, ctx, origins) {
           : `default-src 'none'; frame-ancestors ${frameAncestors}`;
   headers.set("content-security-policy", csp);
 
-  if (
-    cache
-    && cacheKeyUrl
-    && request.method === "GET"
-    && typeof object.size === "number"
-    && object.size <= PUBLIC_EDGE_CACHE_MAX_BYTES
-  ) {
+  if (cacheable) {
     const bodyBuf = await object.arrayBuffer();
     recordCacheUrl(artifactId, cacheKeyUrl);
     const edgeHeaders = new Headers(headers);
-    edgeHeaders.set("cache-control", `public, max-age=${PUBLIC_EDGE_CACHE_TTL_S}`);
+    const edgeTtl = isPublic ? PUBLIC_EDGE_CACHE_TTL_S : PRIVATE_EDGE_CACHE_TTL_S;
+    edgeHeaders.set("cache-control", `public, max-age=${edgeTtl}`);
     const putTask = cache.put(cacheKeyUrl, new Response(bodyBuf, { status: 200, headers: edgeHeaders })).catch(() => {});
     if (ctx?.waitUntil) ctx.waitUntil(putTask);
     else await putTask;
@@ -855,7 +900,7 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
       const body = await readBodyJson(request, 4096);
       const subject = typeof body.subject === "string" ? body.subject : "";
       if (!subject || subject.length > 128) return json({ error: "Invalid direct open request" }, 400);
-      const manifest = await readR2Json(env.PAGES_BUCKET, `pages/${directOpenMatch[1]}/manifest.json`);
+      const manifest = await readCachedManifest(env, directOpenMatch[1], ctx);
       if (!manifest) return json({ error: "Page not found" }, 404);
       const isPublic = subject.startsWith("public:");
       const tokenHash = isPublic ? subject.slice("public:".length) : undefined;
@@ -894,7 +939,7 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
         await writePublicRecord(env.PAGES_BUCKET, prev);
         return json({ error: "Failed to revoke previous public share" }, 503);
       }
-      await purgeArtifactCache(artifactId, [
+      await purgeArtifactCache(env, artifactId, [
         ...publicShellCacheUrls(env, prev?.tokenHash),
         ...publicShellCacheUrls(env, tokenHash),
       ]);
@@ -932,7 +977,7 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
         return json({ error: "Failed to revoke live sessions" }, 503);
       }
       const cacheUrls = [...tokenHashes].flatMap((hash) => publicShellCacheUrls(env, hash));
-      await purgeArtifactCache(artifactId, cacheUrls);
+      await purgeArtifactCache(env, artifactId, cacheUrls);
       return json({ invalidated: true });
     }
 

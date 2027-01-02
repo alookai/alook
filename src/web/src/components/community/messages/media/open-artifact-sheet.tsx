@@ -489,6 +489,7 @@ function OpenArtifactSheetSurface({
     isLive: tokenQuery.data?.isLive,
     liveTicket: tokenQuery.data?.liveTicket,
     viewer: tokenQuery.data?.viewer,
+    onFrameReady: handleFrameLoad,
   })
 
   return (

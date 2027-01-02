@@ -28,6 +28,7 @@ export function usePageInteractiveBridge(opts: {
   isLive?: boolean
   liveTicket?: string | null
   viewer?: PageViewerIdentity | null
+  onFrameReady?: () => void
 }) {
   const {
     iframeRef,
@@ -41,16 +42,21 @@ export function usePageInteractiveBridge(opts: {
     isLive,
     liveTicket,
     viewer,
+    onFrameReady,
   } = opts
   const [pendingState, setPendingState] = useState<PendingPageSend | null>(null)
   const [sending, setSending] = useState(false)
   const pendingRef = useRef<PendingPageSend | null>(null)
   const sendingRef = useRef(false)
   const initMetaRef = useRef({ isLive, liveTicket, viewer })
+  const onFrameReadyRef = useRef(onFrameReady)
   const inFlightTicketRef = useRef<Promise<PageViewerTokenResponse> | null>(null)
   useEffect(() => {
     initMetaRef.current = { isLive, liveTicket, viewer }
   }, [isLive, liveTicket, viewer])
+  useEffect(() => {
+    onFrameReadyRef.current = onFrameReady
+  }, [onFrameReady])
   const pendingSend = enabled && pageId && allowedOrigin && pendingState?.pageId === pageId ? pendingState : null
 
   const setPending = useCallback((next: PendingPageSend | null) => {
@@ -85,11 +91,17 @@ export function usePageInteractiveBridge(opts: {
       const win = iframeRef.current?.contentWindow
       if (!win || event.source !== win || event.origin !== allowedOrigin) return
       const msg = event.data
-      if (!isRec(msg) || msg.channel !== CH || typeof msg.id !== "string") return
+      if (!isRec(msg) || msg.channel !== CH) return
+      if (msg.event === "frame.ready") {
+        onFrameReadyRef.current?.()
+        return
+      }
+      if (typeof msg.id !== "string") return
       const id = msg.id
       const params = isRec(msg.params) ? msg.params : {}
 
       if (msg.method === "init") {
+        onFrameReadyRef.current?.()
         const meta = initMetaRef.current
         return ok(id, {
           mode: canWrite ? "collaborate" : "view",

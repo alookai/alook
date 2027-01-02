@@ -27,9 +27,11 @@ function buildPageOpenMeta(page: { id: string; type: string }) {
       : page.type === "dashboard"
         ? isAlookDashboardSheetSurfaceLoaded()
         : true
+  const isWarm = openArtifactSheetLazy.isLoaded() && surfaceLoaded
   return {
     surface: page.type,
-    target: openArtifactSheetLazy.isLoaded() && surfaceLoaded ? "warm" : "cold",
+    target: isWarm ? "warm" : "cold",
+    coldChunk: !isWarm,
     matchId: page.id,
   }
 }
