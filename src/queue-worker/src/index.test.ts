@@ -75,8 +75,13 @@ const mobilePush = {
   userId: "user-1",
 }
 
-function makeMessage(body: unknown) {
-  return { body, ack: vi.fn(), retry: vi.fn() }
+function makeMessage(body: unknown, attempts?: number) {
+  return {
+    body,
+    ...(attempts !== undefined ? { attempts } : {}),
+    ack: vi.fn(),
+    retry: vi.fn(),
+  }
 }
 
 function request(method: string, body?: unknown, headers?: Record<string, string>) {
@@ -261,6 +266,27 @@ describe("queue-worker queue consumer", () => {
       messageId: body.messageId,
       errorName: "Error",
     })
+  })
+
+  it("applies bounded exponential retry backoff (5s -> 15s -> 45s -> 60s) across attempts", async () => {
+    mockExecuteQueueTask.mockRejectedValue(new Error("transient deploy skew"))
+    const liveTask = {
+      version: 1 as const,
+      kind: "mobile-live-status" as const,
+      viewerUserId: "user-1",
+      revision: 5663,
+      issuedAtMs: 1_700_000_000_000,
+    }
+    const messages = [1, 2, 3, 4].map((attempts) => makeMessage(liveTask, attempts))
+
+    await handler.queue({ messages } as never, env)
+
+    expect(messages.map((m) => m.retry.mock.calls[0]?.[0])).toEqual([
+      { delaySeconds: 5 },
+      { delaySeconds: 15 },
+      { delaySeconds: 45 },
+      { delaySeconds: 60 },
+    ])
   })
 
   it("keeps per-message ACK/retry isolated within one batch", async () => {

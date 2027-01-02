@@ -79,9 +79,11 @@ const waitForWakes = (wakes: unknown[], minCount = 1) =>
   }, { timeout: isWin ? 15_000 : 8_000, interval: 25 });
 
 afterEach(async () => {
-  while (managers.length > 0) await managers.pop()!.stopAll();
-  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
-});
+  await Promise.all(managers.splice(0).map((m) => m.stopAll()));
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+}, SUBPROC_TIMEOUT);
 
 describe("LocalTrigger validation & runner helpers", () => {
   it("parses duration strings and rejects invalid or overflowing values (P2-11)", () => {
@@ -840,6 +842,7 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
       immMgr.start("bot_imm2", tAlready.id, { immediate: true });
       await waitForWakes(immWakes, 1);
       expect(immWakes[0]!.text).toContain("nudge-now");
+      await immMgr.stopAll();
 
       // Rollback in-memory records on persistAgent failure in add/update/start/stop/delete (P2-3)
       const { manager: rbMgr } = createSandbox({ scheduleDelayMsForTest: () => 60_000 });
@@ -867,9 +870,10 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
       await expect(rbMgr.stop("bot_rb", rbExisting.id)).rejects.toThrow(/disk-full/);
       expect(detailOf(rbMgr, "bot_rb", rbExisting.id)).toMatchObject({ enabled: true, running: true });
       storeRef.saveRegistry = origSave;
+      await rbMgr.stopAll();
 
       // P1: persistAgent failure during finishOk + finally does NOT double-count, clobber lastStatus, or strand timer
-      const { manager: pErrMgr, logs: pErrLogs } = createSandbox({ scheduleDelayMsForTest: () => 500 });
+      const { manager: pErrMgr, logs: pErrLogs } = createSandbox({ scheduleDelayMsForTest: () => 60_000 });
       const pErrTrig = pErrMgr.add("bot_perr", { name: "perr", intervalSec: 60, source: NOOP_SRC });
       const pErrStore = (pErrMgr as unknown as { store: LocalTriggerStore }).store;
       const pErrOrigSave = pErrStore.saveRegistry.bind(pErrStore);
@@ -883,6 +887,7 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
       expect(afterErr).toMatchObject({ runCount: 1, lastStatus: "silent", running: true });
       expect(afterErr.nextRunAt).not.toBeNull();
       expect(pErrLogs.some((l) => l.level === "warn" && l.msg === "local_trigger_persist_failed")).toBe(true);
+      await pErrMgr.stopAll();
 
       // Store symlink rejection & bounds (P1-2, P2-10, P2-3)
       const store = new LocalTriggerStore(stateRootDir);
@@ -931,6 +936,7 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
       const tCnt = cntMgr.add("bot_cnt", { name: "c", intervalSec: 60, source: NOOP_SRC, start: true });
       await cntMgr.stop("bot_cnt", tCnt.id);
       expect(activeTransitions).toEqual([1, 0]);
+      await cntMgr.stopAll();
 
       // stopAll cancels queued test & rejects subsequent add/update/start/test with 503
       const pHold2 = manager.runScheduledTick("bot_edge", tHold.id);

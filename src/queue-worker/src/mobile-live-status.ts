@@ -59,7 +59,7 @@ export type MobileLiveStatusDependencies = {
   disableDevice: typeof queries.communityPushDevice.disablePushDevice
   clearLiveActivityPushToken: typeof queries.communityPushDevice.clearPushDeviceLiveActivityPushToken
   updateLiveActivityTokens: typeof queries.communityPushDevice.updatePushDeviceLiveActivityTokens
-  listOwnedBots: typeof queries.communityBot.listBotsForOwner
+  listOwnedBots: typeof queries.communityBot.listOwnedBotIdentities
   listVisibleAnchorScope: typeof queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser
   listOwnerBotTaskData: typeof queries.communityBotTask.listOwnerBotTaskData
   fetchOwnedBotRuntime: (
@@ -123,7 +123,7 @@ const defaultDependencies: MobileLiveStatusDependencies = {
     queries.communityPushDevice.clearPushDeviceLiveActivityPushToken(...args),
   updateLiveActivityTokens: (...args) =>
     queries.communityPushDevice.updatePushDeviceLiveActivityTokens(...args),
-  listOwnedBots: (...args) => queries.communityBot.listBotsForOwner(...args),
+  listOwnedBots: (...args) => queries.communityBot.listOwnedBotIdentities(...args),
   listVisibleAnchorScope: (...args) =>
     queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(...args),
   listOwnerBotTaskData: (...args) => queries.communityBotTask.listOwnerBotTaskData(...args),
