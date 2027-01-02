@@ -519,8 +519,15 @@ describe("Wrangler and Workers configuration", () => {
       for (const omitted of ["BLOG_WORKER", "EMAIL_WORKER", "ALOOK_PAGE_HOST", "DB", "CACHE_KV", "NEXT_CACHE_DO_QUEUE"]) {
         expect(staging).not.toContain(omitted)
       }
+      const prodVars = readTableEntries(prod, "[vars]")
+      expect(prodVars).toEqual([{ BLOG_DISCOVERY_REQUIRED: '"true"' }])
       const stagingVars = readTableEntries(staging, "[env.staging.vars]")
-      expect(stagingVars).toEqual([{ BLOG_DISCOVERY_REQUIRED: '"false"' }])
+      expect(stagingVars).toEqual([
+        {
+          BLOG_DISCOVERY_REQUIRED: '"false"',
+          ENVIRONMENT: '"staging"',
+        },
+      ])
       expect(readTableEntries(staging, "[env.staging.triggers]")).toEqual([
         { crons: "[]" },
       ])
