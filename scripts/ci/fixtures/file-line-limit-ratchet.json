@@ -5,11 +5,11 @@
   "maxLinesByFile": {
     "src/desktop/src-tauri/src/daemon_commands.rs": 2257,
     "src/desktop/src-tauri/src/daemon_coordinator.rs": 3214,
-    "src/desktop/src-tauri/src/desktop_network_monitor.rs": 1144,
+    "src/desktop/src-tauri/src/desktop_network_monitor.rs": 1130,
     "src/desktop/src-tauri/src/local_bridge.rs": 1412,
     "src/desktop/src-tauri/src/macos_app_install_core.rs": 1127,
     "src/desktop/src-tauri/src/managed_runtime.rs": 2264,
-    "src/desktop/src-tauri/src/native_telemetry.rs": 1174,
+    "src/desktop/src-tauri/src/native_telemetry.rs": 1146,
     "src/desktop/src-tauri/src/system_notifications.rs": 2495,
     "src/desktop/src-tauri/src/webview_recovery.rs": 2441,
     "src/shared/src/community/cli-contract.ts": 1288,

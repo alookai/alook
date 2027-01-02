@@ -15,6 +15,14 @@ pub enum WindowLifecycleEvent {
     NetworkChanged,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkChangeDisposition {
+    Emitted,
+    Suspended,
+    Debounced,
+    NoListener,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowLifecycleListenResult {
@@ -158,21 +166,26 @@ impl<T> WindowLifecycleCore<T> {
         &mut self,
         now: Instant,
         mut send: impl FnMut(&T, WindowLifecycleEvent) -> bool,
-    ) -> bool {
+    ) -> NetworkChangeDisposition {
         if self.is_suspended() {
             self.pending_network_changed = true;
-            return false;
+            return NetworkChangeDisposition::Suspended;
         }
         if self
             .last_network_changed_at
             .is_some_and(|prev| now.saturating_duration_since(prev) < NETWORK_CHANGE_DEBOUNCE)
         {
-            return false;
+            return NetworkChangeDisposition::Debounced;
         }
         self.last_network_changed_at = Some(now);
-        self.listeners
+        let delivered = self
+            .listeners
             .notify(|channel| send(channel, WindowLifecycleEvent::NetworkChanged));
-        true
+        if delivered {
+            NetworkChangeDisposition::Emitted
+        } else {
+            NetworkChangeDisposition::NoListener
+        }
     }
 }
 
@@ -204,26 +217,31 @@ pub fn record_lifecycle(app: &AppHandle, suspended: bool) {
     }
 }
 
-pub fn record_network_changed(app: &AppHandle) {
-    let emitted = app.try_state::<WindowLifecycleState>().is_some_and(|state| {
-        state.core.lock().ok().is_some_and(|mut core| {
-            core.record_network_changed_at(Instant::now(), |channel, event| {
-                channel.send(event).is_ok()
+pub fn record_network_changed(app: &AppHandle) -> NetworkChangeDisposition {
+    let disposition = app
+        .try_state::<WindowLifecycleState>()
+        .and_then(|state| {
+            state.core.lock().ok().map(|mut core| {
+                core.record_network_changed_at(Instant::now(), |channel, event| {
+                    channel.send(event).is_ok()
+                })
             })
         })
-    });
+        .unwrap_or(NetworkChangeDisposition::NoListener);
     #[cfg(desktop)]
-    if emitted {
+    if matches!(
+        disposition,
+        NetworkChangeDisposition::Emitted | NetworkChangeDisposition::NoListener
+    ) {
         crate::updater::trigger_wake_or_reconnect_check(app);
     }
-    #[cfg(not(desktop))]
-    let _ = emitted;
+    disposition
 }
 
-pub fn notify_network_changed() {
-    if let Some(app) = APP_HANDLE.get() {
-        record_network_changed(app);
-    }
+pub fn notify_network_changed() -> NetworkChangeDisposition {
+    APP_HANDLE
+        .get()
+        .map_or(NetworkChangeDisposition::NoListener, record_network_changed)
 }
 
 #[cfg(target_os = "ios")]
@@ -298,7 +316,10 @@ pub fn window_lifecycle_unlisten(
 
 #[cfg(test)]
 mod tests {
-    use super::{WindowLifecycleCore, WindowLifecycleEvent, NETWORK_CHANGE_DEBOUNCE};
+    use super::{
+        NetworkChangeDisposition, WindowLifecycleCore, WindowLifecycleEvent,
+        NETWORK_CHANGE_DEBOUNCE,
+    };
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::time::{Duration, Instant};
@@ -405,23 +426,29 @@ mod tests {
         core.listen(events.clone());
 
         let t0 = Instant::now();
-        assert!(core.record_network_changed_at(t0, |sink, event| {
-            sink.borrow_mut().push(event);
-            true
-        }));
+        assert_eq!(
+            core.record_network_changed_at(t0, |sink, event| {
+                sink.borrow_mut().push(event);
+                true
+            }),
+            NetworkChangeDisposition::Emitted
+        );
         assert_eq!(
             *events.borrow(),
             vec![WindowLifecycleEvent::NetworkChanged]
         );
 
         // Rapid duplicate within debounce window is suppressed.
-        assert!(!core.record_network_changed_at(
-            t0 + NETWORK_CHANGE_DEBOUNCE - Duration::from_millis(1),
-            |sink, event| {
-                sink.borrow_mut().push(event);
-                true
-            }
-        ));
+        assert_eq!(
+            core.record_network_changed_at(
+                t0 + NETWORK_CHANGE_DEBOUNCE - Duration::from_millis(1),
+                |sink, event| {
+                    sink.borrow_mut().push(event);
+                    true
+                }
+            ),
+            NetworkChangeDisposition::Debounced
+        );
         assert_eq!(events.borrow().len(), 1);
 
         // Network change while suspended (window or OS) is suppressed and preserves suspended state.
@@ -429,13 +456,16 @@ mod tests {
             sink.borrow_mut().push(event);
             true
         });
-        assert!(!core.record_network_changed_at(
-            t0 + NETWORK_CHANGE_DEBOUNCE,
-            |sink, event| {
-                sink.borrow_mut().push(event);
-                true
-            }
-        ));
+        assert_eq!(
+            core.record_network_changed_at(
+                t0 + NETWORK_CHANGE_DEBOUNCE,
+                |sink, event| {
+                    sink.borrow_mut().push(event);
+                    true
+                }
+            ),
+            NetworkChangeDisposition::Suspended
+        );
         let snapshot = core.listen(Rc::new(RefCell::new(Vec::new())));
         assert!(snapshot.suspended);
         assert_eq!(
@@ -462,23 +492,29 @@ mod tests {
             ]
         );
         // Post-resume bounce inside 500ms debounce window is suppressed.
-        assert!(!core.record_network_changed_at(
-            t_resume + NETWORK_CHANGE_DEBOUNCE - Duration::from_millis(1),
-            |sink, event| {
-                sink.borrow_mut().push(event);
-                true
-            }
-        ));
+        assert_eq!(
+            core.record_network_changed_at(
+                t_resume + NETWORK_CHANGE_DEBOUNCE - Duration::from_millis(1),
+                |sink, event| {
+                    sink.borrow_mut().push(event);
+                    true
+                }
+            ),
+            NetworkChangeDisposition::Debounced
+        );
         assert_eq!(resumed_events.borrow().len(), 2);
 
         // Once debounce elapses, subsequent foreground network_changed delivers normally.
-        assert!(core.record_network_changed_at(
-            t_resume + NETWORK_CHANGE_DEBOUNCE,
-            |sink, event| {
-                sink.borrow_mut().push(event);
-                true
-            }
-        ));
+        assert_eq!(
+            core.record_network_changed_at(
+                t_resume + NETWORK_CHANGE_DEBOUNCE,
+                |sink, event| {
+                    sink.borrow_mut().push(event);
+                    true
+                }
+            ),
+            NetworkChangeDisposition::Emitted
+        );
         assert_eq!(
             *resumed_events.borrow(),
             vec![
@@ -493,13 +529,16 @@ mod tests {
             sink.borrow_mut().push(event);
             true
         });
-        assert!(!core.record_network_changed_at(
-            t_resume + NETWORK_CHANGE_DEBOUNCE * 2,
-            |sink, event| {
-                sink.borrow_mut().push(event);
-                true
-            }
-        ));
+        assert_eq!(
+            core.record_network_changed_at(
+                t_resume + NETWORK_CHANGE_DEBOUNCE * 2,
+                |sink, event| {
+                    sink.borrow_mut().push(event);
+                    true
+                }
+            ),
+            NetworkChangeDisposition::Suspended
+        );
         assert!(core.is_suspended());
         assert_eq!(
             *resumed_events.borrow(),
@@ -524,14 +563,20 @@ mod tests {
             s.borrow_mut().push(e);
             true
         });
-        assert!(!mobile.record_network_changed_at(t0 + Duration::from_millis(10), |s, e| {
-            s.borrow_mut().push(e);
-            true
-        }));
-        assert!(!mobile.record_network_changed_at(t0 + Duration::from_millis(20), |s, e| {
-            s.borrow_mut().push(e);
-            true
-        }));
+        assert_eq!(
+            mobile.record_network_changed_at(t0 + Duration::from_millis(10), |s, e| {
+                s.borrow_mut().push(e);
+                true
+            }),
+            NetworkChangeDisposition::Suspended
+        );
+        assert_eq!(
+            mobile.record_network_changed_at(t0 + Duration::from_millis(20), |s, e| {
+                s.borrow_mut().push(e);
+                true
+            }),
+            NetworkChangeDisposition::Suspended
+        );
         // Redundant suspended event preserves latch.
         mobile.record_at(true, t0 + Duration::from_millis(30), |s, e| {
             s.borrow_mut().push(e);
@@ -566,10 +611,13 @@ mod tests {
             s.borrow_mut().push(e);
             true
         }));
-        assert!(!linux.record_network_changed_at(t0 + Duration::from_millis(15), |s, e| {
-            s.borrow_mut().push(e);
-            true
-        }));
+        assert_eq!(
+            linux.record_network_changed_at(t0 + Duration::from_millis(15), |s, e| {
+                s.borrow_mut().push(e);
+                true
+            }),
+            NetworkChangeDisposition::Suspended
+        );
         // OS unlock while window is still hidden keeps latch pending.
         assert_eq!(
             linux.record_os_transition_at(false, t0 + Duration::from_millis(25), |s, e| {
@@ -601,10 +649,13 @@ mod tests {
             s.borrow_mut().push(e);
             true
         });
-        assert!(!os_only.record_network_changed_at(t0 + Duration::from_millis(5), |s, e| {
-            s.borrow_mut().push(e);
-            true
-        }));
+        assert_eq!(
+            os_only.record_network_changed_at(t0 + Duration::from_millis(5), |s, e| {
+                s.borrow_mut().push(e);
+                true
+            }),
+            NetworkChangeDisposition::Suspended
+        );
         assert_eq!(
             os_only.record_os_transition_at(false, t0 + Duration::from_millis(50), |s, e| {
                 s.borrow_mut().push(e);
@@ -625,7 +676,10 @@ mod tests {
         let mut nav = WindowLifecycleCore::<Rc<RefCell<Vec<WindowLifecycleEvent>>>>::default();
         nav.listen(Rc::new(RefCell::new(Vec::new())));
         nav.record_at(true, t0, |_, _| true);
-        assert!(!nav.record_network_changed_at(t0 + Duration::from_millis(10), |_, _| true));
+        assert_eq!(
+            nav.record_network_changed_at(t0 + Duration::from_millis(10), |_, _| true),
+            NetworkChangeDisposition::Suspended
+        );
         nav.retire();
         let post_nav = Rc::new(RefCell::new(Vec::new()));
         nav.listen(post_nav.clone());
@@ -639,7 +693,10 @@ mod tests {
         let mut broken = WindowLifecycleCore::<u8>::default();
         broken.listen(1);
         broken.record_at(true, t0, |_, _| true);
-        assert!(!broken.record_network_changed_at(t0 + Duration::from_millis(10), |_, _| true));
+        assert_eq!(
+            broken.record_network_changed_at(t0 + Duration::from_millis(10), |_, _| true),
+            NetworkChangeDisposition::Suspended
+        );
         let mut seen = Vec::new();
         broken.record_at(false, t0 + Duration::from_millis(20), |_, e| {
             seen.push(e);
@@ -653,11 +710,17 @@ mod tests {
         let mut core = WindowLifecycleCore::<u8>::default();
         core.listen(1);
         let t0 = Instant::now();
-        assert!(core.record_network_changed_at(t0, |_, _| false));
-        assert!(core.record_network_changed_at(
-            t0 + NETWORK_CHANGE_DEBOUNCE,
-            |_, _| panic!("retired channel must not be called")
-        ));
+        assert_eq!(
+            core.record_network_changed_at(t0, |_, _| false),
+            NetworkChangeDisposition::NoListener
+        );
+        assert_eq!(
+            core.record_network_changed_at(
+                t0 + NETWORK_CHANGE_DEBOUNCE,
+                |_, _| panic!("retired channel must not be called")
+            ),
+            NetworkChangeDisposition::NoListener
+        );
     }
 
     #[test]

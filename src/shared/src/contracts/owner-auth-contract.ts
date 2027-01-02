@@ -10,17 +10,7 @@ import {
   deriveSpake2PasswordScalar,
   spake2FinishB,
 } from "./owner-auth-pake";
-import {
-  OWNER_AUTH_BOT_ATTEST_DOMAIN,
-  OwnerBotCertHostCommandSchema,
-  OwnerBotCertMachineFrameSchema,
-  OwnerDeviceRejectReasonSchema,
-  type OwnerBotCertChallengeHostCommand,
-  type OwnerBotCertHostCommand,
-  type OwnerBotCertInstallHostCommand,
-  type OwnerBotCertMachineFrame,
-  type OwnerBotCertRejectHostCommand,
-} from "./owner-bot-cert-contract";
+import { OwnerDeviceRejectReasonSchema } from "./owner-bot-cert-contract";
 export {
   OWNER_AUTH_BOT_ATTEST_DOMAIN,
   OwnerBotCertHostCommandSchema,
@@ -30,7 +20,7 @@ export {
   type OwnerBotCertInstallHostCommand,
   type OwnerBotCertMachineFrame,
   type OwnerBotCertRejectHostCommand,
-};
+} from "./owner-bot-cert-contract";
 
 export {
   OWNER_PAIR_CODE_RE,
@@ -47,69 +37,35 @@ export {
 } from "./owner-auth-pake";
 
 import {
-  OWNER_ALL_DELEGATABLE_SCOPES,
-  OWNER_AUTH_CAPABILITY_HEADER,
   OWNER_AUTH_CERT_DOMAIN,
   OWNER_AUTH_CLOCK_SKEW_MS,
   OWNER_AUTH_CTRL_DOMAIN,
   OWNER_AUTH_EPHEMERAL_MAX_TTL_MS,
-  OWNER_AUTH_ERROR_CODES,
-  OWNER_AUTH_MSG_DOMAIN,
-  OWNER_AUTH_RENEW_DOMAIN,
   OWNER_AUTH_REVOKE_DOMAIN,
-  OWNER_AUTH_SCOPES,
-  OWNER_BOT_CERT_CAPABILITY,
   OWNER_DEVICE_CERT_MAX_TTL_MS,
   OWNER_DEVICE_MAX_LIFETIME_MS,
   OWNER_ED25519_PUBKEY_RE,
   OWNER_ED25519_SIG_RE,
-  OWNER_KEY_ID_RE,
   OWNER_MESSAGE_AUTH_EMBED_KIND,
-  OWNER_MSG_SIG_CAPABILITY,
   OWNER_REVOCATION_MAX_TTL_MS,
-  OWNER_ROOT_ONLY_SCOPES,
-  OWNER_SIG_ENFORCED_CAPABILITY,
-  OWNER_SIG_VERIFY_CAPABILITY,
-  OWNER_UNVERIFIED_TAG,
-  OptionalOwnerAuthBodySchema,
-  OptionalOwnerAuthOnlySchema,
-  OwnerAuthEnvelopeSchema,
   OwnerCertAllowedScopesSchema,
   OwnerDeviceCertSchema,
   OwnerIdStr,
   OwnerKeyIdSchema,
   OwnerLabelStr,
-  OwnerMachineSecurityMetadataSchema,
-  OwnerMessageAuthEmbedSchema,
-  OwnerMessageAuthInputSchema,
   OwnerNonceStr,
   OwnerPubKeySchema,
-  OwnerRevocationListHostCommandSchema,
-  OwnerRevocationListSchema,
-  OwnerSecurityInventoryPutSchema,
-  OwnerSecurityInventorySchema,
   OwnerSigSchema,
   OwnerTimestampMsSchema,
-  communityOwnerSecurityChangedSchema,
-  extractMachineOwnerSecurity,
-  isBotMessageCertScopes,
   isScopeAllowedByCert,
-  unpackStoredBotProfileOwnerAuth,
-  type CommunityOwnerSecurityChanged,
-  type MachineBotReadyFields,
   type OwnerAuthEnvelope,
   type OwnerAuthErrorCode,
   type OwnerAuthScope,
-  type OwnerCertAllowedScopes,
   type OwnerDeviceCert,
-  type OwnerMachineSecurityMetadata,
   type OwnerMessageAuthEmbed,
-  type OwnerMessageAuthInput,
   type OwnerRevocationList,
-  type OwnerRevocationListHostCommand,
   type OwnerSecurityInventory,
   type OwnerTrustedDeviceSummary,
-  type StoredBotProfileOwnerAuth,
 } from "./owner-auth-envelope";
 export {
   OWNER_ALL_DELEGATABLE_SCOPES,
@@ -166,7 +122,7 @@ export {
   type OwnerRevocationListHostCommand,
   type OwnerSecurityInventory,
   type StoredBotProfileOwnerAuth,
-};
+} from "./owner-auth-envelope";
 
 const OWNER_AUTH_MAX_JSON_DEPTH = 32;
 const TimestampMsSchema = OwnerTimestampMsSchema;

@@ -234,12 +234,10 @@ function mergeDmSidechatTasks(
 
 const DmSidebarRow = memo(function DmSidebarRow({
   dm, active, activeDm, activeRouteParentChannelId, childThreads, unreadChildIds, isBlocked,
-  showInsetDivider, hideInsetDivider,
   onPickDm, onOpenSidechat, onTogglePinDm,
 }: {
   dm: DM; active: boolean; activeDm: string | null; activeRouteParentChannelId: string | null
   childThreads?: readonly ChannelRow[]; unreadChildIds?: ReadonlySet<string>; isBlocked: boolean
-  showInsetDivider?: boolean; hideInsetDivider?: boolean
   onPickDm: (id: string) => void; onOpenSidechat: (id: string) => void; onTogglePinDm?: (dm: DM) => void
 }) {
   const queryClient = useContext(QueryClientContext)
@@ -432,19 +430,12 @@ const DmSidebarRow = memo(function DmSidebarRow({
     )
   ) : null
 
-  const hideDivider = hideInsetDivider || (active && !isTasksExpanded)
-  const itemProps = {
-    "data-slot": "dm-sidebar-item",
-    "data-inset-divider": showInsetDivider ? "true" : undefined,
-    "data-hide-divider": showInsetDivider && hideDivider ? "true" : undefined,
-    className: cn(styles.item, "relative flex w-full flex-col"),
-  }
   const openInTab = useOptionalDesktopTabActions()?.openInTab
   const canOpenInTab = Boolean(openInTab)
   const canCreateChat = Boolean(isOwnedBot && dm.userId && queryClient)
   if (!onTogglePinDm && !canOpenInTab && !canCreateChat) {
     return (
-      <div {...itemProps}>
+      <div className="flex w-full flex-col">
         {rowHeader}
         {tasksFolder}
       </div>
@@ -452,7 +443,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
   }
 
   return (
-    <div {...itemProps}>
+    <div className="flex w-full flex-col">
       <ContextMenu>
         <ContextMenuTrigger
           onPointerEnter={activateMenu}
@@ -796,8 +787,6 @@ export const DmSidebar = memo(function DmSidebar({
                         childThreads={childThreadsByParent.get(d.id)}
                         unreadChildIds={unreadChildIdsByParent.get(d.id)}
                         isBlocked={d.kind !== "group_dm" && (blockedUserIds?.has(d.userId) ?? false)}
-                        showInsetDivider={virtualItem.index < dms.length - 1}
-                        hideInsetDivider={dms[virtualItem.index + 1]?.id === activeDm}
                         onPickDm={onPickDm}
                         onOpenSidechat={handleOpenSidechat}
                         onTogglePinDm={onTogglePinDm}

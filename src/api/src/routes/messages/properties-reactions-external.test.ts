@@ -27,29 +27,18 @@ vi.mock("../../services/resolve-ref", async () => {
 })
 
 const q = vi.hoisted(() => ({
-  session: {
-    getSessionWithUserByToken: vi.fn(),
-  },
-  communityMachine: {
-    findActiveAgentRunnerKeyByBearer: vi.fn(),
-  },
-  user: {
-    getUserInternal: vi.fn(),
-    getUsersByIds: vi.fn(async () => []),
-    getUsersByHandlesInternal: vi.fn(),
-  },
-  communityBot: {
-    getBotBinding: vi.fn(),
-  },
-  communityBotTask: {
-    appendBotTaskEvent: vi.fn(),
-  },
-  communityMember: {
-    listMemberUserIds: vi.fn(async () => ["human_1"]),
-    getMembersByUserIds: vi.fn(async () => []),
-  },
+  session: { getSessionWithUserByToken: vi.fn() },
+  communityMachine: { findActiveAgentRunnerKeyByBearer: vi.fn() },
+  user: { getUserInternal: vi.fn(), getUsersByIds: vi.fn(async () => []), getUsersByHandlesInternal: vi.fn() },
+  communityBot: { getBotBinding: vi.fn() },
+  communityBotTask: { appendBotTaskEvent: vi.fn() },
+  communityMember: { listMemberUserIds: vi.fn(async () => ["human_1"]), getMembersByUserIds: vi.fn(async () => []) },
   communityFriendship: {
-    checkFriendshipRelationsBatch: vi.fn(async () => ({ acceptedTargetIds: new Set<string>(), blockedTargetIds: new Set<string>(), usersById: new Map() })),
+    checkFriendshipRelationsBatch: vi.fn(async () => ({
+      acceptedTargetIds: new Set<string>(),
+      blockedTargetIds: new Set<string>(),
+      usersById: new Map(),
+    })),
   },
   communityChannel: {
     getChannel: vi.fn(),
@@ -59,14 +48,8 @@ const q = vi.hoisted(() => ({
     listChannelMemberIds: vi.fn(async () => ["human_1"]),
     filterChannelVisibleUserIds: vi.fn(),
   },
-  communityMessage: {
-    getMessage: vi.fn(),
-  },
-  communityReaction: {
-    listMessageReactions: vi.fn(),
-    addReaction: vi.fn(),
-    removeReaction: vi.fn(),
-  },
+  communityMessage: { getMessage: vi.fn() },
+  communityReaction: { listMessageReactions: vi.fn(), addReaction: vi.fn(), removeReaction: vi.fn() },
   communityMessageMark: {
     listMessageMarks: vi.fn(),
     setMessageMark: vi.fn(),
@@ -101,8 +84,13 @@ vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 import { app } from "../../app"
 
 const SECRET = "msg-props-test-secret"
+const ENC_KEY = "test-encryption-key-material"
+const MARK_TS = "2026-12-21T10:00:00.000Z"
+const MARK_PROP = { type: "mark", value: true } as const
+const FOLLOW_PROP = { type: "mark", value: true, follow: true } as const
+const waitTick = () => new Promise((resolve) => setTimeout(resolve, 10))
 
-async function encryptCredsForTest(secret: string, payload: unknown): Promise<string> {
+async function encryptCredsForTest(payload: unknown, secret = ENC_KEY): Promise<string> {
   const keyBytes = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(`alook:bot-webhook-secret:v1:${secret}`),
@@ -121,38 +109,111 @@ async function encryptCredsForTest(secret: string, payload: unknown): Promise<st
   return `v1:${toHex(iv)}:${toHex(ciphertext)}`
 }
 
-const req = createRouteRequester(app, SECRET, {
-  token: "tok_props",
-  makeEnv: () => makeApiEnv(SECRET, { overrides: { ENCRYPTION_KEY: "test-encryption-key-material" } }),
-})
+const MSG1 = "/api/community/messages/msg_1"
+const makeExtEnv = (overrides: Record<string, unknown> = {}) =>
+  makeApiEnv(SECRET, { overrides: { ENCRYPTION_KEY: ENC_KEY, ...overrides } })
+const makeMediaEnv = (get: R2Bucket["get"], overrides: Record<string, unknown> = {}) =>
+  makeExtEnv({ COMMUNITY_MEDIA: { get } as unknown as R2Bucket, ...overrides })
+
+const req = createRouteRequester(app, SECRET, { token: "tok_props", makeEnv: () => makeExtEnv() })
+
+function resetBaseMocks(userExtra: Record<string, unknown> = {}) {
+  vi.clearAllMocks()
+  q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession())
+  q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
+  q.user.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null, ...userExtra })
+  q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+  q.communityChannel.filterChannelVisibleUserIds.mockImplementation(
+    async (_db: unknown, _cid: unknown, ids: string[]) => new Set(ids),
+  )
+}
+
+const postExternalSend = (body: Record<string, unknown>, env?: ReturnType<typeof makeApiEnv>) =>
+  req.bot("POST", "/api/community/messages/external-send", env ? { env, body } : { body })
+
+function mockReplyRef(overrides: Record<string, unknown> = {}) {
+  q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
+    id: "ref_1", ownerUserId: "owner_1", botUserId: "bot_1", triggerId: "trig_1", platform: "telegram",
+    targetJson: JSON.stringify({ platform: "telegram", chatId: "999", messageId: "42" }),
+    expiresAtMs: Date.now() + 60_000, ...overrides,
+  })
+}
+
+function mockWebhookTrigger(overrides: Record<string, unknown> = {}) {
+  q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
+    id: "trig_1", enabled: true, outboundCredsEnc: null, ...overrides,
+  })
+}
+
+function mockSlackReply(
+  ref: string,
+  outboundCredsEnc: string,
+  opts: { target?: Record<string, unknown>, config?: Record<string, unknown>, delivery?: boolean } = {},
+) {
+  const { target = { platform: "slack", channel: "C123" }, config = {}, delivery = false } = opts
+  mockReplyRef({
+    ref, ownerUserId: "human_1", triggerId: "wh_sl_1", platform: "slack", targetJson: JSON.stringify(target),
+  })
+  mockWebhookTrigger({ id: "wh_sl_1", ownerUserId: "human_1", provider: "slack", config, outboundCredsEnc })
+  if (delivery) q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce({ inserted: true })
+}
+
+function mockBotAttachment(overrides: Record<string, unknown> = {}) {
+  q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
+    id: "att_bot_ok", uploaderId: "bot_1", r2Key: "attachments/sha256/botfile",
+    filename: "report.txt", contentType: "text/plain", size: 15, uploadScope: "bot", ...overrides,
+  })
+}
+
+function mockResolvedRef(
+  messageId = "msg_1",
+  channelOverrides: Record<string, unknown> = {},
+  extra: Record<string, unknown> = {},
+) {
+  const channel = {
+    id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null, ...channelOverrides,
+  }
+  mockResolveMessageRefForBot.mockResolvedValueOnce({ ok: true, channelId: channel.id, messageId, channel, ...extra })
+}
+
+function callResolveProps(
+  method: "PUT" | "DELETE",
+  env: ReturnType<typeof makeApiEnv>,
+  property: unknown,
+  opts: { channel?: string, seq?: number, extra?: Record<string, unknown> } = {},
+) {
+  const { channel = "/team#1234/general", seq = 1, extra = {} } = opts
+  return req.bot(method, "/api/community/messages/resolve/properties", {
+    env, body: { channel, seq, property, ...extra },
+  })
+}
+
+async function withFetchSpy<T>(
+  impl: ((...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>) | undefined,
+  fn: (spy: ReturnType<typeof vi.spyOn>) => Promise<T>,
+): Promise<T> {
+  const spy = vi.spyOn(globalThis, "fetch")
+  if (impl) spy.mockImplementation(impl)
+  try {
+    return await fn(spy)
+  } finally {
+    spy.mockRestore()
+  }
+}
 
 describe("community/messages marks, reactions, properties, and external-send routes", () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession())
-    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
-    q.user.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
-    q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
-    q.communityChannel.filterChannelVisibleUserIds.mockImplementation(
-      async (_db: unknown, _cid: unknown, ids: string[]) => new Set(ids),
-    )
-  })
+  beforeEach(() => resetBaseMocks())
 
   it("enforces bot 401 on GET /reactions and opaque 404 on PUT/DELETE /reactions/:emoji (RedTeam P1-3)", async () => {
-    const getRes = await req.bot("GET", "/api/community/messages/msg_1/reactions")
+    const getRes = await req.bot("GET", `${MSG1}/reactions`)
     expect(getRes.status).toBe(401)
-    await expect(getRes.json()).resolves.toEqual({
-      error: "human session required",
-      code: "human_session_required",
-    })
+    await expect(getRes.json()).resolves.toEqual({ error: "human session required", code: "human_session_required" })
 
-    const putRes = await req.bot("PUT", "/api/community/messages/msg_1/reactions/%F0%9F%91%8D", {
-      body: { message: "/srv#1234/ch#1" },
-    })
+    const putRes = await req.bot("PUT", `${MSG1}/reactions/%F0%9F%91%8D`, { body: { message: "/srv#1234/ch#1" } })
     expect(putRes.status).toBe(404)
     await expect(putRes.json()).resolves.toEqual({ error: "not found", code: "not_found" })
 
-    const delRes = await req.bot("DELETE", "/api/community/messages/msg_1/reactions/%F0%9F%91%8D")
+    const delRes = await req.bot("DELETE", `${MSG1}/reactions/%F0%9F%91%8D`)
     expect(delRes.status).toBe(404)
     await expect(delRes.json()).resolves.toEqual({ error: "not found", code: "not_found" })
   })
@@ -162,42 +223,31 @@ describe("community/messages marks, reactions, properties, and external-send rou
     q.communityChannel.getChannelType.mockResolvedValue("text")
     q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
     q.communityReaction.addReaction.mockImplementation(async (_db: unknown, args: { emoji: string }) => ({
-      messageId: "msg_1",
-      userId: "human_1",
-      emoji: args.emoji,
+      messageId: "msg_1", userId: "human_1", emoji: args.emoji,
     }))
     q.communityReaction.removeReaction.mockResolvedValue(true)
 
-    const putPercent = await req.human("PUT", "/api/community/messages/msg_1/reactions/%25")
+    const putPercent = await req.human("PUT", `${MSG1}/reactions/%25`)
     expect(putPercent.status).toBe(200)
     expect(q.communityReaction.addReaction).toHaveBeenCalledWith(expect.anything(), {
-      messageId: "msg_1",
-      userId: "human_1",
-      emoji: "%",
+      messageId: "msg_1", userId: "human_1", emoji: "%",
     })
 
-    const delPercent = await req.human("DELETE", "/api/community/messages/msg_1/reactions/%25")
+    const delPercent = await req.human("DELETE", `${MSG1}/reactions/%25`)
     expect(delPercent.status).toBe(204)
     expect(q.communityReaction.removeReaction).toHaveBeenCalledWith(expect.anything(), {
-      messageId: "msg_1",
-      userId: "human_1",
-      emoji: "%",
+      messageId: "msg_1", userId: "human_1", emoji: "%",
     })
 
-    const putDoubleEncoded = await req.human(
-      "PUT",
-      "/api/community/messages/msg_1/reactions/%25F0%259F%2591%258D",
-    )
+    const putDoubleEncoded = await req.human("PUT", `${MSG1}/reactions/%25F0%259F%2591%258D`)
     expect(putDoubleEncoded.status).toBe(200)
     expect(q.communityReaction.addReaction).toHaveBeenLastCalledWith(expect.anything(), {
-      messageId: "msg_1",
-      userId: "human_1",
-      emoji: "%F0%9F%91%8D",
+      messageId: "msg_1", userId: "human_1", emoji: "%F0%9F%91%8D",
     })
 
     for (const malformed of ["%E0%A4%A", "%"]) {
       for (const method of ["PUT", "DELETE"] as const) {
-        const badRes = await req.human(method, `/api/community/messages/msg_1/reactions/${malformed}`)
+        const badRes = await req.human(method, `${MSG1}/reactions/${malformed}`)
         expect(badRes.status).toBe(400)
         await expect(badRes.json()).resolves.toMatchObject({
           error: { code: "invalid_input", message: "invalid emoji", retryable: false },
@@ -207,222 +257,140 @@ describe("community/messages marks, reactions, properties, and external-send rou
   })
 
   it("rejects human with 403 before JSON parse on bot-only /properties and /external-send", async () => {
-    const propPut = await req.human("PUT", "/api/community/messages/msg_1/properties", {
-      headers: { "Content-Type": "application/json" },
-      rawBody: "{bad-json",
-    })
-    expect(propPut.status).toBe(403)
-
-    const propGet = await req.human("GET", "/api/community/messages/msg_1/properties")
-    expect(propGet.status).toBe(403)
-
-    const extSend = await req.human("POST", "/api/community/messages/external-send", {
-      headers: { "Content-Type": "application/json" },
-      rawBody: "{bad-json",
-    })
-    expect(extSend.status).toBe(403)
+    const badJson = { headers: { "Content-Type": "application/json" }, rawBody: "{bad-json" }
+    expect((await req.human("PUT", `${MSG1}/properties`, badJson)).status).toBe(403)
+    expect((await req.human("GET", `${MSG1}/properties`)).status).toBe(403)
+    expect((await req.human("POST", "/api/community/messages/external-send", badJson)).status).toBe(403)
   })
 
   it("decrypts ENCRYPTION_KEY credentials and dispatches Telegram reply on POST /messages/external-send", async () => {
-    const enc = await encryptCredsForTest("test-encryption-key-material", {
-      platform: "telegram",
-      botToken: "123456:TEST_TOKEN",
-    })
-    q.communityBotWebhook.getBotImReplyRef.mockResolvedValue({
-      id: "ref_1",
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      triggerId: "trig_1",
-      platform: "telegram",
-      targetJson: JSON.stringify({ platform: "telegram", chatId: "999", messageId: "42" }),
-      expiresAtMs: Date.now() + 60_000,
-    })
-    q.communityBotWebhook.getBotWebhookById.mockResolvedValue({ id: "trig_1", enabled: true, outboundCredsEnc: enc })
-    q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValue(undefined)
+    const enc = await encryptCredsForTest({ platform: "telegram", botToken: "123456:TEST_TOKEN" })
+    mockReplyRef()
+    mockWebhookTrigger({ outboundCredsEnc: enc })
+    q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce(undefined)
 
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      Response.json({ ok: true, result: { message_id: 77 } }),
+    await withFetchSpy(
+      async () => Response.json({ ok: true, result: { message_id: 77 } }),
+      async (fetchSpy) => {
+        const res = await postExternalSend({ externalRef: "ext_tg_ref_1", text: "Hello Telegram" })
+        expect(res.status).toBe(200)
+        await expect(res.json()).resolves.toMatchObject({ state: "sent", platform: "telegram" })
+        expect(fetchSpy).toHaveBeenCalledOnce()
+        expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
+          "api.telegram.org/bot123456%3ATEST_TOKEN/sendMessage",
+        )
+      },
     )
-    try {
-      const res = await req.bot("POST", "/api/community/messages/external-send", {
-        body: { externalRef: "ext_tg_ref_1", text: "Hello Telegram" },
-      })
-      expect(res.status).toBe(200)
-      await expect(res.json()).resolves.toMatchObject({ state: "sent", platform: "telegram" })
-      expect(fetchSpy).toHaveBeenCalledOnce()
-      expect(String(fetchSpy.mock.calls[0]?.[0])).toContain("api.telegram.org/bot123456%3ATEST_TOKEN/sendMessage")
-    } finally {
-      fetchSpy.mockRestore()
-    }
   })
 
   it("returns 410 for expired external reply ref and 409 for paused trigger", async () => {
-    q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
-      id: "ref_old",
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      triggerId: "trig_1",
-      platform: "telegram",
-      targetJson: "{}",
-      expiresAtMs: Date.now() - 1000,
-    })
-    const expiredRes = await req.bot("POST", "/api/community/messages/external-send", {
-      body: { externalRef: "ext_tg_ref_old", text: "hi" },
-    })
+    mockReplyRef({ id: "ref_old", targetJson: "{}", expiresAtMs: Date.now() - 1000 })
+    const expiredRes = await postExternalSend({ externalRef: "ext_tg_ref_old", text: "hi" })
     expect(expiredRes.status).toBe(410)
 
-    q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
-      id: "ref_paused",
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      triggerId: "trig_1",
-      platform: "telegram",
-      targetJson: "{}",
-      expiresAtMs: Date.now() + 60_000,
-    })
-    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({ id: "trig_1", enabled: false, outboundCredsEnc: null })
-    const pausedRes = await req.bot("POST", "/api/community/messages/external-send", {
-      body: { externalRef: "ext_tg_ref_paused", text: "hi" },
-    })
+    mockReplyRef({ id: "ref_paused", targetJson: "{}" })
+    mockWebhookTrigger({ enabled: false })
+    const pausedRes = await postExternalSend({ externalRef: "ext_tg_ref_paused", text: "hi" })
     expect(pausedRes.status).toBe(409)
   })
 
   it("enforces bot self-ownership and uploadScope='bot' on POST /messages/external-send attachments", async () => {
-    const enc = await encryptCredsForTest("test-encryption-key-material", {
-      platform: "telegram",
-      botToken: "123456:TEST_TOKEN",
-    })
+    const enc = await encryptCredsForTest({ platform: "telegram", botToken: "123456:TEST_TOKEN" })
     const setupReplyRef = () => {
-      q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
-        id: "ref_att",
-        ownerUserId: "owner_1",
-        botUserId: "bot_1",
-        triggerId: "trig_1",
-        platform: "telegram",
-        targetJson: JSON.stringify({ platform: "telegram", chatId: "999", messageId: "42" }),
-        expiresAtMs: Date.now() + 60_000,
-      })
-      q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
-        id: "trig_1",
-        enabled: true,
-        outboundCredsEnc: enc,
-      })
+      mockReplyRef({ id: "ref_att" })
+      mockWebhookTrigger({ outboundCredsEnc: enc })
     }
     const mediaMap = new Map<string, Uint8Array>([
       ["attachments/sha256/botfile", new TextEncoder().encode("safe bot report")],
       ["attachments/sha256/dmfile", new TextEncoder().encode("private owner secret")],
     ])
-    const env = makeApiEnv(SECRET, {
-      overrides: {
-        ENCRYPTION_KEY: "test-encryption-key-material",
-        COMMUNITY_MEDIA: {
-          get: vi.fn(async (key: string) => {
-            const bytes = mediaMap.get(key)
-            if (!bytes) return null
-            return {
-              arrayBuffer: async () => bytes.slice().buffer,
-              httpMetadata: { contentType: "text/plain" },
-            }
-          }),
-        } as unknown as R2Bucket,
+    const env = makeMediaEnv(vi.fn(async (key: string) => {
+      const bytes = mediaMap.get(key)
+      return bytes
+        ? { arrayBuffer: async () => bytes.slice().buffer, httpMetadata: { contentType: "text/plain" } }
+        : null
+    }) as unknown as R2Bucket["get"])
+
+    await withFetchSpy(
+      async () => Response.json({ ok: true, result: { message_id: 88 } }),
+      async (fetchSpy) => {
+        // 1:1 DM attachment readable by bot MUST NOT be forwarded outward (getBotAttachableAttachmentById returns null)
+        setupReplyRef()
+        q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce(null)
+        q.communityAttachment.getReadableAttachmentById.mockResolvedValueOnce({
+          id: "att_human_dm",
+          uploaderId: "owner_1",
+          r2Key: "attachments/sha256/dmfile",
+          filename: "taxes.txt",
+          contentType: "text/plain",
+          size: 20,
+          uploadScope: "human",
+        })
+        const humanDenied = await postExternalSend(
+          { externalRef: "ext_tg_ref_1", text: "here", attachments: ["att_human_dm"] },
+          env,
+        )
+        expect(humanDenied.status).toBe(403)
+        await expect(humanDenied.json()).resolves.toMatchObject({
+          code: "ATTACHMENT_FORWARD_FORBIDDEN",
+          hint: expect.stringContaining("1:1 DM attachments cannot be forwarded outward"),
+        })
+        expect(q.communityAttachment.getBotAttachableAttachmentById).toHaveBeenLastCalledWith(
+          expect.anything(),
+          "att_human_dm",
+          "bot_1",
+          { ownUploadScope: "bot" },
+        )
+        expect(q.communityAttachment.getReadableAttachmentById).not.toHaveBeenCalled()
+        expect(fetchSpy).not.toHaveBeenCalled()
+
+        // 'remote_clone' attachment is rejected even if returned
+        setupReplyRef()
+        mockBotAttachment({
+          id: "att_remote_clone",
+          r2Key: "attachments/sha256/dmfile",
+          filename: "secret.txt",
+          size: 20,
+          uploadScope: "remote_clone",
+        })
+        const remoteRes = await postExternalSend(
+          { externalRef: "ext_tg_ref_1", text: "leak", attachments: ["att_remote_clone"] },
+          env,
+        )
+        expect(remoteRes.status).toBe(403)
+        await expect(remoteRes.json()).resolves.toMatchObject({
+          code: "ATTACHMENT_FORWARD_FORBIDDEN",
+        })
+        expect(fetchSpy).not.toHaveBeenCalled()
+
+        // Server-channel human attachment (returned by getBotAttachableAttachmentById) succeeds
+        setupReplyRef()
+        q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce(undefined)
+        mockBotAttachment({
+          id: "att_server_human",
+          uploaderId: "owner_1",
+          filename: "channel-report.txt",
+          uploadScope: "human",
+        })
+        const serverAllowed = await postExternalSend(
+          { externalRef: "ext_tg_ref_1", text: "from server", attachments: ["att_server_human"] },
+          env,
+        )
+        expect(serverAllowed.status).toBe(200)
+
+        // Bot's own 'bot'-scoped attachment succeeds
+        setupReplyRef()
+        q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce(undefined)
+        mockBotAttachment()
+        const okRes = await postExternalSend(
+          { externalRef: "ext_tg_ref_1", text: "report", attachments: ["att_bot_ok"] },
+          env,
+        )
+        expect(okRes.status).toBe(200)
+        await expect(okRes.json()).resolves.toMatchObject({ state: "sent", attachmentCount: 1 })
+        expect(fetchSpy).toHaveBeenCalledTimes(2)
       },
-    })
-
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-      Response.json({ ok: true, result: { message_id: 88 } }),
     )
-    try {
-      // 1:1 DM attachment readable by bot MUST NOT be forwarded outward (getBotAttachableAttachmentById returns null)
-      setupReplyRef()
-      q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce(null)
-      q.communityAttachment.getReadableAttachmentById.mockResolvedValueOnce({
-        id: "att_human_dm",
-        uploaderId: "owner_1",
-        r2Key: "attachments/sha256/dmfile",
-        filename: "taxes.txt",
-        contentType: "text/plain",
-        size: 20,
-        uploadScope: "human",
-      })
-      const humanDenied = await req.bot("POST", "/api/community/messages/external-send", {
-        env,
-        body: { externalRef: "ext_tg_ref_1", text: "here", attachments: ["att_human_dm"] },
-      })
-      expect(humanDenied.status).toBe(403)
-      await expect(humanDenied.json()).resolves.toMatchObject({
-        code: "ATTACHMENT_FORWARD_FORBIDDEN",
-        hint: expect.stringContaining("1:1 DM attachments cannot be forwarded outward"),
-      })
-      expect(q.communityAttachment.getBotAttachableAttachmentById).toHaveBeenLastCalledWith(
-        expect.anything(),
-        "att_human_dm",
-        "bot_1",
-        { ownUploadScope: "bot" },
-      )
-      expect(q.communityAttachment.getReadableAttachmentById).not.toHaveBeenCalled()
-      expect(fetchSpy).not.toHaveBeenCalled()
-
-      // 'remote_clone' attachment is rejected even if returned
-      setupReplyRef()
-      q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
-        id: "att_remote_clone",
-        uploaderId: "bot_1",
-        r2Key: "attachments/sha256/dmfile",
-        filename: "secret.txt",
-        contentType: "text/plain",
-        size: 20,
-        uploadScope: "remote_clone",
-      })
-      const remoteRes = await req.bot("POST", "/api/community/messages/external-send", {
-        env,
-        body: { externalRef: "ext_tg_ref_1", text: "leak", attachments: ["att_remote_clone"] },
-      })
-      expect(remoteRes.status).toBe(403)
-      await expect(remoteRes.json()).resolves.toMatchObject({
-        code: "ATTACHMENT_FORWARD_FORBIDDEN",
-      })
-      expect(fetchSpy).not.toHaveBeenCalled()
-
-      // Server-channel human attachment (returned by getBotAttachableAttachmentById) succeeds
-      setupReplyRef()
-      q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce(undefined)
-      q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
-        id: "att_server_human",
-        uploaderId: "owner_1",
-        r2Key: "attachments/sha256/botfile",
-        filename: "channel-report.txt",
-        contentType: "text/plain",
-        size: 15,
-        uploadScope: "human",
-      })
-      const serverAllowed = await req.bot("POST", "/api/community/messages/external-send", {
-        env,
-        body: { externalRef: "ext_tg_ref_1", text: "from server", attachments: ["att_server_human"] },
-      })
-      expect(serverAllowed.status).toBe(200)
-
-      // Bot's own 'bot'-scoped attachment succeeds
-      setupReplyRef()
-      q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce(undefined)
-      q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
-        id: "att_bot_ok",
-        uploaderId: "bot_1",
-        r2Key: "attachments/sha256/botfile",
-        filename: "report.txt",
-        contentType: "text/plain",
-        size: 15,
-        uploadScope: "bot",
-      })
-      const okRes = await req.bot("POST", "/api/community/messages/external-send", {
-        env,
-        body: { externalRef: "ext_tg_ref_1", text: "report", attachments: ["att_bot_ok"] },
-      })
-      expect(okRes.status).toBe(200)
-      await expect(okRes.json()).resolves.toMatchObject({ state: "sent", attachmentCount: 1 })
-      expect(fetchSpy).toHaveBeenCalledTimes(2)
-    } finally {
-      fetchSpy.mockRestore()
-    }
   })
 })
 
@@ -433,10 +401,7 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
       if (init?.body) wsPayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>)
       return Response.json({ ok: true, sent: 1 })
     })
-    const env = makeApiEnv(SECRET, {
-      wsFetch,
-      overrides: { ENCRYPTION_KEY: "test-encryption-key-material" },
-    })
+    const env = makeApiEnv(SECRET, { wsFetch, overrides: { ENCRYPTION_KEY: ENC_KEY } })
     const followEvents = () =>
       wsPayloads.flatMap((payload) => {
         const event = (payload.event ?? payload) as Record<string, unknown>
@@ -445,12 +410,71 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     return { env, followEvents }
   }
 
+  function mockFollowMark(opts: {
+    messageId: string
+    seq: number
+    threadId: string
+    channelId?: string
+    channelType?: string
+    serverId?: string | null
+    archived?: number
+    secondMark?: Record<string, unknown> | null
+    hasFollows?: boolean[]
+    markId?: string
+    updatedAt?: string
+  }) {
+    const channelId = opts.channelId ?? "ch_1"
+    const channelType = opts.channelType ?? "text"
+    const serverId = opts.serverId !== undefined ? opts.serverId : "srv_1"
+    const archived = opts.archived ?? 0
+    const updatedAt = opts.updatedAt ?? MARK_TS
+    mockResolvedRef(opts.messageId, { id: channelId, type: channelType, serverId })
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce(null)
+    if (opts.secondMark !== undefined) {
+      q.communityMessageMark.getMessageMark.mockResolvedValueOnce(opts.secondMark)
+    } else if (archived === 0 && channelType !== "forum") {
+      q.communityMessageMark.getMessageMark.mockResolvedValueOnce({
+        id: opts.markId ?? "mk_1",
+        note: null,
+        following: true,
+        updatedAt,
+      })
+    }
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, updatedAt })
+    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([
+      { messageId: opts.messageId, channelId, seq: opts.seq, createdAt: updatedAt },
+    ])
+    for (const hasFollow of opts.hasFollows ?? [false, false]) {
+      q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(hasFollow)
+    }
+    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({
+      id: opts.threadId,
+      serverId,
+      archived,
+    })
+  }
+
+  function mockUnmark(opts: {
+    messageId: string
+    markId?: string
+    channelOverrides?: Record<string, unknown>
+    followingMarks?: Array<Record<string, unknown>>
+    hasFollows?: boolean[]
+    thread?: { id: string, serverId: string | null, archived: number }
+    postMark?: Record<string, unknown> | null
+  }) {
+    mockResolvedRef(opts.messageId, opts.channelOverrides)
+    q.communityMessageMark.unmarkMessage.mockResolvedValueOnce({ id: opts.markId ?? "mk_1", following: 1 })
+    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce(opts.followingMarks ?? [])
+    for (const hasFollow of opts.hasFollows ?? [false, false]) {
+      q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(hasFollow)
+    }
+    if (opts.thread) q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce(opts.thread)
+    if (opts.postMark !== undefined) q.communityMessageMark.getMessageMark.mockResolvedValueOnce(opts.postMark)
+  }
+
   beforeEach(() => {
-    vi.clearAllMocks()
-    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession())
-    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth())
-    q.user.getUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, ownerUserId: "owner_1", deletedAt: null })
-    q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+    resetBaseMocks({ ownerUserId: "owner_1" })
     q.communityMessageMark.listOtherBotMarks.mockResolvedValue(new Map())
     q.communityBotFollow.buildSetBotChannelFollowStatement.mockResolvedValue(undefined)
     q.communityBotFollow.buildClearBotChannelFollowStatement.mockResolvedValue(undefined)
@@ -461,9 +485,6 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
       image: null,
       avatarVersion: 0,
     })
-    q.communityChannel.filterChannelVisibleUserIds.mockImplementation(
-      async (_db: unknown, _cid: unknown, ids: string[]) => new Set(ids),
-    )
   })
 
   it("rejects malformed property payloads on PUT /messages/resolve/properties", async () => {
@@ -482,16 +503,8 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
       },
     ]
     for (const { property, expectedError, expectedCode } of cases) {
-      mockResolveMessageRefForBot.mockResolvedValueOnce({
-        ok: true,
-        channelId: "ch_1",
-        messageId: "msg_1",
-        channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
-      })
-      const res = await req.bot("PUT", "/api/community/messages/resolve/properties", {
-        env,
-        body: { channel: "/team#1234/general", seq: 1, property },
-      })
+      mockResolvedRef()
+      const res = await callResolveProps("PUT", env, property)
       expect(res.status).toBe(400)
       await expect(res.json()).resolves.toEqual({ error: expectedError, code: expectedCode })
     }
@@ -499,31 +512,18 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
 
   it("emits following on projected side thread and reuses single profile lookup across parent + thread", async () => {
     const { env, followEvents } = setupMarkEnv()
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "ch_1",
-      messageId: "msg_root",
-      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
-    })
-    q.communityMessageMark.getMessageMark
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: "mk_1", note: null, following: true, updatedAt: "2026-12-21T10:00:00.000Z" })
-    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, updatedAt: "2026-12-21T10:00:00.000Z" })
-    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([
-      { messageId: "msg_root", channelId: "ch_1", seq: 10, createdAt: "2026-12-21T10:00:00.000Z" },
-    ])
-    q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(false).mockResolvedValueOnce(false)
-    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({ id: "thr_1", serverId: "srv_1", archived: 0 })
+    mockFollowMark({ messageId: "msg_root", seq: 10, threadId: "thr_1" })
 
-    const res = await req.bot("PUT", "/api/community/messages/resolve/properties", {
-      env,
-      body: { channel: "/team#1234/general", seq: 10, property: { type: "mark", value: true, follow: true } },
-    })
+    const res = await callResolveProps("PUT", env, FOLLOW_PROP, { seq: 10 })
     expect(res.status).toBe(200)
     await vi.waitFor(() => {
       expect(followEvents().some((e) => e.channelId === "thr_1" && e.state === "following")).toBe(true)
     })
-    expect(q.communityChannel.filterChannelVisibleUserIds).toHaveBeenCalledWith(expect.anything(), "thr_1", ["bot_1", "owner_1"])
+    expect(q.communityChannel.filterChannelVisibleUserIds).toHaveBeenCalledWith(
+      expect.anything(),
+      "thr_1",
+      ["bot_1", "owner_1"],
+    )
     expect(q.communityBotFollow.getFollowingBotPublicProfile).toHaveBeenCalledTimes(1)
   })
 
@@ -532,116 +532,64 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     q.communityChannel.filterChannelVisibleUserIds.mockResolvedValue(new Set(["bot_1"]))
 
     // following -> owner excluded (e.g. non-member group_dm or allow_bot_in_private_without_owner)
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "gdm_other",
+    mockFollowMark({
       messageId: "op_other",
-      channel: { id: "gdm_other", type: "group_dm", serverId: null, parentChannelId: null, parentMessageId: null },
+      seq: 1,
+      channelId: "gdm_other",
+      channelType: "group_dm",
+      serverId: null,
+      threadId: "th_other",
+      markId: "mk_o",
+      hasFollows: [true, false],
     })
-    q.communityMessageMark.getMessageMark
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: "mk_o", note: null, following: true, updatedAt: "2026-12-21T10:00:00.000Z" })
-    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, updatedAt: "2026-12-21T10:00:00.000Z" })
-    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([
-      { messageId: "op_other", channelId: "gdm_other", seq: 1, createdAt: "2026-12-21T10:00:00.000Z" },
-    ])
-    q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
-    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({ id: "th_other", serverId: null, archived: 0 })
-
-    expect(
-      (await req.bot("PUT", "/api/community/messages/resolve/properties", {
-        env,
-        body: { channel: "/.group/gdm_other", seq: 1, property: { type: "mark", value: true, follow: true } },
-      })).status,
-    ).toBe(200)
+    expect((await callResolveProps("PUT", env, FOLLOW_PROP, { channel: "/.group/gdm_other" })).status).toBe(200)
 
     // unfollowed -> owner excluded
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "gdm_other",
+    mockUnmark({
       messageId: "op_other",
-      channel: { id: "gdm_other", type: "group_dm", serverId: null, parentChannelId: null, parentMessageId: null },
+      markId: "mk_o",
+      channelOverrides: { id: "gdm_other", type: "group_dm", serverId: null },
+      thread: { id: "th_other", serverId: null, archived: 0 },
     })
-    q.communityMessageMark.unmarkMessage.mockResolvedValueOnce({ id: "mk_o", following: 1 })
-    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([])
-    q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(false).mockResolvedValueOnce(false)
-    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({ id: "th_other", serverId: null, archived: 0 })
-
-    expect(
-      (await req.bot("DELETE", "/api/community/messages/resolve/properties", {
-        env,
-        body: { channel: "/.group/gdm_other", seq: 1, property: { type: "mark", value: true } },
-      })).status,
-    ).toBe(200)
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect((await callResolveProps("DELETE", env, MARK_PROP, { channel: "/.group/gdm_other" })).status).toBe(200)
+    await waitTick()
     expect(followEvents().some((e) => e.channelId === "th_other")).toBe(false)
   })
 
   it("aborts projected following or unfollowed on concurrent mark races, and skips archived threads", async () => {
     const { env, followEvents } = setupMarkEnv()
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "ch_1",
+    mockFollowMark({
       messageId: "msg_race",
-      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+      seq: 12,
+      threadId: "thr_race",
+      secondMark: null,
+      hasFollows: [true, false],
     })
-    q.communityMessageMark.getMessageMark.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
-    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, updatedAt: "2026-12-21T10:00:00.000Z" })
-    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([
-      { messageId: "msg_race", channelId: "ch_1", seq: 12, createdAt: "2026-12-21T10:00:00.000Z" },
-    ])
-    q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
-    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({ id: "thr_race", serverId: "srv_1", archived: 0 })
-
-    expect(
-      (await req.bot("PUT", "/api/community/messages/resolve/properties", {
-        env,
-        body: { channel: "/team#1234/general", seq: 12, property: { type: "mark", value: true, follow: true } },
-      })).status,
-    ).toBe(200)
+    expect((await callResolveProps("PUT", env, FOLLOW_PROP, { seq: 12 })).status).toBe(200)
 
     // Reverse race: lagging DELETE sees a newer concurrent PUT follow=true in getMessageMark -> must NOT emit stale unfollowed.
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "ch_1",
+    const revTs = "2026-12-21T10:01:00.000Z"
+    mockUnmark({
       messageId: "msg_rev_race",
-      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+      markId: "mk_rev",
+      followingMarks: [{ messageId: "msg_rev_race", channelId: "ch_1", seq: 13, createdAt: revTs }],
+      hasFollows: [true, false],
+      thread: { id: "thr_rev_race", serverId: "srv_1", archived: 0 },
+      postMark: { id: "mk_rev", note: null, following: true, updatedAt: revTs },
     })
-    q.communityMessageMark.unmarkMessage.mockResolvedValueOnce({ id: "mk_rev", following: 1 })
-    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([
-      { messageId: "msg_rev_race", channelId: "ch_1", seq: 13, createdAt: "2026-12-21T10:01:00.000Z" },
-    ])
-    q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
-    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({ id: "thr_rev_race", serverId: "srv_1", archived: 0 })
-    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_rev", note: null, following: true, updatedAt: "2026-12-21T10:01:00.000Z" })
-    expect(
-      (await req.bot("DELETE", "/api/community/messages/resolve/properties", {
-        env,
-        body: { channel: "/team#1234/general", seq: 13, property: { type: "mark", value: true } },
-      })).status,
-    ).toBe(200)
+    expect((await callResolveProps("DELETE", env, MARK_PROP, { seq: 13 })).status).toBe(200)
 
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "ch_1",
+    mockFollowMark({
       messageId: "msg_arch",
-      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+      seq: 11,
+      threadId: "thr_arch",
+      archived: 1,
+      hasFollows: [true],
+      updatedAt: "2026-12-21T10:02:00.000Z",
     })
-    q.communityMessageMark.getMessageMark.mockResolvedValueOnce(null)
-    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, updatedAt: "2026-12-21T10:02:00.000Z" })
-    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([
-      { messageId: "msg_arch", channelId: "ch_1", seq: 11, createdAt: "2026-12-21T10:02:00.000Z" },
-    ])
-    q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(true)
-    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({ id: "thr_arch", serverId: "srv_1", archived: 1 })
-    expect(
-      (await req.bot("PUT", "/api/community/messages/resolve/properties", {
-        env,
-        body: { channel: "/team#1234/general", seq: 11, property: { type: "mark", value: true, follow: true } },
-      })).status,
-    ).toBe(200)
+    expect((await callResolveProps("PUT", env, FOLLOW_PROP, { seq: 11 })).status).toBe(200)
 
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await waitTick()
     expect(followEvents()).toEqual([])
   })
 
@@ -649,92 +597,76 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     const { env, followEvents } = setupMarkEnv()
 
     // Parent unmark without direct thread follow -> emits unfollowed for thr_1.
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "ch_1",
+    mockUnmark({
       messageId: "msg_root",
-      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+      hasFollows: [true, false],
+      thread: { id: "thr_1", serverId: "srv_1", archived: 0 },
     })
-    q.communityMessageMark.unmarkMessage.mockResolvedValueOnce({ id: "mk_1", following: 1 })
-    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([])
-    q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
-    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({ id: "thr_1", serverId: "srv_1", archived: 0 })
-    expect(
-      (await req.bot("DELETE", "/api/community/messages/resolve/properties", {
-        env,
-        body: { channel: "/team#1234/general", seq: 10, property: { type: "mark", value: true } },
-      })).status,
-    ).toBe(200)
+    expect((await callResolveProps("DELETE", env, MARK_PROP, { seq: 10 })).status).toBe(200)
     await vi.waitFor(() => {
       expect(followEvents().some((e) => e.channelId === "thr_1" && e.state === "unfollowed")).toBe(true)
     })
 
     // Parent blocked=true (pausing follow) WITH direct thread follow -> suppresses thr_1 unfollowed.
     const countBefore = followEvents().length
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "ch_1",
-      messageId: "msg_root",
-      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+    mockResolvedRef("msg_root")
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({
+      id: "mk_1",
+      note: null,
+      following: true,
+      updatedAt: MARK_TS,
     })
-    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_1", note: null, following: true, updatedAt: "2026-12-21T10:00:00.000Z" })
-    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([{ id: "u_gus", name: "gus", discriminator: "1813", ownerUserId: null }])
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([
+      { id: "u_gus", name: "gus", discriminator: "1813", ownerUserId: null },
+    ])
     q.communityChannel.filterChannelVisibleUserIds.mockResolvedValueOnce(new Set(["u_gus"]))
-    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 0, blocked: 1, blockedBy: '["u_gus"]', updatedAt: "2026-12-21T10:01:00.000Z" })
+    q.communityMessageMark.markMessage.mockResolvedValueOnce({
+      following: 0,
+      blocked: 1,
+      blockedBy: '["u_gus"]',
+      updatedAt: "2026-12-21T10:01:00.000Z",
+    })
     q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([])
     q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({ id: "thr_1", serverId: "srv_1", archived: 0 })
-    expect(
-      (await req.bot("PUT", "/api/community/messages/resolve/properties", {
-        env,
-        body: { channel: "/team#1234/general", seq: 10, property: { type: "mark", value: true, blocked: true, blockedBy: ["@gus#1813"] } },
-      })).status,
-    ).toBe(200)
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({
+      id: "thr_1",
+      serverId: "srv_1",
+      archived: 0,
+    })
+    const blockedProp = { type: "mark", value: true, blocked: true, blockedBy: ["@gus#1813"] }
+    expect((await callResolveProps("PUT", env, blockedProp, { seq: 10 })).status).toBe(200)
+    await waitTick()
     expect(followEvents().slice(countBefore)).toEqual([])
   })
 
   it("suppresses direct thread unfollowed while parent message mark stays following, emits when cleared, and preserves forum opener routing", async () => {
     const { env, followEvents } = setupMarkEnv()
+    const threadCh = { id: "thr_1", type: "thread", parentChannelId: "ch_1", parentMessageId: "msg_root" }
 
     // Direct thread unmark suppressed when parent message mark still has following=true.
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "thr_1",
-      messageId: "msg_reply_1",
-      channel: { id: "thr_1", type: "thread", serverId: "srv_1", parentChannelId: "ch_1", parentMessageId: "msg_root" },
-    })
     q.communityChannel.getChannelType.mockResolvedValueOnce("text")
-    q.communityMessageMark.unmarkMessage.mockResolvedValueOnce({ id: "mk_reply", following: 1 })
-    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([])
-    q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(true)
-    q.communityMessageMark.getMessageMark.mockResolvedValueOnce({ id: "mk_root", note: null, following: true, updatedAt: "2026-12-21T10:00:00.000Z" })
-    expect(
-      (await req.bot("DELETE", "/api/community/messages/resolve/properties", {
-        env,
-        body: { channel: "/team#1234/general/#10", seq: 1, property: { type: "mark", value: true } },
-      })).status,
-    ).toBe(200)
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    mockUnmark({
+      messageId: "msg_reply_1",
+      markId: "mk_reply",
+      channelOverrides: threadCh,
+      hasFollows: [true],
+      postMark: { id: "mk_root", note: null, following: true, updatedAt: MARK_TS },
+    })
+    expect((await callResolveProps("DELETE", env, MARK_PROP, { channel: "/team#1234/general/#10" })).status).toBe(200)
+    await waitTick()
     expect(followEvents()).toEqual([])
 
     // Direct thread unmark emits unfollowed when parent message mark is not following.
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "thr_1",
-      messageId: "msg_reply_2",
-      channel: { id: "thr_1", type: "thread", serverId: "srv_1", parentChannelId: "ch_1", parentMessageId: "msg_root" },
-    })
     q.communityChannel.getChannelType.mockResolvedValueOnce("text")
-    q.communityMessageMark.unmarkMessage.mockResolvedValueOnce({ id: "mk_reply_2", following: 1 })
-    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([])
-    q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(true)
-    q.communityMessageMark.getMessageMark.mockResolvedValueOnce(null)
+    mockUnmark({
+      messageId: "msg_reply_2",
+      markId: "mk_reply_2",
+      channelOverrides: threadCh,
+      hasFollows: [true],
+      postMark: null,
+    })
     expect(
-      (await req.bot("DELETE", "/api/community/messages/resolve/properties", {
-        env,
-        body: { channel: "/team#1234/general/#10", seq: 2, property: { type: "mark", value: true } },
-      })).status,
+      (await callResolveProps("DELETE", env, MARK_PROP, { channel: "/team#1234/general/#10", seq: 2 })).status,
     ).toBe(200)
     await vi.waitFor(() => {
       expect(followEvents().some((e) => e.channelId === "thr_1" && e.state === "unfollowed")).toBe(true)
@@ -742,24 +674,17 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
 
     // Forum opener mark+follow routes directly to forum post channel without duplicate projected events.
     const beforeForum = followEvents().length
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "ch_forum",
+    mockFollowMark({
       messageId: "msg_forum_op",
-      channel: { id: "ch_forum", type: "forum", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+      seq: 5,
+      channelId: "ch_forum",
+      channelType: "forum",
+      threadId: "post_1",
+      hasFollows: [false],
+      updatedAt: "2026-12-21T10:05:00.000Z",
     })
-    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({ id: "post_1", serverId: "srv_1", archived: 0 })
-    q.communityMessageMark.getMessageMark.mockResolvedValueOnce(null)
-    q.communityMessageMark.markMessage.mockResolvedValueOnce({ following: 1, updatedAt: "2026-12-21T10:05:00.000Z" })
-    q.communityMessageMark.listFollowingMarksForUserInChannel.mockResolvedValueOnce([
-      { messageId: "msg_forum_op", channelId: "ch_forum", seq: 5, createdAt: "2026-12-21T10:05:00.000Z" },
-    ])
-    q.communityBotFollow.hasBotChannelFollow.mockResolvedValueOnce(false)
     expect(
-      (await req.bot("PUT", "/api/community/messages/resolve/properties", {
-        env,
-        body: { channel: "/team#1234/ideas", seq: 5, property: { type: "mark", value: true, follow: true } },
-      })).status,
+      (await callResolveProps("PUT", env, FOLLOW_PROP, { channel: "/team#1234/ideas", seq: 5 })).status,
     ).toBe(200)
     await vi.waitFor(() => {
       expect(followEvents().slice(beforeForum)).toHaveLength(1)
@@ -779,46 +704,39 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
       sendFeishuAttachments({}, "trig_1", "cn", "app_1", "sec_1", { platform: "feishu", chatId: "oc_1" }, text, atts, fetchImpl)
 
     // 1. /external-send: Index 0 fails 403 slowly while Index 1 fails 502 quickly -> Index 0's 403 wins
-    const credsEnc = await encryptCredsForTest("test-encryption-key-material", { platform: "slack", botToken: "xoxb-test" })
-    q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
-      ref: "ext_sl_ref_1", ownerUserId: "human_1", triggerId: "wh_sl_1", platform: "slack",
-      targetJson: JSON.stringify({ platform: "slack", channel: "C123" }), expiresAtMs: Date.now() + 60_000,
-    })
-    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
-      id: "wh_sl_1", ownerUserId: "human_1", enabled: true, provider: "slack", config: {}, outboundCredsEnc: credsEnc,
-    })
-    q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce({ inserted: true })
+    const credsEnc = await encryptCredsForTest({ platform: "slack", botToken: "xoxb-test" })
+    mockSlackReply("ext_sl_ref_1", credsEnc, { delivery: true })
     q.communityAttachment.getBotAttachableAttachmentById.mockImplementation(async (_db: unknown, id: string) => {
       await delay(id === "att_0" ? 30 : 5)
       if (id === "att_0") return null
       return { id, r2Key: `r2/${id}`, filename: `${id}.txt`, contentType: "text/plain", size: 4, uploadScope: "bot" }
     })
-    const errEnv = makeApiEnv(SECRET, {
-      overrides: { ENCRYPTION_KEY: "test-encryption-key-material", COMMUNITY_MEDIA: { get: async () => null } as unknown as R2Bucket },
-    })
-    const errRes = await req.bot("POST", "/api/community/messages/external-send", {
-      env: errEnv,
-      body: { externalRef: "ext_sl_ref_1", text: "hi", attachments: ["att_0", "att_1"] },
-    })
+    const errEnv = makeMediaEnv((async () => null) as unknown as R2Bucket["get"])
+    const errRes = await postExternalSend(
+      { externalRef: "ext_sl_ref_1", text: "hi", attachments: ["att_0", "att_1"] },
+      errEnv,
+    )
     expect(errRes.status).toBe(403)
     expect(await errRes.json()).toMatchObject({ code: "ATTACHMENT_FORWARD_FORBIDDEN" })
 
     // 2. Slack multi-attachment upload order + out-of-order failure precedence + transfer/scope/throw error branches
+    const threeAtts = [makeAtt("a.txt"), makeAtt("b.txt"), makeAtt("c.txt")]
+    const formFilename = (init?: RequestInit) => new URLSearchParams(String(init?.body ?? "")).get("filename") ?? ""
     const slackUploadOrder: string[] = []
     let slackActive = 0
     let slackPeak = 0
-    const slackOk = await callSlack([makeAtt("a.txt"), makeAtt("b.txt"), makeAtt("c.txt")], vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const slackOk = await callSlack(threeAtts, vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const s = String(url)
       if (s.includes("getUploadURLExternal")) {
         slackActive += 1
         slackPeak = Math.max(slackPeak, slackActive)
-        const name = new URLSearchParams(String(init?.body ?? "")).get("filename") ?? ""
+        const name = formFilename(init)
         await delay(name === "a.txt" ? 30 : name === "b.txt" ? 15 : 5)
         slackActive -= 1
         return Response.json({ ok: true, upload_url: `https://files.slack.com/${name}`, file_id: `F_${name}` })
       }
       if (s.includes("files.slack.com/")) return new Response("ok", { status: 200 })
-      const files = (JSON.parse(String(init?.body ?? "{}")) as { files: Array<{ id: string; title: string }> }).files
+      const files = (JSON.parse(String(init?.body ?? "{}")) as { files: Array<{ id: string, title: string }> }).files
       slackUploadOrder.push(...files.map((f) => f.title))
       return Response.json({ ok: true, files })
     }) as unknown as typeof fetch)
@@ -827,12 +745,12 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     expect(slackUploadOrder).toEqual(["a.txt", "b.txt", "c.txt"])
 
     let completeCalled = false
-    const slackFailRes = await callSlack([makeAtt("a.txt"), makeAtt("b.txt"), makeAtt("c.txt")], vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const slackFailRes = await callSlack(threeAtts, vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       if (String(url).includes("completeUploadExternal")) {
         completeCalled = true
         return Response.json({ ok: true })
       }
-      const name = new URLSearchParams(String(init?.body ?? "")).get("filename") ?? ""
+      const name = formFilename(init)
       await delay(name === "a.txt" ? 30 : 5)
       return Response.json({ ok: false, error: name === "a.txt" ? "missing_scope" : "err_1" })
     }) as unknown as typeof fetch)
@@ -840,55 +758,53 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     expect(completeCalled).toBe(false)
 
     // Slack upload_url transfer non-ok + fetch throw: attachment-only fails, text + failed file falls back to chat.postMessage
-    expect(await callSlack([makeAtt("x.txt")], vi.fn(async (url: string | URL | Request) =>
-      String(url).includes("getUploadURLExternal")
-        ? Response.json({ ok: true, upload_url: "https://files.slack.com/x", file_id: "F_x" })
-        : new Response("fail", { status: 500 }),
-    ) as unknown as typeof fetch, "")).toEqual({ ok: false, error: "Slack upload_url transfer failed (500)" })
+    const slackTransferFailFetch = (allowPostMessage = false) =>
+      vi.fn(async (url: string | URL | Request) => {
+        const s = String(url)
+        if (s.includes("getUploadURLExternal")) {
+          return Response.json({ ok: true, upload_url: "https://files.slack.com/x", file_id: "F_x" })
+        }
+        if (allowPostMessage && s.includes("chat.postMessage")) {
+          return Response.json({ ok: true, ts: "1700.fallback" })
+        }
+        return new Response("fail", { status: 500 })
+      }) as unknown as typeof fetch
+    expect(await callSlack([makeAtt("x.txt")], slackTransferFailFetch(), ""))
+      .toEqual({ ok: false, error: "Slack upload_url transfer failed (500)" })
     const slackThrowFetch = vi.fn(async () => {
       throw new Error("slack net down")
     }) as unknown as typeof fetch
-    expect(await callSlack([makeAtt("x.txt")], slackThrowFetch, "")).toEqual({
-      ok: false,
-      error: "slack net down",
-    })
-    const slackFallbackFetch = vi.fn(async (url: string | URL | Request) => {
-      const s = String(url)
-      if (s.includes("getUploadURLExternal")) {
-        return Response.json({
-          ok: true,
-          upload_url: "https://files.slack.com/x",
-          file_id: "F_x",
-        })
-      }
-      if (s.includes("chat.postMessage")) {
-        return Response.json({ ok: true, ts: "1700.fallback" })
-      }
-      return new Response("fail", { status: 500 })
-    }) as unknown as typeof fetch
-    expect(await callSlack([makeAtt("x.txt")], slackFallbackFetch, "ordered")).toEqual({
+    expect(await callSlack([makeAtt("x.txt")], slackThrowFetch, "")).toEqual({ ok: false, error: "slack net down" })
+    expect(await callSlack([makeAtt("x.txt")], slackTransferFailFetch(true), "ordered")).toEqual({
       ok: true,
       messageId: "1700.fallback",
       attachmentCount: 0,
       failedAttachments: [
-        {
-          index: 0,
-          filename: "x.txt",
-          code: "upload_failed",
-          reason: "Slack upload_url transfer failed (500)",
-        },
+        { index: 0, filename: "x.txt", code: "upload_failed", reason: "Slack upload_url transfer failed (500)" },
       ],
     })
 
     // 3. Feishu pipelined upload (image + opus + mp4 + file types), mid-pipeline cancel, send fail & throw
+    const feishuFetch = (token: string, handler: (url: string, init?: RequestInit) => Promise<Response>) =>
+      vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        const s = String(url)
+        if (s.includes("tenant_access_token")) {
+          return Response.json({ code: 0, tenant_access_token: token, expire: 7200 })
+        }
+        return handler(s, init)
+      }) as unknown as typeof fetch
+
     const feishuSent: string[] = []
     let fsActive = 0
     let fsPeak = 0
     const feishuOk = await callFeishu(
-      [makeAtt("pic.png", "image/png"), makeAtt("voice.opus", "audio/ogg"), makeAtt("clip.mp4", "video/mp4"), makeAtt("doc.txt", "text/plain")],
-      vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-        const s = String(url)
-        if (s.includes("tenant_access_token")) return Response.json({ code: 0, tenant_access_token: "t_1", expire: 7200 })
+      [
+        makeAtt("pic.png", "image/png"),
+        makeAtt("voice.opus", "audio/ogg"),
+        makeAtt("clip.mp4", "video/mp4"),
+        makeAtt("doc.txt", "text/plain"),
+      ],
+      feishuFetch("t_1", async (s, init) => {
         if (s.includes("/im/v1/images") || s.includes("/im/v1/files")) {
           fsActive += 1
           fsPeak = Math.max(fsPeak, fsActive)
@@ -902,7 +818,7 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
         const inner = JSON.parse(parsed.content) as { text?: string; file_key?: string; image_key?: string }
         feishuSent.push(`${parsed.msg_type}:${inner.text ?? inner.image_key ?? inner.file_key}`)
         return Response.json({ code: 0, data: { message_id: `om_${feishuSent.length}` } })
-      }) as unknown as typeof fetch,
+      }),
     )
     expect(feishuOk).toEqual({ ok: true, messageId: "om_5" })
     expect(fsPeak).toBeGreaterThan(1)
@@ -912,14 +828,13 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     const fsUploaded: string[] = []
     const fsFailRes = await callFeishu(
       ["f0.txt", "f1.txt", "f2.txt", "f3.txt", "f4.txt", "f5.txt"].map((n) => makeAtt(n)),
-      vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-        if (String(url).includes("tenant_access_token")) return Response.json({ code: 0, tenant_access_token: "t_2", expire: 7200 })
+      feishuFetch("t_2", async (_s, init) => {
         const name = String((init?.body as FormData).get("file_name") ?? "")
         fsUploaded.push(name)
         if (name === "f0.txt") return Response.json({ code: 99991672, msg: "f0 forbidden" }, { status: 403 })
         await delay(25)
         return Response.json({ code: 0, data: { file_key: `fk_${name}` } })
-      }) as unknown as typeof fetch,
+      }),
       "",
     )
     expect(fsFailRes).toEqual({ ok: false, error: "f0 forbidden" })
@@ -927,111 +842,54 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     expect(fsUploaded).not.toContain("f5.txt")
 
     // Feishu upload throw + send failure + send throw
-    expect(await callFeishu([makeAtt("t.txt")], vi.fn(async (url: string | URL | Request) => {
-      if (String(url).includes("tenant_access_token")) return Response.json({ code: 0, tenant_access_token: "t_3", expire: 7200 })
+    expect(await callFeishu([makeAtt("t.txt")], feishuFetch("t_3", async () => {
       throw new Error("feishu upload net err")
-    }) as unknown as typeof fetch, "")).toEqual({ ok: false, error: "feishu upload net err" })
+    }), "")).toEqual({ ok: false, error: "feishu upload net err" })
 
-    expect(await callFeishu([makeAtt("s.txt")], vi.fn(async (url: string | URL | Request) => {
-      const s = String(url)
-      if (s.includes("tenant_access_token")) return Response.json({ code: 0, tenant_access_token: "t_4", expire: 7200 })
+    expect(await callFeishu([makeAtt("s.txt")], feishuFetch("t_4", async (s) => {
       if (s.includes("/im/v1/files")) return Response.json({ code: 0, data: { file_key: "fk_s" } })
       throw new Error("feishu send net err")
-    }) as unknown as typeof fetch, "")).toEqual({ ok: false, error: "feishu send net err" })
+    }), "")).toEqual({ ok: false, error: "feishu send net err" })
 
-    expect(await callFeishu([makeAtt("s2.txt")], vi.fn(async (url: string | URL | Request) => {
-      const s = String(url)
-      if (s.includes("tenant_access_token")) return Response.json({ code: 0, tenant_access_token: "t_5", expire: 7200 })
+    expect(await callFeishu([makeAtt("s2.txt")], feishuFetch("t_5", async (s) => {
       if (s.includes("/im/v1/files")) return Response.json({ code: 0, data: { file_key: "fk_s2" } })
       return Response.json({ code: 400, msg: "send rejected" }, { status: 400 })
-    }) as unknown as typeof fetch, "")).toEqual({ ok: false, error: "send rejected" })
+    }), "")).toEqual({ ok: false, error: "send rejected" })
   })
 
   it("blocks /external-send with 403 when target sender is no longer allowed by trigger access policy", async () => {
-    const credsEnc = await encryptCredsForTest("test-encryption-key-material", {
-      platform: "slack",
-      botToken: "xoxb-test",
-    })
-    q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
-      ref: "ext_sl_revoked",
-      ownerUserId: "human_1",
-      triggerId: "wh_sl_1",
-      platform: "slack",
-      targetJson: JSON.stringify({
-        platform: "slack",
-        channel: "D123",
-        senderId: "U_REVOKED",
-        senderUsername: "revoked_user",
-      }),
-      expiresAtMs: Date.now() + 60_000,
-    })
-    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
-      id: "wh_sl_1",
-      ownerUserId: "human_1",
-      enabled: true,
-      provider: "slack",
+    const credsEnc = await encryptCredsForTest({ platform: "slack", botToken: "xoxb-test" })
+    mockSlackReply("ext_sl_revoked", credsEnc, {
+      target: { platform: "slack", channel: "D123", senderId: "U_REVOKED", senderUsername: "revoked_user" },
       config: { accessPolicy: "allowlist", allowedSenders: ["U_OWNER"], requireMentionInGroups: true },
-      outboundCredsEnc: credsEnc,
     })
-    const fetchSpy = vi.spyOn(globalThis, "fetch")
-    try {
-      const env = makeApiEnv(SECRET, { overrides: { ENCRYPTION_KEY: "test-encryption-key-material" } })
-      const res = await req.bot("POST", "/api/community/messages/external-send", {
-        env,
-        body: { externalRef: "ext_sl_revoked", text: "sensitive reply" },
-      })
+    await withFetchSpy(undefined, async (fetchSpy) => {
+      const res = await postExternalSend({ externalRef: "ext_sl_revoked", text: "sensitive reply" }, makeExtEnv())
       expect(res.status).toBe(403)
       await expect(res.json()).resolves.toMatchObject({
         error: "IM recipient is no longer allowed by access policy",
       })
       expect(fetchSpy).not.toHaveBeenCalled()
-    } finally {
-      fetchSpy.mockRestore()
-    }
+    })
   })
 
   it("returns 200 with actual attachmentCount, redacted failedAttachments, lastError summary, and 0-PII WAE telemetry on partial /external-send", async () => {
-    const credsEnc = await encryptCredsForTest("test-encryption-key-material", {
-      platform: "slack",
-      botToken: "xoxb-secret-token-999",
-    })
-    const waePoints: Array<{ blobs?: string[]; doubles?: number[] }> = []
-    const env = makeApiEnv(SECRET, {
-      overrides: {
-        ENCRYPTION_KEY: "test-encryption-key-material",
+    const credsEnc = await encryptCredsForTest({ platform: "slack", botToken: "xoxb-secret-token-999" })
+    const waePoints: Array<{ blobs?: string[], doubles?: number[] }> = []
+    const env = makeMediaEnv(
+      (async (key: string) => ({
+        arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+        httpMetadata: { contentType: key.endsWith("att_a") ? "text/plain" : "application/pdf" },
+      })) as unknown as R2Bucket["get"],
+      {
         ANALYTICS: {
-          writeDataPoint: (point: { blobs?: string[]; doubles?: number[] }) => {
+          writeDataPoint: (point: { blobs?: string[], doubles?: number[] }) => {
             waePoints.push(point)
           },
         } as unknown as AnalyticsEngineDataset,
-        COMMUNITY_MEDIA: {
-          get: async (key: string) => ({
-            arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
-            httpMetadata: { contentType: key.endsWith("att_a") ? "text/plain" : "application/pdf" },
-          }),
-        } as unknown as R2Bucket,
       },
-    })
-
-    const mockRefAndTrigger = () => {
-      q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
-        ref: "ext_sl_partial",
-        ownerUserId: "human_1",
-        triggerId: "wh_sl_1",
-        platform: "slack",
-        targetJson: JSON.stringify({ platform: "slack", channel: "C123" }),
-        expiresAtMs: Date.now() + 60_000,
-      })
-      q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
-        id: "wh_sl_1",
-        ownerUserId: "human_1",
-        enabled: true,
-        provider: "slack",
-        config: {},
-        outboundCredsEnc: credsEnc,
-      })
-      q.communityBotWebhook.createBotWebhookDelivery.mockResolvedValueOnce({ inserted: true })
-    }
+    )
+    const mockRefAndTrigger = () => mockSlackReply("ext_sl_partial", credsEnc, { delivery: true })
 
     q.communityAttachment.getBotAttachableAttachmentById.mockImplementation(async (_db: unknown, id: string) => ({
       id,
@@ -1044,7 +902,7 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
 
     // 1. Partial delivery -> 200, attachmentCount: 1, failedAttachments, lastError summary, 0-PII telemetry
     mockRefAndTrigger()
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+    await withFetchSpy(
       async (input: string | URL | Request, init?: RequestInit) => {
         const s = String(input)
         if (s.includes("getUploadURLExternal")) {
@@ -1055,107 +913,101 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
         if (s.includes("files.slack.com/")) return new Response("ok", { status: 200 })
         return Response.json({ ok: true, files: [{ id: "F_ok" }] })
       },
+      async (fetchSpy) => {
+        const res = await postExternalSend(
+          { externalRef: "ext_sl_partial", text: "Partial body", attachments: ["att_a", "att_b"] },
+          env,
+        )
+        expect(res.status).toBe(200)
+        const json = (await res.json()) as Record<string, unknown>
+        expect(json).toEqual({
+          state: "sent",
+          externalRef: "ext_sl_partial",
+          platform: "slack",
+          messageId: "F_ok",
+          attachmentCount: 1,
+          failedAttachments: [
+            {
+              index: 1,
+              filename: "big.pdf",
+              code: "file_too_large",
+              reason: "Slack files.getUploadURLExternal failed: file_too_large",
+            },
+          ],
+        })
+        expect(q.communityBotWebhook.createBotWebhookDelivery).toHaveBeenLastCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            status: "dispatched",
+            lastError: "partial_attachments_failed: 1/2",
+          }),
+        )
+        // Verify 0-PII telemetry: im.external_send (attachments_partial) + im.external_send_attachment (file_too_large)
+        const serialized = JSON.stringify(waePoints)
+        expect(serialized).toContain("im.external_send")
+        expect(serialized).toContain("attachments_partial")
+        expect(serialized).toContain("im.external_send_attachment")
+        expect(serialized).toContain("file_too_large")
+        expect(serialized).not.toContain("big.pdf")
+        expect(serialized).not.toContain("xoxb-secret-token-999")
+        expect(serialized).not.toContain("Partial body")
+
+        // 2. Total failure (0-text + all attachments fail) -> 502 + im.external_send error telemetry
+        waePoints.length = 0
+        mockRefAndTrigger()
+        fetchSpy.mockImplementation(async () => Response.json({ ok: false, error: "missing_scope" }))
+        const failRes = await postExternalSend(
+          { externalRef: "ext_sl_partial", text: "", attachments: ["att_b"] },
+          env,
+        )
+        expect(failRes.status).toBe(502)
+        const failSerialized = JSON.stringify(waePoints)
+        expect(failSerialized).toContain("im.external_send")
+        expect(failSerialized).toContain("attachments_failed")
+        expect(failSerialized).toContain("missing_scope")
+
+        // 3. Non-fatal all-attachments-failed with 0 text -> all_attachments_failed telemetry code
+        waePoints.length = 0
+        mockRefAndTrigger()
+        fetchSpy.mockImplementation(async () => Response.json({ ok: false, error: "file_too_large" }))
+        const allFailRes = await postExternalSend(
+          { externalRef: "ext_sl_partial", text: "", attachments: ["att_b"] },
+          env,
+        )
+        expect(allFailRes.status).toBe(502)
+        expect(JSON.stringify(waePoints)).toContain("all_attachments_failed")
+      },
     )
-    try {
-      const res = await req.bot("POST", "/api/community/messages/external-send", {
-        env,
-        body: { externalRef: "ext_sl_partial", text: "Partial body", attachments: ["att_a", "att_b"] },
-      })
-      expect(res.status).toBe(200)
-      const json = (await res.json()) as Record<string, unknown>
-      expect(json).toEqual({
-        state: "sent",
-        externalRef: "ext_sl_partial",
-        platform: "slack",
-        messageId: "F_ok",
-        attachmentCount: 1,
-        failedAttachments: [
-          {
-            index: 1,
-            filename: "big.pdf",
-            code: "file_too_large",
-            reason: "Slack files.getUploadURLExternal failed: file_too_large",
-          },
-        ],
-      })
-      expect(q.communityBotWebhook.createBotWebhookDelivery).toHaveBeenLastCalledWith(
-        expect.anything(),
-        expect.objectContaining({
-          status: "dispatched",
-          lastError: "partial_attachments_failed: 1/2",
-        }),
-      )
-      // Verify 0-PII telemetry: im.external_send (attachments_partial) + im.external_send_attachment (file_too_large)
-      const serialized = JSON.stringify(waePoints)
-      expect(serialized).toContain("im.external_send")
-      expect(serialized).toContain("attachments_partial")
-      expect(serialized).toContain("im.external_send_attachment")
-      expect(serialized).toContain("file_too_large")
-      expect(serialized).not.toContain("big.pdf")
-      expect(serialized).not.toContain("xoxb-secret-token-999")
-      expect(serialized).not.toContain("Partial body")
-
-      // 2. Total failure (0-text + all attachments fail) -> 502 + im.external_send error telemetry
-      waePoints.length = 0
-      mockRefAndTrigger()
-      fetchSpy.mockImplementation(async () => Response.json({ ok: false, error: "missing_scope" }))
-      const failRes = await req.bot("POST", "/api/community/messages/external-send", {
-        env,
-        body: { externalRef: "ext_sl_partial", text: "", attachments: ["att_b"] },
-      })
-      expect(failRes.status).toBe(502)
-      const failSerialized = JSON.stringify(waePoints)
-      expect(failSerialized).toContain("im.external_send")
-      expect(failSerialized).toContain("attachments_failed")
-      expect(failSerialized).toContain("missing_scope")
-
-      // 3. Non-fatal all-attachments-failed with 0 text -> all_attachments_failed telemetry code
-      waePoints.length = 0
-      mockRefAndTrigger()
-      fetchSpy.mockImplementation(async () => Response.json({ ok: false, error: "file_too_large" }))
-      const allFailRes = await req.bot("POST", "/api/community/messages/external-send", {
-        env,
-        body: { externalRef: "ext_sl_partial", text: "", attachments: ["att_b"] },
-      })
-      expect(allFailRes.status).toBe(502)
-      expect(JSON.stringify(waePoints)).toContain("all_attachments_failed")
-    } finally {
-      fetchSpy.mockRestore()
-    }
   })
 
   it("emits canonical domain codes across marks, reactions, properties, and external-send guard branches", async () => {
     // marks-and-reactions.ts: PUT /marks missing channelId, access error, deleted target
-    const markNoCh = await req.human("PUT", "/api/community/messages/msg_1/marks", { body: {} })
+    const markNoCh = await req.human("PUT", `${MSG1}/marks`, { body: {} })
     expect(markNoCh.status).toBe(400)
     await expect(markNoCh.json()).resolves.toMatchObject({ error: { domainCode: "missing_channel_id" } })
 
     q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(null)
-    const markNoAccess = await req.human("PUT", "/api/community/messages/msg_1/marks", {
-      body: { channelId: "ch_missing" },
-    })
+    const markNoAccess = await req.human("PUT", `${MSG1}/marks`, { body: { channelId: "ch_missing" } })
     expect(markNoAccess.status).toBe(404)
     await expect(markNoAccess.json()).resolves.toMatchObject({ error: { domainCode: "channel_not_found" } })
 
     q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(makeChannelSurfaceContext())
     q.communityMessage.getMessage.mockResolvedValueOnce(null)
-    const markNoMsg = await req.human("PUT", "/api/community/messages/msg_1/marks", {
-      body: { channelId: "ch_1" },
-    })
+    const markNoMsg = await req.human("PUT", `${MSG1}/marks`, { body: { channelId: "ch_1" } })
     expect(markNoMsg.status).toBe(404)
     await expect(markNoMsg.json()).resolves.toMatchObject({ error: { domainCode: "message_not_found" } })
 
     // GET /reactions: empty emoji, invalid cursor, missing message
-    const emptyEmoji = await req.human("GET", "/api/community/messages/msg_1/reactions?emoji=%20")
+    const emptyEmoji = await req.human("GET", `${MSG1}/reactions?emoji=%20`)
     expect(emptyEmoji.status).toBe(400)
     await expect(emptyEmoji.json()).resolves.toMatchObject({ error: { domainCode: "invalid_emoji" } })
 
-    const badCursor = await req.human("GET", "/api/community/messages/msg_1/reactions?emoji=ok&cursor=bad")
+    const badCursor = await req.human("GET", `${MSG1}/reactions?emoji=ok&cursor=bad`)
     expect(badCursor.status).toBe(400)
     await expect(badCursor.json()).resolves.toMatchObject({ error: { domainCode: "invalid_cursor" } })
 
     q.communityMessage.getMessage.mockResolvedValueOnce(null)
-    const reactNoMsg = await req.human("GET", "/api/community/messages/msg_1/reactions")
+    const reactNoMsg = await req.human("GET", `${MSG1}/reactions`)
     expect(reactNoMsg.status).toBe(404)
     await expect(reactNoMsg.json()).resolves.toMatchObject({ error: { domainCode: "message_not_found" } })
 
@@ -1164,12 +1016,12 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     await expect(putResolve.json()).resolves.toMatchObject({ error: { domainCode: "missing_params" } })
 
     q.communityMessage.getMessage.mockResolvedValueOnce(null)
-    const putReactMiss = await req.human("PUT", "/api/community/messages/msg_1/reactions/ok")
+    const putReactMiss = await req.human("PUT", `${MSG1}/reactions/ok`)
     expect(putReactMiss.status).toBe(404)
     await expect(putReactMiss.json()).resolves.toMatchObject({ error: { domainCode: "message_not_found" } })
 
     q.communityMessage.getMessage.mockResolvedValueOnce(null)
-    const delReactMiss = await req.human("DELETE", "/api/community/messages/msg_1/reactions/ok")
+    const delReactMiss = await req.human("DELETE", `${MSG1}/reactions/ok`)
     expect(delReactMiss.status).toBe(404)
     await expect(delReactMiss.json()).resolves.toMatchObject({ error: { domainCode: "message_not_found" } })
 
@@ -1188,18 +1040,8 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     await expect(propMiss.json()).resolves.toMatchObject({ code: "message_not_found" })
 
     const { env } = setupMarkEnv()
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "ch_1",
-      messageId: "msg_1",
-      canWrite: false,
-      writeBlockedReason: "server_read_only",
-      channel: { id: "ch_1", type: "forum", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
-    })
-    const tagReadOnly = await req.bot("PUT", "/api/community/messages/resolve/properties", {
-      env,
-      body: { channel: "/s#1/f", seq: 1, property: { type: "tag", value: ["bug"] } },
-    })
+    mockResolvedRef("msg_1", { type: "forum" }, { canWrite: false, writeBlockedReason: "server_read_only" })
+    const tagReadOnly = await callResolveProps("PUT", env, { type: "tag", value: ["bug"] }, { channel: "/s#1/f" })
     expect(tagReadOnly.status).toBe(403)
     await expect(tagReadOnly.json()).resolves.toMatchObject({ code: "channel_read_only" })
 
@@ -1209,147 +1051,79 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
       { type: "mark", value: true, note: "x".repeat(20_000) },
       { type: "mark", value: true, hold: "yes" },
     ]) {
-      mockResolveMessageRefForBot.mockResolvedValueOnce({
-        ok: true,
-        channelId: "ch_1",
-        messageId: "msg_1",
-        channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
-      })
-      const res = await req.bot("PUT", "/api/community/messages/resolve/properties", {
-        env,
-        body: { channel: "/s#1/g", seq: 1, property: badProp },
-      })
+      mockResolvedRef()
+      const res = await callResolveProps("PUT", env, badProp, { channel: "/s#1/g" })
       expect(res.status).toBe(400)
     }
 
     // external-send.ts: unknown ref, wechat/gmail daemon required, oversized attachment 413
-    const extUnknown = await req.bot("POST", "/api/community/messages/external-send", {
-      env,
-      body: { externalRef: "ext_unknown_1", text: "hi" },
-    })
+    const extUnknown = await postExternalSend({ externalRef: "ext_unknown_1", text: "hi" }, env)
     expect(extUnknown.status).toBe(400)
     await expect(extUnknown.json()).resolves.toMatchObject({ code: "unknown_external_ref" })
 
     for (const daemonRef of ["ext_wx_123", "ext_gm_123"]) {
-      const res = await req.bot("POST", "/api/community/messages/external-send", {
-        env,
-        body: { externalRef: daemonRef, text: "hi" },
-      })
+      const res = await postExternalSend({ externalRef: daemonRef, text: "hi" }, env)
       expect(res.status).toBe(400)
       await expect(res.json()).resolves.toMatchObject({ code: "external_reply_daemon_required" })
     }
 
     // external-send.ts: attachment exceeds max size (row.size + bytes) + platform mismatch
-    const encTg = await encryptCredsForTest(SECRET, { platform: "telegram", botToken: "tok_tg" })
-    q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
-      externalRef: "ext_tg_big",
-      ownerUserId: "human_1",
-      botUserId: "bot_1",
-      triggerId: "tr_1",
-      platform: "telegram",
-      targetJson: JSON.stringify({ platform: "telegram", chatId: "123" }),
-      expiresAtMs: Date.now() + 60_000,
+    const encTg = await encryptCredsForTest({ platform: "telegram", botToken: "tok_tg" }, SECRET)
+    const mockTgGuardRef = (externalRef: string, target: Record<string, unknown>) => {
+      mockReplyRef({
+        externalRef,
+        ownerUserId: "human_1",
+        triggerId: "tr_1",
+        targetJson: JSON.stringify(target),
+      })
+      mockWebhookTrigger({
+        id: "tr_1",
+        ownerUserId: "human_1",
+        botUserId: "bot_1",
+        provider: "telegram",
+        outboundCredsEnc: encTg,
+        config: { accessPolicy: "open", allowedSenders: [] },
+      })
+    }
+
+    mockTgGuardRef("ext_tg_big", { platform: "telegram", chatId: "123" })
+    mockBotAttachment({
+      id: "att_huge", filename: "huge.bin", contentType: "application/octet-stream",
+      size: 60 * 1024 * 1024, r2Key: "att/huge",
     })
-    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
-      id: "tr_1",
-      ownerUserId: "human_1",
-      botUserId: "bot_1",
-      provider: "telegram",
-      enabled: true,
-      outboundCredsEnc: encTg,
-      config: { accessPolicy: "open", allowedSenders: [] },
-    })
-    q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
-      id: "att_huge",
-      filename: "huge.bin",
-      contentType: "application/octet-stream",
-      size: 60 * 1024 * 1024,
-      r2Key: "att/huge",
-      uploadScope: "bot",
-    })
-    const bigAttRes = await req.bot("POST", "/api/community/messages/external-send", {
-      env: { ...env, ENCRYPTION_KEY: SECRET, COMMUNITY_MEDIA: { get: vi.fn() } as unknown as R2Bucket },
-      body: { externalRef: "ext_tg_big", text: "hi", attachments: ["att_huge"] },
-    })
+    const bigAttRes = await postExternalSend(
+      { externalRef: "ext_tg_big", text: "hi", attachments: ["att_huge"] },
+      makeMediaEnv(vi.fn() as unknown as R2Bucket["get"], { ENCRYPTION_KEY: SECRET }),
+    )
     expect(bigAttRes.status).toBe(413)
     await expect(bigAttRes.json()).resolves.toMatchObject({ code: "attachment_too_large" })
 
-    q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
-      externalRef: "ext_tg_mismatch",
-      ownerUserId: "human_1",
-      botUserId: "bot_1",
-      triggerId: "tr_1",
-      platform: "telegram",
-      targetJson: JSON.stringify({ platform: "slack", channelId: "C1" }),
-      expiresAtMs: Date.now() + 60_000,
-    })
-    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
-      id: "tr_1",
-      ownerUserId: "human_1",
-      botUserId: "bot_1",
-      provider: "telegram",
-      enabled: true,
-      outboundCredsEnc: encTg,
-      config: { accessPolicy: "open", allowedSenders: [] },
-    })
-    const mismatchRes = await req.bot("POST", "/api/community/messages/external-send", {
-      env: { ...env, ENCRYPTION_KEY: SECRET },
-      body: { externalRef: "ext_tg_mismatch", text: "hi" },
-    })
+    mockTgGuardRef("ext_tg_mismatch", { platform: "slack", channelId: "C1" })
+    const mismatchRes = await postExternalSend(
+      { externalRef: "ext_tg_mismatch", text: "hi" },
+      makeExtEnv({ ENCRYPTION_KEY: SECRET }),
+    )
     expect(mismatchRes.status).toBe(400)
     await expect(mismatchRes.json()).resolves.toMatchObject({ code: "external_reply_platform_mismatch" })
 
     // properties.ts: extra key -> 400 invalid_property_request
-    mockResolveMessageRefForBot.mockResolvedValueOnce({
-      ok: true,
-      channelId: "ch_1",
-      messageId: "msg_1",
-      channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
-    })
-    const extraKeyRes = await req.bot("PUT", "/api/community/messages/resolve/properties", {
-      env,
-      body: { channel: "/s#1/c", seq: 1, property: { type: "mark", value: true }, extra: 1 },
-    })
+    mockResolvedRef()
+    const extraKeyRes = await callResolveProps("PUT", env, MARK_PROP, { channel: "/s#1/c", extra: { extra: 1 } })
     expect(extraKeyRes.status).toBe(400)
     await expect(extraKeyRes.json()).resolves.toMatchObject({ code: "invalid_property_request" })
 
     // external-send.ts: actual R2 bytes exceed MAX_ATTACHMENT_SIZE_BYTES -> 413 attachment_too_large
-    q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
-      externalRef: "ext_tg_big2",
-      ownerUserId: "human_1",
-      botUserId: "bot_1",
-      triggerId: "tr_1",
-      platform: "telegram",
-      targetJson: JSON.stringify({ platform: "telegram", chatId: "123" }),
-      expiresAtMs: Date.now() + 60_000,
+    mockTgGuardRef("ext_tg_big2", { platform: "telegram", chatId: "123" })
+    mockBotAttachment({
+      id: "att_huge2", filename: "huge2.bin", contentType: "application/octet-stream", size: 100, r2Key: "att/huge2",
     })
-    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
-      id: "tr_1",
-      ownerUserId: "human_1",
-      botUserId: "bot_1",
-      provider: "telegram",
-      enabled: true,
-      outboundCredsEnc: encTg,
-      config: { accessPolicy: "open", allowedSenders: [] },
-    })
-    q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
-      id: "att_huge2",
-      filename: "huge2.bin",
-      contentType: "application/octet-stream",
-      size: 100,
-      r2Key: "att/huge2",
-      uploadScope: "bot",
-    })
-    const bigBytesRes = await req.bot("POST", "/api/community/messages/external-send", {
-      env: {
-        ...env,
-        ENCRYPTION_KEY: SECRET,
-        COMMUNITY_MEDIA: {
-          get: vi.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(26 * 1024 * 1024) })),
-        } as unknown as R2Bucket,
-      },
-      body: { externalRef: "ext_tg_big2", text: "hi", attachments: ["att_huge2"] },
-    })
+    const bigGet = vi.fn(async () => ({
+      arrayBuffer: async () => new ArrayBuffer(26 * 1024 * 1024),
+    })) as unknown as R2Bucket["get"]
+    const bigBytesRes = await postExternalSend(
+      { externalRef: "ext_tg_big2", text: "hi", attachments: ["att_huge2"] },
+      makeMediaEnv(bigGet, { ENCRYPTION_KEY: SECRET }),
+    )
     expect(bigBytesRes.status).toBe(413)
     await expect(bigBytesRes.json()).resolves.toMatchObject({ code: "attachment_too_large" })
   })

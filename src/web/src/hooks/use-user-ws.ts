@@ -380,7 +380,10 @@ function createUserWsController(
 
   const recoverNetworkChange = (source: WsNetworkProbeSource) => {
     consumeOfflineRecovery()
-    if (isOffline() || isBackground() || frozen) return
+    if (isOffline() || isBackground() || frozen) {
+      networkProbeTelemetry.recordSuppressed(source, "suppressed_inactive")
+      return
+    }
     reconcileOnlineManager()
     const status = stream.getStatus()
     const now = Date.now()
@@ -426,6 +429,7 @@ function createUserWsController(
       if (source === "native" && foregroundReconnectGeneration === status.generation) {
         foregroundReconnectGeneration = null
         recordClientErrorBreadcrumb(`ws:network_changed:${source}`)
+        networkProbeTelemetry.recordSuppressed(source, "suppressed_connecting")
         const cb = currentOptions?.onNetworkChange
         runLifecycleCallback("network-change", cb ? () => cb({ willReconnect: true }) : undefined)
         return
@@ -566,6 +570,7 @@ function createUserWsController(
         clearNetworkDebounce()
         if (isBackground() && !nativeSuspended) {
           pendingNativeNetworkChange = true
+          networkProbeTelemetry.recordSuppressed("native", "suppressed_inactive")
           return
         }
         recoverNetworkChange("native")

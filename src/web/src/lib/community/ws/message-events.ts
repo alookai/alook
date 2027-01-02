@@ -358,51 +358,35 @@ export function handleMessageCreate(
       seq: event.message.seq,
     })
   }
-  if (event.channelId === sub.channelId || event.channelId === sub.secondaryChannelId) {
-    const channelRow = getCommunityDbRegistry(queryClient)?.collections.channels.get(event.channelId)
-    const serverId = event.serverId
-      ?? (channelRow ? channelRow.serverId : getCommunityRuntime(queryClient).ui.get().currentServerId)
-    if (serverId) {
-      void scheduleFocusedMessageGapRepair(
-        queryClient,
-        { kind: "channel", scopeId: event.channelId, serverId },
-        event.message.seq,
-      )
-      const scope = { kind: "channel" as const, id: event.channelId, serverId }
-      if (!shouldSkipRedundantOverlayDispatch(queryClient, event.channelId, scope, projected, viewerId, appendedToWindow)) {
-        getCommunityRuntime(queryClient).messageStream.actions.dispatch(
-          scope,
-          { type: "wsMessage", message: projected },
-        )
-      }
-    } else if (event.channelId !== sub.dmConversationId) {
-      void scheduleFocusedMessageGapRepair(
-        queryClient,
-        { kind: "dm", scopeId: event.channelId },
-        event.message.seq,
-      )
-      const scope = { kind: "dm" as const, id: event.channelId }
-      if (!shouldSkipRedundantOverlayDispatch(queryClient, event.channelId, scope, projected, viewerId, appendedToWindow)) {
-        getCommunityRuntime(queryClient).messageStream.actions.dispatch(
-          scope,
-          { type: "wsMessage", message: projected },
-        )
-      }
-    }
-  }
-  if (event.channelId === sub.dmConversationId) {
+  const dispatchFocusedOverlay = (
+    scope: { kind: "channel"; id: string; serverId: string } | { kind: "dm"; id: string },
+  ) => {
     void scheduleFocusedMessageGapRepair(
       queryClient,
-      { kind: "dm", scopeId: event.channelId },
+      scope.kind === "channel"
+        ? { kind: "channel", scopeId: scope.id, serverId: scope.serverId }
+        : { kind: "dm", scopeId: scope.id },
       event.message.seq,
     )
-    const scope = { kind: "dm" as const, id: event.channelId }
     if (!shouldSkipRedundantOverlayDispatch(queryClient, event.channelId, scope, projected, viewerId, appendedToWindow)) {
       getCommunityRuntime(queryClient).messageStream.actions.dispatch(
         scope,
         { type: "wsMessage", message: projected },
       )
     }
+  }
+  if (event.channelId === sub.channelId || event.channelId === sub.secondaryChannelId) {
+    const channelRow = getCommunityDbRegistry(queryClient)?.collections.channels.get(event.channelId)
+    const serverId = event.serverId
+      ?? (channelRow ? channelRow.serverId : getCommunityRuntime(queryClient).ui.get().currentServerId)
+    if (serverId) {
+      dispatchFocusedOverlay({ kind: "channel", id: event.channelId, serverId })
+    } else if (event.channelId !== sub.dmConversationId) {
+      dispatchFocusedOverlay({ kind: "dm", id: event.channelId })
+    }
+  }
+  if (event.channelId === sub.dmConversationId) {
+    dispatchFocusedOverlay({ kind: "dm", id: event.channelId })
   }
   // Replayed messages must not clear current typing; only the first delivery does.
   if (hasSeenMessage) return

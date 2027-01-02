@@ -1,4 +1,5 @@
 import { installThemeParityTransitionFreeze } from "./theme-parity-audit"
+import { waitAnimationFrames } from "./universal-story-audit"
 import {
   computeEffectiveHitBox,
   getMinTouchWidthPx,
@@ -56,18 +57,6 @@ function describeNode(el: HTMLElement): string {
   const role = el.getAttribute("role")
   if (role) return `${tag}[role="${role}"]`
   return tag
-}
-
-function waitFrames(count = 2): Promise<void> {
-  return new Promise((resolve) => {
-    let remaining = Math.max(1, count)
-    const tick = () => {
-      remaining -= 1
-      if (remaining <= 0) resolve()
-      else requestAnimationFrame(tick)
-    }
-    requestAnimationFrame(tick)
-  })
 }
 
 function capturePackMetrics(scope: TouchAuditRoot): Map<HTMLElement, PackElementMetrics> {
@@ -186,13 +175,13 @@ export async function checkThemePackParity(
 
   const releaseFreeze = installThemeParityTransitionFreeze()
   try {
-    await waitFrames(1)
+    await waitAnimationFrames(1)
     const tnSnapshot = capturePackMetrics(scope)
 
     document.body.classList.remove(TECHNOSTALGIA_CLASS)
     surface.classList.remove(TECHNOSTALGIA_CLASS)
     surface.setAttribute("data-alook-theme", "clean-warm")
-    await waitFrames(2)
+    await waitAnimationFrames(2)
     const cwSnapshot = capturePackMetrics(scope)
 
     return compareThemePackMetrics(cwSnapshot, tnSnapshot, stage, checkMobileTouch)
@@ -201,7 +190,7 @@ export async function checkThemePackParity(
     if (surfaceHadTn) surface.classList.add(TECHNOSTALGIA_CLASS)
     if (prevPackAttr === null) surface.removeAttribute("data-alook-theme")
     else surface.setAttribute("data-alook-theme", prevPackAttr)
-    await waitFrames(1)
+    await waitAnimationFrames(1)
     releaseFreeze()
   }
 }

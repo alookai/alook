@@ -135,25 +135,35 @@ function unique(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.filter((value): value is string => !!value))]
 }
 
+function accountIdentitiesWhere(userId: string) {
+  return or(eq(user.id, userId), and(eq(user.ownerUserId, userId), eq(user.isBot, true)))
+}
+
+function buildAccountIdentitiesQuery(db: Database, userId: string) {
+  return db.select({ id: user.id }).from(user).where(accountIdentitiesWhere(userId))
+}
+
+function buildOwnedServerIdsQuery(db: Database, identitiesQuery: SQLWrapper) {
+  return db
+    .select({ id: communityServer.id })
+    .from(communityServer)
+    .where(inArray(communityServer.ownerId, identitiesQuery))
+}
+
+function buildAuthoredMessageIdsQuery(db: Database, identitiesQuery: SQLWrapper) {
+  return db
+    .select({ id: communityMessage.id })
+    .from(communityMessage)
+    .where(inArray(communityMessage.authorId, identitiesQuery))
+}
+
 export async function getAccountDeletionSnapshot(
   db: Database,
   userId: string,
 ): Promise<AccountDeletionSnapshot | null> {
-  const identitiesQuery = db
-    .select({ id: user.id })
-    .from(user)
-    .where(or(
-      eq(user.id, userId),
-      and(eq(user.ownerUserId, userId), eq(user.isBot, true)),
-    ))
-  const ownedServerIdsQuery = db
-    .select({ id: communityServer.id })
-    .from(communityServer)
-    .where(inArray(communityServer.ownerId, identitiesQuery))
-  const authoredMessageIdsQuery = db
-    .select({ id: communityMessage.id })
-    .from(communityMessage)
-    .where(inArray(communityMessage.authorId, identitiesQuery))
+  const identitiesQuery = buildAccountIdentitiesQuery(db, userId)
+  const ownedServerIdsQuery = buildOwnedServerIdsQuery(db, identitiesQuery)
+  const authoredMessageIdsQuery = buildAuthoredMessageIdsQuery(db, identitiesQuery)
   const authoredChannelIdsQuery = db
     .selectDistinct({ id: communityMessage.channelId })
     .from(communityMessage)
@@ -188,10 +198,7 @@ export async function getAccountDeletionSnapshot(
       email: user.email,
       isBot: user.isBot,
       avatarObjectKey: user.avatarObjectKey,
-    }).from(user).where(or(
-      eq(user.id, userId),
-      and(eq(user.ownerUserId, userId), eq(user.isBot, true)),
-    )),
+    }).from(user).where(accountIdentitiesWhere(userId)),
     db.select({
       accountId: account.accountId,
       providerId: account.providerId,
@@ -306,21 +313,9 @@ export async function deleteAccountRows(
   snapshot: AccountDeletionSnapshot,
 ): Promise<{ deleted: boolean; readStateRevisions: Array<{ userId: string; revision: number }> }> {
   const userId = snapshot.identity.id
-  const identitiesQuery = db
-    .select({ id: user.id })
-    .from(user)
-    .where(or(
-      eq(user.id, userId),
-      and(eq(user.ownerUserId, userId), eq(user.isBot, true)),
-    ))
-  const ownedServerIdsQuery = db
-    .select({ id: communityServer.id })
-    .from(communityServer)
-    .where(inArray(communityServer.ownerId, identitiesQuery))
-  const authoredMessagesQuery = db
-    .select({ id: communityMessage.id })
-    .from(communityMessage)
-    .where(inArray(communityMessage.authorId, identitiesQuery))
+  const identitiesQuery = buildAccountIdentitiesQuery(db, userId)
+  const ownedServerIdsQuery = buildOwnedServerIdsQuery(db, identitiesQuery)
+  const authoredMessagesQuery = buildAuthoredMessageIdsQuery(db, identitiesQuery)
   const affectedChannelIdsQuery = db
     .select({ id: communityMessage.channelId })
     .from(communityMessage)
@@ -479,16 +474,10 @@ export async function deleteAccountRows(
 
 export async function beginAccountDeletion(db: Database, userId: string) {
   const now = new Date().toISOString()
-  const identitiesQuery = db
-    .select({ id: user.id })
-    .from(user)
-    .where(or(
-      eq(user.id, userId),
-      and(eq(user.ownerUserId, userId), eq(user.isBot, true)),
-    ))
+  const identitiesQuery = buildAccountIdentitiesQuery(db, userId)
   await db.batch([
     db.update(user).set({ deletedAt: now })
-      .where(and(isNull(user.deletedAt), or(eq(user.id, userId), and(eq(user.ownerUserId, userId), eq(user.isBot, true))))),
+      .where(and(isNull(user.deletedAt), accountIdentitiesWhere(userId))),
     db.delete(session).where(eq(session.userId, userId)),
     db.delete(communityServerMember).where(inArray(communityServerMember.userId, identitiesQuery)),
     db.update(communityPushDevice).set({
@@ -539,7 +528,7 @@ export async function listAccountGroupDmChannelsByUser(
         eq(communityChannel.type, "group_dm"),
       ),
     )
-    .where(or(eq(user.id, userId), and(eq(user.ownerUserId, userId), eq(user.isBot, true))))
+    .where(accountIdentitiesWhere(userId))
   const byUser = new Map<string, string[]>()
   for (const row of rows) {
     const list = byUser.get(row.userId)
