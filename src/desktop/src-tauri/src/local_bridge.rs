@@ -795,7 +795,7 @@ fn verify_windows_pipe_owner(
     }
 
     let pipe_handle = HANDLE(pipe.as_raw_handle());
-    let Some(mut sd_words) = query_windows_buffer_words(1, |buf, len, out_len| unsafe {
+    let Some(mut sd_words) = query_windows_buffer_words(0, |buf, len, out_len| unsafe {
         GetKernelObjectSecurity(
             pipe_handle,
             OWNER_SECURITY_INFORMATION.0,
