@@ -7,7 +7,8 @@ import {
 import { MAX_INLINE_UNREAD_BYTES } from "../manager/unread-delivery.js";
 import {
   LocalClonesError, MAX_BEACONS_PER_MEMBER, ackLocalBeaconInMap, allocateLocalBeacon, hasLocalBeaconInMap,
-  pruneSatisfiedBeaconsInMap, setMaxSeq, setOrDeleteSeq, type LocalBeaconEntry,
+  pruneSatisfiedBeaconsInMap, revertMemberDeliveredToCursors, setMaxSeq, setOrDeleteSeq, settleCloudUnreadInMap,
+  type CloudUnreadEntry, type LocalBeaconEntry,
 } from "./beacons.js";
 import {
   CLONE_HANDLE_RE, appendJsonlRecord, applyCloneExternalSession, checkLocalAlignmentInIndex, collectUnreadFromIndex,
@@ -60,7 +61,7 @@ interface AgentLocalState {
   cursors: Map<string, number>;
   deliveredSeqs: Map<string, number>;
   beacons: Map<string, LocalBeaconEntry[]>;
-  cloudUnread: Map<string, { channelId: string; channel: string; latestSeq: number; admittedSeq: number; time: string }>;
+  cloudUnread: Map<string, CloudUnreadEntry>;
 }
 
 const DEFAULT_MAX_MESSAGES_PER_AGENT = 5_000;
@@ -429,14 +430,28 @@ export class LocalClonesStore {
       if (notice.latestSeq >= prev.latestSeq) Object.assign(prev, { latestSeq: notice.latestSeq, channel: notice.channel, time: now });
       return prev.latestSeq > prev.admittedSeq;
     }
-    state.cloudUnread.set(lower, { ...notice, admittedSeq: 0, time: now });
+    state.cloudUnread.set(lower, { ...notice, admittedSeq: 0, confirmedSeq: 0, time: now });
     return notice.latestSeq > 0;
+  }
+
+  settleCloudUnread(agentId: string, cloneHandle: string, outcome: "confirm" | "rollback"): boolean {
+    const state = this.agents.get(agentId);
+    const key = normalizeHandle(cloneHandle).toLowerCase();
+    return state ? settleCloudUnreadInMap(state.cloudUnread, key, outcome) : false;
+  }
+
+  revertMainDeliveredToCursors(agentId: string): boolean {
+    const state = this.agents.get(agentId);
+    return state ? revertMemberDeliveredToCursors(state.deliveredSeqs, state.cursors, MAIN_MEMBER_KEY) : false;
   }
 
   touchCloneLastSpokeAt(agentId: string, handle: string, now = Date.now()): void {
     const state = this.getLoadedOrPersistedAgent(agentId);
-    const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
-    if (!clone || now <= clone.lastSpokeAt) return;
+    const lower = normalizeHandle(handle).toLowerCase();
+    const clone = state?.clones.get(lower);
+    if (!clone) return;
+    settleCloudUnreadInMap(state!.cloudUnread, lower, "confirm");
+    if (now <= clone.lastSpokeAt) return;
     clone.lastSpokeAt = now;
     this.persistClones(agentId, state!);
   }
@@ -815,10 +830,10 @@ export class LocalClonesStore {
     return state ? this.collectUnreadEntries(state, memberHandle, isMain, true).length > 0 : false;
   }
 
-  hasUndeliveredForClone(agentId: string, cloneHandle: string): boolean {
+  hasUndeliveredForClone(agentId: string, cloneHandle: string, includeCloud = true): boolean {
     const state = this.agents.get(agentId);
     if (!state) return false;
-    const cloud = state.cloudUnread.get(memberKey(cloneHandle, false));
+    const cloud = includeCloud ? state.cloudUnread.get(memberKey(cloneHandle, false)) : undefined;
     return this.collectUnreadEntries(state, cloneHandle, false, false).length > 0
       || Boolean(cloud && cloud.latestSeq > cloud.admittedSeq);
   }

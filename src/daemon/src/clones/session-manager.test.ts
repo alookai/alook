@@ -2126,11 +2126,14 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     expect(steerBeacon).not.toBeNull();
     expect(() => sendClone(cA.handle, "@Elwira#8700 blind")).toThrow(/channel not aligned/);
 
-    // Main idle -> autoAck (no beacon, cursor advanced); main busy -> keeps [ack:lxxx]
+    // Main idle AND main busy both retain [ack:lxxx] on enqueue (C-P0-3: never advance cursors before acceptance)
     mainIdle = true;
     sendClone(cA.handle, "@Elwira#8700 idle report", { ack: steerBeacon! });
     expect(mainWakes[0]).toContain("idle report");
-    expect(getAckBeacon(mainWakes[0]!)).toBeNull();
+    const idleMainBeacon = getAckBeacon(mainWakes[0]!);
+    expect(idleMainBeacon).not.toBeNull();
+    expect(runtime.store.checkAlignment("bot-391", "Elwira#8700", null, true).blocked).toBe(true);
+    runtime.pullInbox("bot-391", { isMain: true }, { ack: idleMainBeacon! });
     expect(runtime.store.checkAlignment("bot-391", "Elwira#8700", null, true).blocked).toBe(false);
 
     mainIdle = false;

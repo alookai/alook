@@ -13,8 +13,11 @@ import type { RuntimeConfig } from "../runtime-config.js";
 import { clearTimerMapByPrefix, computeCloneExpiryAt } from "./clone-snapshots.js";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
 import { canonicalChannelRef } from "../credentials/proxy-local-clones.js";
+import type { AgentMsg } from "../manager/manager-policy.js";
 import type { DeliveryBatchPreparer } from "../manager/manager-trace-types.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
+import { formatLocalUnreadPrompt } from "../manager/unread-delivery.js";
+import { LOCAL_CLONES_REF } from "../server/contract.js";
 import { LocalClonesError, normalizeHandle, type LocalCloneRecord, type LocalClonesStore } from "./store.js";
 import {
   cleanupCloneWorkspace,
@@ -58,6 +61,7 @@ export interface MainAgentCloneContext {
 
 const OWNER_DM_HTTP_TIMEOUT_MS = 10_000;
 const OWNER_DM_HTTP_RETRY_DELAYS_MS: readonly number[] = [250, 750];
+const DEFAULT_MAIN_WAKE_RETRY_DELAYS_MS: readonly number[] = [250, 1_000, 3_000, 10_000];
 const MAX_RETRY_AFTER_MS = 1_000;
 const DEFAULT_SIDECHAT_TITLE_RE = /^(new chat|sidechat)$/i;
 const LEGACY_NAME_LEN_RE = new RegExp(`name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters`, "i");
@@ -88,19 +92,203 @@ export const cloneWorkloadId = (agentId: string, handle: string) =>
 
 export function clearCloneStateMapsInHost(host: CloneLifecycleHost, agentId: string, handle?: string): void {
   const keyMaps = [host.tokenCounters, host.rateLimitRecovery];
-  const widSets = [host.deferredPreHandshakeSteers, host.inFlightSteerBatches, host.pendingCoalescedSteers];
+  const keySets = [host.hibernationContinuation];
+  const widSets = [
+    host.deferredPreHandshakeSteers, host.inFlightSteerBatches, host.pendingCoalescedSteers, host.failedTurnWorkloads,
+  ];
   if (handle !== undefined) {
     const key = cloneEntryKey(agentId, handle);
     const wid = cloneWorkloadId(agentId, handle);
+    clearRewakeTimerInHost(host, key);
     for (const c of keyMaps) c.delete(key);
+    for (const s of keySets) s.delete(key);
     for (const s of widSets) s.delete(wid);
     return;
   }
+  clearTimerMapByPrefix(host.rewakeTimers, `${agentId}::`);
   for (const c of keyMaps) {
     for (const k of [...c.keys()]) if (k.startsWith(`${agentId}::`)) c.delete(k);
   }
+  for (const s of keySets) {
+    for (const k of [...s]) if (k.startsWith(`${agentId}::`)) s.delete(k);
+  }
   for (const s of widSets) {
     for (const w of [...s]) if (w.startsWith(`clone:${agentId}:`)) s.delete(w);
+  }
+}
+
+export function clearRewakeTimerInHost(host: CloneLifecycleHost, key: string): void {
+  const timer = host.rewakeTimers.get(key);
+  if (!timer) return;
+  clearTimeout(timer);
+  host.rewakeTimers.delete(key);
+}
+
+export function scheduleCloneRewakeInHost(host: CloneLifecycleHost, agentId: string, handle: string): void {
+  if (host.isClosing()) return;
+  const key = cloneEntryKey(agentId, handle);
+  clearRewakeTimerInHost(host, key);
+  const timer = setTimeout(() => {
+    host.rewakeTimers.delete(key);
+    if (!host.isClosing() && host.store.getClone(agentId, handle)) {
+      host.wakeClone(agentId, handle);
+    }
+  }, 0);
+  timer.unref?.();
+  host.rewakeTimers.set(key, timer);
+}
+
+function bumpMainWakeEpoch(host: CloneLifecycleHost, agentId: string, halted: boolean): void {
+  host.mainWakeEpochs.set(agentId, (host.mainWakeEpochs.get(agentId) ?? 0) + 1);
+  if (halted) host.mainWakeHalted.add(agentId);
+  else host.mainWakeHalted.delete(agentId);
+}
+
+function clearMainWakeRetryInHost(host: CloneLifecycleHost, agentId: string, resetAttempts = true): void {
+  const timer = host.mainWakeRetryTimers.get(agentId);
+  if (timer) {
+    clearTimeout(timer);
+    host.mainWakeRetryTimers.delete(agentId);
+  }
+  if (resetAttempts) host.mainWakeRetryAttempts.delete(agentId);
+}
+
+function scheduleMainWakeRetryInHost(
+  host: CloneLifecycleHost,
+  agentId: string,
+  mainHandle: string,
+): void {
+  if (host.isClosing() || host.mainWakeHalted.has(agentId)) return;
+  const delays = host.opts.mainWakeRetryDelaysMs ?? DEFAULT_MAIN_WAKE_RETRY_DELAYS_MS;
+  const attempt = host.mainWakeRetryAttempts.get(agentId) ?? 0;
+  if (attempt >= delays.length) return;
+  clearMainWakeRetryInHost(host, agentId, false);
+  host.mainWakeRetryAttempts.set(agentId, attempt + 1);
+  const timer = setTimeout(() => {
+    host.mainWakeRetryTimers.delete(agentId);
+    if (host.isClosing()) return;
+    const main = host.resolveMainAgent(agentId);
+    if (!main) return;
+    wakeMainBotInHost(host, agentId, main.handle || mainHandle, true);
+  }, clampTimeoutMs(delays[attempt]!));
+  timer.unref?.();
+  host.mainWakeRetryTimers.set(agentId, timer);
+}
+
+export function clearAgentRecoveryInHost(host: CloneLifecycleHost, agentId: string): void {
+  bumpMainWakeEpoch(host, agentId, true);
+  host.mainWakeDirty.delete(agentId);
+  clearMainWakeRetryInHost(host, agentId);
+  host.pendingRewakeOnNextHibernate.delete(agentId);
+  const keyPrefix = `${agentId}::`;
+  clearTimerMapByPrefix(host.rewakeTimers, keyPrefix);
+  for (const key of [...host.rateLimitRecovery.keys()]) {
+    if (key.startsWith(keyPrefix)) host.rateLimitRecovery.delete(key);
+  }
+  for (const key of [...host.hibernationContinuation]) {
+    if (key.startsWith(keyPrefix)) host.hibernationContinuation.delete(key);
+  }
+  const widPrefix = `clone:${agentId}:`;
+  for (const [wid, slot] of host.hibernatingWorkloads) {
+    if (wid.startsWith(widPrefix)) slot.rewake = false;
+  }
+}
+
+export function wakeMainBotInHost(
+  host: CloneLifecycleHost,
+  agentId: string,
+  mainHandle: string,
+  isRetry = false,
+): void {
+  if (host.isClosing()) return;
+  if (!isRetry) {
+    host.mainWakeRetryAttempts.delete(agentId);
+    host.mainWakeHalted.delete(agentId);
+  }
+  if (host.mainWakeInFlight.has(agentId)) {
+    host.mainWakeDirty.set(agentId, mainHandle);
+    return;
+  }
+  clearMainWakeRetryInHost(host, agentId, false);
+  const batch = host.store.issueUnreadBatch(agentId, mainHandle, { isMain: true, max: 20, autoAck: false });
+  if (batch.messages.length === 0) {
+    clearMainWakeRetryInHost(host, agentId);
+    return;
+  }
+  const wakeEpoch = host.mainWakeEpochs.get(agentId) ?? 0;
+  const msg: AgentMsg = {
+    id: `${agentId}:local-clones:${randomUUID()}`,
+    text: formatLocalUnreadPrompt(batch.messages, batch.hasMore, batch.ackBeaconId),
+    includeWakeFooter: false,
+  };
+  const batchMeta = {
+    channel: LOCAL_CLONES_REF,
+    messages: batch.messages,
+    hasMore: batch.hasMore,
+    ackBeaconId: batch.ackBeaconId,
+  };
+  let res: boolean | void | Promise<boolean | void>;
+  try {
+    res = host.opts.deliverToMain(agentId, msg, batchMeta);
+  } catch (err) {
+    host.onError?.(agentId, mainHandle, err);
+    scheduleMainWakeRetryInHost(host, agentId, mainHandle);
+    return;
+  }
+  if (res && typeof (res as Promise<unknown>).then === "function") {
+    host.mainWakeInFlight.add(agentId);
+    void (res as Promise<boolean | void>).then((ok) => {
+      const epochChanged = (host.mainWakeEpochs.get(agentId) ?? 0) !== wakeEpoch;
+      if (!epochChanged && ok !== false) {
+        batch.commitDelivery();
+        clearMainWakeRetryInHost(host, agentId);
+      } else if (!host.mainWakeDirty.has(agentId) && !host.mainWakeRetryTimers.has(agentId)) {
+        scheduleMainWakeRetryInHost(host, agentId, mainHandle);
+      }
+    }).catch((err) => {
+      host.onError?.(agentId, mainHandle, err);
+      if (!host.mainWakeDirty.has(agentId) && !host.mainWakeRetryTimers.has(agentId)) {
+        scheduleMainWakeRetryInHost(host, agentId, mainHandle);
+      }
+    }).finally(() => {
+      host.mainWakeInFlight.delete(agentId);
+      const queuedHandle = host.mainWakeDirty.get(agentId);
+      if (queuedHandle !== undefined) {
+        host.mainWakeDirty.delete(agentId);
+        if (!host.isClosing() && !host.mainWakeHalted.has(agentId) && host.resolveMainAgent(agentId)) {
+          wakeMainBotInHost(host, agentId, queuedHandle);
+        }
+      }
+    });
+  } else if (res !== false && (host.mainWakeEpochs.get(agentId) ?? 0) === wakeEpoch) {
+    batch.commitDelivery();
+    clearMainWakeRetryInHost(host, agentId);
+  } else {
+    scheduleMainWakeRetryInHost(host, agentId, mainHandle);
+  }
+}
+
+export function handleMainSessionTeardownInHost(host: CloneLifecycleHost, agentId: string, reason: string): void {
+  const reverted = host.store.revertMainDeliveredToCursors(agentId);
+  if (reason === "stop") {
+    bumpMainWakeEpoch(host, agentId, true);
+    host.mainWakeDirty.delete(agentId);
+    host.pendingRewakeOnNextHibernate.delete(agentId);
+    clearMainWakeRetryInHost(host, agentId);
+    return;
+  }
+  bumpMainWakeEpoch(host, agentId, false);
+  if (reason === "crash" || reason === "stalled" || reason === "force_exit") {
+    host.pendingRewakeOnNextHibernate.add(agentId);
+  }
+  const recoverable = reason === "crash" || reason === "stalled" || reason === "force_exit"
+    || reason === "reset" || reason === "model_switch" || reason === "runtime_config";
+  if (recoverable && !host.isClosing()) {
+    const main = host.resolveMainAgent(agentId);
+    if (main && (reverted || host.store.hasUnreadForMember(agentId, main.handle, true))) {
+      host.mainWakeRetryAttempts.delete(agentId);
+      scheduleMainWakeRetryInHost(host, agentId, main.handle);
+    }
   }
 }
 
@@ -190,11 +378,21 @@ export interface CloneLifecycleHost {
   readonly inFlightRuntimeHydrations: Map<string, Promise<void>>;
   readonly pendingHydrationWakes: Map<string, { deleteEpoch: number; clearEpoch: number }>;
   readonly hibernatingWorkloads: Map<string, { rewake: boolean }>;
+  readonly rewakeTimers: Map<string, ReturnType<typeof setTimeout>>;
   readonly rateLimitRecovery: Map<string, CloneRateLimitRecoveryState>;
   readonly tokenCounters: Map<string, TokenMilestoneCounter>;
   readonly deferredPreHandshakeSteers: Set<string>;
   readonly inFlightSteerBatches: Set<string>;
   readonly pendingCoalescedSteers: Set<string>;
+  readonly failedTurnWorkloads: Set<string>;
+  readonly hibernationContinuation: Set<string>;
+  readonly pendingRewakeOnNextHibernate: Set<string>;
+  readonly mainWakeInFlight: Set<string>;
+  readonly mainWakeDirty: Map<string, string>;
+  readonly mainWakeEpochs: Map<string, number>;
+  readonly mainWakeHalted: Set<string>;
+  readonly mainWakeRetryTimers: Map<string, ReturnType<typeof setTimeout>>;
+  readonly mainWakeRetryAttempts: Map<string, number>;
   readonly idleTimeoutMs: number;
   readonly inactivityDeleteMs: number;
   readonly maxLifetimeMs: number;
@@ -614,6 +812,9 @@ export async function wipeAgentInHost(
   const wipeEpoch = (host.clearEpochs.get(agentId) ?? 0) + 1;
   host.clearEpochs.set(agentId, wipeEpoch);
   mainWakeDirty.delete(agentId);
+  bumpMainWakeEpoch(host, agentId, true);
+  host.pendingRewakeOnNextHibernate.delete(agentId);
+  clearMainWakeRetryInHost(host, agentId);
   const keyPrefix = `${agentId}::`;
   const preservedHandles = host.store.listPreservedCloneHandles(agentId);
   const hadClones = host.store.listClones(agentId).length > 0 || hasLiveCloneEntriesInHost(host, agentId);
@@ -669,6 +870,7 @@ export function recoverPendingRateLimitClonesInHost(
     }
     if (!usesManagedAccountPool(effBackend, targets, null, eff!.hasCustomEndpoint)) continue;
     rec.phase = "pending_prompt";
+    host.store.settleCloudUnread(rec.agentId, rec.handle, "rollback");
     host.store.setCloneExternalSessionId(rec.agentId, rec.handle, null);
     host.tokenCounters.delete(key);
     host.wakeClone(rec.agentId, rec.handle);

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
@@ -31,7 +30,6 @@ import {
 } from "../server/contract.js";
 import type { ActiveSessionScopeForFn } from "../accounts/account-env.js";
 import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
-import { formatLocalUnreadPrompt } from "../manager/unread-delivery.js";
 import { emitOpError, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import {
   createOwnedCloneSupervisor,
@@ -42,6 +40,7 @@ import {
 } from "./clone-workload.js";
 import {
   armCloneGcTimer,
+  clearAgentRecoveryInHost,
   clearCloneStateMapsInHost,
   clearGcTimerInHost,
   cloneEntryKey as entryKey,
@@ -52,11 +51,13 @@ import {
   drainPendingOwnerDmDeletesInHost,
   ensureMainRuntimeInHost,
   expireInactiveAgentClones,
+  handleMainSessionTeardownInHost,
   isCloneBusyOrTransitioningInHost,
   isCloneWorkloadActiveInHost,
   recoverCloneInHost,
   recoverPendingRateLimitClonesInHost,
   syncOwnerDmThreadTitleInHost,
+  wakeMainBotInHost,
   wakeOrCreateSidechatCloneInHost,
   wipeAgentInHost,
   type CloneLifecycleHost,
@@ -156,6 +157,7 @@ export interface LocalCloneRuntimeOptions {
   accountRolloverGraceMs?: number;
   softDeleteTtlMs?: number;
   softDeleteGcIntervalMs?: number;
+  mainWakeRetryDelaysMs?: readonly number[];
   ownerDmHttp?: OwnerDmHttpOptions;
 }
 
@@ -174,6 +176,11 @@ export class LocalCloneRuntime {
   private readonly deferredPreHandshakeSteers = new Set<string>();
   private readonly inFlightSteerBatches = new Set<string>();
   private readonly pendingCoalescedSteers = new Set<string>();
+  private readonly failedTurnWorkloads = new Set<string>();
+  private readonly hibernationContinuation = new Set<string>();
+  private readonly pendingRewakeOnNextHibernate = new Set<string>();
+  private readonly mainWakeRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly mainWakeRetryAttempts = new Map<string, number>();
   private readonly inFlightPreopens = new Map<string, Promise<void>>();
   private readonly inFlightRuntimeHydrations = new Map<string, Promise<void>>();
   private readonly pendingHydrationWakes = new Map<string, { deleteEpoch: number; clearEpoch: number }>();
@@ -182,9 +189,12 @@ export class LocalCloneRuntime {
   private readonly clearEpochs = new Map<string, number>();
   private readonly cloneDeleteEpochs = new Map<string, number>();
   private readonly hibernatingWorkloads = new Map<string, { rewake: boolean }>();
+  private readonly rewakeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly pendingDmDeleteDrains = new Map<string, Promise<void>>();
   private readonly mainWakeInFlight = new Set<string>();
   private readonly mainWakeDirty = new Map<string, string>();
+  private readonly mainWakeEpochs = new Map<string, number>();
+  private readonly mainWakeHalted = new Set<string>();
   private readonly idleTimeoutMs: number;
   private readonly inactivityDeleteMs: number;
   private readonly maxLifetimeMs: number;
@@ -229,12 +239,22 @@ export class LocalCloneRuntime {
       inFlightRuntimeHydrations: this.inFlightRuntimeHydrations,
       pendingHydrationWakes: this.pendingHydrationWakes,
       hibernatingWorkloads: this.hibernatingWorkloads,
+      rewakeTimers: this.rewakeTimers,
       inactivityDeleteMs: this.inactivityDeleteMs,
       maxLifetimeMs: this.maxLifetimeMs,
       idleTimeoutMs: this.idleTimeoutMs,
       deferredPreHandshakeSteers: this.deferredPreHandshakeSteers,
       inFlightSteerBatches: this.inFlightSteerBatches,
       pendingCoalescedSteers: this.pendingCoalescedSteers,
+      failedTurnWorkloads: this.failedTurnWorkloads,
+      hibernationContinuation: this.hibernationContinuation,
+      pendingRewakeOnNextHibernate: this.pendingRewakeOnNextHibernate,
+      mainWakeInFlight: this.mainWakeInFlight,
+      mainWakeDirty: this.mainWakeDirty,
+      mainWakeEpochs: this.mainWakeEpochs,
+      mainWakeHalted: this.mainWakeHalted,
+      mainWakeRetryTimers: this.mainWakeRetryTimers,
+      mainWakeRetryAttempts: this.mainWakeRetryAttempts,
       tokenCounters: this.tokenCounters,
       rateLimitRecovery: this.rateLimitRecovery,
       isClosing: () => this.closing || Boolean(this.opts.isStopping?.()),
@@ -284,7 +304,7 @@ export class LocalCloneRuntime {
   private stopAgentCloneWorkloads(
     agentId: string,
     mode: "hibernate" | "hard_delete",
-    options?: { skipPinned?: boolean },
+    options?: { skipPinned?: boolean; rewakeWorking?: boolean },
   ): Promise<void> {
     return stopAgentCloneWorkloadsInHost(this.lifecycleHost, agentId, mode, options);
   }
@@ -418,52 +438,11 @@ export class LocalCloneRuntime {
   }
 
   private wakeMainBot(agentId: string, mainHandle: string): void {
-    if (this.closing) return;
-    if (this.mainWakeInFlight.has(agentId)) {
-      this.mainWakeDirty.set(agentId, mainHandle);
-      return;
-    }
-    const main = this.opts.resolveMainAgent(agentId);
-    const autoAck = main?.idle === true;
-    const batch = this.store.issueUnreadBatch(agentId, mainHandle, { isMain: true, max: 20, autoAck });
-    if (batch.messages.length === 0) return;
-    const msg: AgentMsg = {
-      id: `${agentId}:local-clones:${randomUUID()}`,
-      text: formatLocalUnreadPrompt(batch.messages, batch.hasMore, batch.ackBeaconId),
-      includeWakeFooter: false,
-    };
-    const batchMeta: MainWakeBatchMeta = {
-      channel: LOCAL_CLONES_REF,
-      messages: batch.messages,
-      hasMore: batch.hasMore,
-      ackBeaconId: batch.ackBeaconId,
-    };
-    let res: boolean | void | Promise<boolean | void>;
-    try {
-      res = this.opts.deliverToMain(agentId, msg, batchMeta);
-    } catch (err) {
-      this.opts.onError?.(agentId, mainHandle, err);
-      return;
-    }
-    if (res && typeof (res as Promise<unknown>).then === "function") {
-      this.mainWakeInFlight.add(agentId);
-      void (res as Promise<boolean | void>).then((ok) => {
-        if (ok !== false) batch.commitDelivery();
-      }).catch((err) => {
-        this.opts.onError?.(agentId, mainHandle, err);
-      }).finally(() => {
-        this.mainWakeInFlight.delete(agentId);
-        const queuedHandle = this.mainWakeDirty.get(agentId);
-        if (queuedHandle !== undefined) {
-          this.mainWakeDirty.delete(agentId);
-          if (!this.closing && this.opts.resolveMainAgent(agentId)) {
-            this.wakeMainBot(agentId, queuedHandle);
-          }
-        }
-      });
-    } else if (res !== false) {
-      batch.commitDelivery();
-    }
+    wakeMainBotInHost(this.lifecycleHost, agentId, mainHandle);
+  }
+
+  onMainSessionTeardown(agentId: string, reason: string): void {
+    handleMainSessionTeardownInHost(this.lifecycleHost, agentId, reason);
   }
 
   private toActiveCloneInfo(
@@ -746,23 +725,20 @@ export class LocalCloneRuntime {
 
   async hibernateAgentClones(
     agentId: string,
-    options?: { skipPinned?: boolean; clearRecovery?: boolean },
+    options?: { skipPinned?: boolean; clearRecovery?: boolean; rewakeWorking?: boolean },
   ): Promise<void> {
     const skipPinned = options?.skipPinned === true;
+    const pendingRewake = this.pendingRewakeOnNextHibernate.delete(agentId);
+    const rewakeWorking = options?.clearRecovery
+      ? false
+      : (options?.rewakeWorking ?? (skipPinned || pendingRewake));
     if (!skipPinned) {
       this.clearEpochs.set(agentId, (this.clearEpochs.get(agentId) ?? 0) + 1);
       this.mainWakeDirty.delete(agentId);
     }
-    const keyPrefix = `${agentId}::`;
-    const clearRecovery = () => {
-      if (!options?.clearRecovery) return;
-      for (const key of [...this.rateLimitRecovery.keys()]) {
-        if (key.startsWith(keyPrefix)) this.rateLimitRecovery.delete(key);
-      }
-    };
-    clearRecovery();
-    await this.stopAgentCloneWorkloads(agentId, "hibernate", { skipPinned });
-    clearRecovery();
+    if (options?.clearRecovery) clearAgentRecoveryInHost(this.lifecycleHost, agentId);
+    await this.stopAgentCloneWorkloads(agentId, "hibernate", { skipPinned, rewakeWorking });
+    if (options?.clearRecovery) clearAgentRecoveryInHost(this.lifecycleHost, agentId);
     if (!this.closing) {
       for (const c of this.store.listClones(agentId)) armCloneGcTimer(this.lifecycleHost, agentId, c.handle);
     }
@@ -782,11 +758,19 @@ export class LocalCloneRuntime {
       this.deferredPreHandshakeSteers,
       this.inFlightSteerBatches,
       this.pendingCoalescedSteers,
+      this.failedTurnWorkloads,
+      this.hibernationContinuation,
+      this.pendingRewakeOnNextHibernate,
       this.pendingHydrationWakes,
+      this.mainWakeEpochs,
+      this.mainWakeHalted,
+      this.mainWakeRetryAttempts,
     ]) {
       c.clear();
     }
     clearTimerMapByPrefix(this.gcTimers);
+    clearTimerMapByPrefix(this.rewakeTimers);
+    clearTimerMapByPrefix(this.mainWakeRetryTimers);
   }
 
   async closeAll(): Promise<void> {

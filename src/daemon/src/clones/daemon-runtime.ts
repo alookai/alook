@@ -66,13 +66,18 @@ export type CloneLifecycleTeardownReason =
   | "idle_stop";
 
 export async function applyCloneLifecycleTeardown(
-  runtime: Pick<LocalCloneRuntime, "hibernateAgentClones" | "wipeAgent">,
+  runtime: Pick<LocalCloneRuntime, "hibernateAgentClones" | "wipeAgent">
+    & Partial<Pick<LocalCloneRuntime, "onMainSessionTeardown">>,
   agentId: string,
   reason: CloneLifecycleTeardownReason,
 ): Promise<void> {
+  if (reason === "removed") {
+    await runtime.wipeAgent(agentId);
+    return;
+  }
+  runtime.onMainSessionTeardown?.(agentId, reason);
   if (reason === "stop") await runtime.hibernateAgentClones(agentId, { clearRecovery: true });
   else if (reason === "model_switch") await runtime.hibernateAgentClones(agentId, { skipPinned: true });
-  else if (reason === "removed") await runtime.wipeAgent(agentId);
   else if (reason === "stalled" || reason === "force_exit" || reason === "crash") {
     await runtime.hibernateAgentClones(agentId);
   }

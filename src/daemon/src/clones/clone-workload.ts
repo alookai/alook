@@ -3,7 +3,9 @@ import type { BuiltinBackendId } from "@alook/agent-driver";
 import { ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics";
 import { isPoolRateLimitError } from "../accounts/account-autoswitch.js";
 import { AgentProcessManager } from "../manager/manager-runtime.js";
-import type { PreparedUnreadDelivery, UnreadDeliveryContext, WorkloadSpec } from "../manager/manager-trace-types.js";
+import type {
+  PreparedUnreadDelivery, UnreadDeliveryContext, WorkloadLiveSnapshot, WorkloadSpec,
+} from "../manager/manager-trace-types.js";
 import { formatLocalUnreadPrompt } from "../manager/unread-delivery.js";
 import { buildCloneMemoryTokenReminderPrompt, TokenMilestoneCounter } from "../memory/size-reminder.js";
 import type { RuntimeConfig } from "../runtime-config.js";
@@ -12,11 +14,14 @@ import type { LocalCloneRuntimeOptions } from "./runtime.js";
 import {
   armCloneGcTimer,
   clearGcTimerInHost,
+  clearRewakeTimerInHost,
   cloneEntryKey,
   cloneWorkloadId,
   computeCloneRuntimeConfig,
   ensureMainRuntimeInHost,
+  scheduleCloneRewakeInHost,
   type CloneLifecycleHost,
+  type WorkloadConfigMeta,
 } from "./runtime-lifecycle.js";
 import { LocalClonesError, type LocalCloneRecord } from "./store.js";
 import {
@@ -28,6 +33,9 @@ import {
 
 const RATE_LIMIT_PROMPT =
   "[System Recovery] Account switched after a rate-limit error. Check your prior work and continue your task.";
+const HIBERNATION_CONTINUATION_PROMPT =
+  "[System Recovery] Session restarted after a parent lifecycle or configuration change. "
+  + "Check your prior work and continue your task.";
 const DEFAULT_STUCK_TURN_MS = 60 * 60_000;
 const fmtDuration = (ms: number): string =>
   ms % 3_600_000 === 0 ? `${ms / 3_600_000}h`
@@ -80,13 +88,16 @@ function prepareCloneUnreadDelivery(
   const pulled = host.store.issueUnreadBatch(agentId, handle, { isMain: false, max: 20, autoAck: !isSteer });
   const recovery = host.rateLimitRecovery.get(key);
   const hasRecovery = !isSteer && recovery?.phase === "pending_prompt";
+  const hasHibContinuation = !isSteer && host.hibernationContinuation.has(key);
   const counter = host.tokenCounters.get(key);
   const milestone = !isSteer ? (counter?.peek() ?? null) : null;
-  if (!pulled.messages.length && !hasRecovery) return { kind: "skip" };
+  if (!pulled.messages.length && !hasRecovery && !hasHibContinuation) return { kind: "skip" };
   if (isSteer) host.inFlightSteerBatches.add(wid);
   const body = pulled.messages.length > 0
     ? formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId)
-    : RATE_LIMIT_PROMPT;
+    : hasRecovery
+      ? RATE_LIMIT_PROMPT
+      : HIBERNATION_CONTINUATION_PROMPT;
   const reminder = milestone !== null ? buildCloneMemoryTokenReminderPrompt(milestone) : "";
   const wakeAlive = () => {
     if (!host.isClosing() && host.store.getClone(agentId, handle)) {
@@ -104,11 +115,17 @@ function prepareCloneUnreadDelivery(
   return {
     kind: "deliver", text: reminder ? `${reminder}\n\n${body}` : body, includeWakeFooter: false,
     onAccepted: () => {
+      host.failedTurnWorkloads.delete(wid);
       if (isSteer) host.inFlightSteerBatches.delete(wid);
       if (pulled.messages.length > 0) {
         pulled.commitDelivery();
         host.rateLimitRecovery.delete(key);
-      } else if (hasRecovery && recovery) recovery.phase = "attempted";
+        host.hibernationContinuation.delete(key);
+      } else if (hasRecovery && recovery) {
+        recovery.phase = "attempted";
+      } else if (hasHibContinuation) {
+        host.hibernationContinuation.delete(key);
+      }
       if (counter && milestone !== null) {
         counter.commit(milestone);
         try {
@@ -149,6 +166,7 @@ function buildCloneWorkloadSpec(
   const clearSteerAndSync = () => {
     host.deferredPreHandshakeSteers.delete(wid);
     host.inFlightSteerBatches.delete(wid);
+    host.failedTurnWorkloads.delete(wid);
     host.syncOwnedTickTimer();
   };
   const resetTokens = () => {
@@ -181,7 +199,7 @@ function buildCloneWorkloadSpec(
       host.store.setCloneExternalSessionId(agentId, handle, null);
       resetTokens();
     },
-    hasPendingUnread: () => host.store.hasUndeliveredForClone(agentId, handle),
+    hasPendingUnread: () => host.store.hasUndeliveredForClone(agentId, handle) || host.hibernationContinuation.has(key),
     baseContextFor: () => {
       const { liveMain, latest } = requireLive();
       const dm = latest.ownerDmChannelId ? { channelId: latest.ownerDmChannelId, ref: latest.ownerDmRef } : undefined;
@@ -247,6 +265,8 @@ function buildCloneWorkloadSpec(
         counter.observe(usage, identity);
       },
       onTurnFailed: (info) => {
+        host.failedTurnWorkloads.add(wid);
+        host.store.settleCloudUnread(agentId, handle, "rollback");
         if (info.backendId && !info.hasCustomEndpoint && isPoolRateLimitError(info.backendId, info.code, info.reason)
           && host.rateLimitRecovery.get(key)?.phase !== "attempted") {
           host.rateLimitRecovery.set(key, {
@@ -261,6 +281,7 @@ function buildCloneWorkloadSpec(
       },
       onSpawnFailed: (reason, message) => {
         clearSteerAndSync();
+        host.store.settleCloudUnread(agentId, handle, "rollback");
         if (host.isClosing()) return;
         queueMicrotask(() => {
           if (host.store.getClone(agentId, handle)) armCloneGcTimer(host, agentId, handle);
@@ -272,6 +293,9 @@ function buildCloneWorkloadSpec(
         host.store.setCloneStatus(agentId, handle, "idle");
         const current = !host.isClosing() ? host.store.getClone(agentId, handle) : null;
         if (!current) return;
+        if (info.stalled || info.commandFailed || (info.abnormal && !info.requested)) {
+          host.store.settleCloudUnread(agentId, handle, "rollback");
+        }
         if (host.rateLimitRecovery.get(key)?.phase === "pending_switch") {
           armCloneGcTimer(host, agentId, handle);
           return;
@@ -288,13 +312,30 @@ function buildCloneWorkloadSpec(
         } else {
           void host.terminateCloneWithNotice(agentId, handle, notice);
         }
-        if (host.rateLimitRecovery.get(key)?.phase === "pending_prompt" || host.pendingCoalescedSteers.delete(wid)) {
+        const snap = host.supervisor().workloadSnapshot(wid);
+        if (
+          !notice
+          && !host.inFlightPreopens.has(wid)
+          && !snap?.live
+          && snap?.status !== "starting"
+          && (host.rateLimitRecovery.get(key)?.phase === "pending_prompt" || host.pendingCoalescedSteers.delete(wid))
+        ) {
           queueMicrotask(wakeIfAlive);
         }
       },
       onIdleSettled: () => {
         const current = host.store.getClone(agentId, handle);
         if (!current || host.expireCloneIfDue(agentId, current)) return;
+        const waitingRateLimitSwitch = host.rateLimitRecovery.get(key)?.phase === "pending_switch";
+        if (host.failedTurnWorkloads.delete(wid) || waitingRateLimitSwitch) {
+          if (host.store.hasUndeliveredForClone(agentId, handle, false) || host.pendingCoalescedSteers.delete(wid)) {
+            host.wakeClone(agentId, handle);
+          } else {
+            armCloneGcTimer(host, agentId, current.handle);
+          }
+          return;
+        }
+        host.store.settleCloudUnread(agentId, handle, "confirm");
         if (host.store.hasUndeliveredForClone(agentId, handle) || host.pendingCoalescedSteers.delete(wid)) {
           host.wakeClone(agentId, handle);
         } else {
@@ -336,49 +377,151 @@ export function stopCloneWorkloadInHost(
   });
 }
 
+const isCloneBusyForHibernation = (snap: WorkloadLiveSnapshot | null | undefined): boolean =>
+  Boolean(snap?.working || snap?.status === "starting");
+
+async function tryDeferWorkingCloneConfig(
+  host: CloneLifecycleHost,
+  agentId: string,
+  wid: string,
+  meta: WorkloadConfigMeta,
+  startEpoch: number,
+  startDeleteEpoch: number,
+): Promise<boolean> {
+  const key = cloneEntryKey(agentId, meta.handle);
+  const resolveNext = () => {
+    const main = host.resolveMainAgent(agentId);
+    const record = host.store.getClone(agentId, meta.handle);
+    if (!main || !record || record.override) return null;
+    const runtimeConfig = computeCloneRuntimeConfig(record, main);
+    const configKey = JSON.stringify({ ...runtimeConfig, runtimeConfigRevision: 0 });
+    return { runtimeConfig, configKey };
+  };
+  const isStale = () =>
+    host.isClosing()
+    || (host.clearEpochs.get(agentId) ?? 0) !== startEpoch
+    || (host.cloneDeleteEpochs.get(key) ?? 0) !== startDeleteEpoch
+    || !host.workloadConfigs.has(wid)
+    || !host.store.getClone(agentId, meta.handle);
+  const needsUpdate = (
+    cur: WorkloadConfigMeta,
+    nxt: { runtimeConfig: RuntimeConfig; configKey: string } | null,
+  ): boolean =>
+    Boolean(nxt && (nxt.configKey !== cur.configKey || (nxt.runtimeConfig.runtimeConfigRevision ?? 0) > cur.revision));
+  let current = host.workloadConfigs.get(wid) ?? meta;
+  let next = resolveNext();
+  if (next && !needsUpdate(current, next)) {
+    await Promise.resolve();
+    if (isStale()) return false;
+    current = host.workloadConfigs.get(wid)!;
+    next = resolveNext();
+  }
+  const sup = host.supervisor();
+  for (let pass = 0; pass < 4; pass += 1) {
+    if (!next || !needsUpdate(current, next) || !isCloneBusyForHibernation(sup.workloadSnapshot(wid))) {
+      return pass > 0;
+    }
+    const revision = Math.max(current.revision + 1, next.runtimeConfig.runtimeConfigRevision ?? 0);
+    const revConfig: RuntimeConfig = { ...next.runtimeConfig, runtimeConfigRevision: revision };
+    const res = await sup.updateRuntimeConfig(wid, revConfig).catch(() => null);
+    if (isStale()) return false;
+    const accepted = res === "deferred" || res === "applied" || res === "acknowledged" || res === "saved_for_start";
+    if (!accepted && res !== "stale" && res !== "idempotent") return false;
+    const live = host.workloadConfigs.get(wid)!;
+    if (accepted && revision >= live.revision) {
+      host.workloadConfigs.set(wid, { ...live, revision, configKey: next.configKey });
+    }
+    current = host.workloadConfigs.get(wid)!;
+    next = resolveNext();
+    if (!next || !needsUpdate(current, next)) return true;
+  }
+  return false;
+}
+
 export async function stopAgentCloneWorkloadsInHost(
   host: CloneLifecycleHost,
   agentId: string,
   mode: "hibernate" | "hard_delete",
-  options?: { skipPinned?: boolean },
+  options?: { skipPinned?: boolean; rewakeWorking?: boolean },
 ): Promise<void> {
   const sup = host.supervisor();
   const skipPinned = options?.skipPinned === true;
+  const rewakeWorking = mode === "hibernate" && options?.rewakeWorking === true;
+  const startEpoch = host.clearEpochs.get(agentId) ?? 0;
   const stops: Promise<void>[] = [];
+  const ownedHibSlots: Array<{ wid: string; handle: string; wasBusy: boolean; slot: { rewake: boolean } }> = [];
   const widPrefix = `clone:${agentId}:`;
   const matchedWids = new Set<string>();
-  for (const [wid, meta] of [...host.workloadConfigs]) {
-    if (meta.agentId !== agentId || (skipPinned && meta.pinned)) continue;
-    matchedWids.add(wid);
+  const stopOne = (wid: string, meta: WorkloadConfigMeta): Promise<void> => {
     const pendingPreopen = host.inFlightPreopens.get(wid);
-    const hibSlot = mode === "hibernate" ? { rewake: false } : null;
-    if (hibSlot) host.hibernatingWorkloads.set(wid, hibSlot);
-    stops.push(
-      stopCloneWorkloadInHost(host, wid, { clearAgentConfig: mode === "hard_delete" })
-        .catch(() => {})
-        .then(() => pendingPreopen?.catch(() => {}))
-        .finally(() => {
-          if (hibSlot && host.hibernatingWorkloads.get(wid) === hibSlot) host.hibernatingWorkloads.delete(wid);
-          host.deferredPreHandshakeSteers.delete(wid);
-          host.inFlightSteerBatches.delete(wid);
-          host.pendingCoalescedSteers.delete(wid);
-          if (mode === "hard_delete") {
-            host.workloadConfigs.delete(wid);
-            sup.unregisterWorkload(wid);
-          } else if (hibSlot?.rewake && !host.isClosing() && host.store.getClone(agentId, meta.handle)) {
-            queueMicrotask(() => host.wakeClone(agentId, meta.handle));
+    const wasBusy = isCloneBusyForHibernation(sup.workloadSnapshot(wid));
+    if (mode === "hibernate") {
+      const hibSlot = { rewake: wasBusy && rewakeWorking && !host.isClosing() };
+      host.hibernatingWorkloads.set(wid, hibSlot);
+      ownedHibSlots.push({ wid, handle: meta.handle, wasBusy, slot: hibSlot });
+    }
+    return stopCloneWorkloadInHost(host, wid, { clearAgentConfig: mode === "hard_delete" })
+      .catch(() => {})
+      .then(() => pendingPreopen?.catch(() => {}))
+      .finally(() => {
+        host.deferredPreHandshakeSteers.delete(wid);
+        host.inFlightSteerBatches.delete(wid);
+        host.pendingCoalescedSteers.delete(wid);
+        if (mode === "hard_delete") {
+          host.workloadConfigs.delete(wid);
+          sup.unregisterWorkload(wid);
+        } else {
+          host.store.settleCloudUnread(agentId, meta.handle, "rollback");
+        }
+        host.syncOwnedTickTimer();
+      });
+  };
+  try {
+    for (const [wid, meta] of [...host.workloadConfigs]) {
+      if (meta.agentId !== agentId || (skipPinned && meta.pinned)) continue;
+      matchedWids.add(wid);
+      if (mode === "hibernate" && skipPinned && rewakeWorking && isCloneBusyForHibernation(sup.workloadSnapshot(wid))) {
+        const key = cloneEntryKey(agentId, meta.handle);
+        const startDeleteEpoch = host.cloneDeleteEpochs.get(key) ?? 0;
+        stops.push((async () => {
+          if (await tryDeferWorkingCloneConfig(host, agentId, wid, meta, startEpoch, startDeleteEpoch)) return;
+          if (
+            (host.clearEpochs.get(agentId) ?? 0) !== startEpoch
+            || (host.cloneDeleteEpochs.get(key) ?? 0) !== startDeleteEpoch
+            || host.isClosing()
+            || !host.workloadConfigs.has(wid)
+            || !host.store.getClone(agentId, meta.handle)
+          ) {
+            return;
           }
-          host.syncOwnedTickTimer();
-        }),
-    );
+          await stopOne(wid, meta);
+        })());
+        continue;
+      }
+      stops.push(stopOne(wid, meta));
+    }
+    for (const [wid, pendingPreopen] of [...host.inFlightPreopens]) {
+      if (!wid.startsWith(widPrefix) || matchedWids.has(wid)) continue;
+      if (skipPinned && host.store.getClone(agentId, wid.slice(widPrefix.length))?.override) continue;
+      stops.push(pendingPreopen.catch(() => {}));
+    }
+    await Promise.allSettled(stops);
+  } finally {
+    for (const { wid, slot } of ownedHibSlots) {
+      if (host.hibernatingWorkloads.get(wid) === slot) host.hibernatingWorkloads.delete(wid);
+    }
+    const allowRewake = mode === "hibernate"
+      && !host.isClosing()
+      && (host.clearEpochs.get(agentId) ?? 0) === startEpoch;
+    if (allowRewake) {
+      for (const { handle, wasBusy, slot } of ownedHibSlots) {
+        if (!slot.rewake || !host.store.getClone(agentId, handle)) continue;
+        if (wasBusy && rewakeWorking) host.hibernationContinuation.add(cloneEntryKey(agentId, handle));
+        scheduleCloneRewakeInHost(host, agentId, handle);
+      }
+    }
+    host.syncOwnedTickTimer();
   }
-  for (const [wid, pendingPreopen] of [...host.inFlightPreopens]) {
-    if (!wid.startsWith(widPrefix) || matchedWids.has(wid)) continue;
-    if (skipPinned && host.store.getClone(agentId, wid.slice(widPrefix.length))?.override) continue;
-    stops.push(pendingPreopen.catch(() => {}));
-  }
-  await Promise.allSettled(stops);
-  host.syncOwnedTickTimer();
 }
 
 export function launchCloneSession(
@@ -451,6 +594,7 @@ export function wakeCloneInHost(
     return;
   }
   const key = cloneEntryKey(agentId, persisted.handle);
+  clearRewakeTimerInHost(host, key);
   if (!host.resolveMainAgent(agentId)) {
     armCloneGcTimer(host, agentId, persisted.handle);
     return;
