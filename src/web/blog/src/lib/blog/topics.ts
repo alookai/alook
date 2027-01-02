@@ -51,6 +51,11 @@ export const blogTopics = [
       { slug: "chatgpt-dots-alternatives", userJob: "Compare open-source, local-first, and team-ready ChatGPT Dots alternatives by multi-model freedom, privacy, and per-seat cost" },
       { slug: "chatgpt-group-chat-retired-alternatives", userJob: "Migrate off retired ChatGPT group chats with export steps and verified team alternatives" },
       { slug: "open-source-slack-alternatives", userJob: "Compare open-source Slack alternatives by real license, self-hosting limits, and fit for human teams and local coding agents" },
+      {
+        slug: "viktor-ai-alternatives",
+        userJob:
+          "Sort out viktor.com vs viktor.ai and compare 6 alternatives by real 10-person team cost",
+      },
     ],
   },
   {
