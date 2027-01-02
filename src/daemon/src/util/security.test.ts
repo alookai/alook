@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import nodeFs, { mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +20,14 @@ vi.mock("@alook/computer-driver", async (importOriginal) => {
 });
 
 import { createDaemonComputerDriver } from "../cli/computer-driver-factory.js";
-import { readPrivateRegularFile, writePrivateTextExclusive } from "../cli/private-json-file.js";
+import {
+  readPrivateRegularFile,
+  writePrivateBytesExclusive,
+  writePrivateJsonAtomic,
+  writePrivateJsonExclusive,
+  writePrivateTextAtomic,
+  writePrivateTextExclusive,
+} from "../cli/private-json-file.js";
 import { clampTimeoutMs, MAX_TIMEOUT_MS, readBoundedRegularFileUtf8 } from "./security.js";
 
 const tempDirs: string[] = [];
@@ -115,5 +123,56 @@ describe("clampTimeoutMs and private file O_NOFOLLOW helpers", () => {
       expect(() => writePrivateTextExclusive(link, "via-link")).toThrow();
     }
     expect(readPrivateRegularFile(target, 64)).toEqual({ ok: true, text: "original" });
+  });
+
+  it("writePrivate*Atomic skips redundant unlinkSync after renameSync while cleaning up on failure/linkSync", () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-sec-atomic-"));
+    tempDirs.push(dir);
+    const textTarget = join(dir, "atomic.txt");
+    const jsonTarget = join(dir, "atomic.json");
+    const exclJson = join(dir, "excl.json");
+    const exclBytes = join(dir, "excl.bin");
+
+    const origUnlink = nodeFs.unlinkSync;
+    const origRename = nodeFs.renameSync;
+    const mutableFs = nodeFs as unknown as {
+      unlinkSync: typeof nodeFs.unlinkSync;
+      renameSync: typeof nodeFs.renameSync;
+    };
+    const unlinked: string[] = [];
+    mutableFs.unlinkSync = ((...args: Parameters<typeof nodeFs.unlinkSync>) => {
+      unlinked.push(String(args[0]));
+      return origUnlink(...args);
+    }) as typeof nodeFs.unlinkSync;
+    syncBuiltinESMExports();
+    try {
+      // Atomic rename success skips wasted ENOENT unlinkSync
+      writePrivateTextAtomic(textTarget, "hello-atomic");
+      writePrivateJsonAtomic(jsonTarget, { ok: true });
+      expect(unlinked).toEqual([]);
+      expect(readPrivateRegularFile(textTarget, 64)).toEqual({ ok: true, text: "hello-atomic" });
+      expect(readPrivateRegularFile(jsonTarget, 64)).toEqual({ ok: true, text: "{\"ok\":true}" });
+
+      // Exclusive linkSync helpers MUST still unlink their temp file
+      writePrivateJsonExclusive(exclJson, { exclusive: 1 });
+      writePrivateBytesExclusive(exclBytes, Buffer.from("raw-bytes"));
+      expect(unlinked).toHaveLength(2);
+      expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+
+      // Failure during renameSync MUST still unlink the orphaned temp file
+      unlinked.length = 0;
+      mutableFs.renameSync = (() => {
+        throw new Error("simulated rename failure");
+      }) as typeof nodeFs.renameSync;
+      syncBuiltinESMExports();
+      expect(() => writePrivateTextAtomic(textTarget, "should-fail")).toThrow("simulated rename failure");
+      expect(unlinked).toHaveLength(1);
+      expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+      expect(readPrivateRegularFile(textTarget, 64)).toEqual({ ok: true, text: "hello-atomic" });
+    } finally {
+      mutableFs.unlinkSync = origUnlink;
+      mutableFs.renameSync = origRename;
+      syncBuiltinESMExports();
+    }
   });
 });

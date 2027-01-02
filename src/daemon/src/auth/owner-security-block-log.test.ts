@@ -313,26 +313,52 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
         prompt: "[Scheduled Task] Real",
       } as HostCommand).ok).toBe(false);
 
-      // 50 forged messages with distinct channelRefs (including non-canonical/local) and seqs within 5 min
-      for (let i = 1; i <= 50; i += 1) {
+      // Start flood via real writes (non-canonical #1 -> canonical #2 coalescing, plus forged bot:added #1),
+      // canonically advance coalesced counts to 48 on disk, then finish via real boundary writes (#49, #50).
+      const sendForgedMsg = (targetGw: DaemonGateway, seqNum: number, channel: string) => {
         now += 1_000;
         const msg: Message = {
-          seq: `#${i}`,
-          channel: i === 1 ? "/not-a-valid-server/chan with space" : `/.dm/gus#1813`,
+          seq: `#${seqNum}`,
+          channel,
           sender: "@gus#1813",
-          content: { text: `spam ${i}` },
+          content: { text: `spam ${seqNum}` },
           time: new Date(now).toISOString(),
           relation: "owner",
         };
-        gw.verifyInboxMessages([msg], { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" });
+        targetGw.verifyInboxMessages([msg], { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" });
+      };
+      sendForgedMsg(gw, 1, "/not-a-valid-server/chan with space");
+      sendForgedMsg(gw, 2, "/.dm/gus#1813");
+      now += 1_000;
+      gw.gateWsCommand({ type: "bot:added", botId: "b_spam_1", name: "Evil 1" } as HostCommand);
+
+      const blockFile = path.join(dir, OWNER_SECURITY_BLOCKS_FILENAME);
+      const seededState = JSON.parse(fs.readFileSync(blockFile, "utf8")) as {
+        items: OwnerSecurityBlockEvent[];
+        clearedBefore: number;
+      };
+      for (const item of seededState.items) {
+        if (item.category === "message") {
+          item.count = 48;
+          item.messageSeq = 48;
+        } else if (item.category === "bot_settings") {
+          item.count = 48;
+        }
+        OwnerSecurityBlockEventSchema.parse(item);
       }
-      // 50 forged bot:added commands with distinct server names within 5 min
-      for (let i = 1; i <= 50; i += 1) {
+      fs.writeFileSync(blockFile, JSON.stringify(seededState), { mode: 0o600 });
+
+      const activeGw = new DaemonGateway(
+        new OwnerTrustStore({ daemonDir: dir, machineId: "cm_flood", now: () => now }),
+        { now: () => now, machineLabel: "Flood Host" },
+      );
+      for (const i of [49, 50]) sendForgedMsg(activeGw, i, "/.dm/gus#1813");
+      for (const i of [49, 50]) {
         now += 1_000;
-        gw.gateWsCommand({ type: "bot:added", botId: `b_spam_${i}`, name: `Evil ${i}` } as HostCommand);
+        activeGw.gateWsCommand({ type: "bot:added", botId: `b_spam_${i}`, name: `Evil ${i}` } as HostCommand);
       }
 
-      const items = gw.listSecurityBlocks().items;
+      const items = activeGw.listSecurityBlocks().items;
       expect(items).toHaveLength(3);
       expect(items.some((i) => i.category === "schedule")).toBe(true);
       const msgAlert = items.find((i) => i.category === "message");
@@ -343,9 +369,16 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
       expect(botAlert?.count).toBe(50);
       expect(botAlert?.targetLabel).toBeUndefined(); // unverified server names never stored
 
+      // Confirm immediate disk visibility & reload durability of coalesced state
+      const reloadedFloodGw = new DaemonGateway(
+        new OwnerTrustStore({ daemonDir: dir, machineId: "cm_flood", now: () => now }),
+        { now: () => now, machineLabel: "Flood Host" },
+      );
+      expect(reloadedFloodGw.listSecurityBlocks().items).toHaveLength(3);
+
       // P0-2: DM child thread preserves /#<rootSeq> under botSelfHandle; missing botSelfHandle omits channelRef
       now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
-      gw.verifyInboxMessages(
+      activeGw.verifyInboxMessages(
         [{
           seq: "#7",
           channel: "/.dm/gus#1813/#4",
@@ -356,13 +389,13 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
         }],
         { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" },
       );
-      expect(gw.listSecurityBlocks().items[0]).toMatchObject({
+      expect(activeGw.listSecurityBlocks().items[0]).toMatchObject({
         channelRef: "/.dm/cecilia#7971/#4",
         messageSeq: 7,
       });
 
       now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
-      gw.verifyInboxMessages(
+      activeGw.verifyInboxMessages(
         [{
           seq: "#8",
           channel: "/.dm/gus#1813",
@@ -373,7 +406,7 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
         }],
         { botSelfUserId: "bot_1" },
       );
-      expect(gw.listSecurityBlocks().items[0]?.channelRef).toBeUndefined();
+      expect(activeGw.listSecurityBlocks().items[0]?.channelRef).toBeUndefined();
 
       // R2 P1-2: reject spoofy DM handles, double-# refs, and bidi/invisible chars in channelRef
       const badRefs = [
@@ -384,7 +417,7 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
       ];
       for (let i = 0; i < badRefs.length; i += 1) {
         now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
-        gw.verifyInboxMessages(
+        activeGw.verifyInboxMessages(
           [{
             seq: `#${i + 1}`,
             channel: badRefs[i]!,
@@ -395,11 +428,11 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
           }],
           { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" },
         );
-        expect(gw.listSecurityBlocks().items[0]?.channelRef).toBeUndefined();
+        expect(activeGw.listSecurityBlocks().items[0]?.channelRef).toBeUndefined();
       }
       // Valid canonical server channel ref (incl. single ASCII space) and single-space DM handles are preserved
       now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
-      gw.verifyInboxMessages(
+      activeGw.verifyInboxMessages(
         [{
           seq: "#99",
           channel: "/Alook#5620/general",
@@ -410,11 +443,11 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
         }],
         { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" },
       );
-      expect(gw.listSecurityBlocks().items[0]?.channelRef).toBe("/Alook#5620/general");
+      expect(activeGw.listSecurityBlocks().items[0]?.channelRef).toBe("/Alook#5620/general");
 
       // R3 P2-3: single ASCII space in server/DM handle is preserved while multi-space remains rejected
       now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
-      gw.verifyInboxMessages(
+      activeGw.verifyInboxMessages(
         [{
           seq: "#100",
           channel: "/.dm/Evan You#6524/#5",
@@ -425,13 +458,13 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
         }],
         { botSelfUserId: "bot_1", botSelfHandle: "Mira Bot#7971" },
       );
-      expect(gw.listSecurityBlocks().items[0]).toMatchObject({
+      expect(activeGw.listSecurityBlocks().items[0]).toMatchObject({
         channelRef: "/.dm/Mira Bot#7971/#5",
         messageSeq: 100,
       });
 
       now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
-      gw.verifyInboxMessages(
+      activeGw.verifyInboxMessages(
         [{
           seq: "#101",
           channel: "/My Team#1024/general",
@@ -442,7 +475,7 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
         }],
         { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" },
       );
-      expect(gw.listSecurityBlocks().items[0]?.channelRef).toBe("/My Team#1024/general");
+      expect(activeGw.listSecurityBlocks().items[0]?.channelRef).toBe("/My Team#1024/general");
     } finally {
       tmp.cleanup();
     }
@@ -467,18 +500,45 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
         record: { ownerUserId: "u_1", ownerRootPubKey: root.pubKey, revocationList: rev0 },
       });
 
-      for (let i = 1; i <= 58; i += 1) {
+      // Seed 48 schema-valid historical distinct-window entries, then cross the 50-item cap via 6 real writes
+      const filePath = path.join(dir, OWNER_SECURITY_BLOCKS_FILENAME);
+      const seededItems: OwnerSecurityBlockEvent[] = Array.from({ length: 48 }, (_, idx) => {
+        now += stepMs;
+        return OwnerSecurityBlockEventSchema.parse({
+          eventId: `blk_seed_${idx + 1}`,
+          occurredAt: now,
+          machineId: "cm_cap",
+          machineLabel: "Cap Host",
+          category: "bot_settings",
+          hint: "unexpected",
+          count: 1,
+          referenceId: `blk_ref${String(idx + 1).padStart(4, "0")}`,
+        });
+      });
+      fs.writeFileSync(filePath, JSON.stringify({ items: seededItems, clearedBefore: 0 }), { mode: 0o600 });
+
+      for (let i = 49; i <= 54; i += 1) {
         now += stepMs;
         gw.gateWsCommand({ type: "bot:added", botId: `b_${i}`, name: `Bot ${i}` } as HostCommand);
       }
-      expect(gw.listSecurityBlocks().items).toHaveLength(OWNER_SECURITY_BLOCK_RING_MAX_ITEMS);
+      const capItems = gw.listSecurityBlocks().items;
+      expect(capItems).toHaveLength(OWNER_SECURITY_BLOCK_RING_MAX_ITEMS);
+      const capIds = new Set(capItems.map((item) => item.eventId));
+      for (const evicted of ["blk_seed_1", "blk_seed_2", "blk_seed_3", "blk_seed_4"]) {
+        expect(capIds.has(evicted)).toBe(false);
+      }
+      expect(capIds.has("blk_seed_5")).toBe(true);
+      const reloadedCapGw = new DaemonGateway(
+        new OwnerTrustStore({ daemonDir: dir, machineId: "cm_cap", now: () => now }),
+        { now: () => now, machineLabel: "Cap Host" },
+      );
+      expect(reloadedCapGw.listSecurityBlocks().items).toHaveLength(OWNER_SECURITY_BLOCK_RING_MAX_ITEMS);
 
       // Advance past 7-day TTL -> auto-pruned on read
       now += OWNER_SECURITY_BLOCK_TTL_MS + 10_000;
       expect(gw.listSecurityBlocks().items).toEqual([]);
 
       // Corrupted JSON file -> fail-safe recovery to empty without crashing
-      const filePath = path.join(dir, OWNER_SECURITY_BLOCKS_FILENAME);
       fs.writeFileSync(filePath, "{corrupt-json", { mode: 0o600 });
       const corruptGw = new DaemonGateway(
         new OwnerTrustStore({ daemonDir: dir, machineId: "cm_cap", now: () => now }),
