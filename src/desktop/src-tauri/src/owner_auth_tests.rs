@@ -1798,3 +1798,58 @@ fn renew_device_rejects_non_primary_and_rolls_back_on_save_io_error() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn map_owner_auth_error_classifies_active_account_switch_data_dir_and_tagged_codes() {
+    let required = map_owner_auth_error("active desktop account is required".into(), "ipc_failed");
+    assert_eq!(required.code, "active_account_required");
+    assert_eq!(required.message, "active desktop account is required");
+
+    let sign_required = map_owner_auth_error("active desktop account is required".into(), "sign_failed");
+    assert_eq!(sign_required.code, "active_account_required");
+
+    let switched = map_owner_auth_error("active desktop account changed".into(), "ipc_failed");
+    assert_eq!(switched.code, "account_switched");
+
+    let bracket_switched = map_owner_auth_error("[account_switched] switched mid-flight".into(), "sign_failed");
+    assert_eq!(bracket_switched.code, "account_switched");
+
+    let data_dir_tagged = map_owner_auth_error(
+        "[data_dir_unavailable] app data dir unavailable: missing".into(),
+        "ipc_failed",
+    );
+    assert_eq!(data_dir_tagged.code, "data_dir_unavailable");
+
+    let data_dir_plain = map_owner_auth_error("app data dir unavailable: missing".into(), "ipc_failed");
+    assert_eq!(data_dir_plain.code, "data_dir_unavailable");
+
+    let attest = map_owner_auth_error("[attest_failed] invalid machineId".into(), "ipc_failed");
+    assert_eq!(attest.code, "attest_failed");
+
+    let invalid = map_owner_auth_error("invalid deviceKeyId".into(), "ipc_failed");
+    assert_eq!(invalid.code, "invalid_request");
+
+    let fallback = map_owner_auth_error("unexpected internal failure".into(), "ipc_failed");
+    assert_eq!(fallback.code, "ipc_failed");
+
+    assert_eq!(
+        crate::local_bridge::classify_active_account_error("active desktop account is required"),
+        Some("active_account_required")
+    );
+    assert_eq!(
+        crate::local_bridge::classify_active_account_error("expected desktop account is required"),
+        Some("active_account_required")
+    );
+    assert_eq!(
+        crate::local_bridge::classify_active_account_error("active desktop account changed"),
+        Some("account_switched")
+    );
+    assert_eq!(
+        crate::local_bridge::classify_active_account_error("[account_changed] active account changed"),
+        Some("account_switched")
+    );
+    assert_eq!(
+        crate::local_bridge::classify_active_account_error("unrelated error"),
+        None
+    );
+}

@@ -648,13 +648,19 @@ pub struct OwnerSyncDaemonRequest {
     cert: Option<OwnerDeviceCert>,
 }
 
-fn map_owner_auth_error(err: String, default_code: &'static str) -> crate::ipc_error::TauriCommandError {
+pub(super) fn map_owner_auth_error(err: String, default_code: &'static str) -> crate::ipc_error::TauriCommandError {
     use crate::ipc_error::TauriCommandError as E;
     if err == "untrusted_caller" { return E::new("untrusted_caller", "Caller is not trusted"); }
+    if let Some(code) = crate::local_bridge::classify_active_account_error(&err) {
+        return E::new(code, err);
+    }
     if let Some(tag) = err.strip_prefix('[').and_then(|r| r.split_once(']')).map(|(t, _)| t)
         .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
     {
         return E::new(tag.to_string(), err);
+    }
+    if err.starts_with("app data dir unavailable") {
+        return E::new("data_dir_unavailable", err);
     }
     if err.starts_with("invalid deviceKeyId") || err.starts_with("unsupported local daemon sync mode") {
         return E::new("invalid_request", err);

@@ -394,7 +394,7 @@ export function SecurityView({ locale = "en" }: { locale?: PublicLocale } = {}) 
                 <p className={editorial.sectionLead}>
                   {m.security_self_host_lead_prefix()}
                   <strong>{m.security_self_host_lead_runtime()}</strong>
-                  {"."}
+                  {m.common_sentence_period()}
                 </p>
               </div>
 

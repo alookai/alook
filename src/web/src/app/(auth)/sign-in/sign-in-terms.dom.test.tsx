@@ -1,5 +1,6 @@
 import { createElement } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { setLocale } from "#paraglide/runtime"
 import { render, screen, setupUser } from "@/test/react-dom-harness"
 
 const externalLink = vi.hoisted(() => ({
@@ -14,6 +15,10 @@ import { SignInTermsNotice } from "./sign-in-terms"
 
 beforeEach(() => {
   vi.clearAllMocks()
+})
+
+afterEach(() => {
+  setLocale("en", { reload: false })
 })
 
 describe("sign-in passive terms notice", () => {
@@ -48,5 +53,24 @@ describe("sign-in passive terms notice", () => {
       )
     }
     expect(externalLink.click).toHaveBeenCalledTimes(2)
+  })
+
+  it("renders locale-appropriate terminal punctuation across all 5 locales without ASCII periods in CJK", () => {
+    for (const [locale, expectedEnd] of [
+      ["en", "."],
+      ["ko", "."],
+      ["zh-CN", "\u3002"],
+      ["zh-TW", "\u3002"],
+      ["ja", "\u3002"],
+    ] as const) {
+      setLocale(locale, { reload: false })
+      const view = render(createElement(SignInTermsNotice))
+      const text = screen.getByTestId("sign-in-terms").textContent ?? ""
+      expect(text.endsWith(expectedEnd), `${locale}: ${text}`).toBe(true)
+      if (expectedEnd === "\u3002") {
+        expect(text.endsWith("."), `${locale} trailing ASCII period: ${text}`).toBe(false)
+      }
+      view.unmount()
+    }
   })
 })

@@ -1164,6 +1164,15 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/tauri-ipc-error-parity-contract.test.ts",
+      "prefixes": [
+        "src/desktop/src-tauri/src/",
+        "src/web/src/lib/community/",
+        "src/web/src/lib/owner-auth/",
+        "src/web/messages/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/test-tamper-pattern-contract.test.ts",
       "prefixes": [
         "src/",
