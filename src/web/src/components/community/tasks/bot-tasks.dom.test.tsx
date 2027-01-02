@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { setLocale } from "#paraglide/runtime"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, renderHook, waitFor } from "@testing-library/react"
 import { useCallback, useContext, useState, type ReactNode } from "react"
@@ -52,12 +53,13 @@ import { handleTypingStart } from "@/lib/community/ws/typing-events"
 import { communityKeys } from "@/lib/query-keys"
 import { useUiHandlers } from "@/stores/community"
 import { CommunityRuntimeProvider } from "@/stores/community/runtime"
+import { Message } from "@/components/community/messages/message"
 import { BotTasksOverview } from "./bot-tasks-overview"
 import { LazyTaskDetailSheet } from "./lazy-task-detail-sheet"
 import { MessageTaskPill } from "./message-task-pill"
 import { TaskDetailSheet } from "./task-detail-sheet"
 import { TaskDetailView } from "./task-detail-view"
-import { TaskWaitingOn } from "./task-status-indicator"
+import { TaskStatusBadge, TaskWaitingOn } from "./task-status-indicator"
 import taskStyles from "./message-task-pill.module.css"
 
 const apiFetchMock = vi.hoisted(() => vi.fn())
@@ -3653,11 +3655,15 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
     const needsYouTab = () => view.getByRole("tab", { name: /Needs you/i, hidden: true })
     const railGlyph = () => view.container.querySelector('[data-slot="rail-tasks-glyph"]') as HTMLElement
+    const detailBadge = () => document.body.querySelector('[data-slot="task-status-badge"]') as HTMLElement
     const detailWaitingOn = () => document.body.querySelector('[data-slot="task-detail-waiting-on"]')
 
     expect(needsYouTab().textContent).toContain("1")
     expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked-by-you")
-    expect(detailWaitingOn()).toBeTruthy()
+    expect(detailBadge().getAttribute("data-task-status")).toBe("blocked")
+    expect(detailBadge().getAttribute("data-blocked-by-you")).toBe("true")
+    expect(detailBadge().textContent).toBe("Needs you")
+    expect(detailWaitingOn()).toBeNull()
 
     // 1. Pending Promise -> 0ms optimistic clear BEFORE request settles, then reject rolls back!
     let rejectFirst!: (err: Error) => void
@@ -3670,6 +3676,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     await waitFor(() => {
       expect(needsYouTab().textContent).toContain("0")
       expect(railGlyph().getAttribute("data-tasks-state")).toBe("running")
+      expect(detailBadge().getAttribute("data-task-status")).toBe("running")
+      expect(detailBadge().getAttribute("data-blocked-by-you")).toBeNull()
       expect(detailWaitingOn()).toBeNull()
     })
     await waitFor(() => expect(sendMessageAsyncMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -3686,7 +3694,10 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     await waitFor(() => {
       expect(needsYouTab().textContent).toContain("1")
       expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked-by-you")
-      expect(detailWaitingOn()).toBeTruthy()
+      expect(detailBadge().getAttribute("data-task-status")).toBe("blocked")
+      expect(detailBadge().getAttribute("data-blocked-by-you")).toBe("true")
+      expect(detailBadge().textContent).toBe("Needs you")
+      expect(detailWaitingOn()).toBeNull()
     })
 
     // 2. Pending Promise -> 0ms optimistic clear BEFORE resolve, then resolve publishes confirmedRow + clears outbox + invalidates!
@@ -3703,6 +3714,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     await waitFor(() => {
       expect(needsYouTab().textContent).toContain("0")
       expect(railGlyph().getAttribute("data-tasks-state")).toBe("running")
+      expect(detailBadge().getAttribute("data-task-status")).toBe("running")
+      expect(detailBadge().getAttribute("data-blocked-by-you")).toBeNull()
       expect(detailWaitingOn()).toBeNull()
     })
 
@@ -4088,5 +4101,156 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         expect.objectContaining({ botId: "b2", status: "blocked", blockedBy: [{ id: "other_1", name: "Jordan" }] }),
       ],
     })
+  })
+
+  it(
+    "renders viewer-aware blocked labels across MessageTaskPill, Message, TaskStatusBadge, and TaskDetailView",
+    () => {
+    const viewer = { id: "u_viewer", name: "Alex" }
+    const jordan = { id: "u_jordan", name: "Jordan" }
+    const maya = { id: "u_maya", name: "Maya" }
+    const blank = { id: "u_blank", name: "   " }
+    const blockedTask = (id: string, blockedBy?: BotTask["blockedBy"]) => makeTask({
+      id,
+      status: "blocked",
+      blockedBy,
+      latestNote: "Need confirmation",
+      participants: [makeParticipant("b1", "Mira", { status: "blocked", blockedBy })],
+    })
+
+    // 1. Self-only (en): Needs you, no viewer name, Waiting on you tooltip, aria omits viewer name
+    const selfTask = blockedTask("m_self", [viewer])
+    const selfPill = render(<MessageTaskPill task={selfTask} viewerUserId="u_viewer" />)
+    const selfChip = slotOf(selfPill.container, "message-task-blocked-pill")!
+    expect(selfChip.getAttribute("data-blocked-by-you")).toBe("true")
+    expect(selfChip.textContent).toBe("Needs you")
+    expect(selfChip.textContent).not.toContain("Alex")
+    expect(selfChip.getAttribute("title")).toBe("Waiting on you")
+    const selfBtn = slotOf(selfPill.container, "message-task-pill")!
+    expect(selfBtn.getAttribute("aria-label")).toBe("Mira task: Needs you. Need confirmation")
+    expect(selfBtn.getAttribute("aria-label")).not.toContain("Alex")
+    selfPill.unmount()
+
+    // 2. Self + others (both orders): Needs you +N, Also waiting on tooltip, aria excludes viewer name
+    const selfFirstTask = blockedTask("m_co_1", [viewer, jordan])
+    const co1 = render(<MessageTaskPill task={selfFirstTask} viewerUserId="u_viewer" />)
+    const co1Chip = slotOf(co1.container, "message-task-blocked-pill")!
+    expect(co1Chip.textContent).toBe("Needs you +1")
+    expect(co1Chip.getAttribute("title")).toBe("Also waiting on Jordan")
+    expect(slotOf(co1.container, "message-task-pill")!.getAttribute("aria-label")).toContain(
+      "Needs you, waiting on Jordan",
+    )
+    expect(slotOf(co1.container, "message-task-pill")!.getAttribute("aria-label")).not.toContain("Alex")
+    co1.unmount()
+
+    const otherFirstTask = blockedTask("m_co_2", [jordan, viewer, maya])
+    const co2 = render(<MessageTaskPill task={otherFirstTask} viewerUserId="u_viewer" />)
+    const co2Chip = slotOf(co2.container, "message-task-blocked-pill")!
+    expect(co2Chip.textContent).toBe("Needs you +2")
+    expect(co2Chip.getAttribute("title")).toBe("Also waiting on Jordan, Maya")
+    co2.unmount()
+
+    // 3. Others-only + 4. Empty / blank names + 5. Missing viewerUserId (fail-closed)
+    const othersPill = render(
+      <MessageTaskPill task={blockedTask("m_other", [jordan])} viewerUserId="u_viewer" />,
+    )
+    expect(slotOf(othersPill.container, "message-task-blocked-pill")!.textContent).toBe("Blocked · Jordan")
+    expect(slotOf(othersPill.container, "message-task-blocked-pill")!.getAttribute("data-blocked-by-you")).toBeNull()
+    othersPill.unmount()
+
+    const blankPill = render(
+      <MessageTaskPill task={blockedTask("m_blank", [blank])} viewerUserId="u_viewer" />,
+    )
+    expect(slotOf(blankPill.container, "message-task-blocked-pill")!.textContent).toBe("Blocked")
+    expect(slotOf(blankPill.container, "message-task-blocked-pill")!.getAttribute("title")).toBeNull()
+    blankPill.unmount()
+
+    const anonPill = render(<MessageTaskPill task={selfTask} />)
+    expect(slotOf(anonPill.container, "message-task-blocked-pill")!.textContent).toBe("Blocked · Alex")
+    expect(slotOf(anonPill.container, "message-task-blocked-pill")!.getAttribute("data-blocked-by-you")).toBeNull()
+    anonPill.unmount()
+
+    // Message forwards viewerUserId into MessageTaskPill (message.tsx:745)
+    const msgView = render(
+      <Message
+        m={{ ...makeChatMsg("m_self", "Please check this"), grouped: false }}
+        viewerUserId="u_viewer"
+        botTask={selfTask}
+      />,
+    )
+    expect(slotOf(msgView.container, "message-task-blocked-pill")!.textContent).toBe("Needs you")
+    msgView.unmount()
+
+    // TaskStatusBadge + TaskWaitingOn + TaskDetailView (self-only hides waiting-on; self+others shows Also waiting on)
+    const badgeView = render(
+      <TaskStatusBadge status="blocked" blockedBy={[viewer]} viewerUserId="u_viewer" />,
+    )
+    const badge = slotOf(badgeView.container, "task-status-badge")!
+    expect(badge.getAttribute("data-task-status")).toBe("blocked")
+    expect(badge.getAttribute("data-blocked-by-you")).toBe("true")
+    expect(badge.textContent).toBe("Needs you")
+    badgeView.unmount()
+
+    const directWaitingSelf = render(
+      <TaskWaitingOn blockers={[viewer]} viewerUserId="u_viewer" dataSlot="waiting-self" />,
+    )
+    expect(directWaitingSelf.container.innerHTML).toBe("")
+    directWaitingSelf.unmount()
+
+    const detailSelf = render(<TaskDetailView task={selfTask} viewerUserId="u_viewer" />)
+    expect(slotOf(detailSelf.container, "task-status-badge")!.textContent).toBe("Needs you")
+    expect(slotOf(detailSelf.container, "task-detail-waiting-on")).toBeNull()
+    detailSelf.unmount()
+
+    const detailCo = render(<TaskDetailView task={otherFirstTask} viewerUserId="u_viewer" />)
+    expect(slotOf(detailCo.container, "task-status-badge")!.textContent).toBe("Needs you")
+    const detailCoWaiting = slotOf(detailCo.container, "task-detail-waiting-on")!
+    expect(detailCoWaiting).not.toBeNull()
+    expect(detailCoWaiting.textContent).toContain("Also waiting on")
+    expect(detailCoWaiting.textContent).toContain("Jordan +1")
+    expect(detailCoWaiting.textContent).not.toContain("Alex")
+    expect(detailCoWaiting.getAttribute("title")).toBe("Also waiting on Jordan, Maya")
+    detailCo.unmount()
+
+    // 5-locale proof: zh-CN/zh-TW never render legacy waiting-on-others text and use neutral waiting copy
+    const expectedByLocale = [
+      ["en", "Needs you", "Needs you +1", "Blocked · Jordan", "Blocked"],
+      // cjk-fixture
+      ["zh-CN", "需你处理", "需你处理 +1", "等待中 · Jordan", "等待中"],
+      // cjk-fixture
+      ["zh-TW", "需你處理", "需你處理 +1", "等待中 · Jordan", "等待中"],
+      // cjk-fixture
+      ["ja", "要対応", "要対応 +1", "ブロック中 · Jordan", "ブロック中"],
+      ["ko", "확인 필요", "확인 필요 +1", "대기 중 · Jordan", "대기 중"],
+    ] as const
+    // cjk-fixture
+    const legacyWaitingOthers = "等待他人"
+    try {
+      for (const [locale, selfExp, coExp, otherExp, emptyExp] of expectedByLocale) {
+        setLocale(locale, { reload: false })
+        const vSelf = render(<MessageTaskPill task={selfTask} viewerUserId="u_viewer" />)
+        expect(slotOf(vSelf.container, "message-task-blocked-pill")!.textContent).toBe(selfExp)
+        expect(vSelf.container.textContent).not.toContain(legacyWaitingOthers)
+        expect(vSelf.container.textContent).not.toContain("Alex")
+        vSelf.unmount()
+
+        const vCo = render(<MessageTaskPill task={selfFirstTask} viewerUserId="u_viewer" />)
+        expect(slotOf(vCo.container, "message-task-blocked-pill")!.textContent).toBe(coExp)
+        expect(vCo.container.textContent).not.toContain(legacyWaitingOthers)
+        vCo.unmount()
+
+        const vOther = render(
+          <MessageTaskPill task={blockedTask("m_o", [jordan])} viewerUserId="u_viewer" />,
+        )
+        expect(slotOf(vOther.container, "message-task-blocked-pill")!.textContent).toBe(otherExp)
+        vOther.unmount()
+
+        const vEmpty = render(<MessageTaskPill task={blockedTask("m_e", [])} viewerUserId="u_viewer" />)
+        expect(slotOf(vEmpty.container, "message-task-blocked-pill")!.textContent).toBe(emptyExp)
+        vEmpty.unmount()
+      }
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

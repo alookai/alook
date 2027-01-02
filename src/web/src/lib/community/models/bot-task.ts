@@ -110,6 +110,20 @@ export function isTaskBlockedByViewer(
   )
 }
 
+export function partitionTaskBlockersForViewer(
+  task: Pick<BotTask, "status" | "blockedBy">,
+  viewerUserId?: string | null,
+): { isBlockedByViewer: boolean; otherNamed: readonly BotTaskBlocker[] } {
+  if (task.status !== "blocked" || !task.blockedBy?.length) {
+    return { isBlockedByViewer: false, otherNamed: [] }
+  }
+  const isBlockedByViewer = isTaskBlockedByViewer(task, viewerUserId)
+  const otherNamed = task.blockedBy.filter(
+    (b) => (!isBlockedByViewer || b.id !== viewerUserId) && b.name.trim().length > 0,
+  )
+  return { isBlockedByViewer, otherNamed }
+}
+
 export function optimisticallyUnblockBotTaskForUser(
   task: BotTask,
   userId?: string | null,

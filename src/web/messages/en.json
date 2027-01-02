@@ -1928,6 +1928,7 @@
   "community_bots_pii_loading_privacy": "Loading privacy",
   "community_bots_pii_local_filters": "Local filters",
   "community_bots_pii_playground_allowed_desc": "No filters matched · ready to send",
+  "community_bots_pii_playground_blocked": "Blocked",
   "community_bots_pii_playground_blocked_desc": "Won't leave your machine",
   "community_bots_pii_playground_checking": "Checking on your machine…",
   "community_bots_pii_playground_desc": "Check if a draft would be blocked or allowed.",

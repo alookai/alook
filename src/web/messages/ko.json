@@ -1928,6 +1928,7 @@
   "community_bots_pii_loading_privacy": "개인정보 설정 불러오는 중",
   "community_bots_pii_local_filters": "로컬 필터",
   "community_bots_pii_playground_allowed_desc": "일치하는 필터 없음 · 전송 가능",
+  "community_bots_pii_playground_blocked": "차단됨",
   "community_bots_pii_playground_blocked_desc": "내 머신 밖으로 전송되지 않아요",
   "community_bots_pii_playground_checking": "내 머신에서 검사 중…",
   "community_bots_pii_playground_desc": "메시지 초안이 차단되는지 허용되는지 확인해 보세요.",

@@ -8,7 +8,9 @@ import { community_bots_trigger_sender_allowed } from "#paraglide/messages/commu
 import {
   community_bots_pii_playground_blocked_desc,
 } from "#paraglide/messages/community_bots_pii_playground_blocked_desc"
-import { community_bots_tasks_blocked } from "#paraglide/messages/community_bots_tasks_blocked"
+import {
+  community_bots_pii_playground_blocked,
+} from "#paraglide/messages/community_bots_pii_playground_blocked"
 import { community_bots_pii_playground_checking } from "#paraglide/messages/community_bots_pii_playground_checking"
 import {
   community_bots_pii_playground_error_title,
@@ -134,7 +136,7 @@ export function BotPiiPlayground({
             <output data-testid="pii-verdict" data-verdict="blocked" className={`${styles.verdict} flex flex-col gap-3.5`}>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-1">
                 <RubberStamp
-                  label={community_bots_tasks_blocked()}
+                  label={community_bots_pii_playground_blocked()}
                   tone="destructive"
                 />
                 <p className="min-w-0 text-sm font-medium leading-snug text-foreground/85">

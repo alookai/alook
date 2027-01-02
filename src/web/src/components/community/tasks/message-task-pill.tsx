@@ -1,6 +1,13 @@
 "use client"
 
-import * as m from "#paraglide/messages"
+import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
+import { community_bots_task_pill_aria } from "#paraglide/messages/community_bots_task_pill_aria"
+import { community_bots_task_pill_aria_held } from "#paraglide/messages/community_bots_task_pill_aria_held"
+import { community_bots_task_pill_aria_waiting } from "#paraglide/messages/community_bots_task_pill_aria_waiting"
+import {
+  community_bots_tasks_also_waiting_on_target,
+} from "#paraglide/messages/community_bots_tasks_also_waiting_on_target"
+import { community_bots_tasks_waiting_on_you } from "#paraglide/messages/community_bots_tasks_waiting_on_you"
 import { ArrowUpRight } from "@/components/icons/lucide"
 import { InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
 import { isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
@@ -13,48 +20,74 @@ import {
   formatTaskPlainText,
   formatTaskPreviewText,
   formatTaskTitle,
+  partitionTaskBlockersForViewer,
   type BotTask,
 } from "@/lib/community/models/bot-task"
 import { cn } from "@/lib/utils"
-import { BotAvatarStack, TASK_STATUS_META, TaskStatusGlyph } from "./task-status-indicator"
+import {
+  BotAvatarStack,
+  resolveTaskStatusLabel,
+  TASK_STATUS_META,
+  TaskStatusGlyph,
+} from "./task-status-indicator"
 import styles from "./message-task-pill.module.css"
 
 type MessageTaskPillProps = {
   task: BotTask
+  viewerUserId?: string | null
   onOpen?: (task: BotTask) => void
   hideSummary?: boolean
   className?: string
 }
 
-export function MessageTaskPill({ task, onOpen, hideSummary = false, className }: MessageTaskPillProps) {
+export function MessageTaskPill({
+  task,
+  viewerUserId,
+  onOpen,
+  hideSummary = false,
+  className,
+}: MessageTaskPillProps) {
   const meta = TASK_STATUS_META[task.status]
+  const { isBlockedByViewer, otherNamed } = partitionTaskBlockersForViewer(task, viewerUserId)
+  const statusLabel = resolveTaskStatusLabel(task.status, isBlockedByViewer)
   const rawNote = task.latestNote?.trim()
   const summary = rawNote ? formatTaskPreviewText(rawNote) : formatTaskTitle(task)
   const plainSummary = rawNote
     ? formatTaskPlainText(rawNote)
     : formatTaskPlainText(task.title, task.participants.map((p) => p.botName))
-  const botLabel = formatTaskBotLabel(task.participants) || m.community_bots_privacy_bot_label()
-  const blockerLabel = task.status === "blocked" ? formatTaskBlockerLabel(task.blockedBy) : ""
-  const blockerTooltip = task.status === "blocked" ? formatTaskBlockerTooltip(task.blockedBy) : undefined
+  const botLabel = formatTaskBotLabel(task.participants) || community_bots_privacy_bot_label()
+  const otherLabel = formatTaskBlockerLabel(otherNamed)
+  const blockedPillText = isBlockedByViewer
+    ? (otherNamed.length > 0 ? `${statusLabel} +${otherNamed.length}` : statusLabel)
+    : (otherLabel ? `${statusLabel} · ${otherLabel}` : statusLabel)
+  const blockerTooltip = task.status === "blocked"
+    ? (isBlockedByViewer
+      ? (otherNamed.length > 0
+        ? community_bots_tasks_also_waiting_on_target({
+            target: otherNamed.map((b) => b.name.trim()).join(", "),
+          })
+        : community_bots_tasks_waiting_on_you())
+      : formatTaskBlockerTooltip(otherNamed))
+    : undefined
   const holderLabel = task.status === "hold" ? formatTaskBlockerLabel(task.holdBy) : ""
   const holderTooltip = task.status === "hold" ? formatTaskHolderTooltip(task.holdBy) : undefined
-  const ariaLabel = blockerLabel
-    ? m.community_bots_task_pill_aria_waiting({
+  const ariaLabel = otherLabel
+    ? community_bots_task_pill_aria_waiting({
         bot: botLabel,
-        status: meta.label,
-        actor: blockerLabel,
+        status: statusLabel,
+        actor: otherLabel,
         summary: plainSummary,
       })
     : holderLabel
-      ? m.community_bots_task_pill_aria_held({
+      ? community_bots_task_pill_aria_held({
           bot: botLabel,
-          status: meta.label,
+          status: statusLabel,
           actor: holderLabel,
           summary: plainSummary,
         })
-      : m.community_bots_task_pill_aria({
+      : community_bots_task_pill_aria({
           bot: botLabel,
-          status: meta.label,
+          status: statusLabel,
           summary: plainSummary,
         })
 
@@ -85,13 +118,12 @@ export function MessageTaskPill({ task, onOpen, hideSummary = false, className }
         {task.status === "blocked" ? (
           <span
             data-slot="message-task-blocked-pill"
+            data-blocked-by-you={isBlockedByViewer ? "true" : undefined}
             title={blockerTooltip}
             className={styles.taskChipBlockedPill}
           >
             <TaskStatusGlyph status="blocked" size="sm" />
-            <span className="min-w-0 truncate">
-              {blockerLabel ? `${meta.label} · ${blockerLabel}` : meta.label}
-            </span>
+            <span className="min-w-0 truncate">{blockedPillText}</span>
           </span>
         ) : (
           <>
@@ -104,7 +136,7 @@ export function MessageTaskPill({ task, onOpen, hideSummary = false, className }
                 meta.toneClass,
               )}
             >
-              {holderLabel ? `${meta.label} · ${holderLabel}` : meta.label}
+              {holderLabel ? `${statusLabel} · ${holderLabel}` : statusLabel}
             </span>
           </>
         )}

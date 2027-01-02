@@ -25,13 +25,13 @@ import {
   type TimelineParticipant,
   type TimelinePreviewLayout,
 } from "@/lib/community/messages/message-timeline"
-import type { BotTask, BotTaskStatus } from "@/lib/community/models/bot-task"
+import { isTaskBlockedByViewer, type BotTask, type BotTaskStatus } from "@/lib/community/models/bot-task"
 import type { Msg } from "@/lib/community/models/message"
 import { Avatar } from "@/components/community/community-avatar"
 import { EntityIcon } from "@/components/community/entity-icon"
 import { MessageTaskPill } from "@/components/community/tasks/message-task-pill"
 import {
-  TASK_STATUS_META,
+  resolveTaskStatusLabel,
   TASK_TIMELINE_BLOCKED_DOT_CLASS,
 } from "@/components/community/tasks/task-status-indicator"
 import { formatMessageTime } from "@/lib/community/format-time"
@@ -60,10 +60,12 @@ function TimelineParticipantAvatar({ participant, size = 16 }: { participant: Ti
 
 function TimelinePreviewTaskRow({
   task,
+  viewerUserId,
   hasSpineBelow,
   onOpenTask,
 }: {
   task: BotTask
+  viewerUserId?: string
   hasSpineBelow: boolean
   onOpenTask: (task: BotTask) => void
 }) {
@@ -80,7 +82,7 @@ function TimelinePreviewTaskRow({
         )}
       </span>
       <div className="min-w-0 flex-1">
-        <MessageTaskPill task={task} hideSummary onOpen={onOpenTask} />
+        <MessageTaskPill task={task} viewerUserId={viewerUserId} hideSummary onOpen={onOpenTask} />
       </div>
     </div>
   )
@@ -90,6 +92,7 @@ function TimelinePreviewReplyRow({
   reply,
   isLast,
   task,
+  viewerUserId,
   resolveUserName,
   onSelect,
   onOpenTask,
@@ -97,6 +100,7 @@ function TimelinePreviewReplyRow({
   reply: Msg
   isLast: boolean
   task?: BotTask
+  viewerUserId?: string
   resolveUserName?: (userId: string) => string
   onSelect: () => void
   onOpenTask: (task: BotTask) => void
@@ -161,7 +165,14 @@ function TimelinePreviewReplyRow({
           </p>
         </div>
       </button>
-      {task && <TimelinePreviewTaskRow task={task} hasSpineBelow={!isLast} onOpenTask={onOpenTask} />}
+      {task && (
+        <TimelinePreviewTaskRow
+          task={task}
+          viewerUserId={viewerUserId}
+          hasSpineBelow={!isLast}
+          onOpenTask={onOpenTask}
+        />
+      )}
     </div>
   )
 }
@@ -170,6 +181,7 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
   anchor,
   layout,
   topPx,
+  viewerUserId,
   resolveUserName,
   onPreview,
   onSelectAnchor,
@@ -178,6 +190,7 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
   anchor: TimelineAnchor
   layout: TimelinePreviewLayout
   topPx: number
+  viewerUserId?: string
   resolveUserName?: (userId: string) => string
   onPreview: (action: TimelinePreviewAction) => void
   onSelectAnchor: (anchor: TimelineAnchor, source?: TimelineJumpSource, targetMessage?: Msg) => void
@@ -277,7 +290,12 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
       </button>
 
       {openingTask && (
-        <TimelinePreviewTaskRow task={openingTask} hasSpineBelow={hasVisibleReplies} onOpenTask={handleOpenTask} />
+        <TimelinePreviewTaskRow
+          task={openingTask}
+          viewerUserId={viewerUserId}
+          hasSpineBelow={hasVisibleReplies}
+          onOpenTask={handleOpenTask}
+        />
       )}
 
       {hasVisibleReplies && (
@@ -325,7 +343,12 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
                 </div>
               </div>
               {hiddenRowTask && (
-                <TimelinePreviewTaskRow task={hiddenRowTask} hasSpineBelow onOpenTask={handleOpenTask} />
+                <TimelinePreviewTaskRow
+                  task={hiddenRowTask}
+                  viewerUserId={viewerUserId}
+                  hasSpineBelow
+                  onOpenTask={handleOpenTask}
+                />
               )}
             </>
           )}
@@ -336,6 +359,7 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
               reply={item.message}
               isLast={idx === visibleReplies.length - 1}
               task={item.task}
+              viewerUserId={viewerUserId}
               resolveUserName={resolveUserName}
               onSelect={() => onSelectAnchor(anchor, "timeline_preview_reply", item.message)}
               onOpenTask={handleOpenTask}
@@ -374,10 +398,11 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
 })
 
 export const MessageTimelineRail = memo(function MessageTimelineRail({
-  timeline, capsuleHeight, resolveUserName, onOpenTask,
+  timeline, capsuleHeight, viewerUserId, resolveUserName, onOpenTask,
 }: {
   timeline: MessageTimelineState
   capsuleHeight: number
+  viewerUserId?: string
   resolveUserName?: (userId: string) => string
   onOpenTask?: (task: BotTask) => void
 }) {
@@ -431,7 +456,10 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
         {anchors.map((anchor, index) => {
           const isActive = anchor.id === activeId
           const summary = formatTimelineReplyCount(anchor.replyCount)
-          const taskLabel = anchor.botTask ? `${TASK_STATUS_META[anchor.botTask.status].label} task` : undefined
+          const taskStatusLabel = anchor.botTask
+            ? resolveTaskStatusLabel(anchor.botTask.status, isTaskBlockedByViewer(anchor.botTask, viewerUserId))
+            : undefined
+          const taskLabel = taskStatusLabel ? `${taskStatusLabel} task` : undefined
           const detailParts = [taskLabel, summary].filter(Boolean).join(", ")
           return (
             <button
@@ -479,6 +507,7 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
           anchor={previewAnchor}
           layout={previewLayout}
           topPx={previewTopPx}
+          viewerUserId={viewerUserId}
           resolveUserName={resolveUserName}
           onPreview={onPreview}
           onSelectAnchor={onSelectAnchor}
@@ -536,6 +565,7 @@ export const MessageTimelineSlot = memo(function MessageTimelineSlot({
         <MessageTimelineRail
           timeline={timeline}
           capsuleHeight={capsuleHeight}
+          viewerUserId={viewerUserId}
           resolveUserName={resolveUserName}
           onOpenTask={onOpenTask}
         />

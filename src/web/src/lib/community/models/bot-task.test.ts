@@ -6,6 +6,7 @@ import {
   formatTaskBlockerTooltip,
   formatTaskHolderTooltip,
   formatTaskLocationLabel,
+  partitionTaskBlockersForViewer,
   taskChannelPillMeta,
   type BotTaskEvent,
 } from "./bot-task"
@@ -98,5 +99,82 @@ describe("bot-task localization", () => {
       })
     expect(formatTaskLocationLabel({ channelName: null, channelType: "text", participants: [] }, null))
       .toBe(`/ ${msgs.community_bots_task_channel_fallback()}`)
+  })
+
+  it("partitions blockedBy across all 5 viewer shapes and non-blocked statuses", () => {
+    const viewer = { id: "u_me", name: "Alex" }
+    const jordan = { id: "u_jordan", name: "Jordan" }
+    const maya = { id: "u_maya", name: "Maya" }
+    const blankOther = { id: "u_blank", name: "   " }
+
+    // 1. Self-only
+    expect(partitionTaskBlockersForViewer({ status: "blocked", blockedBy: [viewer] }, "u_me")).toEqual({
+      isBlockedByViewer: true,
+      otherNamed: [],
+    })
+
+    // 2. Self + others (both orders, filtering out blank other names)
+    expect(
+      partitionTaskBlockersForViewer({ status: "blocked", blockedBy: [viewer, jordan, blankOther] }, "u_me"),
+    ).toEqual({
+      isBlockedByViewer: true,
+      otherNamed: [jordan],
+    })
+    expect(
+      partitionTaskBlockersForViewer({ status: "blocked", blockedBy: [jordan, viewer, maya] }, "u_me"),
+    ).toEqual({
+      isBlockedByViewer: true,
+      otherNamed: [jordan, maya],
+    })
+
+    // 3. Others-only
+    expect(partitionTaskBlockersForViewer({ status: "blocked", blockedBy: [jordan, maya] }, "u_me")).toEqual({
+      isBlockedByViewer: false,
+      otherNamed: [jordan, maya],
+    })
+
+    // 4. Empty / blank names
+    expect(partitionTaskBlockersForViewer({ status: "blocked", blockedBy: [] }, "u_me")).toEqual({
+      isBlockedByViewer: false,
+      otherNamed: [],
+    })
+    expect(partitionTaskBlockersForViewer({ status: "blocked", blockedBy: undefined }, "u_me")).toEqual({
+      isBlockedByViewer: false,
+      otherNamed: [],
+    })
+    expect(partitionTaskBlockersForViewer({ status: "blocked", blockedBy: [blankOther] }, "u_me")).toEqual({
+      isBlockedByViewer: false,
+      otherNamed: [],
+    })
+    expect(
+      partitionTaskBlockersForViewer({ status: "blocked", blockedBy: [{ id: "u_me", name: "  " }] }, "u_me"),
+    ).toEqual({
+      isBlockedByViewer: true,
+      otherNamed: [],
+    })
+
+    // 5. Missing / null / empty viewerUserId fails closed
+    expect(partitionTaskBlockersForViewer({ status: "blocked", blockedBy: [viewer] })).toEqual({
+      isBlockedByViewer: false,
+      otherNamed: [viewer],
+    })
+    expect(partitionTaskBlockersForViewer({ status: "blocked", blockedBy: [viewer] }, null)).toEqual({
+      isBlockedByViewer: false,
+      otherNamed: [viewer],
+    })
+    expect(partitionTaskBlockersForViewer({ status: "blocked", blockedBy: [viewer] }, "")).toEqual({
+      isBlockedByViewer: false,
+      otherNamed: [viewer],
+    })
+
+    // Non-blocked statuses always return empty
+    expect(partitionTaskBlockersForViewer({ status: "running", blockedBy: [viewer] }, "u_me")).toEqual({
+      isBlockedByViewer: false,
+      otherNamed: [],
+    })
+    expect(partitionTaskBlockersForViewer({ status: "hold", blockedBy: [viewer] }, "u_me")).toEqual({
+      isBlockedByViewer: false,
+      otherNamed: [],
+    })
   })
 })

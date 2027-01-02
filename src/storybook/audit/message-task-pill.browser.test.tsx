@@ -83,7 +83,11 @@ function makeTask(
 let activeRoot: Root | null = null
 let activeHost: HTMLDivElement | null = null
 
-async function mountPillAtWidth(task: BotTask, widthPx: number): Promise<HTMLDivElement> {
+async function mountPillAtWidth(
+  task: BotTask,
+  widthPx: number,
+  viewerUserId?: string,
+): Promise<HTMLDivElement> {
   document.body.className = "alook-tn"
   document.body.style.margin = "0"
   const host = document.createElement("div")
@@ -91,7 +95,7 @@ async function mountPillAtWidth(task: BotTask, widthPx: number): Promise<HTMLDiv
   document.body.appendChild(host)
   const root = createRoot(host)
   flushSync(() => {
-    root.render(<MessageTaskPill task={task} />)
+    root.render(<MessageTaskPill task={task} viewerUserId={viewerUserId} />)
   })
   activeHost = host
   activeRoot = root
@@ -180,6 +184,35 @@ describe("MessageTaskPill blocked badge layout (real Chromium)", () => {
       expect(m.arrowRect.right).toBeLessThanOrEqual(m.pillRect.right + 1)
     },
   )
+
+  it("fits Needs you and Needs you +1 cleanly at 308px without clipping or showing viewer name", async () => {
+    const selfHost = await mountPillAtWidth(makeTask("t-self", SINGLE_BOT, BLOCKER_GUS), 308, "u-gus")
+    const selfM = measurePill(selfHost)
+    expect(selfM.label.textContent).toBe("Needs you")
+    expect(selfM.blocked.getAttribute("title")).toBe("Waiting on you")
+    expect(selfM.label.scrollWidth).toBeLessThanOrEqual(selfM.label.clientWidth + 1)
+    expect(selfM.pill.scrollWidth).toBeLessThanOrEqual(selfM.pill.clientWidth + 1)
+    expect(selfM.arrowRect.right).toBeLessThanOrEqual(selfM.pillRect.right + 1)
+
+    flushSync(() => {
+      activeRoot?.unmount()
+    })
+    activeRoot = null
+    activeHost?.remove()
+    activeHost = null
+
+    const coBlockers: readonly BotTaskBlocker[] = [
+      { id: "u-gus", name: "gus" },
+      { id: "u-jordan", name: "Jordan" },
+    ]
+    const coHost = await mountPillAtWidth(makeTask("t-co", SINGLE_BOT, coBlockers), 308, "u-gus")
+    const coM = measurePill(coHost)
+    expect(coM.label.textContent).toBe("Needs you +1")
+    expect(coM.blocked.getAttribute("title")).toBe("Also waiting on Jordan")
+    expect(coM.label.scrollWidth).toBeLessThanOrEqual(coM.label.clientWidth + 1)
+    expect(coM.pill.scrollWidth).toBeLessThanOrEqual(coM.pill.clientWidth + 1)
+    expect(coM.arrowRect.right).toBeLessThanOrEqual(coM.pillRect.right + 1)
+  })
 })
 
 function splitCssShadowLayers(boxShadow: string): string[] {

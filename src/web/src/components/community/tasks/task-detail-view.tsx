@@ -49,6 +49,7 @@ import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import {
   buildTaskDetailTimeline,
   formatTaskTitle,
+  partitionTaskBlockersForViewer,
   taskChannelPillMeta,
   type BotTask,
   type BotTaskEvent,
@@ -612,7 +613,8 @@ export function TaskDetailView({
   )
 
   const showHeaderTitle = hasMoreOlder || !sourceMessage
-  const hasHeaderBlockers = task.status === "blocked" && Boolean(task.blockedBy?.length)
+  const { otherNamed: headerOtherBlockers } = partitionTaskBlockersForViewer(task, viewerUserId)
+  const hasHeaderBlockers = headerOtherBlockers.length > 0
   const hasHeaderHolders = task.status === "hold" && Boolean(task.holdBy?.length)
   const headerHeldAffixes = hasHeaderHolders
     ? splitTargetAffixes(msgs.community_bots_tasks_held_by_target({ target: "\u0000" }))
@@ -645,7 +647,7 @@ export function TaskDetailView({
             >
               {pill.label}
             </ChannelPill>
-            <TaskStatusBadge status={task.status} />
+            <TaskStatusBadge status={task.status} blockedBy={task.blockedBy} viewerUserId={viewerUserId} />
           </div>
 
           {showHeaderTitle && (
@@ -679,6 +681,7 @@ export function TaskDetailView({
               )}
               <TaskWaitingOn
                 blockers={task.blockedBy}
+                viewerUserId={viewerUserId}
                 dataSlot="task-detail-waiting-on"
                 avatarSize={14}
                 className="text-xs text-muted-foreground"
