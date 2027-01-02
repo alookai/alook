@@ -5076,3 +5076,81 @@ describe("Desktop Rust loopback preview proxy matrix contract", () => {
     }
   })
 })
+
+describe("Linux APT third-party source hygiene contract", () => {
+  it("prunes non-Ubuntu APT sources before every Linux APT step without disabling ubuntu.sources", () => {
+    type ParsedWorkflow = {
+      jobs?: Record<string, {
+        steps?: Array<{ name?: string; run?: string }>
+      }>
+    }
+    const workflowFiles = readdirSync(workflowRoot)
+      .filter((name) => /\.ya?ml$/.test(name))
+      .sort()
+    const explicitAptUpdateSites = new Set([
+      "ci.yml:desktop-rust-linux",
+      "desktop-release.yml:build-unix",
+      "db-query-check.yml:check",
+    ])
+    const expectedAptSites = [
+      "ci.yml:desktop-rust-linux",
+      "ci.yml:e2e-ui-mobile-webkit",
+      "ci.yml:update-gate",
+      "desktop-release.yml:build-unix",
+      "db-query-check.yml:check",
+    ]
+    const observedAptSites: Array<{ site: string; run: string }> = []
+
+    for (const filename of workflowFiles) {
+      const source = normalizeWorkflow(readFileSync(resolve(workflowRoot, filename), "utf8"))
+      expect(
+        source,
+        `${filename}: must never disable /etc/apt/sources.list.d via Dir::Etc::sourceparts`,
+      ).not.toContain("Dir::Etc::sourceparts")
+      const parsed = sharedYaml.parse(source, { uniqueKeys: true }) as ParsedWorkflow
+      for (const [jobName, job] of Object.entries(parsed.jobs ?? {})) {
+        for (const step of job.steps ?? []) {
+          const run = step.run ?? ""
+          if (!/\bapt-get\b|\bplaywright\s+install-deps\b/.test(run)) continue
+          observedAptSites.push({ site: `${filename}:${jobName}`, run })
+        }
+      }
+    }
+
+    expect(observedAptSites.map((entry) => entry.site).sort()).toEqual(
+      [...expectedAptSites].sort(),
+    )
+
+    const pruneHead = "sudo find /etc/apt/sources.list.d -maxdepth 1 -type f"
+    const pruneTail = String.raw`\( -name '*.list' -o -name '*.sources' \) ! -name 'ubuntu.*' -delete`
+    for (const { site, run } of observedAptSites) {
+      expect(run, `${site}: missing sources.list.d find command`).toContain(pruneHead)
+      expect(run, `${site}: must prune non-Ubuntu .list/.sources files`).toContain(pruneTail)
+      const pruneIdx = run.indexOf("! -name 'ubuntu.*' -delete")
+      const aptMatch = run.match(/\bapt-get\b|\bplaywright\s+install-deps\b/)
+      expect(aptMatch?.index, `${site}: missing APT invocation`).toBeGreaterThan(-1)
+      expect(
+        pruneIdx,
+        `${site}: non-Ubuntu APT pruning must run before apt-get / playwright install-deps`,
+      ).toBeLessThan(aptMatch!.index!)
+      const loopStartIdx = run.indexOf("for attempt in 1 2 3; do")
+      const loopFailIdx = run.indexOf('[ "$attempt" -lt 3 ] || exit 1')
+      expect(loopStartIdx, `${site}: missing bounded 3-attempt retry loop`).toBeGreaterThan(pruneIdx)
+      expect(loopStartIdx, `${site}: retry loop must wrap APT invocation`).toBeLessThan(aptMatch!.index!)
+      expect(loopFailIdx, `${site}: retry loop must fail closed on attempt 3`).toBeGreaterThan(aptMatch!.index!)
+
+      if (explicitAptUpdateSites.has(site)) {
+        expect(run, `${site}: must keep APT::Update::Error-Mode=any`).toContain(
+          "-o APT::Update::Error-Mode=any",
+        )
+        expect(run, `${site}: must set Acquire::Retries=3`).toContain("-o Acquire::Retries=3")
+        expect(run, `${site}: apt-get update must use retries + error-mode`).toMatch(
+          /-o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && break/,
+        )
+        expect(run, `${site}: apt-get install must set Acquire::Retries=3`).toMatch(
+          /-o Acquire::Retries=3 install -y/,
+        )
+      }
+    }
+  })
+})
