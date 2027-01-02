@@ -256,4 +256,33 @@ describe("native window lifecycle", () => {
     disposeThird()
     disposeLate()
   })
+
+  it("queues network_changed arriving while connecting and delivers after resumed once active", async () => {
+    let resolveListen!: (value: { registrationId: number; suspended: boolean }) => void
+    const invoke = vi.fn((command: string) => {
+      if (command === "window_lifecycle_listen") {
+        return new Promise<{ registrationId: number; suspended: boolean }>((resolve) => {
+          resolveListen = resolve
+        })
+      }
+      return Promise.resolve(undefined)
+    })
+    const { channels } = installMobileTauri(invoke)
+    const order: string[] = []
+    const dispose = listenNativeWindowLifecycle({
+      resumed: () => order.push("resumed"),
+      suspended: () => order.push("suspended"),
+      networkChanged: () => order.push("network_changed"),
+    })
+
+    channels[0]!.onmessage("resumed")
+    channels[0]!.onmessage("network_changed")
+    expect(order).toEqual([])
+
+    resolveListen({ registrationId: 19, suspended: true })
+    await flush()
+    expect(order).toEqual(["resumed", "network_changed"])
+
+    dispose()
+  })
 })

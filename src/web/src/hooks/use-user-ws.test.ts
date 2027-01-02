@@ -3725,4 +3725,95 @@ describe("useUserWs", () => {
       cleanupAllEffects()
     }
   })
+
+  it(
+    "promotes Resumed-triggered validation on back-to-back native network_changed and handles hidden visibility",
+    async () => {
+    const { channels } = installNativeLifecycleMock({ registrationId: 101 })
+    const onNetworkChange = vi.fn()
+    const { mod, ws } = await mountAuthenticated({ onNetworkChange })
+
+    // 1. Short suspend -> Resumed + NetworkChanged back-to-back while socket is dead:
+    // Resumed starts validateConnection(); immediate network_changed promotes it instead of dropping.
+    channels[0]!.onmessage("suspended")
+    channels[0]!.onmessage("resumed")
+    channels[0]!.onmessage("network_changed")
+    expect(connectionPings(ws)).toHaveLength(1)
+    expect(onNetworkChange).not.toHaveBeenCalled()
+
+    // Validation times out -> dead socket escalates to onNetworkChange({ willReconnect: true }).
+    setupTokenFetch()
+    await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
+    await flushPromises()
+    expect(onNetworkChange).toHaveBeenCalledTimes(1)
+    expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+
+    // Authenticate replacement socket.
+    const ws2 = MockWebSocket.instances[1]!
+    ws2.simulateOpen()
+    ws2.authenticate()
+    await flushPromises()
+
+    // 2. Long suspend -> Resumed triggers immediate reconnect (isFreshConnecting), then back-to-back
+    // native network_changed cancels wedged queries once without double-reconnecting.
+    setupTokenFetch()
+    channels[0]!.onmessage("suspended")
+    await vi.advanceTimersByTimeAsync(mod.WS_LONG_SUSPEND_RECONNECT_MS + 100)
+    channels[0]!.onmessage("resumed")
+    channels[0]!.onmessage("network_changed")
+    await flushPromises()
+    expect(MockWebSocket.instances).toHaveLength(3)
+    expect(onNetworkChange).toHaveBeenCalledTimes(2)
+    expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+
+    const ws3 = MockWebSocket.instances[2]!
+    ws3.simulateOpen()
+    ws3.authenticate()
+    await flushPromises()
+
+    // 3. iOS visibilityState === "hidden" race: native resumed + network_changed arrive before
+    // WebKit flips visibilityState to "visible"; probe latches and runs when visibility becomes visible.
+    mockDocument.visibilityState = "hidden"
+    channels[0]!.onmessage("suspended")
+    channels[0]!.onmessage("resumed")
+    channels[0]!.onmessage("network_changed")
+    expect(connectionPings(ws3)).toHaveLength(0)
+
+    setVisibility("visible")
+    expect(connectionPings(ws3)).toHaveLength(1)
+    answerLatestPing(ws3, 1)
+    expect(onNetworkChange).toHaveBeenCalledTimes(2)
+    cleanupAllEffects()
+  })
+
+  it("supports foreground mutation_timeout probes with 10s cooldown, hidden guard, and cleanup", async () => {
+    const onNetworkChange = vi.fn()
+    const { mod, ws } = await mountAuthenticated({ onNetworkChange })
+
+    // Hidden document ignores mutation_timeout probe.
+    mockDocument.visibilityState = "hidden"
+    mod.triggerActiveUserWsNetworkProbe("mutation_timeout")
+    expect(connectionPings(ws)).toHaveLength(0)
+
+    // Visible document probes once, respects 10s healthy cooldown, then probes again.
+    mockDocument.visibilityState = "visible"
+    mod.triggerActiveUserWsNetworkProbe("mutation_timeout")
+    expect(connectionPings(ws)).toHaveLength(1)
+    // Duplicate while validating is deduped.
+    mod.triggerActiveUserWsNetworkProbe("mutation_timeout")
+    expect(connectionPings(ws)).toHaveLength(1)
+    answerLatestPing(ws, 1)
+    // Within 10s healthy cooldown -> suppressed.
+    mod.triggerActiveUserWsNetworkProbe("mutation_timeout")
+    expect(connectionPings(ws)).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS)
+    mod.triggerActiveUserWsNetworkProbe("mutation_timeout")
+    expect(connectionPings(ws)).toHaveLength(2)
+    answerLatestPing(ws, 2)
+
+    // Unmount clears the active probe slot cleanly.
+    cleanupAllEffects()
+    mod.triggerActiveUserWsNetworkProbe("mutation_timeout")
+    expect(connectionPings(ws)).toHaveLength(2)
+  })
 })

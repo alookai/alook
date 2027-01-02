@@ -24,6 +24,7 @@ const hub: {
   registrationId: number | null
   suspended: boolean
   pending: LifecycleStateEvent | null
+  pendingNetworkChanged: boolean
   generation: number
   subscribers: Set<Subscriber>
 } = {
@@ -32,6 +33,7 @@ const hub: {
   registrationId: null,
   suspended: false,
   pending: null,
+  pendingNetworkChanged: false,
   generation: 0,
   subscribers: new Set(),
 }
@@ -44,6 +46,7 @@ function resetHubForNewWindow(currentWindow: Window): void {
   hub.registrationId = null
   hub.suspended = false
   hub.pending = null
+  hub.pendingNetworkChanged = false
   for (const subscriber of hub.subscribers) subscriber.active = false
   hub.subscribers.clear()
 }
@@ -84,6 +87,7 @@ function teardownHub(): void {
   hub.registrationId = null
   hub.suspended = false
   hub.pending = null
+  hub.pendingNetworkChanged = false
   if (registrationId !== null) invokeUnlisten(registrationId)
 }
 
@@ -120,10 +124,15 @@ function startNativeChannel(): boolean {
   hub.registrationId = null
   hub.suspended = false
   hub.pending = null
+  hub.pendingNetworkChanged = false
 
   channel.onmessage = (payload?: unknown) => {
     if (generation !== hub.generation) return
     if (payload === "network_changed") {
+      if (hub.status === "connecting") {
+        hub.pendingNetworkChanged = true
+        return
+      }
       if (hub.status === "connected") deliverToAll("network_changed")
       return
     }
@@ -154,13 +163,18 @@ function startNativeChannel(): boolean {
         hub.status = "connected"
         hub.registrationId = result.registrationId
         const pending = hub.pending
+        const pendingNetworkChanged = hub.pendingNetworkChanged
         hub.pending = null
+        hub.pendingNetworkChanged = false
         if (pending !== null) {
           hub.suspended = pending === "suspended"
           deliverToAll(pending)
         } else {
           hub.suspended = result.suspended
           if (hub.suspended) deliverToAll("suspended")
+        }
+        if (pendingNetworkChanged && !hub.suspended) {
+          deliverToAll("network_changed")
         }
       },
       () => {

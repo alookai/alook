@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { COMMUNITY_CONTRACT_HEADER as HDR, COMMUNITY_CONTRACT_VERSION as V } from "@alook/shared/community-contract"
 import { createAlookClient } from "./client"
+import { createMessagesDomain } from "./domains/messages"
 import {
   AlookApiError, AlookCommunityError, AlookResourceError, AlookSchemaMismatchError, AlookUnauthorizedError,
 } from "./errors"
@@ -453,6 +454,223 @@ describe("@alook/sdk transport", () => {
     if (flatErr instanceof AlookApiError) {
       expect(flatErr.domainCode).toBe("bot_active_limit_reached")
       expect(flatErr.params).toEqual({ max: 10 })
+    }
+  })
+
+  it("retries nonce-bearing messages.send once across timeout and TypeError under one shared budget", async () => {
+    vi.useFakeTimers()
+    const jsonHeaders = { [HDR]: String(V), "Content-Type": "application/json" }
+
+    // 1. TypeError (iOS Load failed) -> retries once with same beforeRequest-signed body, 0 onRequestError on recovery.
+    const onRequestError = vi.fn()
+    const beforeRequest = vi.fn(({ options }: { options: { body?: BodyInit | null } }) => ({
+      ...options,
+      body: JSON.stringify({ ...JSON.parse(String(options.body)), signedOnce: true }),
+    }))
+    const replayBody = { message: { id: "m1", seq: 1, clientNonce: "n_1" }, deduped: true }
+    const typeErrFetch = vi.fn()
+      .mockRejectedValueOnce(new TypeError("Load failed"))
+      .mockResolvedValueOnce(Response.json(replayBody, { status: 200, headers: jsonHeaders }))
+    const t1 = createAlookTransport({
+      fetch: typeErrFetch as unknown as typeof fetch,
+      hooks: {
+        beforeRequest,
+        onRequestError,
+        getCommunityReadDecoder: () => (_p, _m, _r, value) => value,
+      },
+    })
+    const m1 = createMessagesDomain(t1)
+    const recovered = m1.send("ch_1", { content: "hello", nonce: "n_1" })
+    await vi.advanceTimersByTimeAsync(250)
+    await expect(recovered).resolves.toEqual(replayBody)
+    expect(typeErrFetch).toHaveBeenCalledTimes(2)
+    expect(beforeRequest).toHaveBeenCalledTimes(1)
+    expect(typeErrFetch.mock.calls[0]?.[1]?.body).toBe(typeErrFetch.mock.calls[1]?.[1]?.body)
+    expect(JSON.parse(String(typeErrFetch.mock.calls[1]?.[1]?.body))).toMatchObject({
+      nonce: "n_1",
+      signedOnce: true,
+    })
+    expect(onRequestError).not.toHaveBeenCalled()
+
+    // 2. Shared retry budget: attempt 1 TypeError + attempt 2 timeout -> fails after 2 attempts total (never 3).
+    const onSharedErr = vi.fn()
+    const sharedFetch = vi.fn((_url: string, init?: RequestInit) => {
+      if (sharedFetch.mock.calls.length === 1) return Promise.reject(new TypeError("Load failed"))
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")))
+      })
+    })
+    const m2 = createMessagesDomain(createAlookTransport({
+      fetch: sharedFetch as unknown as typeof fetch,
+      hooks: { onRequestError: onSharedErr },
+    }))
+    const failed = m2.send("ch_1", { content: "hello", nonce: "n_shared" }).catch((e) => e)
+    await vi.advanceTimersByTimeAsync(16_000)
+    const resolvedErr = await failed
+    expect(resolvedErr).toBeInstanceOf(AlookApiError)
+    expect(resolvedErr).toMatchObject({ status: 0, kind: "timeout" })
+    expect(sharedFetch).toHaveBeenCalledTimes(2)
+    expect(onSharedErr).toHaveBeenCalledTimes(1)
+
+    // 3. Missing nonce, srv: nonce, HTTP 4xx/5xx, and caller AbortError NEVER retry.
+    for (const nonce of [undefined, "   ", "srv:123"]) {
+      const f = vi.fn().mockRejectedValue(new TypeError("Load failed"))
+      const m = createMessagesDomain(createAlookTransport({ fetch: f as unknown as typeof fetch }))
+      await expect(m.send("ch_1", { content: "hi", ...(nonce !== undefined ? { nonce } : {}) }))
+        .rejects.toBeInstanceOf(AlookApiError)
+      expect(f).toHaveBeenCalledTimes(1)
+    }
+
+    for (const status of [400, 409, 500, 503]) {
+      const f = vi.fn().mockResolvedValue(Response.json({ error: "fail" }, { status, headers: jsonHeaders }))
+      const m = createMessagesDomain(createAlookTransport({ fetch: f as unknown as typeof fetch }))
+      await expect(m.send("ch_1", { content: "hi", nonce: "n_http" })).rejects.toMatchObject({ status })
+      expect(f).toHaveBeenCalledTimes(1)
+    }
+
+    const abortFetch = vi.fn().mockRejectedValue(new DOMException("Cancelled", "AbortError"))
+    const mAbort = createMessagesDomain(createAlookTransport({ fetch: abortFetch as unknown as typeof fetch }))
+    await expect(mAbort.send("ch_1", { content: "hi", nonce: "n_abort" }))
+      .rejects.toMatchObject({ name: "AbortError" })
+    expect(abortFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it(
+    "uses opt-in XHR FormData adapter for uploadProgress with auth, headers, 409, abort, and fetch fallback",
+    async () => {
+    const instances: FakeXhr[] = []
+    class FakeXhr {
+      method = ""
+      url = ""
+      withCredentials = false
+      headers = new Map<string, string>()
+      status = 200
+      statusText = "OK"
+      responseText = ""
+      rawResponseHeaders = ""
+      aborted = false
+      sentBody: unknown = null
+      upload: {
+        onprogress: ((ev: { loaded: number; total: number; lengthComputable: boolean }) => void) | null
+        onload: (() => void) | null
+      } = { onprogress: null, onload: null }
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onabort: (() => void) | null = null
+      constructor() {
+        instances.push(this)
+      }
+      open(method: string, url: string) {
+        this.method = method
+        this.url = url
+      }
+      setRequestHeader(name: string, value: string) {
+        this.headers.set(name, value)
+      }
+      getAllResponseHeaders() {
+        return this.rawResponseHeaders
+      }
+      send(body: unknown) {
+        this.sentBody = body
+      }
+      abort() {
+        this.aborted = true
+        this.onabort?.()
+      }
+    }
+
+    const prevXhr = globalThis.XMLHttpRequest
+    vi.stubGlobal("XMLHttpRequest", FakeXhr as unknown as typeof XMLHttpRequest)
+    try {
+      const transport = createAlookTransport({ auth: cookieAuth({ accountId: "acc_1" }) })
+      const fd = new FormData()
+      fd.append("file", new Blob(["abc"]), "pic.png")
+      const progressEvents: Array<[number, number | undefined]> = []
+      const onUploadComplete = vi.fn()
+
+      // 1. Happy path: headers, credentials, progress, upload complete, JSON decode.
+      const uploadReq = transport.post<{ id: string }>("/api/community/channels/c1/attachments", fd, {
+        uploadProgress: {
+          onProgress: (loaded, total) => progressEvents.push([loaded, total]),
+          onUploadComplete,
+        },
+      })
+      expect(instances).toHaveLength(1)
+      const xhr1 = instances[0]!
+      expect(xhr1.method).toBe("POST")
+      expect(xhr1.url).toBe("/api/community/channels/c1/attachments")
+      expect(xhr1.withCredentials).toBe(true)
+      expect(xhr1.headers.get(HDR.toLowerCase()) ?? xhr1.headers.get(HDR)).toBe(String(V))
+      expect(xhr1.headers.get("x-alook-account-id") ?? xhr1.headers.get("X-Alook-Account-Id")).toBe("acc_1")
+      expect(xhr1.headers.has("content-type")).toBe(false)
+      xhr1.upload.onprogress?.({ loaded: 512, total: 1024, lengthComputable: true })
+      xhr1.upload.onload?.()
+      xhr1.status = 201
+      xhr1.rawResponseHeaders = `Content-Type: application/json\r\n${HDR}: ${V}\r\n`
+      xhr1.responseText = JSON.stringify({ id: "att_xhr" })
+      xhr1.onload?.()
+      await expect(uploadReq).resolves.toEqual({ id: "att_xhr" })
+      expect(progressEvents).toEqual([[512, 1024]])
+      expect(onUploadComplete).toHaveBeenCalledTimes(1)
+
+      // 2. 409 account mismatch surfaces as AbortError through shared SSOT pipeline.
+      const mismatchReq = transport.post("/api/community/channels/c1/attachments", fd, {
+        uploadProgress: { onProgress: () => {} },
+      })
+      const xhr2 = instances[1]!
+      xhr2.status = 409
+      xhr2.rawResponseHeaders = "X-Alook-Account-Mismatch: 1\r\n"
+      xhr2.onload?.()
+      await expect(mismatchReq).rejects.toMatchObject({ name: "AbortError" })
+
+      // 3. Network error, status 0 / out-of-range onload, and Response construction errors
+      // reject cleanly as AlookApiError(0) instead of hanging; caller abort cancels XHR cleanly.
+      const errReq = transport.post("/api/community/channels/c1/attachments", fd, {
+        uploadProgress: { onProgress: () => {} },
+      })
+      instances[2]!.onerror?.()
+      await expect(errReq).rejects.toMatchObject({ status: 0, kind: "network", isNetworkError: true })
+
+      const zeroStatusReq = transport.post("/api/community/channels/c1/attachments", fd, {
+        uploadProgress: { onProgress: () => {} },
+      })
+      instances[3]!.status = 0
+      instances[3]!.onload?.()
+      await expect(zeroStatusReq).rejects.toMatchObject({ status: 0, kind: "network", isNetworkError: true })
+
+      const badStatusTextReq = transport.post("/api/community/channels/c1/attachments", fd, {
+        uploadProgress: { onProgress: () => {} },
+      })
+      instances[4]!.status = 200
+      instances[4]!.statusText = "\u2603"
+      instances[4]!.onload?.()
+      await expect(badStatusTextReq).rejects.toMatchObject({ status: 0, kind: "network", isNetworkError: true })
+
+      const ac = new AbortController()
+      const abortReq = transport.post("/api/community/channels/c1/attachments", fd, {
+        signal: ac.signal,
+        uploadProgress: { onProgress: () => {} },
+      })
+      ac.abort(new DOMException("Stalled", "TimeoutError"))
+      await expect(abortReq).rejects.toMatchObject({ name: "AbortError" })
+      expect(instances[5]!.aborted).toBe(true)
+
+      // 4. Custom fetch override bypasses XHR cleanly.
+      const customFetch = vi.fn().mockResolvedValue(
+        Response.json({ id: "att_fetch" }, { status: 201, headers: { [HDR]: String(V) } }),
+      )
+      const fetchTransport = createAlookTransport({ fetch: customFetch as unknown as typeof fetch })
+      await expect(fetchTransport.post("/api/community/channels/c1/attachments", fd, {
+        uploadProgress: { onProgress: () => {} },
+      })).resolves.toEqual({ id: "att_fetch" })
+      expect(customFetch).toHaveBeenCalledTimes(1)
+      expect(instances).toHaveLength(6)
+    } finally {
+      if (prevXhr === undefined) {
+        delete (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest
+      } else {
+        vi.stubGlobal("XMLHttpRequest", prevXhr)
+      }
     }
   })
 })
