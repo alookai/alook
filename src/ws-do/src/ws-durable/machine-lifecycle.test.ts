@@ -1802,6 +1802,28 @@ describe("WebSocketDurableObject", () => {
         }))
         await pendingDO.durable.alarm()
         expect(mockTouchMachineHeartbeat).toHaveBeenCalledTimes(1)
+
+        // 4. Throttled ready anchors lastLeaseRenewedAt to result.machine.lastSeenAt so the alarm
+        //    still renews D1 on schedule rather than pushing the 5m window forward.
+        const throttledDO = createConnectedMachineDO(
+          { credentialHash: "hash-ready-anchor" },
+          { connectedAt: startMs },
+          { handle: true },
+        )
+        const priorSeenMs = startMs - 240_000
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+          machine: { lastSeenAt: new Date(priorSeenMs).toISOString() },
+          priorStatus: "online",
+        }))
+        await sendWsJson(throttledDO.durable, throttledDO.ws, makeReadyFrame())
+        expect((throttledDO.ws._attachment as any).lastLeaseRenewedAt).toBe(priorSeenMs)
+        mockTouchMachineHeartbeat.mockClear()
+        vi.advanceTimersByTime(60_000)
+        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+          machine: { lastSeenAt: new Date(Date.now()).toISOString() },
+        }))
+        await throttledDO.durable.alarm()
+        expect(mockTouchMachineHeartbeat).toHaveBeenCalledTimes(1)
       } finally {
         randomSpy.mockRestore()
         vi.useRealTimers()

@@ -10,8 +10,13 @@ import type { Database } from "../.."
 import { createMigratedSqlite } from "../../__tests__/test-harness"
 import {
   MAX_PENDING_ROWS_PER_BOT,
+  PRIVATE_INBOX_PRUNE_BATCH_SIZE,
+  PRIVATE_INBOX_PRUNE_INTERVAL,
   enqueuePrivateInboxEvent,
   listPendingPrivateInboxEventsForBot,
+  prunePrivateInboxPendingForBot,
+  prunePrivateInboxSourceBucket,
+  resetPrivateInboxPruneCadenceForTests,
   updatePrivateInboxEventStatus,
 } from "./bot-private-inbox"
 import {
@@ -199,6 +204,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
         nowMs: baseMs + 10_000 + i,
       })
     }
+    await prunePrivateInboxSourceBucket(db, "webhook", created.webhook.id, false, BOT_WEBHOOK_DELIVERY_RETENTION)
     const recent = await listBotWebhookDeliveries(db, "owner_1", "bot_1", created.webhook.id, 100)
     expect(recent).toHaveLength(BOT_WEBHOOK_DELIVERY_RETENTION)
     expect(recent[0]?.summary).toBe(`delivery ${BOT_WEBHOOK_DELIVERY_RETENTION + 4}`)
@@ -221,23 +227,47 @@ describe("community bot private inbox & webhook D1 queries", () => {
       logger: { logQuery: (q, params) => capturedSourceSql.push({ sql: q, params }) },
     }) as unknown as Database
     for (const probeStatus of ["dispatched", "blocked"] as const) {
+      if (probeStatus === "blocked") {
+        for (let i = 0; i < BOT_WEBHOOK_DELIVERY_RETENTION + 1; i++) {
+          await enqueuePrivateInboxEvent(
+            db,
+            {
+              ownerUserId: "owner_1",
+              botUserId: "bot_1",
+              sourceKind: "webhook",
+              sourceId: created.webhook.id,
+              eventType: "generic",
+              summary: `seed blocked ${i}`,
+              promptText: "body",
+              status: "blocked",
+              nowMs: baseMs + 30_000 + i,
+            },
+            { prune: false },
+          )
+        }
+      }
       capturedSourceSql.length = 0
-      await enqueuePrivateInboxEvent(loggingDb, {
-        ownerUserId: "owner_1",
-        botUserId: "bot_1",
-        sourceKind: "webhook",
-        sourceId: created.webhook.id,
-        eventType: "generic",
-        summary: `eqp probe ${probeStatus}`,
-        promptText: "body",
-        status: probeStatus,
-        nowMs: baseMs + (probeStatus === "dispatched" ? 40_000 : 40_001),
-        retentionLimit: BOT_WEBHOOK_DELIVERY_RETENTION,
-      })
+      await enqueuePrivateInboxEvent(
+        loggingDb,
+        {
+          ownerUserId: "owner_1",
+          botUserId: "bot_1",
+          sourceKind: "webhook",
+          sourceId: created.webhook.id,
+          eventType: "generic",
+          summary: `eqp probe ${probeStatus}`,
+          promptText: "body",
+          status: probeStatus,
+          nowMs: baseMs + (probeStatus === "dispatched" ? 40_000 : 40_001),
+          retentionLimit: BOT_WEBHOOK_DELIVERY_RETENTION,
+        },
+        { prune: true },
+      )
       const pruneQuery = capturedSourceSql.find((entry) =>
         /^\s*delete\s+from\s+"community_bot_private_inbox"/i.test(entry.sql),
       )
       expect(pruneQuery).toBeDefined()
+      expect(pruneQuery!.sql).not.toMatch(/ROW_NUMBER/i)
       const prunePlan = sqlite
         .prepare(`EXPLAIN QUERY PLAN ${pruneQuery!.sql}`)
         .all(...pruneQuery!.params) as Array<{ detail: string }>
@@ -724,6 +754,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(pendingAfterDispatchedFlood.map((r) => r.id)).toContain(offlinePending.delivery.id)
 
     // Blocked/ignored bucket itself stays capped at BOT_WEBHOOK_DELIVERY_RETENTION.
+    await prunePrivateInboxSourceBucket(db, "webhook", created.webhook.id, true, BOT_WEBHOOK_DELIVERY_RETENTION)
     const noiseCount = (
       sqlite
         .prepare(
@@ -765,6 +796,7 @@ describe("community bot private inbox & webhook D1 queries", () => {
       nowMs: baseMs + 300_001,
     })
     expect(newest1.inserted && newest2.inserted).toBe(true)
+    await prunePrivateInboxPendingForBot(db, "bot_1")
 
     const pendingTotal = (
       sqlite
@@ -790,24 +822,29 @@ describe("community bot private inbox & webhook D1 queries", () => {
       schema,
       logger: { logQuery: (q, params) => capturedPendingSql.push({ sql: q, params }) },
     }) as unknown as Database
-    await enqueuePrivateInboxEvent(loggingPendingDb, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      sourceKind: "webhook",
-      sourceId: created.webhook.id,
-      eventType: "generic",
-      summary: "pending eqp probe",
-      promptText: "p",
-      status: "pending",
-      nowMs: baseMs + 1_100_000,
-      retentionLimit: BOT_WEBHOOK_DELIVERY_RETENTION,
-    })
+    await enqueuePrivateInboxEvent(
+      loggingPendingDb,
+      {
+        ownerUserId: "owner_1",
+        botUserId: "bot_1",
+        sourceKind: "webhook",
+        sourceId: created.webhook.id,
+        eventType: "generic",
+        summary: "pending eqp probe",
+        promptText: "p",
+        status: "pending",
+        nowMs: baseMs + 1_100_000,
+        retentionLimit: BOT_WEBHOOK_DELIVERY_RETENTION,
+      },
+      { prune: true },
+    )
     const pendingPruneQuery = capturedPendingSql.find(
       (entry) =>
         /^\s*delete\s+from\s+"community_bot_private_inbox"/i.test(entry.sql)
-        && entry.sql.includes("status = 'pending'"),
+        && /"status"\s*=\s*'pending'/i.test(entry.sql),
     )
     expect(pendingPruneQuery).toBeDefined()
+    expect(pendingPruneQuery!.sql).not.toMatch(/ROW_NUMBER/i)
     const pendingPrunePlan = sqlite
       .prepare(`EXPLAIN QUERY PLAN ${pendingPruneQuery!.sql}`)
       .all(...pendingPruneQuery!.params) as Array<{ detail: string }>
@@ -824,18 +861,22 @@ describe("community bot private inbox & webhook D1 queries", () => {
     const lifecycleSourceId = "wh_lifecycle_prune"
     const terminalIds: string[] = []
     for (let i = 0; i < 4; i++) {
-      const enq = await enqueuePrivateInboxEvent(db, {
-        ownerUserId: "owner_1",
-        botUserId: "bot_1",
-        sourceKind: "webhook",
-        sourceId: lifecycleSourceId,
-        eventType: "generic",
-        summary: `life ${i}`,
-        promptText: `prompt ${i}`,
-        status: "pending",
-        nowMs: baseMs + 2_000_000 + i,
-        retentionLimit: 2,
-      })
+      const enq = await enqueuePrivateInboxEvent(
+        db,
+        {
+          ownerUserId: "owner_1",
+          botUserId: "bot_1",
+          sourceKind: "webhook",
+          sourceId: lifecycleSourceId,
+          eventType: "generic",
+          summary: `life ${i}`,
+          promptText: `prompt ${i}`,
+          status: "pending",
+          nowMs: baseMs + 2_000_000 + i,
+          retentionLimit: 2,
+        },
+        { prune: false },
+      )
       expect(enq.inserted).toBe(true)
       await updatePrivateInboxEventStatus(db, enq.event.id, {
         status: i % 2 === 0 ? "dispatched" : "failed",
@@ -844,18 +885,22 @@ describe("community bot private inbox & webhook D1 queries", () => {
       })
       terminalIds.push(enq.event.id)
     }
-    const pendingTrigger = await enqueuePrivateInboxEvent(db, {
-      ownerUserId: "owner_1",
-      botUserId: "bot_1",
-      sourceKind: "webhook",
-      sourceId: lifecycleSourceId,
-      eventType: "generic",
-      summary: "life pending trigger",
-      promptText: "prompt pending",
-      status: "pending",
-      nowMs: baseMs + 2_001_000,
-      retentionLimit: 2,
-    })
+    const pendingTrigger = await enqueuePrivateInboxEvent(
+      db,
+      {
+        ownerUserId: "owner_1",
+        botUserId: "bot_1",
+        sourceKind: "webhook",
+        sourceId: lifecycleSourceId,
+        eventType: "generic",
+        summary: "life pending trigger",
+        promptText: "prompt pending",
+        status: "pending",
+        nowMs: baseMs + 2_001_000,
+        retentionLimit: 2,
+      },
+      { prune: true },
+    )
     expect(pendingTrigger.inserted).toBe(true)
     const remainingTerminal = (
       sqlite
@@ -876,6 +921,131 @@ describe("community bot private inbox & webhook D1 queries", () => {
         .all(lifecycleSourceId) as Array<{ id: string }>
     ).map((r) => r.id)
     expect(remainingPending).toEqual([pendingTrigger.event.id])
+  })
+
+  it("amortizes private inbox pruning over PRIVATE_INBOX_PRUNE_INTERVAL and bounds FIFO drains to LIMIT 100", async () => {
+    expect(PRIVATE_INBOX_PRUNE_INTERVAL).toBe(25)
+    expect(PRIVATE_INBOX_PRUNE_BATCH_SIZE).toBe(100)
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.5)
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      resetPrivateInboxPruneCadenceForTests()
+      const baseMs = Date.parse("2026-12-01T00:00:00.000Z")
+      const ins = sqlite.prepare(
+        `INSERT INTO community_bot_private_inbox
+         (id, owner_user_id, bot_user_id, source_kind, source_id, event_type, summary, prompt_text, status, created_at_ms)
+         VALUES (?, 'owner_1', 'bot_1', 'webhook', 'wh_amort', 'generic', 's', 'p', 'dispatched', ?)`,
+      )
+      for (let i = 0; i < 160; i++) {
+        ins.run(`bpi_amort_${String(i).padStart(3, "0")}`, baseMs + i)
+      }
+
+      // Cold-start first enqueue (phase != 0) runs ONLY the INSERT (0 prune queries).
+      const captured: string[] = []
+      const loggedDb = drizzle(sqlite, {
+        schema,
+        logger: { logQuery: (q) => captured.push(q) },
+      }) as unknown as Database
+      await enqueuePrivateInboxEvent(loggedDb, {
+        ownerUserId: "owner_1",
+        botUserId: "bot_1",
+        sourceKind: "webhook",
+        sourceId: "wh_amort",
+        eventType: "generic",
+        summary: "first",
+        promptText: "p",
+        status: "dispatched",
+        nowMs: baseMs + 10_000,
+        retentionLimit: 50,
+      })
+      expect(captured).toHaveLength(1)
+      expect(captured[0]).toMatch(/^insert into "community_bot_private_inbox"/i)
+
+      // Completing one full PRIVATE_INBOX_PRUNE_INTERVAL triggers prune exactly once,
+      // draining at most PRIVATE_INBOX_PRUNE_BATCH_SIZE (100) oldest rows FIFO.
+      captured.length = 0
+      for (let i = 1; i < PRIVATE_INBOX_PRUNE_INTERVAL; i++) {
+        await enqueuePrivateInboxEvent(loggedDb, {
+          ownerUserId: "owner_1",
+          botUserId: "bot_1",
+          sourceKind: "webhook",
+          sourceId: "wh_amort",
+          eventType: "generic",
+          summary: `burst ${i}`,
+          promptText: "p",
+          status: "dispatched",
+          nowMs: baseMs + 10_000 + i,
+          retentionLimit: 50,
+        })
+      }
+      const deleteCalls = captured.filter((sqlStr) =>
+        /^delete from "community_bot_private_inbox"/i.test(sqlStr),
+      )
+      expect(deleteCalls).toHaveLength(1)
+      const remaining = (
+        sqlite
+          .prepare(
+            "SELECT COUNT(*) AS c FROM community_bot_private_inbox WHERE source_kind = 'webhook' AND source_id = 'wh_amort'",
+          )
+          .get() as { c: number }
+      ).c
+      // 160 seeded + 25 enqueued - 100 bounded FIFO deleted = 85
+      expect(remaining).toBe(85)
+      const oldest = sqlite
+        .prepare(
+          "SELECT id FROM community_bot_private_inbox WHERE source_kind = 'webhook' AND source_id = 'wh_amort' ORDER BY created_at_ms ASC, id ASC LIMIT 1",
+        )
+        .get() as { id: string }
+      expect(oldest.id).toBe("bpi_amort_100")
+
+      // Post-commit prune failure must not reject an already-committed enqueue.
+      const failingPruneDb = new Proxy(db as any, {
+        get(target, prop, receiver) {
+          if (prop === "select") {
+            return () => {
+              throw new Error("simulated_prune_read_failure")
+            }
+          }
+          return Reflect.get(target, prop, receiver)
+        },
+      }) as Database
+      const resilient = await enqueuePrivateInboxEvent(
+        failingPruneDb,
+        {
+          ownerUserId: "owner_1",
+          botUserId: "bot_1",
+          sourceKind: "webhook",
+          sourceId: "wh_amort",
+          eventType: "generic",
+          summary: "resilient",
+          promptText: "p",
+          status: "pending",
+          nowMs: baseMs + 20_000,
+          retentionLimit: 50,
+        },
+        { prune: true },
+      )
+      expect(resilient.inserted).toBe(true)
+      expect(warnSpy).toHaveBeenCalled()
+
+      // Non-finite or non-positive retentionLimit is a safe no-op.
+      const countAmort = () => (
+        sqlite
+          .prepare(
+            `SELECT COUNT(*) AS c FROM community_bot_private_inbox
+             WHERE source_kind = 'webhook' AND source_id = 'wh_amort'`,
+          )
+          .get() as { c: number }
+      ).c
+      const beforeInvalid = countAmort()
+      await prunePrivateInboxSourceBucket(db, "webhook", "wh_amort", false, Number.NaN)
+      await prunePrivateInboxSourceBucket(db, "webhook", "wh_amort", false, Number.POSITIVE_INFINITY)
+      await prunePrivateInboxSourceBucket(db, "webhook", "wh_amort", false, 0)
+      expect(countAmort()).toBe(beforeInvalid)
+    } finally {
+      warnSpy.mockRestore()
+      randomSpy.mockRestore()
+    }
   })
 
   it("revokes only target trigger replyRefs via deleteBotImReplyRefsByTrigger using trigger index", async () => {

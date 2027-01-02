@@ -722,6 +722,21 @@ export async function handleMachineTelemetryFrame(
  * outbound payload retains the parsed object shape. sessionId and launchId
  * preserve null-vs-omitted normalization from the strict frame schema.
  */
+type ParsedBotAuditEvent = ReturnType<typeof HostBotAuditEventFrameSchema.parse>["event"]
+
+function botAuditCoalesceKey(event: ParsedBotAuditEvent): string | null {
+  if (event.kind === "tool_call") {
+    const name = event.payload.name.trim().toLowerCase()
+    return name ? `tool_call:${name}` : null
+  }
+  if (event.kind === "cli_invocation") {
+    const subcommand = event.payload.subcommand.trim()
+    const propertyType = event.payload.propertyType?.trim() ?? ""
+    return subcommand ? `cli_invocation:${subcommand}:${propertyType}` : null
+  }
+  return null
+}
+
 export async function handleAuditFrame(
   context: WsDurableContext,
   ws: WebSocket,
@@ -821,6 +836,21 @@ export async function handleAuditFrame(
         }
         return
       }
+      const coalesceKey = botAuditCoalesceKey(frame.event)
+      if (
+        coalesceKey
+        && context.telemetryCache?.shouldCoalesceBotAuditEvent(
+          frame.agentId,
+          coalesceKey,
+          auditNowMs,
+        )
+      ) {
+        await recordBotHealthyActivity(context, frame.agentId)
+        if (frame.eventId && !isAborted()) {
+          safeSendWebSocket(ws, JSON.stringify({ type: "bot_audit_event_ack", eventId: frame.eventId }))
+        }
+        return
+      }
       const createdAt = isIdleReset
         ? new Date(Date.parse(frame.occurredAt!)).toISOString()
         : new Date().toISOString()
@@ -847,6 +877,9 @@ export async function handleAuditFrame(
       )
       if (isAborted()) return
       if (inserted) {
+        if (coalesceKey) {
+          context.telemetryCache?.recordBotAuditEvent(frame.agentId, coalesceKey, auditNowMs)
+        }
         await notifyUserDO(context, binding.ownerUserId, {
           type: WS_EVENTS.BOT_AUDIT_EVENT,
           botId: frame.agentId,

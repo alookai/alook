@@ -1000,6 +1000,76 @@ describe("WebSocketDurableObject", () => {
       expect(ws.send).not.toHaveBeenCalled()
       expect(ws.close).not.toHaveBeenCalled()
     })
+
+    it("coalesces bursty tool_call and cli_invocation writes within 60s while preserving ack, healthy signal, and non-tool events", async () => {
+      freezeTime("2027-01-02T10:00:00.000Z")
+      const { durable, ws } = setupAudit({ inserted: { id: "bae_1", createdAt: "2027-01-02T10:00:00.000Z" } })
+
+      // 1st tool_call("bash") persists; 2nd tool_call("Bash") within 60s is coalesced (0 extra D1 inserts)
+      // while still sending bot_audit_event_ack and clearing error cooldown via recordBotHealthyActivity.
+      await sendAudit(
+        durable,
+        ws,
+        { kind: "tool_call", payload: { name: "bash", target: "git status" } },
+        { eventId: "ev_1" },
+      )
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(1)
+      expect(ws.send).toHaveBeenCalledWith(auditAck("ev_1"))
+
+      vi.advanceTimersByTime(10_000)
+      await sendAudit(
+        durable,
+        ws,
+        { kind: "tool_call", payload: { name: "Bash", target: "git diff" } },
+        { eventId: "ev_2" },
+      )
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(1)
+      expect(ws.send).toHaveBeenCalledWith(auditAck("ev_2"))
+
+      // Distinct tool name or cli_invocation subcommand persists immediately.
+      await sendAudit(durable, ws, { kind: "tool_call", payload: { name: "read_file" } })
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(2)
+      await sendAudit(durable, ws, { kind: "cli_invocation", payload: { subcommand: "send" } })
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(3)
+      await sendAudit(durable, ws, { kind: "cli_invocation", payload: { subcommand: "send" } })
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(3)
+      await sendAudit(durable, ws, {
+        kind: "cli_invocation",
+        payload: { subcommand: "messagePropertySet", propertyType: "mark" },
+      })
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(4)
+      await sendAudit(durable, ws, {
+        kind: "cli_invocation",
+        payload: { subcommand: "messagePropertySet", propertyType: "emoji" },
+      })
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(5)
+
+      // text and error events are NEVER coalesced even back-to-back with identical payloads.
+      const textEv = { kind: "text" as const, payload: { text: "Standing by.", truncated: false, chars: 12 } }
+      await sendAudit(durable, ws, textEv)
+      await sendAudit(durable, ws, textEv)
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(7)
+
+      // Once 60s elapses, tool_call("bash") persists again.
+      vi.advanceTimersByTime(51_000)
+      await sendAudit(durable, ws, { kind: "tool_call", payload: { name: "bash", target: "pnpm test" } })
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(8)
+
+      // Agent invalidation clears in-memory audit cooldowns so the next tool_call persists immediately.
+      await pushToDo(durable, { type: "bot:updated", agentId: "bot_1" })
+      await sendAudit(durable, ws, { kind: "tool_call", payload: { name: "bash", target: "git log" } })
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(9)
+    })
+
+    it("does not record audit coalesce cooldown when D1 insert rejects so retries still persist", async () => {
+      freezeTime("2027-01-02T10:00:00.000Z")
+      const { durable, ws } = setupAudit()
+      mockInsertBotActivityEventAndPrune.mockRejectedValueOnce(new Error("D1 transient"))
+      await sendAudit(durable, ws, { kind: "tool_call", payload: { name: "bash" } })
+      mockInsertBotActivityEventAndPrune.mockResolvedValueOnce({ id: "bae_ok", createdAt: "2027-01-02T10:00:01.000Z" })
+      await sendAudit(durable, ws, { kind: "tool_call", payload: { name: "bash" } })
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(2)
+    })
   })
 
   describe("C2c characterization — machine telemetry", () => {
@@ -2149,6 +2219,37 @@ describe("WebSocketDurableObject", () => {
       await sendWsJson(durable, ws, makeDualReady(35, 300, 10, 270))
       expect(mockD1Batch).toHaveBeenCalledTimes(2)
       expect(mockD1Batch.mock.calls[1]![0]).toHaveLength(1)
+    })
+
+    it("aborts telemetry_dedupe_v1 snapshot write when storage hydration fails instead of overwriting persisted KV", async () => {
+      freezeTime("2027-01-02T10:00:00.000Z")
+      const { durable, ws, storage, store } = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, runtime: "codex-cli", machineTimeZone: "UTC" },
+        profile: THINKING_PROFILE,
+      })
+      const existingSnapshot = { v: 1, m: { bot_other: "prior-fingerprint" } }
+      store.set("telemetry_dedupe_v1", existingSnapshot)
+      const origGet = storage.get.getMockImplementation()!
+      storage.get.mockImplementation(async (key: string) => {
+        if (key === "telemetry_dedupe_v1") throw new Error("transient_kv_read_error")
+        return origGet(key)
+      })
+      storage.put.mockClear()
+      storage.delete.mockClear()
+
+      await sendActivity(durable, ws, {
+        usageTimeZone: "UTC",
+        usageDay: "2027-01-02",
+        quota: makeCodexQuota(25, 300, "Plus"),
+      })
+
+      expect(
+        storage.put.mock.calls.some(([key]) => key === "telemetry_dedupe_v1"),
+      ).toBe(false)
+      expect(
+        storage.delete.mock.calls.some(([key]) => key === "telemetry_dedupe_v1"),
+      ).toBe(false)
+      expect(store.get("telemetry_dedupe_v1")).toEqual(existingSnapshot)
     })
   })
 })

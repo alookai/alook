@@ -20,6 +20,7 @@ import { recordRuntimeConnectedStatement } from "./funnel-analytics";
 import { assertMachineCapacity, getMachineCapacitySummary, MachineLimitReachedError, machinesMaxForUserSql } from "../product-plan";
 
 const CREDENTIAL_PREFIX = "cmk_";
+export const MACHINE_READY_LAST_SEEN_THROTTLE_MS = 300_000;
 
 function normalizeDeviceFingerprint(value: string | null | undefined): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -165,8 +166,16 @@ async function transitionLiveLease(
   }
 
   const existing = await db
-    .select()
+    .select({ machine: communityMachine })
     .from(communityMachine)
+    .innerJoin(
+      communityMachineCredential,
+      and(
+        eq(communityMachineCredential.machineId, communityMachine.id),
+        eq(communityMachineCredential.credentialHash, epoch.credentialHash),
+        isNull(communityMachineCredential.revokedAt),
+      ),
+    )
     .where(
       and(
         eq(communityMachine.userId, epoch.userId),
@@ -176,7 +185,7 @@ async function transitionLiveLease(
     .limit(1);
   if (existing.length === 0) return { type: "stale_epoch" };
 
-  const prior = existing[0]!;
+  const prior = existing[0]!.machine;
   let fastReadyMissed = false;
   const values = (() => {
     if (command.type === "ready") {
@@ -234,6 +243,23 @@ async function transitionLiveLease(
     && values.metadata === prior.metadata
     && JSON.stringify(values.availableRuntimes) === JSON.stringify(prior.availableRuntimes)
   ) {
+    const priorLastSeenMs = Date.parse(prior.lastSeenAt);
+    const nowMs = Date.parse(nowIso);
+    if (
+      Number.isFinite(priorLastSeenMs)
+      && nowMs >= priorLastSeenMs
+      && nowMs - priorLastSeenMs < MACHINE_READY_LAST_SEEN_THROTTLE_MS
+    ) {
+      return {
+        type: "transitioned",
+        machine: prior as MachineRow,
+        priorLastSeenAt: prior.lastSeenAt,
+        priorAvailableRuntimes: prior.availableRuntimes,
+        priorDaemonVersion: prior.daemonVersion,
+        priorMetadata: prior.metadata,
+        priorStatus: "online",
+      };
+    }
     const fastReadyRows = await db
       .update(communityMachine)
       .set({ lastSeenAt: nowIso })
