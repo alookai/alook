@@ -9,7 +9,6 @@ import type {
   RuntimeLane, RuntimeLaneEventMap, SpawnedProcessHandle,
 } from "./adapter.js";
 import {
-  killProcessTree,
   SESSION_STOP_GRACE_MS,
   spawnAgentProcess,
   supervisedProcessTimeoutMs,
@@ -18,6 +17,8 @@ import { scrubAgentSpawnEnv } from "./probe.js";
 import { scrubDriverErrorMessage } from "./errors.js";
 import { MODEL_DISCOVERY_PROBE_TIMEOUT_MS } from "./model-discovery-error.js";
 import { sdkWorkerMain, type SdkWorkerFactory, type SdkWorkerInit, type SdkWorkerEvent } from "./sdk-worker-api.js";
+import { stopSpawnedProcess } from "./stop-process.js";
+import { createStreamFlushGate, isChildProcessInstance, type StreamFlushGate } from "./utils.js";
 
 export class SdkRequestError extends Error {
   constructor(readonly code: string, message: string) {
@@ -26,6 +27,7 @@ export class SdkRequestError extends Error {
 }
 
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
+const STDOUT_FLUSH_WAIT_MS = 50;
 
 export class SdkWorkerLane implements RuntimeLane {
   private readonly events = new EventEmitter();
@@ -35,11 +37,19 @@ export class SdkWorkerLane implements RuntimeLane {
   private readonly init: SdkWorkerInit;
   private sequence = 0;
   private sessionId: string | null = null;
-  private readonly stdout = new Utf8LineFramer();
+  private readonly stdout = new Utf8LineFramer(MAX_LINE_BYTES);
   private readonly stderr = new Utf8TextDecoder();
+  private readonly stdoutGate: StreamFlushGate;
   private started = false;
+  private activated = false;
   private stopping = false;
+  private stopReason?: string;
+  private suppressExit = false;
+  private exitEmitted = false;
+  private stdoutFailed = false;
   private exited = false;
+  private exitInfo: { code: number | null; signal: string | null } | null = null;
+  private preActivationError: Error | null = null;
   private stopPromise?: Promise<void>;
 
   constructor(
@@ -57,7 +67,18 @@ export class SdkWorkerLane implements RuntimeLane {
       writeFileSync(entry, source, { mode: 0o600 });
       this.child = spawnAgentProcess(process.execPath, ["--experimental-import-meta-resolve", entry], { cwd: init.cwd, env: scrubAgentSpawnEnv(environment), shell: false });
     } catch (error) { rmSync(this.directory, { recursive: true, force: true }); throw error; }
+    this.stdoutGate = createStreamFlushGate(!this.child.stdout);
     this.child.stdout?.on("data", (chunk) => this.read(chunk));
+    this.child.stdout?.on("end", () => {
+      if (!this.stdoutFailed && !this.exitEmitted) {
+        this.readLines(this.stdout.end());
+      }
+      this.stdoutGate.markEnded();
+    });
+    (this.child.stdout as { on?: (event: string, listener: () => void) => unknown } | null | undefined)?.on?.(
+      "close",
+      () => this.stdoutGate.markEnded(),
+    );
     this.child.stderr?.on("data", (chunk) => {
       const text = this.stderr.write(chunk);
       if (text) this.events.emit("stderr", scrubDriverErrorMessage(text));
@@ -67,19 +88,44 @@ export class SdkWorkerLane implements RuntimeLane {
       if (text) this.events.emit("stderr", scrubDriverErrorMessage(text));
     });
     this.child.stdin?.on?.("error", (error) => {
-      if (this.exited) return;
+      if (this.exited || this.exitEmitted) return;
       const normalized = error instanceof Error ? error : new Error(String(error));
       this.rejectPending(normalized);
-      if (!this.stopping) this.events.emit("error", normalized);
+      if (this.stopping) return;
+      if (this.activated) {
+        this.failFatalTransport(normalized);
+        return;
+      }
+      this.preActivationError ??= normalized;
+      this.events.emit("error", normalized);
     });
     this.child.on("error", (error) => {
-      this.rejectPending(error);
-      this.events.emit("error", error);
+      if (this.exited || this.exitEmitted) return;
+      const normalized = error instanceof Error ? error : new Error(String(error));
+      this.rejectPending(normalized);
+      if (!this.stopping && this.activated) {
+        this.failFatalTransport(normalized);
+        return;
+      }
+      if (!this.stopping) this.preActivationError ??= normalized;
+      this.events.emit("error", normalized);
     });
     this.child.on("exit", (code, signal) => {
-      this.exited = true;
-      this.rejectPending(new Error("SDK worker exited"));
-      this.events.emit("exit", { code, signal, reason: this.stopping ? "requested" : "runtime_exit" });
+      const settleExit = () => {
+        this.exited = true;
+        this.exitInfo = { code, signal };
+        this.rejectPending(new Error("SDK worker exited"));
+        if (!this.activated || this.suppressExit) return;
+        this.emitExitOnce(code, signal, this.stopReason ? "requested" : "runtime_exit");
+      };
+      const needStdout = !this.stdoutFailed
+        && !this.stdoutGate.ended
+        && (isChildProcessInstance(this.child) || this.stdout.pendingByteLength > 0);
+      if (needStdout && !this.exitEmitted) {
+        void this.stdoutGate.wait(STDOUT_FLUSH_WAIT_MS).then(settleExit);
+        return;
+      }
+      settleExit();
     });
   }
 
@@ -94,9 +140,33 @@ export class SdkWorkerLane implements RuntimeLane {
     this.started = true;
     try {
       await this.request("open", this.init);
-      return await this.send({ ...input, mode: "idle" });
+      const admission = await this.send({ ...input, mode: "idle" });
+      if (admission.ok) {
+        this.activated = true;
+        if (this.exited || this.stdoutFailed || this.stopping) {
+          this.suppressExit = false;
+          queueMicrotask(() => this.emitExitOnce(
+            this.exitInfo?.code ?? null,
+            this.exitInfo?.signal ?? null,
+            this.stopReason ? "requested" : "runtime_exit",
+          ));
+        } else if (this.preActivationError) {
+          const err = this.preActivationError;
+          queueMicrotask(() => this.failFatalTransport(err));
+        }
+      } else {
+        this.suppressExit = true;
+      }
+      return admission;
     } catch (error) {
-      if (error instanceof SdkRequestError) return { ok: false, reason: error.code === "authentication_required" ? "authentication" : error.code, error: error.message };
+      this.suppressExit = true;
+      if (error instanceof SdkRequestError) {
+        return {
+          ok: false,
+          reason: error.code === "authentication_required" ? "authentication" : error.code,
+          error: error.message,
+        };
+      }
       throw error;
     }
   }
@@ -120,6 +190,7 @@ export class SdkWorkerLane implements RuntimeLane {
   }
 
   stop(input: LaneStopInput = {}): Promise<void> {
+    this.stopReason ??= input.reason ?? "requested_stop";
     this.stopPromise ??= this.stopOnce(input);
     return this.stopPromise;
   }
@@ -127,14 +198,43 @@ export class SdkWorkerLane implements RuntimeLane {
   private async stopOnce(input: LaneStopInput): Promise<void> {
     this.stopping = true;
     this.rejectPending(new Error("SDK worker is stopping"));
-    if (this.child.pid) await killProcessTree(this.child.pid, { graceMs: input.forceAfterMs ?? SESSION_STOP_GRACE_MS });
-    else if (!this.exited) this.child.kill("SIGTERM");
+    await stopSpawnedProcess(this.child, {
+      graceMs: input.forceAfterMs ?? SESSION_STOP_GRACE_MS,
+      closed: this.exited,
+    });
     rmSync(this.directory, { recursive: true, force: true });
   }
 
+  private emitExitOnce(
+    code: number | null,
+    signal: string | null,
+    reason: "requested" | "runtime_exit",
+  ): void {
+    if (this.exitEmitted || this.suppressExit) return;
+    this.exitEmitted = true;
+    this.events.emit("exit", { code, signal, reason });
+  }
+
+  private failFatalTransport(error: Error): void {
+    this.rejectPending(error);
+    this.events.emit("error", error);
+    this.stopPromise ??= this.stopOnce({ reason: "runtime_error", forceAfterMs: 0 });
+    void this.stopPromise.catch(() => {});
+    if (this.activated && !this.stopReason) {
+      this.emitExitOnce(null, null, "runtime_exit");
+    } else if (!this.activated) {
+      this.suppressExit = true;
+    }
+  }
+
   private request(method: string, params: unknown, timeoutMs = 60_000): Promise<unknown> {
-    if (this.exited || !this.child.stdin || this.child.stdin.destroyed || this.child.stdin.writableEnded || this.child.stdin.writable === false) {
-      return Promise.reject(new Error("SDK worker stdin is unavailable"));
+    const stdin = this.child.stdin;
+    if (this.exited || !stdin || stdin.destroyed || stdin.writableEnded || stdin.writable === false) {
+      const error = new Error("SDK worker stdin is unavailable");
+      if (this.activated && !this.stopping && !this.exitEmitted) {
+        this.failFatalTransport(error);
+      }
+      return Promise.reject(error);
     }
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {
@@ -145,23 +245,49 @@ export class SdkWorkerLane implements RuntimeLane {
       }, timeoutMs);
       timer.unref?.();
       this.pending.set(id, { resolve, reject, timer });
+      const line = JSON.stringify({ id, method, params });
+      if (Buffer.byteLength(line) > MAX_LINE_BYTES) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(new Error("SDK worker input exceeds its protocol limit"));
+        return;
+      }
       try {
-        const line = JSON.stringify({ id, method, params });
-        if (Buffer.byteLength(line) > MAX_LINE_BYTES) throw new Error("SDK worker input exceeds its protocol limit");
-        this.child.stdin!.write(`${line}\n`);
+        stdin.write(`${line}\n`);
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(id);
-        reject(error);
+        const normalized = error instanceof Error ? error : new Error(String(error));
+        if (this.activated && !this.stopping && !this.exitEmitted) {
+          this.failFatalTransport(normalized);
+        }
+        reject(normalized);
       }
     });
   }
 
   private read(chunk: Uint8Array | string): void {
-    for (const line of this.stdout.write(chunk)) {
-      if (Buffer.byteLength(line) > MAX_LINE_BYTES) { this.protocolFailure(); return; }
+    if (this.stdoutFailed || this.exitEmitted) return;
+    let lines: string[];
+    try {
+      lines = this.stdout.write(chunk);
+    } catch {
+      this.protocolFailure();
+      return;
+    }
+    this.readLines(lines);
+  }
+
+  private readLines(lines: readonly string[]): void {
+    for (const line of lines) {
+      if (this.stdoutFailed || this.exitEmitted) return;
       try {
-        const frame = JSON.parse(line) as { id?: number; result?: unknown; error?: { code?: string; message?: string }; event?: SdkWorkerEvent };
+        const frame = JSON.parse(line) as {
+          id?: number;
+          result?: unknown;
+          error?: { code?: string; message?: string };
+          event?: SdkWorkerEvent;
+        };
         if (typeof frame.id === "number") {
           const pending = this.pending.get(frame.id);
           if (!pending) continue;
@@ -181,22 +307,29 @@ export class SdkWorkerLane implements RuntimeLane {
             );
           } else pending.resolve(frame.result);
         } else if (frame.event && typeof frame.event.kind === "string") {
-          if (frame.event.kind === "worker_error") { this.protocolFailure(frame.event.message); return; }
+          if (frame.event.kind === "worker_error") {
+            this.protocolFailure(frame.event.message);
+            return;
+          }
           if (frame.event.kind === "session_init") this.sessionId = frame.event.sessionId;
-          if (frame.event.kind === "error" || frame.event.kind === "runtime_diagnostic") frame.event.message = scrubDriverErrorMessage(frame.event.message);
+          if (frame.event.kind === "error" || frame.event.kind === "runtime_diagnostic") {
+            frame.event.message = scrubDriverErrorMessage(frame.event.message);
+          }
           this.events.emit("runtime_event", frame.event);
         }
-      } catch { this.protocolFailure(); return; }
+      } catch {
+        this.protocolFailure();
+        return;
+      }
     }
-    if (this.stdout.pendingByteLength > MAX_LINE_BYTES) this.protocolFailure();
   }
 
   private protocolFailure(message = "SDK worker emitted an invalid or oversized protocol frame"): void {
+    if (this.stdoutFailed) return;
+    this.stdoutFailed = true;
+    this.stdoutGate.markEnded();
     this.stdout.clear();
-    const error = new Error(scrubDriverErrorMessage(message));
-    this.rejectPending(error);
-    this.events.emit("error", error);
-    void this.stop({ reason: "protocol_error", forceAfterMs: 0 }).catch(() => {});
+    this.failFatalTransport(new Error(scrubDriverErrorMessage(message)));
   }
 
   private rejectPending(error: unknown): void {

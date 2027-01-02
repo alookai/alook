@@ -28,6 +28,7 @@ import { SESSION_STOP_GRACE_MS } from "../../internal/kill-tree.js";
 import { acpModelObservation } from "../../internal/model-observation.js";
 import { contextUsageTelemetry, SettledUsageProjector } from "../../internal/token-usage.js";
 import { isRuntimeAuthError, isRuntimeRateLimitError } from "../../internal/error-classification.js";
+import { stopSpawnedProcess } from "../../internal/stop-process.js";
 import { asRecord } from "../../internal/utils.js";
 import {
   agyAppDataDir,
@@ -271,7 +272,11 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
         closeAcknowledged = true;
       } catch {}
     }
-    await this.killSpawnedProcess(proc, closeAcknowledged ? 0 : Math.max(0, deadline - Date.now()), input.signal);
+    await stopSpawnedProcess(proc, {
+      graceMs: closeAcknowledged ? 0 : Math.max(0, deadline - Date.now()),
+      signal: input.signal,
+      closed: this.isClosed(),
+    });
     await this.executionRead?.catch(() => undefined);
     await this.activityRead;
     this.activityReader?.close?.();
@@ -493,6 +498,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
         this.toolCalls.clear();
         for (const [toolCallId, name] of previousToolCalls) this.toolCalls.set(toolCallId, name);
       }
+      if (delivery === "steer") throw this.failActiveWriteError(error);
       throw error;
     }
     if (delivery === "prompt") {

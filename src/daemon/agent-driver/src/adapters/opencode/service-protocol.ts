@@ -69,6 +69,7 @@ export interface OpenCodeServiceLaneOptions {
   readonly allocatePort?: () => Promise<number>;
   readonly startTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
+  readonly streamReadyTimeoutMs?: number;
   readonly reconnectDelayMs?: number;
   readonly reconnectMaxDelayMs?: number;
   readonly reconnectResetAfterMs?: number;

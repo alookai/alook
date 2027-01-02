@@ -16,7 +16,10 @@ const IDLE_PROMPT_RETRY_MS = 25;
 const IDLE_PROMPT_MAX_WAIT_MS = 1000;
 
 function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
 }
 
 function errorMessage(err: unknown): string {
@@ -30,6 +33,7 @@ export class SdkLane implements RuntimeLane {
   private dispatchTail: Promise<void> = Promise.resolve();
   private dispatchPending = 0;
   private lastIdleDispatchFailed = false;
+  private stopped = false;
 
   constructor(
     private readonly handle: VendorSessionHandle,
@@ -65,9 +69,11 @@ export class SdkLane implements RuntimeLane {
   }
 
   send(input: LaneSendInput): Promise<LaneAdmission> {
+    if (this.stopped) return Promise.resolve({ ok: false, reason: "closed" });
     const receipt = input.terminalOwner ?? `${this.sessionId}:sdk:${++this.admissionSequence}`;
     if (input.mode === "busy") {
       return this.enqueueDispatch(async (): Promise<LaneAdmission> => {
+        if (this.stopped) return { ok: false, reason: "closed" };
         if (this.lastIdleDispatchFailed) {
           return { ok: false, reason: "runtime_busy", error: "SDK idle prompt failed before steering" };
         }
@@ -96,8 +102,10 @@ export class SdkLane implements RuntimeLane {
   }
 
   private async dispatchIdlePrompt(text: string, terminalOwner: string): Promise<void> {
+    if (this.stopped) return;
     this.lastIdleDispatchFailed = false;
     const stillStreaming = this.handle.isStreaming && !(await this.waitForStreamingToClear());
+    if (this.stopped) return;
     if (stillStreaming) {
       if (this.options.terminalOnPromptSettled) {
         this.lastIdleDispatchFailed = true;
@@ -151,20 +159,24 @@ export class SdkLane implements RuntimeLane {
 
   private async waitForStreamingToClear(): Promise<boolean> {
     const deadline = Date.now() + IDLE_PROMPT_MAX_WAIT_MS;
-    while (this.handle.isStreaming) {
+    while (this.handle.isStreaming && !this.stopped) {
       if (Date.now() >= deadline) return false;
       await delay(IDLE_PROMPT_RETRY_MS);
     }
-    return true;
+    return !this.stopped;
   }
 
   async stop(): Promise<void> {
-    if (this.handle.isStreaming && this.handle.abort) await this.handle.abort();
-    await this.handle.dispose?.();
+    this.stopped = true;
+    try {
+      if (this.handle.isStreaming && this.handle.abort) await this.handle.abort();
+    } finally {
+      await this.handle.dispose?.();
+    }
   }
 
   async interrupt(): Promise<boolean> {
-    if (!this.handle.isStreaming || !this.handle.abort) return false;
+    if (this.stopped || !this.handle.isStreaming || !this.handle.abort) return false;
     await this.handle.abort();
     return true;
   }

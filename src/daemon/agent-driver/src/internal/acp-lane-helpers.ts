@@ -1,6 +1,7 @@
 import type {
   AgentDriverError,
   AgentInteractiveInputRequest,
+  AgentInteractiveInputResponse,
   AgentInteractiveOption,
 } from "../contract.js";
 import type {
@@ -169,6 +170,68 @@ export function buildAcpInteractivePermissionRequest(
       kind: opt.kind,
     })),
   };
+}
+
+export function resolveAcpPermissionOutcome(
+  options: readonly {
+    readonly id: string;
+    readonly rawOptionId: string;
+    readonly kind: AgentInteractiveOption["kind"];
+  }[],
+  input: AgentInteractiveInputResponse,
+): { outcome: "selected"; optionId: string } | { outcome: "cancelled" } {
+  const preferredKinds = input.approved === true
+    ? ["allow_once", "allow_always"]
+    : input.approved === false
+      ? ["reject_once", "reject_always"]
+      : [];
+  const matched = input.optionId
+    ? options.find((opt) => opt.id === input.optionId)
+    : preferredKinds.reduce<(typeof options)[number] | undefined>(
+        (found, kind) => found ?? options.find((opt) => opt.kind === kind),
+        undefined,
+      );
+  return matched ? { outcome: "selected", optionId: matched.rawOptionId } : { outcome: "cancelled" };
+}
+
+export function classifyAcpPromptChunkOrPlan(
+  update: JsonRecord,
+  source: string,
+): { handled: false } | { handled: true; event?: AdapterEvent } {
+  const updateType = update.sessionUpdate;
+  if (updateType === "agent_message_chunk" || updateType === "agent_thought_chunk") {
+    const content = asRecord(update.content);
+    if (content?.type === "text" && typeof content.text === "string") {
+      return {
+        handled: true,
+        event: {
+          kind: updateType === "agent_message_chunk" ? "assistant_message_delta" : "assistant_reasoning_delta",
+          text: content.text,
+        },
+      };
+    }
+    return { handled: true };
+  }
+  if (updateType === "user_message_chunk") return { handled: true };
+  if (updateType === "plan") {
+    return { handled: true, event: { kind: "internal_progress", source, itemType: "plan" } };
+  }
+  return { handled: false };
+}
+
+export function formatAcpRpcErrorMessage(
+  error: unknown,
+  label: string,
+  includeDataDetail?: boolean,
+): string {
+  const payload = asRecord(error);
+  const message = typeof payload?.message === "string" && payload.message.trim()
+    ? payload.message
+    : `${label} request failed`;
+  if (!includeDataDetail) return message;
+  const data = asRecord(payload?.data);
+  const detail = typeof data?.message === "string" && data.message.trim() ? data.message : undefined;
+  return detail ? `${message}: ${detail}` : message;
 }
 
 export class AcpToolCallTracker {

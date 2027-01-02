@@ -10,6 +10,7 @@ import {
   OpenCodeProtocolError,
   RECONNECT_MAX_DELAY_MS,
   RECONNECT_RESET_AFTER_MS,
+  REQUEST_TIMEOUT_MS,
   record,
   type ServiceIdentity,
   type StreamGate,
@@ -113,6 +114,23 @@ function isLoopStopped(
   return host.isStopping() || !host.isIdentity(identity) || signal.aborted;
 }
 
+async function runWithStreamAttempt(
+  controller: AbortController,
+  run: (streamAbort: AbortController, setResponse: (res: Response) => void) => Promise<void>,
+): Promise<void> {
+  const streamAbort = new AbortController();
+  const forwardAbort = () => streamAbort.abort();
+  controller.signal.addEventListener("abort", forwardAbort, { once: true });
+  let response: Response | undefined;
+  try {
+    await run(streamAbort, (res) => { response = res; });
+  } finally {
+    controller.signal.removeEventListener("abort", forwardAbort);
+    streamAbort.abort();
+    void response?.body?.cancel().catch(() => {});
+  }
+}
+
 export async function runDurableStreamLoop(
   host: StreamLoopHost,
   identity: ServiceIdentity,
@@ -127,15 +145,18 @@ export async function runDurableStreamLoop(
     let establishedAt: number | null = null;
     let transportFailure = false;
     try {
-      const path = `/api/session/${encodeURIComponent(host.getSessionId()!)}/event?after=${host.getLastDurableSeq()}`;
-      const response = await host.openStream(path, controller, "durable event stream");
-      await host.catchUpHistory(true);
-      if (!host.isIdentity(identity)) return;
-      establishedAt = reconnect.now();
-      host.setDurableGap(false);
-      gate.resolve();
-      host.scheduleEvaluation();
-      await host.consumeSse(response, async (value) => { await host.handleDurableEvent(value, true); });
+      await runWithStreamAttempt(controller, async (streamAbort, setResponse) => {
+        const path = `/api/session/${encodeURIComponent(host.getSessionId()!)}/event?after=${host.getLastDurableSeq()}`;
+        const response = await host.openStream(path, streamAbort, "durable event stream");
+        setResponse(response);
+        await host.catchUpHistory(true);
+        if (!host.isIdentity(identity)) return;
+        establishedAt = reconnect.now();
+        host.setDurableGap(false);
+        gate.resolve();
+        host.scheduleEvaluation();
+        await host.consumeSse(response, async (value) => { await host.handleDurableEvent(value, true); });
+      });
     } catch (error) {
       if (isLoopStopped(host, identity, controller.signal)) return;
       if (isProtocolOrClientHttpError(error)) {
@@ -183,12 +204,15 @@ export async function runLiveStreamLoop(
     let establishedAt: number | null = null;
     let transportFailure = false;
     try {
-      const response = await host.openStream("/api/event", controller, "live event stream");
-      await host.recoverPendingPermissions();
-      if (!host.isIdentity(identity)) return;
-      establishedAt = reconnect.now();
-      gate.resolve();
-      await host.consumeSse(response, (value) => host.handleLiveEvent(value));
+      await runWithStreamAttempt(controller, async (streamAbort, setResponse) => {
+        const response = await host.openStream("/api/event", streamAbort, "live event stream");
+        setResponse(response);
+        await host.recoverPendingPermissions();
+        if (!host.isIdentity(identity)) return;
+        establishedAt = reconnect.now();
+        gate.resolve();
+        await host.consumeSse(response, (value) => host.handleLiveEvent(value));
+      });
     } catch (error) {
       if (isLoopStopped(host, identity, controller.signal)) return;
       if (isProtocolOrClientHttpError(error)) {
@@ -277,13 +301,39 @@ export async function replySessionPermission(
   return flight;
 }
 
+function raceWithDeadline<T>(
+  promise: Promise<T>,
+  deadlineAt: number,
+  message: string,
+): Promise<T> {
+  const remaining = deadlineAt - Date.now();
+  if (remaining <= 0) {
+    promise.catch(() => {});
+    return Promise.reject(new Error(message));
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), remaining);
+    timer.unref?.();
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 export async function waitForLiveStreamReady(
   state: ServiceStreamState,
   isStopping: () => boolean,
+  timeoutMs = REQUEST_TIMEOUT_MS * 2,
 ): Promise<void> {
+  const deadlineAt = Date.now() + timeoutMs;
   while (!isStopping()) {
     const live = state.liveGate;
-    await live.promise;
+    await raceWithDeadline(
+      live.promise,
+      deadlineAt,
+      "OpenCode live event stream did not become ready before the deadline",
+    );
     if (live === state.liveGate) return;
   }
   throw new Error("OpenCode service lane stopped before stream recovery");
@@ -293,11 +343,17 @@ export async function waitForAllStreamsReady(
   state: ServiceStreamState,
   isStopping: () => boolean,
   getDurableGap: () => boolean,
+  timeoutMs = REQUEST_TIMEOUT_MS * 2,
 ): Promise<void> {
+  const deadlineAt = Date.now() + timeoutMs;
   while (!isStopping()) {
     const durable = state.durableGate;
     const live = state.liveGate;
-    await Promise.all([durable.promise, live.promise]);
+    await raceWithDeadline(
+      Promise.all([durable.promise, live.promise]),
+      deadlineAt,
+      "OpenCode event streams did not recover before the deadline",
+    );
     if (!getDurableGap() && durable === state.durableGate && live === state.liveGate) return;
   }
   throw new Error("OpenCode service lane stopped before stream recovery");

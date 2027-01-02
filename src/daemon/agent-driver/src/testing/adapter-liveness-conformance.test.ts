@@ -608,6 +608,7 @@ describe("Invariant 2: universal negative liveness conformance matrix across all
     const command = writeAcpCliFixture(dir, "cursor");
     const promptsFile = join(dir, "prompts.ndjson");
     let busyIdleOnce = false;
+    let toolStartedSeen = false;
     const base = registry.get("cursor").createAdapter();
     const origOpen = base.openLane.bind(base);
     vi.spyOn(base, "openLane").mockImplementation(async (ctx, opts) => {
@@ -619,6 +620,11 @@ describe("Invariant 2: universal negative liveness conformance matrix across all
           return { ok: false, reason: "runtime_busy", error: "transient idle busy" };
         }
         return origSend(input);
+      });
+      lane.on("runtime_event", (event) => {
+        if (event.kind === "tool_call" && event.callId === "sbq-t1") {
+          queueMicrotask(() => { toolStartedSeen = true; });
+        }
       });
       return lane;
     });
@@ -646,11 +652,12 @@ describe("Invariant 2: universal negative liveness conformance matrix across all
         handledPrompts = readNdjson(promptsFile).length;
       },
       async exerciseBusySteerRejection(steerCommandId) {
+        toolStartedSeen = false;
         appendControl(dir, {
           cmd: "update",
           update: { sessionUpdate: "tool_call", toolCallId: "sbq-t1", title: "run", status: "in_progress" },
         });
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await waitFor(() => expect(toolStartedSeen).toBe(true));
         return session.send({ id: steerCommandId, kind: "user", text: "sbq busy" });
       },
       async exerciseIdleRuntimeBusy(commandId) {

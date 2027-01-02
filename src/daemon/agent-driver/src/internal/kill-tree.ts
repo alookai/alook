@@ -283,14 +283,14 @@ export function spawnAgentProcess(command: string, args: string[], opts: AgentSp
           socket.once("close", () => {
             if (stdinSocket === socket) stdinSocket = undefined;
           });
-          socket.once("error", () => stdinProxy.destroy());
+          socket.once("error", (err) => stdinProxy.destroy(err));
           stdinProxy.pipe(socket);
         })
       : undefined;
     stdinProxy?.once("close", () => {
       if (!stdinProxy.writableFinished) stdinSocket?.destroy();
     });
-    stdinServer?.once("error", () => stdinProxy?.destroy());
+    stdinServer?.once("error", (err) => stdinProxy?.destroy(err));
     if (stdinPipe) stdinServer?.listen(stdinPipe);
     const env: NodeJS.ProcessEnv = {
       ...environment,

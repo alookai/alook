@@ -173,3 +173,198 @@ it(
   expect(bootOnly).toEqual({ status: "healthy", version: "1.0.0" });
   expect(bootOnly.modelDiscoveryError).toBeUndefined();
 });
+
+it(
+  "R2-P1-5 + P1-3: SdkWorkerLane handles pre-start exit, active transport errors, overflow, and EOF flush",
+  async () => {
+  processAuthority.stop.mockResolvedValue(undefined);
+  const startLane = async (failOpen = false) => {
+    const child = Object.assign(new EventEmitter(), {
+      pid: 4_242, stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(),
+      exitCode: null as number | null, signalCode: null as string | null, kill: vi.fn(() => true),
+    });
+    let buf = "";
+    child.stdin.on("data", (chunk) => {
+      buf += chunk.toString();
+      let idx = buf.indexOf("\n");
+      while (idx !== -1) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (line) {
+          const req = JSON.parse(line) as { id: number; method: string };
+          if (req.method === "open") {
+            if (failOpen) {
+              child.stdout.end();
+              child.emit("exit", 1, null);
+            } else {
+              child.stdout.write(`${JSON.stringify({ id: req.id, result: { ok: true } })}\n`);
+            }
+          } else if (req.method === "send") {
+            child.stdout.write(`${JSON.stringify({
+              id: req.id,
+              result: { ok: true, acceptedAs: "prompt", receipt: "sdk:1" },
+            })}\n`);
+          }
+        }
+        idx = buf.indexOf("\n");
+      }
+    });
+    processAuthority.spawn.mockReturnValueOnce(child);
+    const lane = new SdkWorkerLane(async () => ({ status: "healthy" }), {
+      modulePath: "unused", cwd: process.cwd(), config: {},
+    }, {});
+    directories.push((lane as unknown as { directory: string }).directory);
+    return { lane, child };
+  };
+
+  // 1. Pre-start exit during open suppresses early "exit" event and rejects start()
+  const pre = await startLane(true);
+  const preExits: unknown[] = [];
+  pre.lane.on("exit", (info) => preExits.push(info));
+  await expect(pre.lane.start({ text: "hi" })).rejects.toThrow("SDK worker exited");
+  expect(preExits).toEqual([]);
+
+  // 2. Active stdin error triggers failFatalTransport -> runtime_exit
+  const s1 = await startLane();
+  const exits1: Array<{ reason: string }> = [];
+  s1.lane.on("exit", (info) => exits1.push(info));
+  await expect(s1.lane.start({ text: "hi" })).resolves.toMatchObject({ ok: true });
+  s1.child.stdin.emit("error", Object.assign(new Error("EPIPE"), { code: "EPIPE" }));
+  expect(exits1).toEqual([{ code: null, signal: null, reason: "runtime_exit" }]);
+
+  // 3. Active child error triggers failFatalTransport -> runtime_exit
+  const s2 = await startLane();
+  const exits2: Array<{ reason: string }> = [];
+  s2.lane.on("exit", (info) => exits2.push(info));
+  await expect(s2.lane.start({ text: "hi" })).resolves.toMatchObject({ ok: true });
+  s2.child.emit("error", new Error("child EIO"));
+  expect(exits2).toEqual([{ code: null, signal: null, reason: "runtime_exit" }]);
+
+  // 4. Active sync stdin.write throw & destroyed stdin trigger failFatalTransport
+  const s3 = await startLane();
+  const exits3: Array<{ reason: string }> = [];
+  s3.lane.on("exit", (info) => exits3.push(info));
+  await expect(s3.lane.start({ text: "hi" })).resolves.toMatchObject({ ok: true });
+  vi.spyOn(s3.child.stdin, "write").mockImplementation(() => { throw new Error("sync boom"); });
+  await expect(s3.lane.interrupt()).rejects.toThrow("sync boom");
+  expect(exits3).toEqual([{ code: null, signal: null, reason: "runtime_exit" }]);
+
+  const s4 = await startLane();
+  const exits4: Array<{ reason: string }> = [];
+  s4.lane.on("exit", (info) => exits4.push(info));
+  await expect(s4.lane.start({ text: "hi" })).resolves.toMatchObject({ ok: true });
+  s4.child.stdin.destroy();
+  await expect(s4.lane.interrupt()).rejects.toThrow("stdin is unavailable");
+  expect(exits4).toEqual([{ code: null, signal: null, reason: "runtime_exit" }]);
+
+  // 5. worker_error & oversized stdout line trigger protocolFailure -> runtime_exit & latch stdoutFailed
+  const s5 = await startLane();
+  const exits5: Array<{ reason: string }> = [];
+  const events5: unknown[] = [];
+  s5.lane.on("exit", (info) => exits5.push(info));
+  s5.lane.on("runtime_event", (ev) => events5.push(ev));
+  await expect(s5.lane.start({ text: "hi" })).resolves.toMatchObject({ ok: true });
+  s5.child.stdout.write(`${JSON.stringify({ event: { kind: "worker_error", message: "drop" } })}\n`);
+  s5.child.stdout.write(`${JSON.stringify({ event: { kind: "assistant_message_delta", text: "ignored" } })}\n`);
+  expect(exits5).toEqual([{ code: null, signal: null, reason: "runtime_exit" }]);
+  expect(events5).toEqual([]);
+
+  const s6 = await startLane();
+  const exits6: Array<{ reason: string }> = [];
+  s6.lane.on("exit", (info) => exits6.push(info));
+  await expect(s6.lane.start({ text: "hi" })).resolves.toMatchObject({ ok: true });
+  s6.child.stdout.write("a".repeat(8 * 1024 * 1024 + 16));
+  expect(exits6).toEqual([{ code: null, signal: null, reason: "runtime_exit" }]);
+
+  // 6. stdout EOF flush delivers trailing newline-less event before delayed exit settlement
+  const s7 = await startLane();
+  const trace7: string[] = [];
+  s7.lane.on("runtime_event", (ev) => trace7.push(`event:${ev.kind}`));
+  s7.lane.on("exit", (info) => trace7.push(`exit:${info.reason}`));
+  await expect(s7.lane.start({ text: "hi" })).resolves.toMatchObject({ ok: true });
+  s7.child.stdout.write(JSON.stringify({
+    event: { kind: "turn_end", sessionId: "s", turnOwner: "sdk:1", outcome: "success" },
+  }));
+  s7.child.emit("exit", 0, null);
+  setImmediate(() => { s7.child.stdout.end(); });
+  await vi.waitFor(() => expect(trace7).toEqual(["event:turn_end", "exit:runtime_exit"]));
+
+  // 7. Oversized outgoing send rejects without killing active worker; malformed stdout & error events handled
+  const s8 = await startLane();
+  const events8: unknown[] = [];
+  s8.lane.on("runtime_event", (ev) => events8.push(ev));
+  await expect(s8.lane.start({ text: "hi" })).resolves.toMatchObject({ ok: true });
+  await expect(s8.lane.send({ text: "x".repeat(8 * 1024 * 1024 + 32), mode: "busy" }))
+    .rejects.toThrow("protocol limit");
+  s8.child.stdout.write(`${JSON.stringify({ event: { kind: "error", message: "boom" } })}\n`);
+  expect(events8).toHaveLength(1);
+  const exits8: Array<{ reason: string }> = [];
+  s8.lane.on("exit", (info) => exits8.push(info));
+  s8.child.stdout.write("{malformed-json\n");
+  expect(exits8).toEqual([{ code: null, signal: null, reason: "runtime_exit" }]);
+
+  // 8. Pre-start SdkRequestError (authentication_required) & non-ok admission suppress exit
+  const authWorker = worker();
+  let authBuf = "";
+  authWorker.child.stdin.on("data", (chunk) => {
+    authBuf += chunk.toString();
+    if (authBuf.includes("\n")) {
+      const req = JSON.parse(authBuf.trim()) as { id: number };
+      authWorker.child.stdout.write(`${JSON.stringify({
+        id: req.id,
+        error: { code: "authentication_required", message: "login required" },
+      })}\n`);
+    }
+  });
+  await expect(authWorker.lane.start({ text: "hi" }))
+    .resolves.toMatchObject({ ok: false, reason: "authentication" });
+
+  const preProto = worker();
+  preProto.child.stdout.write("{bad-pre-start\n");
+  expect(preProto.child.stdout.readable).toBe(true);
+
+  // 9. P1-1: activation-window worker_error / exit / stdin error arriving right after send result
+  //    in the same chunk or before start() resumes still emits runtime_exit instead of hanging.
+  for (const mode of ["worker_error", "exit", "stdin_error"] as const) {
+    const aw = worker();
+    const awExits: Array<{ code: number | null; signal: string | null; reason: string }> = [];
+    aw.lane.on("exit", (info) => awExits.push(info));
+    let awBuf = "";
+    aw.child.stdin.on("data", (chunk) => {
+      awBuf += chunk.toString();
+      let idx = awBuf.indexOf("\n");
+      while (idx !== -1) {
+        const line = awBuf.slice(0, idx).trim();
+        awBuf = awBuf.slice(idx + 1);
+        if (line) {
+          const req = JSON.parse(line) as { id: number; method: string };
+          if (req.method === "open") {
+            aw.child.stdout.write(`${JSON.stringify({ id: req.id, result: { ok: true } })}\n`);
+          } else if (req.method === "send") {
+            const okLine = `${JSON.stringify({
+              id: req.id,
+              result: { ok: true, acceptedAs: "prompt", receipt: "sdk:1" },
+            })}\n`;
+            if (mode === "worker_error") {
+              aw.child.stdout.write(
+                `${okLine}${JSON.stringify({ event: { kind: "worker_error", message: "drop" } })}\n`,
+              );
+            } else if (mode === "exit") {
+              aw.child.stdout.write(okLine);
+              aw.child.stdout.end();
+              aw.child.emit("exit", 17, null);
+            } else {
+              aw.child.stdout.write(okLine);
+              aw.child.stdin.emit("error", Object.assign(new Error("EPIPE"), { code: "EPIPE" }));
+            }
+          }
+        }
+        idx = awBuf.indexOf("\n");
+      }
+    });
+    await expect(aw.lane.start({ text: "hi" })).resolves.toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(awExits).toHaveLength(1));
+    expect(awExits[0]?.reason).toBe("runtime_exit");
+    if (mode === "exit") expect(awExits[0]?.code).toBe(17);
+  }
+});

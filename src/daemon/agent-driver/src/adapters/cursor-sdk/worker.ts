@@ -139,6 +139,13 @@ export async function cursorSdkWorker(init: SdkWorkerInit, emit: (event: Adapter
       return { ok: true, acceptedAs: "prompt", receipt: owner };
     },
     async interrupt() { if (!active) return false; await active.cancel(); return true; },
-    async close() { closed = true; if (active) await active.cancel(); await agent.close(); },
+    async close() {
+      closed = true;
+      try {
+        if (active) await active.cancel();
+      } finally {
+        await agent.close();
+      }
+    },
   };
 }

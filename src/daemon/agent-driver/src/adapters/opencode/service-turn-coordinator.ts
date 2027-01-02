@@ -111,7 +111,7 @@ export async function interruptActiveRoot(
       source: "opencode.v2",
       message: `OpenCode interrupt failed (${safeLabel(input.requestId)})`,
     } satisfies AdapterEvent);
-    void host.stop({ reason: "interrupt_timeout", forceAfterMs: 0 });
+    void host.stop({ reason: "interrupt_timeout", forceAfterMs: 0 }).catch(() => {});
     throw error;
   }
 }

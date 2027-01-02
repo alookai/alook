@@ -39,12 +39,16 @@ export async function sdkWorkerMain(factory: SdkWorkerFactory): Promise<void> {
   const send = (message: unknown): void => { write(`${JSON.stringify(message)}\n`); };
   let session: SdkWorkerSession | undefined;
   let closing = false;
+  let closePromise: Promise<void> | undefined;
   let opening: Promise<void> | undefined;
-  const close = async (): Promise<void> => {
-    if (closing) return;
+  const close = (): Promise<void> => {
+    if (closePromise) return closePromise;
     closing = true;
-    await opening?.catch(() => {});
-    await session?.close();
+    closePromise = (async () => {
+      await opening?.catch(() => {});
+      await session?.close();
+    })();
+    return closePromise;
   };
   const fail = (id: number, error: unknown): void => {
     const value = error as { code?: unknown; message?: unknown } | undefined;
@@ -91,8 +95,12 @@ export async function sdkWorkerMain(factory: SdkWorkerFactory): Promise<void> {
       void request(frame);
     } catch { process.exitCode = 1; lines.close(); }
   });
-  lines.on("close", () => { void close().finally(() => process.exit(process.exitCode ?? 0)); });
+  lines.on("close", () => {
+    void close().catch(() => {}).finally(() => process.exit(process.exitCode ?? 0));
+  });
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
-    process.on(signal, () => { void close().finally(() => process.exit(0)); });
+    process.on(signal, () => {
+      void close().catch(() => {}).finally(() => process.exit(0));
+    });
   }
 }
