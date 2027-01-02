@@ -3,8 +3,13 @@
  * Light & Dark parity: Dark selectors override CSS custom property values ONLY.
  */
 
+.dialogShell {
+  max-width: min(calc(100% - 2rem), 560px);
+}
+
 .heroStageWrap {
   position: relative;
+  flex-shrink: 0;
   width: 100%;
   overflow: hidden;
   touch-action: pan-y;
@@ -83,6 +88,7 @@
 
 .splitFooter {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -93,6 +99,21 @@
   .splitFooter {
     gap: 12px;
     padding: 12px 24px 20px;
+  }
+}
+
+@media (max-height: 620px) {
+  .dialogShell {
+    max-width: min(calc(100% - 2rem), 420px);
+  }
+
+  .copyBlock {
+    min-height: 0;
+    padding: 14px 20px 10px;
+  }
+
+  .splitFooter {
+    padding: 8px 20px 14px;
   }
 }
 

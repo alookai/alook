@@ -27,6 +27,7 @@ import { ChevronLeft, ChevronRight, X } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { useSpotlightSceneBundle } from "@/hooks/community/use-spotlight-scene-bundle"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { BASE_LOCALE, normalizeLocaleTag } from "@/lib/i18n/locale"
@@ -259,53 +260,62 @@ export function FeatureSpotlightDialog({
         showCloseButton={false}
         data-testid="community-feature-spotlight-dialog"
         data-spotlight-id={spotlight.id}
-        className={cn("gap-0 sm:max-w-140", className)}
+        className={cn("gap-0", styles.dialogShell, className)}
       >
         <div
           data-slot="spotlight-carousel-root"
           data-slide-index={slideIndex}
           data-slide-count={slides.length}
           onKeyDown={handleKeyDown}
-          className="relative flex w-full flex-col"
+          className="relative flex min-h-0 w-full flex-1 flex-col"
         >
-          <div
-            data-slot="spotlight-visual-stage"
-            data-base-ui-swipe-ignore=""
-            data-swipe-ignore=""
-            onTouchStart={handleTouchStart}
-            onTouchEnd={handleTouchEnd}
-            className={styles.heroStageWrap}
+          <IconButton
+            type="button" variant="ghost" size="icon-sm"
+            tooltip={community_bots_tasks_close_tooltip({}, localeOpts)}
+            aria-label={community_bots_tasks_close_tooltip({}, localeOpts)}
+            data-testid="community-feature-spotlight-close"
+            className={styles.closePill}
+            onClick={() => closeWithAction("dismissed")}
           >
-            <IconButton
-              type="button" variant="ghost" size="icon-sm"
-              tooltip={community_bots_tasks_close_tooltip({}, localeOpts)}
-              aria-label={community_bots_tasks_close_tooltip({}, localeOpts)}
-              data-testid="community-feature-spotlight-close"
-              className={styles.closePill}
-              onClick={() => closeWithAction("dismissed")}
-            >
-              <X className="size-3.5" aria-hidden="true" />
-            </IconButton>
+            <X className="size-3.5" aria-hidden="true" />
+          </IconButton>
+
+          <ScrollArea
+            className="flex min-h-0 flex-1 flex-col"
+            viewportClassName="min-h-0 flex-1"
+          >
             <div
-              key={`${spotlight.id}-${slideIndex}-${sceneReplayKey ?? 0}`}
-              data-slot="spotlight-slide-track"
-              data-slide-direction={slideState.direction}
-              className={cn(styles.slideTrack, slideMotionClass)}
+              data-slot="spotlight-visual-stage"
+              data-base-ui-swipe-ignore=""
+              data-swipe-ignore=""
+              onTouchStart={handleTouchStart}
+              onTouchEnd={handleTouchEnd}
+              className={styles.heroStageWrap}
             >
-              <SpotlightSlideVisual
-                visual={activeSlide.visual} locale={effectiveLocale}
-                themeMode={effectiveThemeMode} reducedMotion={effectiveReducedMotion}
-                sceneHtml={activeSceneHtml} resolveAssetUrl={resolveAssetUrl}
-              />
+              <div
+                key={`${spotlight.id}-${slideIndex}-${sceneReplayKey ?? 0}`}
+                data-slot="spotlight-slide-track"
+                data-slide-direction={slideState.direction}
+                className={cn(styles.slideTrack, slideMotionClass)}
+              >
+                <SpotlightSlideVisual
+                  visual={activeSlide.visual} locale={effectiveLocale}
+                  themeMode={effectiveThemeMode} reducedMotion={effectiveReducedMotion}
+                  sceneHtml={activeSceneHtml} resolveAssetUrl={resolveAssetUrl}
+                />
+              </div>
             </div>
-          </div>
 
-          <div data-slot="spotlight-copy-block" className={styles.copyBlock}>
-            <DialogTitle className={styles.headline}>{headlineText}</DialogTitle>
-            <DialogDescription className={styles.bodyCopy}>{summaryText}</DialogDescription>
-          </div>
+            <div data-slot="spotlight-copy-block" className={styles.copyBlock}>
+              <DialogTitle className={styles.headline}>{headlineText}</DialogTitle>
+              <DialogDescription className={styles.bodyCopy}>{summaryText}</DialogDescription>
+            </div>
+          </ScrollArea>
 
-          <div data-slot="spotlight-split-footer" className={styles.splitFooter}>
+          <div
+            data-slot="spotlight-split-footer"
+            className={cn("shrink-0", styles.splitFooter)}
+          >
             {hasMultipleSlides ? (
               <nav
                 aria-label={community_shell_spotlight_slide_nav_aria({}, localeOpts)}
