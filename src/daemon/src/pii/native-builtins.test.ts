@@ -407,4 +407,54 @@ describe("Zero-downgrade sandbox security", () => {
     expect(performance.now() - t0).toBeLessThan(200);
     expect(await runner.evaluate([native], `${ignoredBurst}secret=realSecretKey99`)).toBe(true);
   });
+
+  it(
+    "matches QuickJS builtin.phones parity on labeled non-phones, prefix buckets, and non-label words",
+    async () => {
+    const phonesPlugin = PII_DEFAULTS.find((p) => p.id === "builtin.phones")!;
+    const samples = [
+      '{"telemetry": "1234567890", "template": "020 7946 0018", "intel": "03-1234-5678"}',
+      "phone: 00000000; tel: 11111111; mobile: 000000000; phone: 0000000000; phone: 8000000000",
+      "phone: 0612345678; phone: 89123456789; phone: 12025550123; +999 00000000; +86 13800138000",
+      "telefon: 030 1234567; telefone: 11 98765-4321; tel=020 7946 0018; 手机: 13800138000",
+    ];
+    for (const sample of samples) {
+      await assertV8QuickJsParity([phonesPlugin], sample);
+    }
+
+    // Linear-time guard on adversarial repeated ignored tokens across all 5 native built-ins.
+    const allBuiltins = PII_DEFAULTS.map((p) => ({ id: p.id, code: compilePiiSource(p.source) }));
+    const repeatedIgnored = "token_id=12345&".repeat(2_000);
+    const t0 = performance.now();
+    expect(await runner.evaluate(allBuiltins, repeatedIgnored)).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(100);
+    expect(await runner.evaluate(allBuiltins, "Normal chat message: deployed v27.1.101 with 0 errors.")).toBe(false);
+  });
+
+  it("matches QuickJS builtin.id-cards parity for every ID context label in isolation (incl. Aadhaar)", async () => {
+    const idPlugin = PII_DEFAULTS.find((p) => p.id === "builtin.id-cards")!;
+    const isolatedCases = [
+      "HKID: A1234563",
+      "SSN: 219-09-9999",
+      "SIN: 123-456-782",
+      "NINO: AB 12 34 56 C",
+      "Steuer-ID: 36574261809",
+      "Personalausweis: L01X00T47",
+      "NIR: 1 84 12 76 451 089 46",
+      "CNI: A1B2C3D4E",
+      "CIE: CA12345AA",
+      "Aadhaar: 2345 6789 0124",
+      "Aadhar: 2345 6789 0124",
+      "आधार: 2345 6789 0124",
+      "My Number: 6214 9832 0257",
+      "RRN: 850102-1234567",
+      "NRIC: S1234567D",
+      "TFN: 876 543 210",
+      "CPF: 280.012.389-38",
+    ];
+    for (const sample of isolatedCases) {
+      const res = await assertV8QuickJsParity([idPlugin], sample);
+      expect(res.triggers.length).toBeGreaterThan(0);
+    }
+  });
 });

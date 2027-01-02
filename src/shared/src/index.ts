@@ -386,10 +386,12 @@ export {
   MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
   MESSAGE_DELIVERY_MAX_USERS,
   parseMessageDeliveryBatch,
+  prepareMessageDeliveryChunks,
   serializeMessageDeliveryBatch,
 } from "./community/message-delivery";
 export type {
   MessageDeliveryBatch,
+  PreparedMessageDeliveryChunk,
 } from "./community/message-delivery";
 
 export { parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "./community/queue-task";

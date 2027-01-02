@@ -7,9 +7,11 @@ import {
   isValidCommunityUserTarget,
   MESSAGE_DELIVERY_MAX_USERS,
   parseStrictFailedSubset,
+  prepareMessageDeliveryChunks,
   serializeMessageDeliveryBatch,
   type CommunityDeliveryOperationId,
   type MessageDeliveryBatch,
+  type PreparedMessageDeliveryChunk,
 } from "@alook/shared"
 import { fetchViaBindingOrDevFallback, type ApiWsDoEnv } from "./ws-do-client"
 
@@ -23,11 +25,6 @@ class RetryableMessageDeliveryError extends Error {}
 
 function waitRetryDelay(attempt: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt - 1] ?? 500))
-}
-
-interface PreparedDeliveryChunk {
-  batch: MessageDeliveryBatch
-  serializedBody: string
 }
 
 function allTargetUserIds(batch: MessageDeliveryBatch): string[] {
@@ -150,7 +147,7 @@ async function sendAttempt(
 
 async function sendChunk(
   env: ApiWsDoEnv,
-  initial: PreparedDeliveryChunk,
+  initial: PreparedMessageDeliveryChunk,
   operationId: CommunityDeliveryOperationId,
 ): Promise<void> {
   let pending = initial.batch
@@ -191,7 +188,7 @@ async function sendChunk(
 
 async function settleChunks(
   env: ApiWsDoEnv,
-  chunks: PreparedDeliveryChunk[],
+  chunks: PreparedMessageDeliveryChunk[],
   operationId: CommunityDeliveryOperationId,
 ): Promise<void> {
   let next = 0
@@ -227,45 +224,6 @@ export async function sendMessageDeliveryBatch(
   if (original.communityContract !== BUSINESS_SCHEMA_VERSION) {
     throw new Error("Community delivery protocol mismatch")
   }
-  const targets = allTargetUserIds(original)
-  const chunks: PreparedDeliveryChunk[] = []
-  let index = 0
-  while (index < targets.length) {
-    const maxEnd = Math.min(index + MAX_CHUNK_USERS, targets.length)
-    let accepted: PreparedDeliveryChunk | null = null
-    let acceptedEnd = index
-    const fullCandidate = selectTargets(original, new Set(targets.slice(index, maxEnd)))
-    try {
-      accepted = {
-        batch: fullCandidate,
-        serializedBody: serializeMessageDeliveryBatch(fullCandidate),
-      }
-      acceptedEnd = maxEnd
-    } catch {
-      let low = index + 1
-      let high = maxEnd - 1
-      while (low <= high) {
-        const middle = Math.floor((low + high) / 2)
-        const candidate = selectTargets(original, new Set(targets.slice(index, middle)))
-        try {
-          accepted = {
-            batch: candidate,
-            serializedBody: serializeMessageDeliveryBatch(candidate),
-          }
-          acceptedEnd = middle
-          low = middle + 1
-        } catch {
-          high = middle - 1
-        }
-      }
-    }
-    if (!accepted) {
-      const single = selectTargets(original, new Set([targets[index]!]))
-      serializeMessageDeliveryBatch(single)
-      throw new Error("message delivery: unable to form chunk")
-    }
-    chunks.push(accepted)
-    index = acceptedEnd
-  }
+  const chunks: PreparedMessageDeliveryChunk[] = prepareMessageDeliveryChunks(original, MAX_CHUNK_USERS)
   await settleChunks(env, chunks, operationId)
 }

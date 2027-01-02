@@ -26,11 +26,17 @@ export const OWNER_PAIR_CONFIRM_A_DOMAIN = "alook-pair-confirm-a-v1\n";
 interface Point {
   readonly x: bigint;
   readonly y: bigint;
-  readonly inf: boolean;
 }
 
-const INF: Point = { x: 0n, y: 0n, inf: true };
-const G_POINT: Point = { x: GX, y: GY, inf: false };
+interface ProjPoint {
+  readonly x: bigint;
+  readonly y: bigint;
+  readonly z: bigint;
+}
+
+const PROJ_INF: ProjPoint = { x: 0n, y: 1n, z: 0n };
+const B3 = (3n * B) % P;
+const G_PROJ: ProjPoint = { x: GX, y: GY, z: 1n };
 
 const modP = (v: bigint): bigint => {
   const r = v % P;
@@ -59,59 +65,91 @@ const modInvP = (a: bigint): bigint => modPow(modP(a), P - 2n, P);
 
 const curveRhs = (x: bigint): bigint => modP(modP(modP(x * x) * x) + modP(A * x) + B);
 
-function decompressP256(x: bigint, odd: boolean): Point {
+function decompressP256(x: bigint, odd: boolean): ProjPoint {
   const y = modPow(curveRhs(x), (P + 1n) >> 2n, P);
   const chosenY = (y & 1n) === (odd ? 1n : 0n) ? y : modP(P - y);
-  return { x, y: chosenY, inf: false };
+  return { x, y: chosenY, z: 1n };
 }
 
-const M_POINT: Point = decompressP256(MX, false);
-const N_POINT: Point = decompressP256(NX, true);
+const M_PROJ: ProjPoint = decompressP256(MX, false);
+const N_PROJ: ProjPoint = decompressP256(NX, true);
 
 function isOnCurve(x: bigint, y: bigint): boolean {
   if (x < 0n || x >= P || y < 0n || y >= P) return false;
   return modP(y * y) === curveRhs(x);
 }
 
-function pointNeg(pt: Point): Point {
-  return pt.inf ? INF : { x: pt.x, y: modP(P - pt.y), inf: false };
+function projNeg(pt: ProjPoint): ProjPoint {
+  return { x: pt.x, y: pt.y === 0n ? 0n : P - pt.y, z: pt.z };
 }
 
-function pointDouble(pt: Point): Point {
-  if (pt.inf || pt.y === 0n) return INF;
-  const lam = modP(modP(3n * pt.x * pt.x + A) * modInvP(2n * pt.y));
-  const x3 = modP(lam * lam - 2n * pt.x);
-  const y3 = modP(lam * (pt.x - x3) - pt.y);
-  return { x: x3, y: y3, inf: false };
+function finishProjPoint(t0: bigint, t1: bigint, t2: bigint, t3: bigint, t4: bigint, t5: bigint): ProjPoint {
+  const u = modP(3n * t5 - B3 * t2);
+  const aTerm = modP(t1 + u);
+  const bTerm = modP(t1 - u);
+  const cTerm = modP(B3 * t5 - 3n * t0 - 9n * t2);
+  const dTerm = modP(3n * (t0 - t2));
+  return {
+    x: modP(t3 * aTerm - t4 * cTerm),
+    y: modP(dTerm * cTerm + bTerm * aTerm),
+    z: modP(t4 * bTerm + t3 * dTerm),
+  };
 }
 
-function pointAdd(p1: Point, p2: Point): Point {
-  if (p1.inf) return p2;
-  if (p2.inf) return p1;
-  if (p1.x === p2.x) {
-    return p1.y === p2.y ? pointDouble(p1) : INF;
-  }
-  const lam = modP(modP(p2.y - p1.y) * modInvP(p2.x - p1.x));
-  const x3 = modP(lam * lam - p1.x - p2.x);
-  const y3 = modP(lam * (p1.x - x3) - p1.y);
-  return { x: x3, y: y3, inf: false };
+/** Complete, exception-free projective addition for prime-order a = -3 (Renes-Costello-Batina). */
+function projAdd(p1: ProjPoint, p2: ProjPoint): ProjPoint {
+  const t0 = (p1.x * p2.x) % P;
+  const t1 = (p1.y * p2.y) % P;
+  const t2 = (p1.z * p2.z) % P;
+  return finishProjPoint(
+    t0, t1, t2,
+    modP((p1.x + p1.y) * (p2.x + p2.y) - t0 - t1),
+    modP((p1.y + p1.z) * (p2.y + p2.z) - t1 - t2),
+    modP((p1.x + p1.z) * (p2.x + p2.z) - t0 - t2),
+  );
 }
 
-function pointMul(kInput: bigint, pt: Point): Point {
+/** Complete, exception-free projective doubling for a = -3. */
+function projDouble(pt: ProjPoint): ProjPoint {
+  return finishProjPoint(
+    (pt.x * pt.x) % P, (pt.y * pt.y) % P, (pt.z * pt.z) % P,
+    (2n * pt.x * pt.y) % P, (2n * pt.y * pt.z) % P, (2n * pt.x * pt.z) % P,
+  );
+}
+
+function projMul(kInput: bigint, pt: ProjPoint): ProjPoint {
   const k = modN(kInput);
-  if (k === 0n || pt.inf) return INF;
-  let r0 = INF;
-  let r1 = pt;
-  for (let bit = 255; bit >= 0; bit -= 1) {
-    if (((k >> BigInt(bit)) & 1n) === 0n) {
-      r1 = pointAdd(r0, r1);
-      r0 = pointDouble(r0);
-    } else {
-      r0 = pointAdd(r0, r1);
-      r1 = pointDouble(r1);
+  if (k === 0n || pt.z === 0n) return PROJ_INF;
+  const table: ProjPoint[] = [PROJ_INF, pt, projDouble(pt)];
+  for (let i = 3; i < 16; i += 1) table.push(projAdd(table[i - 1]!, pt));
+  let acc = PROJ_INF;
+  for (let shift = 252; shift >= 0; shift -= 4) {
+    if (shift < 252) acc = projDouble(projDouble(projDouble(projDouble(acc))));
+    const nibble = Number((k >> BigInt(shift)) & 0xfn);
+    let sx = 0n;
+    let sy = 0n;
+    let sz = 0n;
+    for (let j = 0; j < 16; j += 1) {
+      const mask = -BigInt(Number(j === nibble));
+      const entry = table[j]!;
+      sx |= entry.x & mask;
+      sy |= entry.y & mask;
+      sz |= entry.z & mask;
     }
+    acc = projAdd(acc, { x: sx, y: sy, z: sz });
   }
-  return r0;
+  return acc;
+}
+
+function projPairToAffine(p1: ProjPoint, p2: ProjPoint): readonly [Point, Point] {
+  if (p1.z === 0n || p2.z === 0n) throw new Error("SPAKE2_INFINITY_POINT");
+  const invBoth = modInvP((p1.z * p2.z) % P);
+  const z1Inv = (invBoth * p2.z) % P;
+  const z2Inv = (invBoth * p1.z) % P;
+  return [
+    { x: (p1.x * z1Inv) % P, y: (p1.y * z1Inv) % P },
+    { x: (p2.x * z2Inv) % P, y: (p2.y * z2Inv) % P },
+  ];
 }
 
 function bytesToBigIntBE(bytes: Uint8Array): bigint {
@@ -133,7 +171,6 @@ function bigIntToBytes32BE(v: bigint): Uint8Array {
 }
 
 function encodePoint(pt: Point): Uint8Array {
-  if (pt.inf) throw new Error("SPAKE2_INFINITY_POINT");
   const out = new Uint8Array(65);
   out[0] = 0x04;
   out.set(bigIntToBytes32BE(pt.x), 1);
@@ -148,7 +185,7 @@ function decodePoint(bytes: Uint8Array): Point {
   const x = bytesToBigIntBE(bytes.subarray(1, 33));
   const y = bytesToBigIntBE(bytes.subarray(33, 65));
   if (!isOnCurve(x, y)) throw new Error("SPAKE2_POINT_NOT_ON_CURVE");
-  return { x, y, inf: false };
+  return { x, y };
 }
 
 function randomNonZeroScalar(): Uint8Array {
@@ -286,13 +323,15 @@ export async function spake2FinishB(input: {
   y?: Uint8Array;
 }): Promise<Spake2KeySchedule & { readonly pB: Uint8Array }> {
   const pAPoint = decodePoint(input.pA);
+  const pAProj: ProjPoint = { x: pAPoint.x, y: pAPoint.y, z: 1n };
   const y = input.y ? new Uint8Array(input.y) : randomNonZeroScalar();
   const wScalar = modN(bytesToBigIntBE(input.w));
   const yScalar = modN(bytesToBigIntBE(y));
   if (wScalar === 0n || yScalar === 0n) throw new Error("SPAKE2_ZERO_SCALAR");
-  const pBPoint = pointAdd(pointMul(yScalar, G_POINT), pointMul(wScalar, N_POINT));
+  const pBProj = projAdd(projMul(yScalar, G_PROJ), projMul(wScalar, N_PROJ));
+  const kProj = projMul(yScalar, projAdd(pAProj, projNeg(projMul(wScalar, M_PROJ))));
+  const [pBPoint, kPoint] = projPairToAffine(pBProj, kProj);
   const pB = encodePoint(pBPoint);
-  const kPoint = pointMul(yScalar, pointAdd(pAPoint, pointNeg(pointMul(wScalar, M_POINT))));
   const K = encodePoint(kPoint);
   const keys = await deriveKeySchedule(input.idA, input.idB, input.pA, pB, K, input.w, input.aad);
   return { ...keys, pB };
