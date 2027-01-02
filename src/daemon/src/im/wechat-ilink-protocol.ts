@@ -214,6 +214,7 @@ export function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> 
       signal.removeEventListener("abort", onAbort);
       resolve();
     }, ms);
+    timer.unref?.();
     const onAbort = () => {
       clearTimeout(timer);
       resolve();

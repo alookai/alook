@@ -1014,4 +1014,228 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
     );
     expect(fatalSend401).toEqual({ ok: false, status: 401, error: "WeChat sendmessage failed (401)" });
   });
+
+  it("prevents sessionExpired syncTriggers resurrection and trips breaker on 401/403/N-errors", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const dir = makeTempDir();
+    try {
+      const cfg = makeTrigger({ enabled: true });
+      saveWeChatState(
+        wechatStateFilePath(dir, cfg.botId, cfg.triggerId),
+        wechatStateDirPath(dir, cfg.botId),
+        {
+          version: 1,
+          accountId: "wx_bot@im.bot",
+          ownerUserId: "wx_owner",
+          token: "tok_existing",
+          baseUrl: DEFAULT_ILINK_BASE_URL,
+          cursor: "",
+          replyRefs: {},
+        },
+      );
+
+      let pollCalls = 0;
+      let mode: "503" | "ok_then_401" | "http403" = "503";
+      const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+        const u = String(url);
+        if (u.includes("/get_bot_qrcode")) {
+          return Response.json({
+            qrcode: "qr_reauth",
+            qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/reauth",
+          });
+        }
+        if (u.includes("/get_qrcode_status")) {
+          return Response.json({
+            status: "confirmed",
+            bot_token: "tok_fresh",
+            ilink_bot_id: "wx_bot@im.bot",
+            ilink_user_id: "wx_owner",
+            baseurl: DEFAULT_ILINK_BASE_URL,
+          });
+        }
+        pollCalls += 1;
+        if (mode === "503") return new Response("unavailable", { status: 503 });
+        if (mode === "ok_then_401") {
+          mode = "http403";
+          if (pollCalls === 4) return Response.json({ ret: 0, msgs: [] });
+        }
+        if (pollCalls === 5) return new Response("unauthorized", { status: 401 });
+        return new Response("forbidden", { status: 403 });
+      }) as unknown as typeof fetch;
+
+      const statuses: ImStatusFrame[] = [];
+      const adapter = new WeChatIlinkAdapter(dir, cfg, {
+        fetchImpl,
+        pollIntervalMs: 10,
+        backoffBaseMs: 2_000,
+        maxPollBackoffMs: 15 * 60_000,
+        pollCircuitBreakerThreshold: 3,
+        random: () => 0.5,
+        onStatus: (frame) => statuses.push(frame),
+        onInboundMessage: async () => undefined,
+        onBlockedMessage: async () => undefined,
+      });
+
+      adapter.start();
+      // Fail #1 (0ms -> 2s), Fail #2 (2s -> 4s), Fail #3 (6s -> trips circuit with im_status error)
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pollCalls).toBe(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(pollCalls).toBe(2);
+      await vi.advanceTimersByTimeAsync(3_500);
+      expect(pollCalls).toBe(2);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(pollCalls).toBe(3);
+      expect(statuses.at(-1)).toMatchObject({ provider: "wechat", status: "error" });
+
+      // Unchanged syncTriggers (updateConfig) MUST NOT restart tripped circuit!
+      adapter.updateConfig(makeTrigger({ enabled: true }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(pollCalls).toBe(3);
+
+      // Pause -> Resume resets non-auth circuit; poll #4 succeeds -> connected ONCE; poll #5 hits 401.
+      mode = "ok_then_401";
+      adapter.updateConfig(makeTrigger({ enabled: false }));
+      adapter.updateConfig(makeTrigger({ enabled: true }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pollCalls).toBe(5);
+      expect(statuses.map((s) => s.status)).toEqual([
+        "connected",
+        "error",
+        "connected",
+        "session_expired",
+      ]);
+
+      // Unchanged syncTriggers AND pause->resume MUST NOT resurrect sessionExpired!
+      adapter.updateConfig(makeTrigger({ enabled: true }));
+      adapter.updateConfig(makeTrigger({ enabled: false }));
+      adapter.updateConfig(makeTrigger({ enabled: true }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(pollCalls).toBe(5);
+
+      // QR re-scan confirmation clears sessionExpired; poll #6 hits HTTP 403 -> auth-scoped circuit.
+      await adapter.startQrLogin("req_reauth");
+      await vi.advanceTimersByTimeAsync(20);
+      expect(pollCalls).toBe(6);
+      expect(statuses.at(-1)).toMatchObject({ provider: "wechat", status: "error" });
+
+      // Auth-scoped 403 circuit survives pause->resume.
+      adapter.updateConfig(makeTrigger({ enabled: false }));
+      adapter.updateConfig(makeTrigger({ enabled: true }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(pollCalls).toBe(6);
+
+      adapter.stop();
+
+      // Normal idle long-poll timeouts must NOT increment failure count or trip circuit breaker.
+      let timeoutPolls = 0;
+      const timeoutStatuses: ImStatusFrame[] = [];
+      const timeoutFetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+        timeoutPolls += 1;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      }) as unknown as typeof fetch;
+      const idleAdapter = new WeChatIlinkAdapter(dir, makeTrigger({ enabled: true }), {
+        fetchImpl: timeoutFetch,
+        pollTimeoutMs: 5_000,
+        pollCircuitBreakerThreshold: 2,
+        onStatus: (frame) => timeoutStatuses.push(frame),
+        onInboundMessage: async () => undefined,
+        onBlockedMessage: async () => undefined,
+      });
+      idleAdapter.start();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(timeoutPolls).toBeGreaterThanOrEqual(4);
+      expect(timeoutStatuses.filter((s) => s.status === "error")).toEqual([]);
+      idleAdapter.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("escalates backoff and trips circuit breaker on repeated onInboundMessage failures", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const dir = makeTempDir();
+    try {
+      const cfg = makeTrigger({ enabled: true });
+      saveWeChatState(
+        wechatStateFilePath(dir, cfg.botId, cfg.triggerId),
+        wechatStateDirPath(dir, cfg.botId),
+        {
+          version: 1,
+          accountId: "wx_bot@im.bot",
+          ownerUserId: "owner_1",
+          token: "tok_delivery_fail",
+          baseUrl: DEFAULT_ILINK_BASE_URL,
+          cursor: "",
+          replyRefs: {},
+        },
+      );
+
+      let pollCalls = 0;
+      const fetchImpl = vi.fn(async () => {
+        pollCalls += 1;
+        return Response.json({
+          ret: 0,
+          get_updates_buf: `cursor_${pollCalls}`,
+          msgs: [
+            {
+              message_id: 941,
+              from_user_id: "owner_1",
+              message_type: 1,
+              item_list: [{ type: 1, text_item: { text: "hello" } }],
+            },
+          ],
+        });
+      }) as unknown as typeof fetch;
+
+      const statuses: ImStatusFrame[] = [];
+      const adapter = new WeChatIlinkAdapter(dir, cfg, {
+        fetchImpl,
+        inboundRetryDelayMs: 10,
+        backoffBaseMs: 2_000,
+        maxPollBackoffMs: 15 * 60_000,
+        pollCircuitBreakerThreshold: 3,
+        random: () => 0.5,
+        onStatus: (frame) => statuses.push(frame),
+        onInboundMessage: async () => {
+          throw new Error("session unavailable");
+        },
+        onBlockedMessage: async () => undefined,
+      });
+
+      adapter.start();
+      // Batch #1: delivery fails after 10ms+20ms retries -> enters 2_000ms backoff.
+      await vi.advanceTimersByTimeAsync(50);
+      expect(pollCalls).toBe(1);
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(pollCalls).toBe(1);
+
+      // Batch #2 fires at 2_000ms, fails delivery -> escalates backoff to 4_000ms (must NOT reset to 2s!).
+      await vi.advanceTimersByTimeAsync(550);
+      expect(pollCalls).toBe(2);
+      await vi.advanceTimersByTimeAsync(3_500);
+      expect(pollCalls).toBe(2);
+
+      // Batch #3 fires at 4_000ms, fails delivery -> trips circuit breaker at threshold=3.
+      await vi.advanceTimersByTimeAsync(550);
+      expect(pollCalls).toBe(3);
+      expect(statuses.map((s) => s.status)).toEqual(["connected", "error"]);
+
+      // Circuit stays open: no further polls.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(pollCalls).toBe(3);
+      adapter.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
