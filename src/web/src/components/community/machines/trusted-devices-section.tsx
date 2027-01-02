@@ -23,10 +23,10 @@ import {
 } from "@/lib/owner-auth/security-blocks"
 import { cn } from "@/lib/utils"
 import { useCommunityWsStore } from "@/stores/community/ws"
+import { renderHighlightedEntity } from "../highlighted-entity-text"
 import {
   DeviceProtectionHelpDialog,
   DeviceRow,
-  renderHighlightedEntity,
 } from "./trusted-devices-dialogs"
 import {
   RecentSecurityBlocksSection,
@@ -208,10 +208,10 @@ export function TrustedDevicesSection({
                 badges={
                   <Badge
                     variant="ghost"
-                    className="bg-status-online/14 text-approval-pass dark:text-status-online"
+                    className="max-w-full bg-status-online/14 text-approval-pass dark:text-status-online"
                   >
-                    <Shield aria-hidden="true" />
-                    {m.community_machines_trusted_badge_main()}
+                    <Shield className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{m.community_machines_trusted_badge_main()}</span>
                   </Badge>
                 }
               />

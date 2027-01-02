@@ -23,19 +23,8 @@ import {
   type DeviceKind,
 } from "@/hooks/community/use-owner-security-inventory"
 import { cn } from "@/lib/utils"
+import { renderHighlightedEntity } from "../highlighted-entity-text"
 import { PresenceStatus } from "../presence-status"
-
-export function renderHighlightedEntity(
-  template: string,
-  entity: string,
-  asStrong = false,
-): React.ReactNode {
-  const [before, after = ""] = template.split("\u0000")
-  const highlight = asStrong
-    ? <strong className="font-medium text-foreground">{entity}</strong>
-    : <span className="font-medium text-foreground">{entity}</span>
-  return <>{before}{highlight}{after}</>
-}
 
 export function formatMatchCode(code: string): string {
   const digits = code.replace(/\D/g, "").slice(0, 6)

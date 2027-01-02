@@ -60,6 +60,7 @@ import { getErrorMessage, type FeatureErrorMap } from "@/lib/api/client"
 import { getWebhookProviderCopy } from "@/lib/community/bots/webhook-provider-copy"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
+import { renderHighlightedEntity } from "../highlighted-entity-text"
 import {
   CopyableWellField, ExternalSecretSaveForm, SetupStepsList,
   triggerUrlLabel, WeChatQrStage,
@@ -284,17 +285,10 @@ export function WeChatQrPanel({
           <h3 className="text-base font-medium">{webhook.name}</h3>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
-          {(() => {
-            const note = community_bots_webhook_wechat_machine_note({ machine: "\u0000" })
-            const [before, after = ""] = note.split("\u0000")
-            return (
-              <>
-                {before}
-                <span className="font-medium text-foreground">{machineLabel}</span>
-                {after}
-              </>
-            )
-          })()}
+          {renderHighlightedEntity(
+            community_bots_webhook_wechat_machine_note({ machine: "\u0000" }),
+            machineLabel,
+          )}
         </p>
       </div>
 

@@ -156,7 +156,7 @@ export const TrustedDevicesMobileJa: Story = {
       else target.__ALOOK_LOCALE__ = previous
     }
   },
-  render: () => <TrustedDevicesDemo viewerRole="mobile_or_web" />,
+  render: () => <TrustedDevicesDemo viewerRole="main_computer" />,
   play: async ({ canvasElement }) => {
     await expect(window.innerWidth).toBeLessThanOrEqual(420)
     const prevFontSize = document.documentElement.style.fontSize
@@ -166,10 +166,22 @@ export const TrustedDevicesMobileJa: Story = {
         await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
           document.documentElement.clientWidth,
         )
-        const primaryCard = canvasElement.querySelector<HTMLElement>('[data-testid="trusted-primary-device-row"]')
-        const target = primaryCard ?? canvasElement
-        await expect(target.scrollWidth).toBeLessThanOrEqual(target.clientWidth)
-        const title = [...canvasElement.querySelectorAll<HTMLElement>("span, p, div")]
+        const card = canvasElement.querySelector<HTMLElement>('[data-shell="jewel-case"]')
+        await expect(card).not.toBeNull()
+        const primaryRow = card!.querySelector<HTMLElement>(".rounded-xl")
+        await expect(primaryRow).not.toBeNull()
+        const subtitle = primaryRow!.querySelector<HTMLElement>("div.text-muted-foreground > span.truncate")
+        await expect(subtitle).not.toBeNull()
+        await expect(getComputedStyle(subtitle!).display).toBe("block")
+        await expect(card!.scrollWidth).toBeLessThanOrEqual(card!.clientWidth)
+        await expect(primaryRow!.scrollWidth).toBeLessThanOrEqual(primaryRow!.clientWidth)
+        const subtitleParent = subtitle!.parentElement
+        await expect(subtitleParent).not.toBeNull()
+        await expect(subtitleParent!.scrollWidth).toBeLessThanOrEqual(subtitleParent!.clientWidth)
+        await expect(subtitle!.getBoundingClientRect().right).toBeLessThanOrEqual(
+          primaryRow!.getBoundingClientRect().right + 1,
+        )
+        const title = [...primaryRow!.querySelectorAll<HTMLElement>("span")]
           .find((el) => el.childElementCount === 0 && el.textContent?.trim() === "MacBook Pro")
         await expect(title).not.toBeUndefined()
         await expect(title!.getBoundingClientRect().width).toBeGreaterThanOrEqual(60)

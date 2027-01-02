@@ -3236,7 +3236,7 @@
   "community_machines_security_block_reason_unexpected": "Security check failed on this approved device. This may be a bug or tampering.",
   "community_machines_security_block_recent_desc": "Requests your computer blocked because they didn’t pass security checks.",
   "community_machines_security_block_recent_title": "Recent security blocks",
-  "community_machines_security_block_toast_desc_bot_settings": "{computer} blocked a Bot settings change.",
+  "community_machines_security_block_toast_desc_bot_settings": "{computer} blocked a bot settings change.",
   "community_machines_security_block_toast_desc_many": "{computer} blocked {count} recent requests.",
   "community_machines_security_block_toast_desc_message": "{computer} blocked a chat message.",
   "community_machines_security_block_toast_desc_remote_machine": "{computer} blocked a remote computer action.",

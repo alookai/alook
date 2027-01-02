@@ -6034,7 +6034,7 @@
   "legal_privacy_delete_remain_body_1": "계정을 삭제한 후에도 다른 사람의 메시지나 이메일에서 여전히 사용 중인 파일 등 일부 업로드 파일은 남아 있을 수 있어요. 이러한 파일에 대해서는 고정된 삭제 날짜를 안내해 드리기 어려워요.",
   "legal_privacy_delete_remain_body_2": "계정 삭제를 진행해도 사용자 기기에 저장된 사본이나 로그인, 결제 또는 AI 제공업체가 보유한 기록은 삭제되지 않아요.",
   "legal_privacy_delete_remain_heading": "남아 있을 수 있는 데이터",
-  "legal_privacy_delete_step_1_mid": " 아이콘을 연 다음 다음 항목을 선택하세요: ",
+  "legal_privacy_delete_step_1_mid": " 아이콘을 연 뒤 다음 항목을 선택하세요: ",
   "legal_privacy_delete_step_1_my_profile": "내 프로필",
   "legal_privacy_delete_step_1_prefix": "모바일에서 대화가 열려 있다면 뒤로 가기 화살표를 눌러 채널 목록으로 돌아가세요. 이름 옆에 있는 ",
   "legal_privacy_delete_step_1_user_settings": "사용자 설정",

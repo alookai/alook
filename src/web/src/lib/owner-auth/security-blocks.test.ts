@@ -560,7 +560,7 @@ describe("owner security blocks store & shared ring", () => {
       { category: "message", enContains: "blocked a chat message.", zhContains: "拦截了一条聊天消息。" }, // cjk-fixture
       {
         category: "bot_settings",
-        enContains: "blocked a Bot settings change.",
+        enContains: "blocked a bot settings change.",
         zhContains: "拦截了一次 Bot 设置修改。", // cjk-fixture
       },
       { category: "schedule", enContains: "blocked a schedule change.", zhContains: "拦截了一次定时任务修改。" }, // cjk-fixture

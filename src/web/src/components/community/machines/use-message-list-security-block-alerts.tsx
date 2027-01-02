@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, useSyncExternalStore, type ComponentType, type ReactNode } from "react"
+import { useCallback, useMemo, useSyncExternalStore, type ComponentType } from "react"
 import * as m from "#paraglide/messages"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import { ShieldAlert } from "@/components/icons/lucide"
@@ -21,6 +21,7 @@ import {
   type OwnerSecurityBlockEvent,
 } from "@/lib/owner-auth/security-blocks"
 import { cn } from "@/lib/utils"
+import { renderHighlightedEntity } from "../highlighted-entity-text"
 
 export type OwnerSecurityBlockItem = OwnerSecurityBlockEvent
 type ItemHandler = (item: OwnerSecurityBlockItem) => void
@@ -33,7 +34,9 @@ const INLINE_BTN = [
   "relative inline-flex items-center rounded-sm text-xs font-medium",
   "transition-colors motion-reduce:transition-none",
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-  "before:absolute before:-inset-y-3.5 before:-inset-x-1.5 before:content-[''] sm:before:hidden",
+  "max-sm:before:absolute max-sm:before:-inset-y-3.5 max-sm:before:-inset-x-2 max-sm:before:content-['']",
+  "pointer-coarse:before:absolute pointer-coarse:before:-inset-y-3.5 pointer-coarse:before:-inset-x-2",
+  "pointer-coarse:before:content-['']",
 ].join(" ")
 
 export const trackOwnerSecurityBlockAction = (
@@ -50,17 +53,6 @@ export function formatOwnerSecurityBlockReason(
   return item.category === "message"
     ? m.community_machines_security_block_reason_reapproval_chat()
     : m.community_machines_security_block_reason_reapproval_other()
-}
-
-function renderHighlightedMachineLabel(template: string, entity: string): ReactNode {
-  const [before, after = ""] = template.split("\u0000")
-  return (
-    <>
-      {before}
-      <span className="font-medium text-foreground">{entity}</span>
-      {after}
-    </>
-  )
 }
 
 export type OwnerMessageBlockedNoticeProps = {
@@ -110,13 +102,13 @@ export function OwnerMessageBlockedNotice({
         <ShieldAlert aria-hidden="true" className="mr-1.5 inline-block size-3.5 shrink-0 align-[-2px] text-warning" />
         <span className="font-medium text-foreground">{m.community_machines_security_block_not_delivered()}</span>
         <span aria-hidden="true">{" · "}</span>
-        {renderHighlightedMachineLabel(
+        {renderHighlightedEntity(
           m.community_machines_security_block_blocked_by({ computer: "\u0000" }),
           item.machineLabel,
         )}
       </p>
       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{formatOwnerSecurityBlockReason(item)}</p>
-      <div className="mt-2 flex flex-wrap items-center gap-4 sm:gap-3">
+      <div className="mt-2 flex flex-wrap items-center gap-4 sm:gap-3 pointer-coarse:gap-4">
         {primary ? (
           <button type="button" onClick={primary.onClick} className={cn(INLINE_BTN, "text-foreground hover:underline")}>
             {primary.label}
