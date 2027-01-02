@@ -95,7 +95,9 @@ export function CampaignPillarSections({
       <div className="mt-8 grid gap-4 lg:grid-cols-3">
         {pillar.setupSteps.steps.map((step) => (
           <Card key={step.step} className="flex flex-col gap-2.5 p-6">
-            <span className="font-mono text-xs text-(--landing-accent-dim) dark:text-(--landing-accent)">{step.step}</span>
+            <span className="font-mono text-xs text-(--landing-accent-dim) dark:text-(--landing-accent)">
+              {step.step}
+            </span>
             <h3 className="text-base font-semibold tracking-tight text-(--landing-text)">
               {step.title}
             </h3>
