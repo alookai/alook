@@ -440,4 +440,39 @@ describe("FeatureSpotlightDialog (Option C)", () => {
     })
     view.unmount()
   })
+
+  it("pins close pill and split footer outside canonical ScrollArea for short viewports", () => {
+    renderSpotlight({ locale: "en", themeMode: "light" })
+
+    const dialog = screen.getByTestId("community-feature-spotlight-dialog")
+    expect(dialog.className).not.toContain("sm:max-w-140")
+
+    const root = document.querySelector<HTMLElement>('[data-slot="spotlight-carousel-root"]')
+    const closeBtn = screen.getByTestId("community-feature-spotlight-close")
+    const scrollArea = document.querySelector<HTMLElement>('[data-slot="scroll-area"]')
+    const scrollViewport = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    const stage = document.querySelector<HTMLElement>('[data-slot="spotlight-visual-stage"]')
+    const copy = document.querySelector<HTMLElement>('[data-slot="spotlight-copy-block"]')
+    const footer = document.querySelector<HTMLElement>('[data-slot="spotlight-split-footer"]')
+
+    expect(root).not.toBeNull()
+    expect(root?.className).toContain("min-h-0")
+    expect(root?.className).toContain("flex-1")
+    expect(scrollArea).not.toBeNull()
+    expect(scrollViewport).not.toBeNull()
+    expect(stage).not.toBeNull()
+    expect(copy).not.toBeNull()
+    expect(footer).not.toBeNull()
+
+    // Close pill and split footer remain pinned outside the scroll container.
+    expect(closeBtn.parentElement).toBe(root)
+    expect(scrollArea?.contains(closeBtn)).toBe(false)
+    expect(footer?.parentElement).toBe(root)
+    expect(scrollArea?.contains(footer!)).toBe(false)
+    expect(footer?.className).toContain("shrink-0")
+
+    // Hero stage and copy block live inside the canonical ScrollArea viewport.
+    expect(scrollViewport?.contains(stage!)).toBe(true)
+    expect(scrollViewport?.contains(copy!)).toBe(true)
+  })
 })
