@@ -19,12 +19,19 @@ import {
   type AccountReadStateRevisionByUser,
 } from "./read-state"
 import { findReferencedAttachmentMediaKeys } from "./reliability"
+import {
+  buildDisableSchedulesForChannelsStatement,
+  listCandidateBotIdsForChannelAnchor,
+  listCandidateBotIdsForServer,
+  type DisabledScheduleRef,
+} from "./schedule-cleanup"
 import { buildPruneServerRailStatement } from "./server-rail"
 
 export type DeleteCommunityMediaResult = {
   deleted: boolean
   readStateRevisions: AccountReadStateRevisionByUser[]
   cleanupKeys?: string[]
+  disabledSchedules?: DisabledScheduleRef[]
 }
 
 export type DeleteServerWithMediaResult = DeleteCommunityMediaResult & {
@@ -127,7 +134,7 @@ async function runGuardedDeleteBatch<TDeleted>(
   const revisions = impactedUserIds.length > 0
     ? results[0] as Array<{ userId: string; revision: number }>
     : []
-  return { deletedRows, revisions }
+  return { deletedRows, revisions, trailingResults: results.slice(deleteIndex + 1) }
 }
 
 export async function deleteChannelWithMedia(
@@ -170,21 +177,46 @@ async function deleteChannelWithMediaAttempt(
     .select({ id: communityChannel.id })
     .from(communityChannel)
     .where(scopedChannelWhere)
-  const { impactedUserIds, impactedHumansStable, enumeratedUserHasEffect, extra: candidateAttachments } =
+  const {
+    impactedUserIds,
+    impactedHumansStable,
+    enumeratedUserHasEffect,
+    extra: [candidateAttachments, scopedChannelRows, serverBotIds],
+  } =
     await prepareImpactedHumanGuards(
       db,
       scopedChannelWhere,
       sql`${scopedServerSql} AND (scoped_channel.id = ${input.channelId} OR scoped_channel.parent_channel_id = ${input.channelId})`,
-      db
-        .select({
-          r2Key: communityAttachment.r2Key,
-          thumbnailR2Key: communityAttachment.thumbnailR2Key,
-        })
-        .from(communityMessage)
-        .innerJoin(communityMessageAttachment, eq(communityMessageAttachment.messageId, communityMessage.id))
-        .innerJoin(communityAttachment, eq(communityAttachment.id, communityMessageAttachment.attachmentId))
-        .where(inArray(communityMessage.channelId, scopedChannelIdsForAttachments)),
+      Promise.all([
+        db
+          .select({
+            r2Key: communityAttachment.r2Key,
+            thumbnailR2Key: communityAttachment.thumbnailR2Key,
+          })
+          .from(communityMessage)
+          .innerJoin(communityMessageAttachment, eq(communityMessageAttachment.messageId, communityMessage.id))
+          .innerJoin(communityAttachment, eq(communityAttachment.id, communityMessageAttachment.attachmentId))
+          .where(inArray(communityMessage.channelId, scopedChannelIdsForAttachments)),
+        db
+          .select({
+            id: communityChannel.id,
+            parentChannelId: communityChannel.parentChannelId,
+          })
+          .from(communityChannel)
+          .where(scopedChannelWhere),
+        input.serverId !== null
+          ? listCandidateBotIdsForServer(db, input.serverId)
+          : Promise.resolve<string[] | null>(null),
+      ]),
     )
+
+  const scopedChannelIds = scopedChannelRows.map((row) => row.id)
+  const rootChannel = scopedChannelRows.find((row) => row.id === input.channelId)
+  const candidateBotIds = serverBotIds !== null
+    ? serverBotIds
+    : rootChannel
+      ? await listCandidateBotIdsForChannelAnchor(db, rootChannel.parentChannelId ?? input.channelId)
+      : []
 
   const deleteRoot = db
     .delete(communityChannel)
@@ -195,13 +227,24 @@ async function deleteChannelWithMediaAttempt(
     ))
     .returning({ id: communityChannel.id })
 
-  const { deletedRows, revisions } = await runGuardedDeleteBatch(
+  const channelTrailingStatements = candidateBotIds.length > 0 && scopedChannelIds.length > 0
+    ? [
+        buildDisableSchedulesForChannelsStatement(db, {
+          botIds: candidateBotIds,
+          channelIds: scopedChannelIds,
+          guard: notExists(rootQuery),
+        }),
+      ]
+    : []
+
+  const { deletedRows, revisions, trailingResults } = await runGuardedDeleteBatch(
     db,
     impactedUserIds,
     exists(rootQuery),
     impactedHumansStable,
     enumeratedUserHasEffect,
     deleteRoot,
+    channelTrailingStatements,
   )
 
   if (deletedRows.length === 0) {
@@ -214,6 +257,10 @@ async function deleteChannelWithMediaAttempt(
     return { deleted: false, readStateRevisions: [], cleanupKeys: [] }
   }
 
+  const disabledSchedules = channelTrailingStatements.length > 0
+    ? ((trailingResults[0] as DisabledScheduleRef[] | undefined) ?? [])
+    : []
+
   const candidateKeys = [
     ...new Set(candidateAttachments.flatMap((a) => [a.r2Key, a.thumbnailR2Key]).filter((k): k is string => Boolean(k))),
   ]
@@ -225,6 +272,7 @@ async function deleteChannelWithMediaAttempt(
     deleted: true,
     readStateRevisions: revisions,
     cleanupKeys: candidateKeys.filter((key) => !survivingKeys.has(key)),
+    ...(disabledSchedules.length > 0 ? { disabledSchedules } : {}),
   }
 }
 
@@ -245,17 +293,34 @@ async function deleteServerWithMediaAttempt(
     .from(communityServer)
     .where(and(eq(communityServer.id, input.serverId), eq(communityServer.ownerId, input.ownerId)))
     .limit(1)
-  const { impactedUserIds, impactedHumansStable, enumeratedUserHasEffect, extra: serverMemberRows } =
+  const {
+    impactedUserIds,
+    impactedHumansStable,
+    enumeratedUserHasEffect,
+    extra: [serverMemberRows, scopedChannelRows],
+  } =
     await prepareImpactedHumanGuards(
       db,
       eq(communityChannel.serverId, input.serverId),
       sql`scoped_channel.server_id = ${input.serverId}`,
-      db
-        .select({ userId: communityServerMember.userId })
-        .from(communityServerMember)
-        .where(eq(communityServerMember.serverId, input.serverId)),
+      Promise.all([
+        db
+          .select({ userId: communityServerMember.userId, isBot: user.isBot })
+          .from(communityServerMember)
+          .crossJoin(user)
+          .where(and(
+            eq(communityServerMember.serverId, input.serverId),
+            eq(user.id, communityServerMember.userId),
+          )),
+        db
+          .select({ id: communityChannel.id })
+          .from(communityChannel)
+          .where(eq(communityChannel.serverId, input.serverId)),
+      ]),
     )
   const serverMemberUserIds = [...new Set(serverMemberRows.map((row) => row.userId))]
+  const candidateBotIds = [...new Set(serverMemberRows.filter((row) => row.isBot).map((row) => row.userId))]
+  const scopedChannelIds = scopedChannelRows.map((row) => row.id)
   const serverGoneGuard = notExists(
     db.select({ id: communityServer.id }).from(communityServer).where(eq(communityServer.id, input.serverId)),
   )
@@ -268,24 +333,36 @@ async function deleteServerWithMediaAttempt(
     ))
     .returning({ id: communityServer.id, icon: communityServer.icon })
 
-  const trailingStatements = serverMemberUserIds.length > 0
-    ? [
-        db
-          .delete(communityServerFolder)
-          .where(and(
-            inArray(communityServerFolder.userId, jsonTextSet(db, serverMemberUserIds)),
-            serverGoneGuard,
-            sql`NOT EXISTS (
-              SELECT 1
-              FROM ${communityServerFolderItem}
-              WHERE ${communityServerFolderItem.folderId} = ${communityServerFolder.id}
-            )`,
-          )),
-        buildPruneServerRailStatement(db, serverMemberUserIds, input.serverId, serverGoneGuard),
-      ]
-    : []
+  const hasScheduleCleanup = candidateBotIds.length > 0 && scopedChannelIds.length > 0
+  const trailingStatements = [
+    ...(serverMemberUserIds.length > 0
+      ? [
+          db
+            .delete(communityServerFolder)
+            .where(and(
+              inArray(communityServerFolder.userId, jsonTextSet(db, serverMemberUserIds)),
+              serverGoneGuard,
+              sql`NOT EXISTS (
+                SELECT 1
+                FROM ${communityServerFolderItem}
+                WHERE ${communityServerFolderItem.folderId} = ${communityServerFolder.id}
+              )`,
+            )),
+          buildPruneServerRailStatement(db, serverMemberUserIds, input.serverId, serverGoneGuard),
+        ]
+      : []),
+    ...(hasScheduleCleanup
+      ? [
+          buildDisableSchedulesForChannelsStatement(db, {
+            botIds: candidateBotIds,
+            channelIds: scopedChannelIds,
+            guard: serverGoneGuard,
+          }),
+        ]
+      : []),
+  ]
 
-  const { deletedRows, revisions } = await runGuardedDeleteBatch(
+  const { deletedRows, revisions, trailingResults } = await runGuardedDeleteBatch(
     db,
     impactedUserIds,
     exists(ownedServerQuery),
@@ -305,9 +382,14 @@ async function deleteServerWithMediaAttempt(
     }
   }
 
+  const disabledSchedules = deleted && hasScheduleCleanup
+    ? ((trailingResults[trailingResults.length - 1] as DisabledScheduleRef[] | undefined) ?? [])
+    : []
+
   return {
     deleted,
     iconKey: deleted ? deletedRows[0]!.icon : null,
     readStateRevisions: deleted ? revisions : [],
+    ...(disabledSchedules.length > 0 ? { disabledSchedules } : {}),
   }
 }

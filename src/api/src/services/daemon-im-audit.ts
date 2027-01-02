@@ -1,10 +1,19 @@
 import { resyncBotPrivateInboxForBots, type BotAuditWakeBroadcastEvent } from "@alook/shared/bot-private-inbox-dispatch"
 import { WS_EVENTS } from "@alook/shared"
+import { mapWithConcurrency } from "@alook/shared/concurrency"
 import type { Database } from "@alook/shared/db"
 import { pushBotEventsBatchToMachine, pushBotEventToMachine } from "./bot-push"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
 const MAX_AUDIT_BROADCAST_BATCH = 100
+const SCHEDULE_ALARM_SYNC_CONCURRENCY = 4
+
+type ApiScheduleChangeReason = "created" | "updated" | "deleted" | "run_updated"
+type ApiScheduleAlarmChange = {
+  ownerUserId: string
+  eventId: string
+  reason: ApiScheduleChangeReason
+}
 
 export async function syncOwnerScheduleAlarm(
   env: ApiWsDoEnv,
@@ -98,26 +107,58 @@ async function broadcastBotAuditEventsBatch(
   if (errors.length > 0) throw new Error(`audit batch broadcast failed: ${errors.join("; ")}`)
 }
 
-async function syncOwnerScheduleAlarmsBatch(
+export async function syncOwnerScheduleAlarmsBatch(
   env: ApiWsDoEnv,
-  changes: ReadonlyArray<{ ownerUserId: string; eventId: string; reason: "run_updated" }>,
+  changes: ReadonlyArray<ApiScheduleAlarmChange>,
 ): Promise<void> {
-  const byOwner = new Map<string, Set<string>>()
+  if (changes.length === 0) return
+  const byOwnerReason = new Map<
+    string,
+    { ownerUserId: string; reason: ApiScheduleChangeReason; ids: Set<string> }
+  >()
   for (const ch of changes) {
-    const set = byOwner.get(ch.ownerUserId) ?? new Set<string>()
-    set.add(ch.eventId)
-    byOwner.set(ch.ownerUserId, set)
+    const key = `${ch.ownerUserId}\0${ch.reason}`
+    const existing = byOwnerReason.get(key)
+    if (existing) {
+      existing.ids.add(ch.eventId)
+    } else {
+      byOwnerReason.set(key, {
+        ownerUserId: ch.ownerUserId,
+        reason: ch.reason,
+        ids: new Set([ch.eventId]),
+      })
+    }
   }
-  await Promise.all(
-    [...byOwner.entries()].map(([ownerUserId, ids]) => {
+  await mapWithConcurrency(
+    [...byOwnerReason.values()],
+    SCHEDULE_ALARM_SYNC_CONCURRENCY,
+    ({ ownerUserId, reason, ids }) => {
       const eventIds = [...ids]
       return syncOwnerScheduleAlarm(env, ownerUserId, {
         eventId: eventIds[0]!,
         eventIds,
-        reason: "run_updated",
+        reason,
       })
-    }),
+    },
   )
+}
+
+export async function deferDisabledScheduleAlarms(
+  env: ApiWsDoEnv,
+  disabledSchedules: ReadonlyArray<{ ownerUserId: string; eventId: string }> | undefined,
+  execCtx?: { waitUntil: (promise: Promise<unknown>) => void } | null,
+): Promise<void> {
+  if (!disabledSchedules || disabledSchedules.length === 0) return
+  const work = syncOwnerScheduleAlarmsBatch(
+    env,
+    disabledSchedules.map((s) => ({
+      ownerUserId: s.ownerUserId,
+      eventId: s.eventId,
+      reason: "updated" as const,
+    })),
+  )
+  if (execCtx) execCtx.waitUntil(work)
+  else await work
 }
 
 export async function resyncSystemPrivateInboxForBots(

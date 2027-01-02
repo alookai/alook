@@ -66,6 +66,9 @@ const q = vi.hoisted(() => ({
     getServer: vi.fn(),
     resolveServerByNameForMember: vi.fn(),
   },
+  communityForumPostDelete: {
+    deleteForumPost: vi.fn(),
+  },
   communityMessageDelete: {
     softDeleteMessage: vi.fn(),
   },
@@ -176,6 +179,7 @@ describe("community/messages core, channel messages, batch, and forward routes",
       readStateRevisions: [],
       deletedThreadId: null,
       unfollowedBots: [{ botId: "bot_1", ownerUserId: "human_1" }],
+      disabledSchedules: [{ ownerUserId: "human_1", eventId: "ev_msg_1" }],
     })
 
     const wsPayloads: Array<{ url: string; body: Record<string, unknown> }> = []
@@ -196,6 +200,10 @@ describe("community/messages core, channel messages, batch, and forward routes",
     expect(res.status).toBe(204)
     expect(q.communityMessageDelete.softDeleteMessage).toHaveBeenCalledOnce()
     expect(r2Delete).toHaveBeenCalledWith(["att/msg_1/file.png"])
+    expect(wsPayloads).toContainEqual({
+      url: expect.stringContaining("/owner-schedule/human_1/sync-alarm"),
+      body: { ownerUserId: "human_1", eventId: "ev_msg_1", reason: "updated" },
+    })
     const followDeliveries = wsPayloads.filter((p) => p.body.type === WS_EVENTS.BOT_FOLLOW_UPDATE)
     expect(followDeliveries).toEqual([
       {
@@ -273,6 +281,73 @@ describe("community/messages core, channel messages, batch, and forward routes",
         }),
       },
     ])
+
+    // Forum post opener delete passes serverId and syncs disabled schedules via waitUntil
+    wsPayloads.length = 0
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_forum_open",
+      channelId: "ch_forum",
+      authorId: "human_1",
+      seq: 3,
+      content: "topic",
+      type: "default",
+      deletedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    })
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeChannelSurfaceContext({
+        channel: {
+          id: "ch_forum",
+          serverId: "srv_1",
+          categoryId: null,
+          name: "forum",
+          type: "forum",
+          parentChannelId: null,
+          parentMessageId: null,
+          creatorId: "human_1",
+          archived: 0,
+          postingPolicy: "everyone",
+          botDefaultPermission: "write",
+          lastMessageAt: null,
+          lastSeq: 3,
+          lastVisibleSeq: 3,
+          messageCount: 3,
+        },
+        memberRole: "owner",
+      }),
+    )
+    q.communityChannel.getThreadChannelByParentMessage.mockResolvedValueOnce({
+      id: "ch_forum_child",
+      serverId: "srv_1",
+      type: "thread",
+      parentChannelId: "ch_forum",
+      parentMessageId: "msg_forum_open",
+    })
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
+    q.communityChannel.isChannelPrivate.mockResolvedValueOnce(false)
+    q.communityForumPostDelete.deleteForumPost.mockResolvedValueOnce({
+      deleted: true,
+      readStateRevisions: [],
+      disabledSchedules: [{ ownerUserId: "human_1", eventId: "ev_forum_1" }],
+    })
+    const forumExec = makeExecutionCtx()
+    const forumRes = await req.human("DELETE", "/api/community/messages/msg_forum_open", {
+      env: makeEnv({ wsFetch }),
+      execCtx: forumExec.ctx,
+    })
+    await forumExec.flush()
+    expect(forumRes.status).toBe(204)
+    expect(q.communityForumPostDelete.deleteForumPost).toHaveBeenCalledWith(expect.anything(), {
+      openerId: "msg_forum_open",
+      openerSeq: 3,
+      forumChannelId: "ch_forum",
+      childChannelId: "ch_forum_child",
+      serverId: "srv_1",
+    })
+    expect(wsPayloads).toContainEqual({
+      url: expect.stringContaining("/owner-schedule/human_1/sync-alarm"),
+      body: { ownerUserId: "human_1", eventId: "ev_forum_1", reason: "updated" },
+    })
   })
 
   it("returns 204 without waiting on pending side-thread cascade broadcast while registering it in waitUntil", async () => {

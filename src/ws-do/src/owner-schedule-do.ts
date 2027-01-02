@@ -242,7 +242,7 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
           doNamesCache,
         ),
       notifyScheduleChangesBatch: (
-        changes: ReadonlyArray<{ ownerUserId: string; eventId: string; reason: "run_updated" }>,
+        changes: ReadonlyArray<{ ownerUserId: string; eventId: string; reason: "run_updated" | "updated" }>,
       ) => this.notifyOwnerChangedBatch(changes),
       broadcastBotAuditEventsBatch: (auditEvents: ReadonlyArray<BotAuditWakeBroadcastEvent>) =>
         this.broadcastBotAuditEventsBatch(auditEvents),
@@ -254,6 +254,7 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
     scheduledAtMs: number,
     nowMs: number,
     outcome: AlarmOutcome,
+    errorCode?: string,
   ): void {
     const analyticsOutcome = toAnalyticsOutcome(outcome)
     recordWsDoAnalyticsEvent(this.env, {
@@ -263,7 +264,7 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
       surface: "schedule",
       target: outcome,
       outcome: analyticsOutcome,
-      ...(analyticsOutcome === "error" ? { errorCode: outcome } : {}),
+      ...(analyticsOutcome === "error" ? { errorCode: errorCode ?? outcome } : {}),
       durationMs: Math.max(0, nowMs - scheduledAtMs),
     })
   }
@@ -348,7 +349,7 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
       const scheduledAtByEventId = new Map<string, number>(
         pendingItems.map((item, idx) => [inboxEvents[idx]!.id, item.run.scheduledAtMs]),
       )
-      await dispatchBotPrivateInboxEventsBatch(
+      const batchResult = await dispatchBotPrivateInboxEventsBatch(
         db,
         (machineId, command) => this.pushAgentEventToMachine(machineId, command, doNamesCache),
         inboxEvents,
@@ -359,11 +360,24 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
             const scheduledAtMs = scheduledAtByEventId.get(ev.id)
             if (scheduledAtMs !== undefined) {
               scheduledAtByEventId.delete(ev.id)
-              this.recordAlarmOutcome(ownerUserId, scheduledAtMs, nowMs, toAlarmOutcome(outcome))
+              const alarmOutcome = toAlarmOutcome(outcome)
+              const errorCode =
+                alarmOutcome === "blocked_access"
+                && (
+                  ev.lastError === "source_message_deleted"
+                  || ev.lastError === "source_message_inaccessible"
+                  || ev.lastError === "source_channel_unresolvable"
+                )
+                  ? ev.lastError
+                  : undefined
+              this.recordAlarmOutcome(ownerUserId, scheduledAtMs, nowMs, alarmOutcome, errorCode)
             }
           },
         },
       )
+      if ((batchResult.disabledScheduleCount ?? 0) > 0) {
+        await this.syncAlarmFromD1(ownerUserId, Date.now())
+      }
       for (const scheduledAtMs of scheduledAtByEventId.values()) {
         this.recordAlarmOutcome(ownerUserId, scheduledAtMs, nowMs, "error")
       }
@@ -472,6 +486,9 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
         ...this.buildDispatchCallbacks(doNamesCache),
       },
     )
+    if ((result.disabledScheduleCount ?? 0) > 0) {
+      await this.syncAlarmFromD1(ownerUserId, Date.now())
+    }
 
     return Response.json({
       attempted: result.attempted,
