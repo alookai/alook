@@ -6,6 +6,8 @@ import styles from "./landing-page.module.css"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Card } from "@/components/ui/card"
 import { serializeJsonLd } from "@/lib/seo/json-ld"
+import { getLocale } from "#paraglide/runtime"
+import { localizePublicPath, type PublicLocale } from "@/lib/i18n/public-routes"
 import { FAQ_PAGE_SCHEMA, HOME_FAQS } from "./landing-content"
 
 const FaqConnectMachineReplay = lazy(() => import("./faq-connect-machine-replay"))
@@ -56,6 +58,10 @@ function FaqSectionFrame({
 }
 
 function FaqAnswerParagraphs({ answer, link }: Pick<LandingFaqItem, "answer" | "link">) {
+  const active = getLocale()
+  const locale: PublicLocale =
+    active === "zh-CN" || active === "zh-TW" || active === "ja" || active === "ko" ? active : "en"
+  const resolvedHref = link ? localizePublicPath(link.href, locale) : undefined
   const paragraphs = answer.split("\n\n")
   const hasInlineLink = Boolean(link && paragraphs.some((paragraph) => paragraph.includes(link.label)))
   return (
@@ -65,7 +71,7 @@ function FaqAnswerParagraphs({ answer, link }: Pick<LandingFaqItem, "answer" | "
           {link && paragraph.includes(link.label) ? (
             <>
               {paragraph.split(link.label)[0]}
-              <a href={link.href}>{link.label}</a>
+              <a href={resolvedHref}>{link.label}</a>
               {paragraph.split(link.label)[1]}
             </>
           ) : paragraph}
@@ -73,7 +79,7 @@ function FaqAnswerParagraphs({ answer, link }: Pick<LandingFaqItem, "answer" | "
       ))}
       {link && !hasInlineLink ? (
         <p>
-          <a href={link.href}>{link.label}</a>
+          <a href={resolvedHref}>{link.label}</a>
         </p>
       ) : null}
     </div>

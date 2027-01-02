@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_RUNTIME_PAGES } from "./agents";
 import { LATEST_CHANGELOG_DATE } from "./changelog";
 import { COMPARE_PAGES } from "./compare";
+import { LOCALIZED_PUBLIC_LOCALES, WAVE1_LOCALIZED_PATHS, localizePublicUrl } from "./i18n/public-routes";
 import { stepGuides } from "./step-guides";
 import { useCases } from "./usecases";
 import { buildRootSitemap, serializeRootSitemap } from "./root-sitemap";
@@ -107,6 +108,14 @@ describe("sitemap", () => {
       "https://alook.ai/claude-group-chat",
       "https://alook.ai/ai-team-chat",
       "https://alook.ai/slack-alternative",
+      ...LOCALIZED_PUBLIC_LOCALES.flatMap((locale) => [
+        localizePublicUrl("/discord-alternative", locale),
+        localizePublicUrl("/multiplayer-ai", locale),
+        localizePublicUrl("/chatgpt-group-chat", locale),
+        localizePublicUrl("/claude-group-chat", locale),
+        localizePublicUrl("/ai-team-chat", locale),
+        localizePublicUrl("/slack-alternative", locale),
+      ]),
       "https://alook.ai/changelog",
       "https://alook.ai/blog",
       "https://alook.ai/blog/revised",
@@ -135,10 +144,51 @@ describe("sitemap", () => {
     }
   });
 
-  it("serializes stable XML in route order", () => {
-    const xml = serializeRootSitemap(buildRootSitemap(manifest));
+  it("expands exactly Wave 1 routes across 4 locales with 6-way xhtml:link alternates and never localizes EN-only routes", () => {
+    const entries = buildRootSitemap(manifest);
+    const urls = entries.map((entry) => entry.url);
+    const localizedUrls = urls.filter((url) =>
+      /^https:\/\/alook\.ai\/(?:zh-cn|zh-tw|ja|ko)(?:\/|$)/.test(url),
+    );
+    expect(localizedUrls).toHaveLength(WAVE1_LOCALIZED_PATHS.length * LOCALIZED_PUBLIC_LOCALES.length);
+    for (const basePath of WAVE1_LOCALIZED_PATHS) {
+      for (const locale of LOCALIZED_PUBLIC_LOCALES) {
+        const expectedUrl = localizePublicUrl(basePath, locale);
+        const match = entries.find((entry) => entry.url === expectedUrl);
+        expect(match, expectedUrl).toBeDefined();
+        expect(Object.keys(match!.alternates?.languages ?? {})).toEqual([
+          "en",
+          "zh-Hans",
+          "zh-Hant",
+          "ja",
+          "ko",
+          "x-default",
+        ]);
+      }
+    }
+    for (const forbidden of [
+      "https://alook.ai/zh-cn/compare",
+      "https://alook.ai/ja/tools",
+      "https://alook.ai/ko/agents",
+      "https://alook.ai/zh-tw/blog",
+      "https://alook.ai/zh-cn/changelog",
+      "https://alook.ai/zh-cn/privacy",
+    ]) {
+      expect(urls).not.toContain(forbidden);
+    }
+    expect(entries.find((e) => e.url === "https://alook.ai/compare")?.alternates).toBeUndefined();
+    expect(entries.find((e) => e.url === "https://alook.ai/blog")?.alternates).toBeUndefined();
 
-    expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
+    const xml = serializeRootSitemap(entries);
+    expect(xml).toContain(
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
+    );
+    expect(xml).toContain(
+      '<xhtml:link rel="alternate" hreflang="zh-Hans" href="https://alook.ai/zh-cn/pricing"/>',
+    );
+    expect(xml).toContain(
+      '<xhtml:link rel="alternate" hreflang="x-default" href="https://alook.ai/pricing"/>',
+    );
     expect(xml.indexOf("https://alook.ai/agents")).toBeLessThan(xml.indexOf("https://alook.ai/blog"));
     expect(xml).toContain("<lastmod>2026-07-23</lastmod>");
   });

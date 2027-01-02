@@ -30,6 +30,8 @@ export const TRIMMED_MARKETING_ROUTES = [
   "compare",
   "contact",
   "discord-alternative",
+  "ja",
+  "ko",
   "multiplayer-ai",
   "pricing",
   "privacy",
@@ -38,6 +40,8 @@ export const TRIMMED_MARKETING_ROUTES = [
   "solutions",
   "terms",
   "tools",
+  "zh-cn",
+  "zh-tw",
 ] as const;
 
 export const TRIMMED_MARKETING_PATHS = [

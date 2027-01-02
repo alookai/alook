@@ -269,8 +269,15 @@ it.each([
   ["/claude-group-chat", "https://alook.ai/claude-group-chat"],
   ["/ai-team-chat", "https://alook.ai/ai-team-chat"],
   ["/slack-alternative", "https://alook.ai/slack-alternative"],
+  ["/zh-cn", "https://alook.ai/zh-cn"],
+  ["/zh-tw/solutions", "https://alook.ai/zh-tw/solutions"],
+  ["/ja/multiplayer-ai", "https://alook.ai/ja/multiplayer-ai"],
+  ["/ko/pricing", "https://alook.ai/ko/pricing"],
   ["/blog/introducing-alook", "https://alook.ai/blog/introducing-alook"],
   ["/blog/post?token=private", "https://alook.ai/analytics/product"],
+  ["/zh-cn/c/private", "https://alook.ai/analytics/product"],
+  ["/ja/sign-in", "https://alook.ai/analytics/product"],
+  ["/zh-cn/blog", "https://alook.ai/analytics/product"],
   ["/c/private", "https://alook.ai/analytics/product"],
 ])("uses only a public source path for a handed-off landing CTA %s", (source_path, page_location) => {
   const document = documentSender()
@@ -371,6 +378,25 @@ describe("missed landing page_view attribution replay", () => {
 
     const second = documentSender("https://alook.ai", "", "", true, storage)
     expect(second.bootCommands.filter(command => command[0] === "event")).toEqual([])
+
+    const localizedStorage = createMemoryStorage({
+      "alook:landing-attribution": JSON.stringify({
+        pageLocation: "https://alook.ai/ja/multiplayer-ai?gclid=Gcl_ja&utm_source=google&secret=drop",
+        pageReferrer: "https://alook.ai/zh-cn/solutions?token=drop",
+        expiresAt: Date.now() + 60_000,
+      }),
+    })
+    const localizedReceiver = documentSender("https://alook.ai", "", "", true, localizedStorage)
+    expect(localizedReceiver.bootCommands[3]).toEqual([
+      "event",
+      "page_view",
+      {
+        page_location: "https://alook.ai/ja/multiplayer-ai?gclid=Gcl_ja&utm_source=google",
+        page_referrer: "https://alook.ai/zh-cn/solutions",
+        page_title: "Alook",
+        send_to: "G-STBCL8F4ZY",
+      },
+    ])
   })
 
   it("skips landing page_view replay and clears storage when _ga_STBCL8F4ZY session cookie is already present", () => {
@@ -416,6 +442,22 @@ describe("missed landing page_view attribution replay", () => {
     ["expired", JSON.stringify({ pageLocation: "https://alook.ai/", pageReferrer: "", expiresAt: Date.now() - 1 })],
     ["private path", JSON.stringify({ pageLocation: "https://alook.ai/c/private", pageReferrer: "", expiresAt: Date.now() + 60_000 })],
     ["sign-in path", JSON.stringify({ pageLocation: "https://alook.ai/sign-in", pageReferrer: "", expiresAt: Date.now() + 60_000 })],
+    [
+      "localized private path",
+      JSON.stringify({
+        pageLocation: "https://alook.ai/zh-cn/c/me",
+        pageReferrer: "",
+        expiresAt: Date.now() + 60_000,
+      }),
+    ],
+    [
+      "localized sign-in path",
+      JSON.stringify({
+        pageLocation: "https://alook.ai/ja/sign-in",
+        pageReferrer: "",
+        expiresAt: Date.now() + 60_000,
+      }),
+    ],
     ["templates path", JSON.stringify({ pageLocation: "https://alook.ai/templates", pageReferrer: "", expiresAt: Date.now() + 60_000 })],
     ["foreign origin", JSON.stringify({ pageLocation: "https://evil.example/?utm_source=google", pageReferrer: "", expiresAt: Date.now() + 60_000 })],
     ["malformed JSON", "{not-json"],

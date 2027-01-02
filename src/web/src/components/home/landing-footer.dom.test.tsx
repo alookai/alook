@@ -1,3 +1,4 @@
+import { setLocale } from "#paraglide/runtime"
 import type { ComponentProps } from "react"
 import { hydrateRoot } from "react-dom/client"
 import { renderToString } from "react-dom/server"
@@ -99,6 +100,32 @@ describe("LandingFooter", () => {
     expect(blogStatus?.getAttribute("data-next-link")).toBeNull()
     expect(blogStatus?.getAttribute("target")).toBe("_blank")
     expect(blogStatus?.getAttribute("rel")).toBe("noopener noreferrer")
+    blog.unmount()
+
+    // Non-English main zone localizes Wave 1 links (soft Link) and uses hard <a> for EN-only routes,
+    // while blog zone stays 100% pure unprefixed English.
+    setLocale("zh-CN", { reload: false })
+    try {
+      const zhMain = render(<LandingFooter zone="main" />)
+      const zhNav = zhMain.container.querySelector("nav")!
+      expect(zhMain.container.querySelector('a[href="/zh-cn"]')?.getAttribute("data-next-link")).toBe("true")
+      expect(zhNav.querySelector('a[href="/zh-cn/pricing"]')?.getAttribute("data-next-link")).toBe("true")
+      expect(zhNav.querySelector('a[href="/zh-cn/solutions"]')?.getAttribute("data-next-link")).toBe("true")
+      expect(zhNav.querySelector('a[href="/compare"]')?.getAttribute("data-next-link")).toBeNull()
+      expect(zhNav.querySelector('a[href="/agents"]')?.getAttribute("data-next-link")).toBeNull()
+      expect(zhNav.querySelector('a[href="/changelog"]')?.getAttribute("data-next-link")).toBeNull()
+      expect(zhNav.querySelector('a[href="/privacy"]')?.getAttribute("data-next-link")).toBeNull()
+      zhMain.unmount()
+
+      const zhBlog = render(<LandingFooter zone="blog" />)
+      const zhBlogNav = zhBlog.container.querySelector("nav")!
+      expect(zhBlog.container.querySelector('a[href="/"]')).not.toBeNull()
+      expect(zhBlogNav.querySelector('a[href="/pricing"]')).not.toBeNull()
+      expect(zhBlogNav.querySelector('a[href^="/zh-cn"]')).toBeNull()
+      zhBlog.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 
   it("hydrates deterministic copyright year across year boundaries without React #418 mismatch", async () => {

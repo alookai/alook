@@ -1,8 +1,8 @@
 "use client"
 
-import Link from "next/link"
 import { lazy, useRef, type PointerEvent as ReactPointerEvent } from "react"
 import * as m from "#paraglide/messages"
+import { ZoneLink } from "@/components/layout/public-layout"
 import { RuntimeBadge } from "@/components/community/machines/machine-runtimes"
 import { AGENT_RUNTIME_PAGES } from "@/lib/agents"
 import { tid } from "@/lib/community/testids"
@@ -53,14 +53,15 @@ function RuntimeBadges() {
           return <RuntimeBadge key={provider.id} id={provider.id} label={provider.label} />
         }
         return (
-          <Link
+          <ZoneLink
+            zone="main"
             key={provider.id}
             href={`/agents/${agentPage.slug}`}
             className={galleryStyles.runtimeBadgeLink}
             aria-label={m.home_runtime_badge_aria({ label: provider.label })}
           >
             <RuntimeBadge id={provider.id} label={provider.label} />
-          </Link>
+          </ZoneLink>
         )
       })}
     </div>

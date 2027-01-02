@@ -6,7 +6,13 @@ import { nav_blog } from "#paraglide/messages/nav_blog";
 import { nav_terms } from "#paraglide/messages/nav_terms";
 import { nav_use_cases } from "#paraglide/messages/nav_use_cases";
 import * as m from "#paraglide/messages";
+import { getLocale } from "#paraglide/runtime";
 import { BRAND_COPYRIGHT_YEAR, BRAND_SLOGAN } from "@/lib/brand-copy";
+import {
+  isCrossLocaleNavigation,
+  localizePublicPath,
+  type PublicLocale,
+} from "@/lib/i18n/public-routes";
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 
 const footerLinks: ReadonlyArray<{
@@ -33,9 +39,18 @@ export function isCrossZoneNavigation(href: string, zone: PublicZone): boolean {
   return zone === "main" ? blogOwned : !blogOwned;
 }
 
+function resolveMainZoneLocale(explicitLocale?: PublicLocale): PublicLocale {
+  if (explicitLocale) return explicitLocale;
+  const active = getLocale();
+  return active === "zh-CN" || active === "zh-TW" || active === "ja" || active === "ko"
+    ? active
+    : "en";
+}
+
 export function ZoneLink({
   href,
   zone,
+  locale,
   prefetch,
   className,
   children,
@@ -43,12 +58,18 @@ export function ZoneLink({
 }: React.ComponentPropsWithoutRef<"a"> & {
   href: string;
   zone: PublicZone;
+  locale?: PublicLocale;
   prefetch?: boolean;
 }) {
-  return isCrossZoneNavigation(href, zone) ? (
-    <a {...props} href={href} className={className}>{children}</a>
+  const currentLocale: PublicLocale = zone === "main" ? resolveMainZoneLocale(locale) : "en";
+  const resolvedHref = zone === "main" ? localizePublicPath(href, currentLocale) : href;
+  const useDocumentNav =
+    isCrossZoneNavigation(resolvedHref, zone)
+    || (zone === "main" && isCrossLocaleNavigation(resolvedHref, currentLocale));
+  return useDocumentNav ? (
+    <a {...props} href={resolvedHref} className={className}>{children}</a>
   ) : (
-    <Link {...props} href={href} prefetch={prefetch} className={className}>{children}</Link>
+    <Link {...props} href={resolvedHref} prefetch={prefetch} className={className}>{children}</Link>
   );
 }
 

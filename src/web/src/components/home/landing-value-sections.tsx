@@ -1,7 +1,7 @@
 "use client"
 
-import Link from "next/link"
 import * as m from "#paraglide/messages"
+import { ZoneLink } from "@/components/layout/public-layout"
 import { buttonVariants } from "@/components/ui/button"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { PaperSticker } from "@/components/brand/paper-sticker"
@@ -34,12 +34,13 @@ function BulletText({
   return (
     <>
       {text.slice(0, at)}
-      <Link
+      <ZoneLink
+        zone="main"
         href={match.href}
         className="underline decoration-current/40 underline-offset-4 hover:decoration-current focus-visible:rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
         {match.label}
-      </Link>
+      </ZoneLink>
       {text.slice(at + match.label.length)}
     </>
   )

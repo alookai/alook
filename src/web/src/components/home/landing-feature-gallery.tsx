@@ -1,7 +1,7 @@
 "use client"
 
-import Link from "next/link"
 import * as m from "#paraglide/messages"
+import { ZoneLink } from "@/components/layout/public-layout"
 import { buttonVariants } from "@/components/ui/button"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { StepSlide } from "@/components/ui/step-slide"
@@ -318,14 +318,15 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
               data-testid={publicTid.landingSectionCta(current.id)}
               onClick={event => trackLandingCtaClicked({ cta_name: `${current.id}_${isLoggedIn ? "open_app" : "get_started"}` }, event)}>{current.cta}</DocumentNavigationLink>
             {current.secondaryLink ? (
-              <Link
+              <ZoneLink
+                zone="main"
                 href={current.secondaryLink.href}
                 className={styles.secondaryLink}
                 data-testid={`landing-feature-link-${current.id}`}
               >
                 {current.secondaryLink.label}
                 <span aria-hidden="true">→</span>
-              </Link>
+              </ZoneLink>
             ) : null}
           </div>
         </div>

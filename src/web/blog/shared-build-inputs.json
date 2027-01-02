@@ -33,6 +33,7 @@
     "src/lib/client-errors.ts",
     "src/lib/download-platforms.ts",
     "src/lib/first-touch-attribution.ts",
+    "src/lib/i18n/public-routes.ts",
     "src/lib/brand-cjk-font.ts",
     "src/lib/brand-copy.ts",
     "src/lib/blog-discovery-manifest.ts",

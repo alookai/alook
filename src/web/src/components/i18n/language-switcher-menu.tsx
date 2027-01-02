@@ -18,18 +18,29 @@ import { Popover, PopoverContent } from "@/components/ui/popover"
 import { resolveEventTargetElement, useOutsideDismiss } from "@/hooks/use-outside-dismiss"
 import {
   ACTIVE_LOCALES,
+  BASE_LOCALE,
   LOCALE_ENDONYMS,
   applyLocalePreference,
+  resolveLocaleFromLanguages,
   type LocalePreference,
 } from "@/lib/i18n/locale"
+import {
+  isLocalizedWave1Path,
+  localizePublicPath,
+  stripLocalePrefix,
+} from "@/lib/i18n/public-routes"
 import { cn } from "@/lib/utils"
+
+export type LanguageSwitcherMode = "preference" | "public-route"
 
 export interface LanguageSwitcherMenuProps {
   anchor: RefObject<HTMLButtonElement | null>
   open: boolean
   onOpenChange: (open: boolean) => void
+  mode: LanguageSwitcherMode
   surface: string
   activeLocale: LocalePreference
+  storedLocale: LocalePreference
   displayLocale: string
 }
 
@@ -61,8 +72,10 @@ export default function LanguageSwitcherMenu({
   anchor,
   open,
   onOpenChange,
+  mode,
   surface,
   activeLocale,
+  storedLocale,
   displayLocale,
 }: LanguageSwitcherMenuProps) {
   const popupRef = useRef<HTMLDivElement | null>(null)
@@ -78,6 +91,27 @@ export default function LanguageSwitcherMenu({
 
   const handleSelect = (option: LocalePreference) => {
     onOpenChange(false)
+    if (mode === "public-route" && typeof window !== "undefined") {
+      const { pathname, search, hash } = window.location
+      const stripped = stripLocalePrefix(pathname)
+      if (isLocalizedWave1Path(stripped.basePath)) {
+        const targetLocale = option === "auto"
+          ? (resolveLocaleFromLanguages(navigator.languages) ?? BASE_LOCALE)
+          : option
+        const targetPath = localizePublicPath(stripped.basePath, targetLocale)
+        const currentPath = localizePublicPath(stripped.basePath, stripped.locale)
+        if (option !== "auto" && targetPath === currentPath && storedLocale === option) return
+        applyLocalePreference(option, { surface, reload: false })
+        if (targetPath !== currentPath) {
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Cross-locale navigation requires a full document load so <html lang> and the sync locale dictionary load before hydration.
+          window.location.assign(`${targetPath}${search}${hash}`)
+        }
+        return
+      }
+      if (option === activeLocale) return
+      applyLocalePreference(option, { surface, reload: false })
+      return
+    }
     if (option === activeLocale) return
     applyLocalePreference(option, { surface })
   }

@@ -94,10 +94,22 @@ describe("HTTP cache configuration", () => {
     expect(matchingPolicies("blog/public/_headers", pathname)).toHaveLength(1)
   })
 
-  it("keeps static assets bypassing Main run_worker_first while routing localized HTML, RSC .txt, and /_locales/*", () => {
+  it("keeps public SEO routes and static assets bypassing Main run_worker_first while routing /c*, /sign-in*, and /_locales/*", () => {
     const rules = parseRunWorkerFirstRules(readFileSync(path.join(root, "wrangler.toml"), "utf8"))
     expect(rules).not.toBeNull()
-    for (const staticAsset of [
+    for (const staticOrPublicRoute of [
+      "/",
+      "/index.txt",
+      "/pricing",
+      "/pricing.txt",
+      "/solutions",
+      "/multiplayer-ai",
+      "/agents/claude-code",
+      "/tools/agents-md-generator",
+      "/zh-cn",
+      "/zh-tw/solutions",
+      "/ja/multiplayer-ai",
+      "/ko/pricing",
       "/_next/static/chunks/content-hash.js",
       "/_next/static/i18n/zh-CN.0123456789ab.js",
       "/landing/people/lin.webp",
@@ -119,28 +131,58 @@ describe("HTTP cache configuration", () => {
       "/c/me/machines.txt",
       "/c/__next._tree.txt",
     ]) {
-      expect(matchesWorkerFirst(rules!, staticAsset), staticAsset).toBe(false)
+      expect(matchesWorkerFirst(rules!, staticOrPublicRoute), staticOrPublicRoute).toBe(false)
     }
     for (const workerRoute of [
-      "/",
-      "/index.txt",
       "/c",
       "/c/me",
       "/c/me/bots",
       "/c/me/machines",
-      "/pricing",
-      "/pricing.txt",
-      "/pricing/__next.pricing.__PAGE__.txt",
       "/sign-in",
       "/sign-in/mobile",
-      "/agents/claude-code",
-      "/tools/agents-md-generator",
-      "/solutions",
-      "/solutions.txt",
-      "/_locales/zh-CN/pricing",
-      "/_locales/zh-CN/solutions",
+      "/sign-in.txt",
+      "/_locales/zh-CN/c",
+      "/_locales/zh-CN/sign-in",
     ]) {
       expect(matchesWorkerFirst(rules!, workerRoute), workerRoute).toBe(true)
+    }
+  })
+
+  it("stays under Cloudflare Workers Static Assets 100-rule _headers cap and covers localized public routes without Vary", () => {
+    const rawHeaders = readFileSync(path.join(root, "public/_headers"), "utf8")
+    const ruleCount = rawHeaders.split("\n").filter((line) => line.startsWith("/")).length
+    expect(ruleCount).toBeLessThanOrEqual(95)
+
+    for (const localizedPath of [
+      "/zh-cn",
+      "/zh-tw",
+      "/ja",
+      "/ko",
+      "/zh-cn/pricing",
+      "/zh-tw/solutions",
+      "/ja/multiplayer-ai",
+      "/ko/contact",
+    ]) {
+      expect(matchingPolicies("public/_headers", localizedPath), localizedPath).toEqual([
+        "public, max-age=60, s-maxage=3600, stale-while-revalidate=86400",
+      ])
+      expect(matchingHeaders("public/_headers", localizedPath, "Vary"), localizedPath).toEqual([])
+    }
+
+    for (const campaign of [
+      "solutions",
+      "multiplayer-ai",
+      "chatgpt-group-chat",
+      "claude-group-chat",
+      "discord-alternative",
+      "ai-team-chat",
+      "slack-alternative",
+    ]) {
+      for (const prefix of ["zh-cn", "zh-tw", "ja", "ko"]) {
+        expect(matchingHeaders("public/_headers", `/${prefix}/${campaign}`, "Link")).toEqual([
+          `<https://alook.ai/${campaign}.md>; rel="alternate"; type="text/markdown"`,
+        ])
+      }
     }
   })
 

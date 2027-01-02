@@ -36,6 +36,10 @@ if (/(?:^|;\s*)alook_analytics_consent=v1\.denied(?:;|$)/.test(document.cookie))
 }
 const landingAttributionKey = 'alook:landing-attribution';
 const publicPathRe = /^\/(?:download|pricing|security|changelog|contact|privacy|terms|dpa|solutions|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative|(?:tools|compare|agents|tutorials|usecases)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/;
+const localizedPublicPathRe = /^\/(?:zh-cn|zh-tw|ja|ko)(?:\/(?:download|pricing|security|contact|solutions|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative))?$/;
+function isPublicPath(path) {
+  return typeof path === 'string' && (publicPathRe.test(path) || localizedPublicPathRe.test(path));
+}
 const clickKeys = ['gclid', 'gbraid', 'wbraid', 'gad_source'];
 const campaignKeys = ['utm_id', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_source_platform', 'utm_creative_format', 'utm_marketing_tactic'];
 function takeMissedLandingAttribution() {
@@ -55,7 +59,7 @@ function takeMissedLandingAttribution() {
     if (!parsed || typeof parsed !== 'object' || typeof parsed.pageLocation !== 'string' || typeof parsed.pageReferrer !== 'string'
       || typeof parsed.expiresAt !== 'number' || !Number.isFinite(parsed.expiresAt) || parsed.expiresAt <= Date.now()) return null;
     const loc = new URL(parsed.pageLocation);
-    if (loc.origin !== location.origin || !publicPathRe.test(loc.pathname)) return null;
+    if (loc.origin !== location.origin || !isPublicPath(loc.pathname)) return null;
     const safeLocation = new URL(loc.pathname, location.origin);
     for (const key of clickKeys) {
       const value = loc.searchParams.get(key);
@@ -69,7 +73,7 @@ function takeMissedLandingAttribution() {
     if (parsed.pageReferrer) {
       try {
         const ref = new URL(parsed.pageReferrer);
-        if ((ref.protocol === 'https:' || ref.protocol === 'http:') && (ref.origin !== location.origin || publicPathRe.test(ref.pathname))) {
+        if ((ref.protocol === 'https:' || ref.protocol === 'http:') && (ref.origin !== location.origin || isPublicPath(ref.pathname))) {
           safeReferrer = ref.origin + ref.pathname;
         }
       } catch {}
@@ -142,7 +146,7 @@ window.sendProductEvent = function ({ event, params }) {
     if (!names.includes(params?.cta_name)) return;
     safe.cta_name = params.cta_name;
     const path = params.source_path;
-    if (typeof path === 'string' && /^\/(?:download|pricing|security|changelog|contact|privacy|terms|dpa|solutions|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative|(?:tools|tutorials|usecases|templates)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/.test(path)) {
+    if (isPublicPath(path)) {
       pageLocation = location.origin + path;
     }
   }
@@ -150,7 +154,7 @@ window.sendProductEvent = function ({ event, params }) {
     if (!['end'].includes(params?.placement)) return;
     safe.placement = params.placement;
     const path = params.source_path;
-    if (typeof path === 'string' && /^\/(?:download|pricing|security|changelog|contact|privacy|terms|dpa|solutions|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative|(?:tools|tutorials|usecases|templates)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/.test(path)) {
+    if (isPublicPath(path)) {
       pageLocation = location.origin + path;
     }
   }

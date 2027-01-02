@@ -374,20 +374,23 @@ it("caches community frame paint during active ViewTransition and invalidates on
   }
 });
 
-it("loads the self-hosted CJK brand font stylesheet asynchronously only when document lang is zh-CN", async () => {
+it("loads the self-hosted CJK brand font stylesheet asynchronously when document lang is zh-CN or zh-Hans", async () => {
   document.documentElement.lang = "en";
   const enView = render(<ThemeColorSync />);
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(document.getElementById("alook-brand-cjk-font")).toBeNull();
   enView.unmount();
 
-  document.documentElement.lang = "zh-CN";
-  const zhView = render(<ThemeColorSync />);
-  await waitFor(() => {
-    const link = document.getElementById("alook-brand-cjk-font") as HTMLLinkElement | null;
-    expect(link).not.toBeNull();
-    expect(link?.getAttribute("href")).toBe("/fonts/zhi-mang-xing/6.0.1/400.css");
-    expect(link?.media).toBe("print");
-  });
-  zhView.unmount();
+  for (const lang of ["zh-CN", "zh-Hans"] as const) {
+    document.getElementById("alook-brand-cjk-font")?.remove();
+    document.documentElement.lang = lang;
+    const zhView = render(<ThemeColorSync />);
+    await waitFor(() => {
+      const link = document.getElementById("alook-brand-cjk-font") as HTMLLinkElement | null;
+      expect(link).not.toBeNull();
+      expect(link?.getAttribute("href")).toBe("/fonts/zhi-mang-xing/6.0.1/400.css");
+      expect(link?.media).toBe("print");
+    });
+    zhView.unmount();
+  }
 });

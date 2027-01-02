@@ -297,32 +297,119 @@ describe("LandingLanguageToggle", () => {
     { surface: "landing_hero", hoverCapable: true },
     { surface: "marketing_nav", hoverCapable: false },
   ])(
-    "switches locale with telemetry on $surface (hoverCapable=$hoverCapable)",
+    "switches locale with telemetry and URL navigation on $surface (hoverCapable=$hoverCapable)",
     async ({ surface, hoverCapable }) => {
-      state.hoverCapable = hoverCapable
-      const view = render(
-        <LandingLanguageToggle surface={surface} triggerTestId="landing-lang-trigger" />,
-      )
-      const trigger = screen.getByTestId("landing-lang-trigger")
-      expect(trigger).toHaveAccessibleName("Language")
+      const assign = vi.fn()
+      const origLocation = window.location
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: {
+          pathname: "/",
+          search: "",
+          hash: "",
+          protocol: "https:",
+          assign,
+          reload: vi.fn(),
+        },
+      })
+      try {
+        state.hoverCapable = hoverCapable
+        const view = render(
+          <LandingLanguageToggle surface={surface} triggerTestId="landing-lang-trigger" />,
+        )
+        const trigger = screen.getByTestId("landing-lang-trigger")
+        expect(trigger).toHaveAccessibleName("Language")
 
-      await openMenu(trigger)
-      const jaIdx = ACTIVE_LOCALES.indexOf("ja") + 1
-      fireEvent.click(screen.getAllByRole("radio")[jaIdx]!)
-      await act(async () => {})
+        await openMenu(trigger)
+        const jaIdx = ACTIVE_LOCALES.indexOf("ja") + 1
+        fireEvent.click(screen.getAllByRole("radio")[jaIdx]!)
+        await act(async () => {})
 
-      expect(state.applyLocaleCalls).toEqual([{ pref: "ja", surface }])
-      expect(state.localeTrackEvent).toHaveBeenCalledWith(expect.objectContaining({
-        name: "i18n.locale_switch",
-        surface,
-        target: "ja",
-        outcome: "ok",
-      }))
-      expect(screen.queryByRole("radiogroup")).toBeNull()
+        expect(state.applyLocaleCalls).toEqual([{ pref: "ja", surface }])
+        expect(assign).toHaveBeenCalledWith("/ja")
+        expect(state.localeTrackEvent).toHaveBeenCalledWith(expect.objectContaining({
+          name: "i18n.locale_switch",
+          surface,
+          target: "ja",
+          outcome: "ok",
+        }))
+        expect(screen.queryByRole("radiogroup")).toBeNull()
 
-      view.unmount()
+        view.unmount()
+      } finally {
+        Object.defineProperty(window, "location", { configurable: true, value: origLocation })
+      }
     },
   )
+
+  it("breaks stale-cookie deadlock on Wave 1 public routes and keeps EN-only routes non-navigating", async () => {
+    const assign = vi.fn()
+    const origLocation = window.location
+    const origLanguages = Object.getOwnPropertyDescriptor(window.navigator, "languages")
+    const setLoc = (pathname: string, search = "", hash = "") => {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: { pathname, search, hash, protocol: "https:", assign, reload: vi.fn() },
+      })
+    }
+
+    try {
+      // 1. Stale alook_locale=ja cookie on English /pricing -> active is en, clicking ja navigates to /ja/pricing.
+      document.cookie = `${LOCALE_COOKIE_NAME}=ja; Path=/; SameSite=Lax`
+      setLoc("/pricing", "?utm_source=test", "#faq")
+      state.localeOverride = "en"
+      const enView = render(
+        <LandingLanguageToggle surface="marketing_nav" triggerTestId="stale-en-trigger" />,
+      )
+      await openMenu(screen.getByTestId("stale-en-trigger"))
+      const enRadios = screen.getAllByRole("radio")
+      const enIdx = ACTIVE_LOCALES.indexOf("en") + 1
+      const jaIdx = ACTIVE_LOCALES.indexOf("ja") + 1
+      expect(enRadios[enIdx]).toHaveAttribute("aria-checked", "true")
+      fireEvent.click(enRadios[jaIdx]!)
+      await act(async () => {})
+      expect(assign).toHaveBeenCalledWith("/ja/pricing?utm_source=test#faq")
+      enView.unmount()
+
+      // 2. Auto on /zh-cn/pricing resolves navigator.languages=["ja-JP"] -> navigates to /ja/pricing.
+      assign.mockClear()
+      setLoc("/zh-cn/pricing", "?ref=1", "")
+      state.localeOverride = "zh-CN"
+      Object.defineProperty(window.navigator, "languages", {
+        configurable: true,
+        value: ["ja-JP", "en-US"],
+      })
+      const zhView = render(
+        <LandingLanguageToggle surface="marketing_nav" triggerTestId="auto-zh-trigger" />,
+      )
+      await openMenu(screen.getByTestId("auto-zh-trigger"))
+      fireEvent.click(screen.getAllByRole("radio")[0]!)
+      await act(async () => {})
+      expect(assign).toHaveBeenCalledWith("/ja/pricing?ref=1")
+      zhView.unmount()
+
+      // 3. EN-only /compare saves preference without navigating to a 404 localized URL.
+      assign.mockClear()
+      state.applyLocaleCalls.length = 0
+      document.cookie = `${LOCALE_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Lax`
+      setLoc("/compare")
+      state.localeOverride = "en"
+      const cmpView = render(
+        <LandingLanguageToggle surface="marketing_nav" triggerTestId="en-only-trigger" />,
+      )
+      await openMenu(screen.getByTestId("en-only-trigger"))
+      fireEvent.click(screen.getAllByRole("radio")[jaIdx]!)
+      await act(async () => {})
+      expect(state.applyLocaleCalls).toEqual([{ pref: "ja", surface: "marketing_nav" }])
+      expect(assign).not.toHaveBeenCalled()
+      cmpView.unmount()
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: origLocation })
+      if (origLanguages) {
+        Object.defineProperty(window.navigator, "languages", origLanguages)
+      }
+    }
+  })
 })
 
 describe("UserSettings header language switcher", () => {

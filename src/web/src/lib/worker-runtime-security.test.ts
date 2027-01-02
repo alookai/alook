@@ -502,22 +502,15 @@ describe("thin edge Worker runtime", () => {
     }
   })
 
-  it("blocks /_locales/* with 404 noindex and dispatches localized public HTML and RSC .txt with header parity", async () => {
+  it("blocks /_locales/* with 404 noindex, negotiates /sign-in* HTML/RSC, and enforces single-hop locale-prefix 301/404 rules", async () => {
     const assets = makeAssets({
-      "/": '<html lang="en">home-en</html>',
-      "/_locales/zh-CN": '<html lang="zh-CN">home-zh</html>',
-      "/pricing": '<html lang="en">pricing-en</html>',
-      "/_locales/zh-CN/pricing": '<html lang="zh-CN">pricing-zh</html>',
-      "/pricing.txt": "0:pricing-en-rsc",
-      "/_locales/zh-CN/pricing.txt": "0:pricing-zh-rsc",
-      "/pricing/__next.pricing.__PAGE__.txt": "1:segment-en",
-      "/_locales/zh-CN/pricing/__next.pricing.__PAGE__.txt": "1:segment-zh",
-      "/download": '<html lang="en">download-en</html>',
       "/sign-in": '<html lang="en">signin-en</html>',
-      "/_locales/zh-CN/sign-in": '<html lang="zh-CN">signin-zh</html>',
+      "/_locales/zh-CN/sign-in": '<html lang="zh-Hans">signin-zh</html>',
+      "/sign-in.txt": "0:signin-en-rsc",
+      "/_locales/zh-CN/sign-in.txt": "0:signin-zh-rsc",
       "/sign-in/mobile": '<html lang="en">mobile-signin-en</html>',
-      "/tools/agents-md-generator": '<html lang="en">tool-en</html>',
-      "/multiplayer-ai": '<html lang="en">campaign-en</html>',
+      "/sign-in/mobile.txt": "0:mobile-en-rsc",
+      "/_locales/ja/sign-in/mobile.txt": "0:mobile-ja-rsc",
       "/404": "<main>404</main>",
     })
 
@@ -528,39 +521,7 @@ describe("thin edge Worker runtime", () => {
       expect(blocked.headers.get("X-Robots-Tag")).toBe("noindex")
     }
 
-    const zhHome = await runFetch("https://alook.ai/", { ASSETS: assets }, {
-      headers: { "Accept-Language": "zh-Hans-CN,zh;q=0.9,en;q=0.8" },
-    })
-    expect(zhHome.status).toBe(200)
-    expect(await zhHome.text()).toContain("home-zh")
-    expect(zhHome.headers.get("Vary")).toBe("Accept-Language, Cookie")
-    expect(zhHome.headers.get("Cache-Control")).toBe("public, max-age=60, s-maxage=3600, stale-while-revalidate=86400")
-
-    const zhRsc = await runFetch("https://alook.ai/pricing.txt", { ASSETS: assets }, {
-      headers: { "Accept-Language": "zh-SG" },
-    })
-    expect(zhRsc.status).toBe(200)
-    expect(await zhRsc.text()).toBe("0:pricing-zh-rsc")
-    expect(zhRsc.headers.get("Vary")).toBe("Accept-Language, Cookie")
-
-    const zhSegmentRsc = await runFetch(
-      "https://alook.ai/pricing/__next.pricing.__PAGE__.txt",
-      { ASSETS: assets },
-      { headers: { Cookie: "alook_locale=zh-CN", "Accept-Language": "en-US" } },
-    )
-    expect(zhSegmentRsc.status).toBe(200)
-    expect(await zhSegmentRsc.text()).toBe("1:segment-zh")
-    expect(zhSegmentRsc.headers.get("Vary")).toBe("Accept-Language, Cookie")
-    expect(zhSegmentRsc.headers.get("Cache-Control")).toBe("private, no-cache")
-
-    // Falls back to default en asset when localized asset is absent.
-    const fallbackDownload = await runFetch("https://alook.ai/download", { ASSETS: assets }, {
-      headers: { "Accept-Language": "zh-CN" },
-    })
-    expect(fallbackDownload.status).toBe(200)
-    expect(await fallbackDownload.text()).toContain("download-en")
-
-    // Preserves /sign-in noindex + private no-store and /sign-in/mobile no-referrer.
+    // Preserves /sign-in* HTML & RSC negotiation with Vary, private no-store, noindex, and /sign-in/mobile no-referrer.
     const signIn = await runFetch("https://alook.ai/sign-in", { ASSETS: assets }, {
       headers: { Cookie: "alook_locale=zh-CN" },
     })
@@ -570,51 +531,95 @@ describe("thin edge Worker runtime", () => {
     expect(signIn.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
     expect(signIn.headers.get("Vary")).toBe("Accept-Language, Cookie")
 
-    const mobileSignIn = await runFetch("https://alook.ai/sign-in/mobile", { ASSETS: assets })
+    const signInRsc = await runFetch("https://alook.ai/sign-in.txt", { ASSETS: assets }, {
+      headers: { "Accept-Language": "zh-SG" },
+    })
+    expect(signInRsc.status).toBe(200)
+    expect(await signInRsc.text()).toBe("0:signin-zh-rsc")
+    expect(signInRsc.headers.get("Vary")).toBe("Accept-Language, Cookie")
+    expect(signInRsc.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+
+    const mobileSignIn = await runFetch("https://alook.ai/sign-in/mobile", { ASSETS: assets }, {
+      headers: { "Accept-Language": "zh-CN" },
+    })
     expect(mobileSignIn.status).toBe(200)
+    expect(await mobileSignIn.text()).toContain("mobile-signin-en")
     expect(mobileSignIn.headers.get("Referrer-Policy")).toBe("no-referrer")
     expect(mobileSignIn.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
 
-    // Preserves /tools/* embeddable CSP and campaign Link alternate headers.
-    const tool = await runFetch("https://alook.ai/tools/agents-md-generator", { ASSETS: assets })
-    expect(tool.status).toBe(200)
-    expect(tool.headers.get("X-Frame-Options")).toBeNull()
-    expect(tool.headers.get("Content-Security-Policy")).toBe("frame-ancestors *")
-
-    const campaign = await runFetch("https://alook.ai/multiplayer-ai", { ASSETS: assets })
-    expect(campaign.status).toBe(200)
-    expect(campaign.headers.get("Link")).toBe('<https://alook.ai/multiplayer-ai.md>; rel="alternate"; type="text/markdown"')
-
-    // HEAD request on localized route returns empty body; missing public route falls through to 404.
-    const headPricing = await runFetch("https://alook.ai/pricing", { ASSETS: assets }, {
+    const headMobileRsc = await runFetch("https://alook.ai/sign-in/mobile.txt", { ASSETS: assets }, {
       method: "HEAD",
-      headers: { "Accept-Language": "zh-CN" },
+      headers: { "Accept-Language": "ja-JP" },
     })
-    expect(headPricing.status).toBe(200)
-    expect(await headPricing.text()).toBe("")
+    expect(headMobileRsc.status).toBe(200)
+    expect(headMobileRsc.headers.get("Referrer-Policy")).toBe("no-referrer")
+    expect(await headMobileRsc.text()).toBe("")
 
-    const missingAgent = await runFetch("https://alook.ai/agents/nonexistent-agent", { ASSETS: assets })
-    expect(missingAgent.status).toBe(404)
+    // Single-hop 301s: uppercase Wave 1 prefixes, /en*, and known English-only / .md routes (preserving query).
+    const redirectCases: ReadonlyArray<readonly [string, string]> = [
+      ["https://alook.ai/zh-CN/pricing?utm_source=x", "https://alook.ai/zh-cn/pricing?utm_source=x"],
+      ["https://alook.ai/ZH-TW/", "https://alook.ai/zh-tw"],
+      ["https://alook.ai/JA/solutions", "https://alook.ai/ja/solutions"],
+      ["https://alook.ai/KO/multiplayer-ai", "https://alook.ai/ko/multiplayer-ai"],
+      ["https://alook.ai/en", "https://alook.ai/"],
+      ["https://alook.ai/EN/pricing?plan=studio", "https://alook.ai/pricing?plan=studio"],
+      ["https://alook.ai/en/blog/introducing-alook", "https://alook.ai/blog/introducing-alook"],
+      ["https://alook.ai/zh-cn/blog", "https://alook.ai/blog"],
+      ["https://alook.ai/zh-CN/blog/introducing-alook?ref=1", "https://alook.ai/blog/introducing-alook?ref=1"],
+      ["https://alook.ai/ja/tools/agents-md-generator", "https://alook.ai/tools/agents-md-generator"],
+      ["https://alook.ai/ko/compare/alook-vs-slack", "https://alook.ai/compare/alook-vs-slack"],
+      ["https://alook.ai/zh-cn/changelog", "https://alook.ai/changelog"],
+      ["https://alook.ai/zh-tw/agents/claude-code", "https://alook.ai/agents/claude-code"],
+      ["https://alook.ai/ja/privacy", "https://alook.ai/privacy"],
+      ["https://alook.ai/ko/usecases", "https://alook.ai/usecases"],
+      ["https://alook.ai/zh-cn/tutorials", "https://alook.ai/tutorials"],
+      ["https://alook.ai/zh-cn/pricing.md", "https://alook.ai/pricing.md"],
+      ["https://alook.ai/ja/compare/alook-vs-slack.md", "https://alook.ai/compare/alook-vs-slack.md"],
+    ]
+    for (const [inputUrl, expectedLocation] of redirectCases) {
+      const res = await runFetch(inputUrl, { ASSETS: assets })
+      expect(res.status, inputUrl).toBe(301)
+      expect(res.headers.get("Location"), inputUrl).toBe(expectedLocation)
+      expect(res.headers.get("Cache-Control"), inputUrl).toBe("public, max-age=3600")
+    }
 
-    const missingAgentRsc = await runFetch("https://alook.ai/agents/nonexistent-agent.txt", { ASSETS: assets })
-    expect(missingAgentRsc.status).toBe(404)
-
-    const unknownTxt = await runFetch("https://alook.ai/unknown-file.txt", { ASSETS: assets })
-    expect(unknownTxt.status).toBe(404)
+    // Immediate 404 noindex no-store for private, auth, internal, and unknown locale-prefixed paths (zero 301->404 chains).
+    for (const notFoundPath of [
+      "/zh-cn/c",
+      "/zh-cn/c/me",
+      "/zh-CN/c/me",
+      "/ja/sign-in",
+      "/ko/sign-in/mobile",
+      "/zh-tw/d/abc",
+      "/zh-cn/_locales/zh-CN/pricing",
+      "/en/c/me",
+      "/en/sign-in",
+      "/en/no-such-page",
+      "/zh-cn/no-such-page",
+      "/zh-cn/blog/nested/too/deep",
+      "/ja/tools/not-a-tool",
+      "/agents/nonexistent-agent",
+      "/unknown-file.txt",
+    ]) {
+      const res = await runFetch(`https://alook.ai${notFoundPath}`, { ASSETS: assets })
+      expect(res.status, notFoundPath).toBe(404)
+      expect(res.headers.get("Cache-Control"), notFoundPath).toBe("no-store")
+      expect(res.headers.get("X-Robots-Tag"), notFoundPath).toBe("noindex")
+    }
   })
 
   it("serves localized /c/* and /c/invite/:token shells with Vary and private no-store", async () => {
     const enShell =
       '<html lang="en" data-alook-ssr-locale="en"><head><title>Alook EN</title></head><body>en-shell</body></html>'
     const zhShell =
-      '<html lang="zh-CN" data-alook-ssr-locale="zh-CN">' +
+      '<html lang="zh-Hans" data-alook-ssr-locale="zh-CN">' +
       "<head><title>Alook ZH</title></head><body>zh-shell</body></html>"
     const assets = makeAssets({
       "/c": enShell,
       "/_locales/zh-CN/c": zhShell,
       "/c/invite-shell": '<html lang="en" data-alook-ssr-locale="en"><body>en-invite</body></html>',
       "/_locales/zh-CN/c/invite-shell":
-        '<html lang="zh-CN" data-alook-ssr-locale="zh-CN"><body>zh-invite</body></html>',
+        '<html lang="zh-Hans" data-alook-ssr-locale="zh-CN"><body>zh-invite</body></html>',
       "/404": "<main>404</main>",
     })
 
@@ -629,7 +634,7 @@ describe("thin edge Worker runtime", () => {
       )
       expect(zhRes.headers.get("X-Robots-Tag"), pathname).toBe("noindex, nofollow")
       const zhHtml = await zhRes.text()
-      expect(zhHtml, pathname).toContain('lang="zh-CN"')
+      expect(zhHtml, pathname).toContain('lang="zh-Hans"')
       expect(zhHtml, pathname).toContain('data-alook-ssr-locale="zh-CN"')
       expect(zhHtml, pathname).toContain("<title>Alook ZH</title>")
     }
@@ -669,22 +674,6 @@ describe("thin edge Worker runtime", () => {
       expect(blocked.headers.get("Cache-Control")).toBe("no-store")
       expect(blocked.headers.get("X-Robots-Tag")).toBe("noindex")
     }
-  })
-
-  it("serves localized /solutions HTML with Vary and alternate markdown Link headers", async () => {
-    const assets = makeAssets({
-      "/solutions": '<html lang="en"><body>en-solutions</body></html>',
-      "/_locales/zh-CN/solutions": '<html lang="zh-CN"><body>zh-solutions</body></html>',
-    })
-    const res = await runFetch("https://alook.ai/solutions", { ASSETS: assets }, {
-      headers: { Cookie: "alook_locale=zh-CN" },
-    })
-    expect(res.status).toBe(200)
-    expect(res.headers.get("Vary")).toBe("Accept-Language, Cookie")
-    expect(res.headers.get("Link")).toBe(
-      '<https://alook.ai/solutions.md>; rel="alternate"; type="text/markdown"',
-    )
-    expect(await res.text()).toContain("zh-solutions")
   })
 
   it("resolves MEDIA_SIGNING_SECRET_STORE only on /media/v1/* and returns sanitized 503 no-store on store failure", async () => {

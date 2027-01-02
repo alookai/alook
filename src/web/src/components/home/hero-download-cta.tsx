@@ -5,7 +5,9 @@ import { download_for_linux } from "#paraglide/messages/download_for_linux"
 import { download_for_mac } from "#paraglide/messages/download_for_mac"
 import { download_for_windows } from "#paraglide/messages/download_for_windows"
 import { home_hero_download_cta } from "#paraglide/messages/home_hero_download_cta"
+import { getLocale } from "#paraglide/runtime"
 import { ArrowDown } from "lucide-react"
+import { localizePublicPath, type PublicLocale } from "@/lib/i18n/public-routes"
 import { SiAndroid, SiApple, SiLinux } from "@icons-pack/react-simple-icons"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
@@ -207,7 +209,15 @@ export function HeroDownloadCta({
   const environment = useDownloadEnvironment()
   const [catalogRequested, setCatalogRequested] = useState(false)
   const { catalog } = useDownloadCatalog(catalogRequested && needsDirectInstallerCatalog(environment))
-  const { label, href, sizeLabel, iconPlatform } = resolveHeroDownloadAction(environment, catalog.installers, fallbackLabel)
+  const { label, href: rawHref, sizeLabel, iconPlatform } = resolveHeroDownloadAction(
+    environment,
+    catalog.installers,
+    fallbackLabel,
+  )
+  const active = getLocale()
+  const locale: PublicLocale =
+    active === "zh-CN" || active === "zh-TW" || active === "ja" || active === "ko" ? active : "en"
+  const href = rawHref.startsWith("/download") ? localizePublicPath(rawHref, locale) : rawHref
   const variant = highlight ? "default" : "secondary"
   const requestCatalog = () => {
     if (!catalogRequested && needsDirectInstallerCatalog(environment)) {
@@ -222,7 +232,7 @@ export function HeroDownloadCta({
       onClick={() => trackDesktopDownloadClicked({
         surface,
         platform: environment.platform,
-        delivery: href.startsWith("/download") ? "download_page" : "direct_installer",
+        delivery: rawHref.startsWith("/download") ? "download_page" : "direct_installer",
       })}
       onPointerEnter={requestCatalog}
       onFocus={requestCatalog}

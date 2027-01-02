@@ -16,8 +16,12 @@ import {
   subscribeLocalePreference,
   type LocalePreference,
 } from "@/lib/i18n/locale"
+import {
+  isLocalizedWave1Path,
+  stripLocalePrefix,
+} from "@/lib/i18n/public-routes"
 import { cn } from "@/lib/utils"
-import type { LanguageSwitcherMenuProps } from "./language-switcher-menu"
+import type { LanguageSwitcherMenuProps, LanguageSwitcherMode } from "./language-switcher-menu"
 
 type MenuComponent = ComponentType<LanguageSwitcherMenuProps>
 
@@ -55,14 +59,35 @@ type SharedSwitcherProps = {
   triggerTestId?: string
 }
 
+function resolveActiveSwitcherLocale(
+  mode: LanguageSwitcherMode,
+  mounted: boolean,
+  storedLocale: LocalePreference,
+  displayLocale: string,
+): LocalePreference {
+  if (mode === "public-route") {
+    const pathname = typeof window !== "undefined" ? window.location.pathname : "/"
+    const stripped = stripLocalePrefix(pathname)
+    if (isLocalizedWave1Path(stripped.basePath)) {
+      return isSupportedLocale(displayLocale) ? displayLocale : stripped.locale
+    }
+  }
+  return mounted ? storedLocale : "auto"
+}
+
 function LanguageSwitcherShell({
   variant,
+  mode,
   surface,
   className,
   disabled = false,
   hidden = false,
   triggerTestId,
-}: SharedSwitcherProps & { variant: "compact" | "icon"; surface: string }) {
+}: SharedSwitcherProps & {
+  variant: "compact" | "icon"
+  mode: LanguageSwitcherMode
+  surface: string
+}) {
   const anchorRef = useRef<HTMLButtonElement | null>(null)
   const mounted = useHydratedClient()
   const storedLocale = useSyncExternalStore(
@@ -70,8 +95,8 @@ function LanguageSwitcherShell({
     readStoredLocalePreference,
     getServerSnapshot,
   )
-  const activeLocale: LocalePreference = mounted ? storedLocale : "auto"
   const displayLocale = getLocale()
+  const activeLocale = resolveActiveSwitcherLocale(mode, mounted, storedLocale, displayLocale)
   const label = community_settings_appearance_language_label()
   const [open, setOpen] = useState(false)
   const [prevHidden, setPrevHidden] = useState(hidden)
@@ -158,8 +183,10 @@ function LanguageSwitcherShell({
           anchor={anchorRef}
           open={isOpen}
           onOpenChange={setOpen}
+          mode={mode}
           surface={surface}
           activeLocale={activeLocale}
+          storedLocale={storedLocale}
           displayLocale={displayLocale}
         />
       ) : null}
@@ -171,12 +198,12 @@ export function LanguageSwitcherButton({
   surface = "user_settings_header",
   ...props
 }: Omit<SharedSwitcherProps, "hidden">) {
-  return <LanguageSwitcherShell variant="compact" surface={surface} {...props} />
+  return <LanguageSwitcherShell variant="compact" mode="preference" surface={surface} {...props} />
 }
 
 export function LandingLanguageToggle({
   surface = "landing_nav",
   ...props
 }: SharedSwitcherProps) {
-  return <LanguageSwitcherShell variant="icon" surface={surface} {...props} />
+  return <LanguageSwitcherShell variant="icon" mode="public-route" surface={surface} {...props} />
 }

@@ -147,8 +147,29 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect(llmsTxt).toContain("[Why We Built Alook](https://alook.ai/blog/why-we-built-alook)")
   })
 
-  it.each(["/unknown-page", "/c/not-a-real-route/deep", "/c/channels/server-1/channel-1/nested-child", "/og", "/c/invite"])(
-    "returns true HTTP 404 with styled 404 HTML for unknown path %s",
+  it.each([
+    ["/en/pricing", "https://alook.ai/pricing"],
+    ["/zh-CN/pricing?utm_source=qa", "https://alook.ai/zh-cn/pricing?utm_source=qa"],
+    ["/zh-cn/blog", "https://alook.ai/blog"],
+    ["/ja/tools/agents-md-generator", "https://alook.ai/tools/agents-md-generator"],
+  ])("redirects %s via single-hop 301 to %s in workerd", async (pathname, expectedLocation) => {
+    const response = await worker.fetch(new Request(`https://alook.ai${pathname}`, { redirect: "manual" }))
+    expect(response.status).toBe(301)
+    expect(response.headers.get("Location")).toBe(expectedLocation)
+  })
+
+  it.each([
+    "/unknown-page",
+    "/c/not-a-real-route/deep",
+    "/c/channels/server-1/channel-1/nested-child",
+    "/og",
+    "/c/invite",
+    "/zh-cn/c/me",
+    "/ja/sign-in",
+    "/en/no-such-page",
+    "/zh-cn/no-such-page",
+  ])(
+    "returns true HTTP 404 with styled 404 HTML for unknown or disallowed localized path %s",
     async (pathname) => {
       const response = await worker.fetch(new Request(`https://alook.ai${pathname}`))
       expect(response.status).toBe(404)

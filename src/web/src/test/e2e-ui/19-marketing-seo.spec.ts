@@ -1030,22 +1030,76 @@ test(
   })
 })
 
-test("homepage and /sign-in stay collision-free and overflow-free across en and zh-CN", async ({
+test("localized homepage routes and /sign-in stay collision-free, overflow-free, and SEO-consistent across all 5 locales", async ({
   page,
   context,
   baseURL,
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
-  for (const locale of ACTIVE_E2E_LOCALES) {
-    await context.addCookies([
-      { name: "alook_locale", value: locale, url: baseURL! },
-    ])
+  const localeRoutes: ReadonlyArray<{
+    locale: string
+    homePath: string
+    expectedLang: string
+    expectedCanonical: string
+    expectedOgLocale: string
+  }> = [
+    {
+      locale: "en",
+      homePath: "/",
+      expectedLang: "en",
+      expectedCanonical: "https://alook.ai",
+      expectedOgLocale: "en_US",
+    },
+    {
+      locale: "zh-CN",
+      homePath: "/zh-cn",
+      expectedLang: "zh-Hans",
+      expectedCanonical: "https://alook.ai/zh-cn",
+      expectedOgLocale: "zh_CN",
+    },
+    {
+      locale: "zh-TW",
+      homePath: "/zh-tw",
+      expectedLang: "zh-Hant",
+      expectedCanonical: "https://alook.ai/zh-tw",
+      expectedOgLocale: "zh_TW",
+    },
+    {
+      locale: "ja",
+      homePath: "/ja",
+      expectedLang: "ja",
+      expectedCanonical: "https://alook.ai/ja",
+      expectedOgLocale: "ja_JP",
+    },
+    {
+      locale: "ko",
+      homePath: "/ko",
+      expectedLang: "ko",
+      expectedCanonical: "https://alook.ai/ko",
+      expectedOgLocale: "ko_KR",
+    },
+  ]
+  const activeSet = new Set(ACTIVE_E2E_LOCALES)
+  const activeRoutes = localeRoutes.filter((entry) => activeSet.has(entry.locale))
+
+  // English root `/` MUST stay deterministic English even when alook_locale=zh-CN cookie is set.
+  await context.addCookies([{ name: "alook_locale", value: "zh-CN", url: baseURL! }])
+  const consoleErrors: string[] = []
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text())
+  })
+  await page.goto("/")
+  expect(await page.evaluate(() => document.documentElement.lang)).toBe("en")
+  await context.clearCookies()
+
+  for (const entry of activeRoutes) {
     for (const viewport of [
       { width: 1280, height: 800, desktop: true },
       { width: 390, height: 844, desktop: false },
     ]) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height })
-      await page.goto("/")
+      const res = await page.goto(entry.homePath)
+      expect(res?.status(), `${entry.homePath} status`).toBe(200)
       await page.evaluate(() => document.fonts.ready)
       const homeGeom = await page.evaluate(() => {
         const h1 = document.querySelector<HTMLElement>(".hero-section h1")
@@ -1066,28 +1120,45 @@ test("homepage and /sign-in stay collision-free and overflow-free across en and 
         }
         const badge = h1.querySelector<HTMLElement>("[data-provider]")
         if (badge) rects.push(badge.getBoundingClientRect())
+        const hreflangs = Array.from(
+          document.querySelectorAll('link[rel="alternate"][hreflang]'),
+        ).map((el) => el.getAttribute("hreflang") ?? "")
         return {
+          lang: document.documentElement.lang,
+          canonical: document.querySelector('link[rel="canonical"]')?.getAttribute("href") ?? "",
+          ogLocale: document.querySelector('meta[property="og:locale"]')?.getAttribute("content") ?? "",
+          hreflangs,
           maxRight: rects.reduce((acc, r) => Math.max(acc, r.right), 0),
           minLeft: rects.reduce((acc, r) => Math.min(acc, r.left), Number.POSITIVE_INFINITY),
           artworkLeft: artwork.getBoundingClientRect().left,
           overflow: document.documentElement.scrollWidth - window.innerWidth,
         }
       })
-      expect(homeGeom, `${locale} ${viewport.width}px hero`).not.toBeNull()
-      expect(homeGeom!.overflow, `${locale} ${viewport.width}px / overflow`).toBeLessThanOrEqual(1)
-      expect(homeGeom!.minLeft, `${locale} ${viewport.width}px h1 left`).toBeGreaterThanOrEqual(-1)
+      expect(homeGeom, `${entry.locale} ${viewport.width}px hero`).not.toBeNull()
+      expect(homeGeom!.lang, `${entry.homePath} html lang`).toBe(entry.expectedLang)
+      expect(homeGeom!.canonical, `${entry.homePath} canonical`).toBe(entry.expectedCanonical)
+      expect(homeGeom!.ogLocale, `${entry.homePath} og:locale`).toBe(entry.expectedOgLocale)
+      expect(homeGeom!.hreflangs, `${entry.homePath} 6-way hreflang`).toEqual(
+        expect.arrayContaining(["en", "zh-Hans", "zh-Hant", "ja", "ko", "x-default"]),
+      )
+      expect(
+        homeGeom!.overflow,
+        `${entry.locale} ${viewport.width}px ${entry.homePath} overflow`,
+      ).toBeLessThanOrEqual(1)
+      expect(homeGeom!.minLeft, `${entry.locale} ${viewport.width}px h1 left`).toBeGreaterThanOrEqual(-1)
       if (viewport.desktop) {
         expect(
           homeGeom!.maxRight,
-          `${locale} desktop h1 vs artwork`,
+          `${entry.locale} desktop h1 vs artwork`,
         ).toBeLessThanOrEqual(homeGeom!.artworkLeft + 1)
       } else {
         expect(
           homeGeom!.maxRight,
-          `${locale} mobile h1 right`,
+          `${entry.locale} mobile h1 right`,
         ).toBeLessThanOrEqual(viewport.width + 1)
       }
 
+      await context.addCookies([{ name: "alook_locale", value: entry.locale, url: baseURL! }])
       await page.goto("/sign-in")
       await page.evaluate(() => document.fonts.ready)
       const signInOverflow = await page.evaluate(
@@ -1095,8 +1166,14 @@ test("homepage and /sign-in stay collision-free and overflow-free across en and 
       )
       expect(
         signInOverflow,
-        `${locale} ${viewport.width}px /sign-in overflow`,
+        `${entry.locale} ${viewport.width}px /sign-in overflow`,
       ).toBeLessThanOrEqual(1)
+      await context.clearCookies()
     }
   }
+
+  expect(
+    consoleErrors.filter((msg) => /Hydration|418|425/i.test(msg)),
+    "zero React hydration errors across localized homes",
+  ).toEqual([])
 })

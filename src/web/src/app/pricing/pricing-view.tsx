@@ -3,8 +3,8 @@
 import type { ReactNode } from "react"
 import * as m from "#paraglide/messages"
 import Image from "next/image"
-import Link from "next/link"
 import { Check } from "lucide-react"
+import { ZoneLink } from "@/components/layout/public-layout"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Button } from "@/components/ui/button"
 import { PublicSiteHeader } from "@/components/home/public-site-header"
@@ -60,7 +60,7 @@ export function PricingFrame({ children }: { children: ReactNode }) {
         <p className={styles.subline}>{m.pricing_subline()}</p>
         <p className={styles.contactLine}>
           <span>{m.pricing_contact_prompt()}</span>
-          <Link href="/contact" prefetch={false}>{m.pricing_contact_link()}</Link>
+          <ZoneLink zone="main" href="/contact" prefetch={false}>{m.pricing_contact_link()}</ZoneLink>
         </p>
 
         {children}
@@ -234,9 +234,9 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
                 {"linkHref" in item ? (
                   <span>
                     <span>{m.pricing_faq_link_read_prefix()}</span>
-                    <Link href={item.linkHref} prefetch={false} className={styles.includedLink}>
+                    <ZoneLink zone="main" href={item.linkHref} prefetch={false} className={styles.includedLink}>
                       {item.linkLabel}
-                    </Link>
+                    </ZoneLink>
                     <span>.</span>
                   </span>
                 ) : null}

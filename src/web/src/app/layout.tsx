@@ -31,6 +31,7 @@ import {
   getBuildTimeLocale,
   isSupportedLocale,
 } from "@/lib/i18n/locale";
+import { toBcp47LangTag } from "@/lib/i18n/public-routes";
 import { WEB_BUILD_ID } from "@/lib/web-build";
 import { caveat, dmMono, dmSans, literata } from "./fonts";
 
@@ -46,7 +47,7 @@ export default function RootLayout({
   const activeLocales = configuredLocales.filter(isSupportedLocale);
   return (
     <html
-      lang={ssrLocale}
+      lang={toBcp47LangTag(ssrLocale)}
       dir="ltr"
       data-alook-ssr-locale={ssrLocale}
       data-alook-theme={DEFAULT_THEME_PACK_ID}

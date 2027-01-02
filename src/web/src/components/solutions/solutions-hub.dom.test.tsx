@@ -62,6 +62,27 @@ describe("SolutionsHubView", () => {
     }
   })
 
+  it("localizes Wave 1 solution links & JSON-LD and uses hard anchors for EN-only explore links on non-English routes", () => {
+    const { container } = render(<SolutionsHubView locale="ja" />)
+    const cards = getAllSolutionCards()
+    for (const item of cards) {
+      const link = container.querySelector(`main a[data-solution-slug="${item.slug}"][href="/ja${item.href}"]`)
+      expect(link).not.toBeNull()
+      expect(link?.getAttribute("data-next-link")).toBe("true")
+    }
+    const exploreNav = screen.getByRole("navigation", { name: "Explore related Alook sections" })
+    expect(exploreNav.querySelector('a[href="/compare"]')?.getAttribute("data-next-link")).toBeNull()
+    expect(exploreNav.querySelector('a[href="/agents"]')?.getAttribute("data-next-link")).toBeNull()
+    expect(exploreNav.querySelector('a[href="/usecases"]')?.getAttribute("data-next-link")).toBeNull()
+    expect(container.querySelector('main a[href="/ja/download"]')?.getAttribute("data-next-link")).toBe("true")
+
+    const schemaRaw = container.querySelector('script[type="application/ld+json"]')?.textContent ?? ""
+    expect(schemaRaw).toContain('"inLanguage":"ja"')
+    expect(schemaRaw).toContain('"url":"https://alook.ai/ja/solutions"')
+    expect(schemaRaw).toContain('"item":"https://alook.ai/ja"')
+    expect(schemaRaw).toContain('"url":"https://alook.ai/ja/multiplayer-ai"')
+  })
+
   it("tracks trusted solution card clicks and closing CTA clicks while ignoring untrusted or untracked clicks", () => {
     const { container } = render(<SolutionsHubView />)
     const cardLink = container.querySelector('main a[data-solution-slug="slack-alternative"]') as HTMLAnchorElement

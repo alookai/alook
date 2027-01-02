@@ -3,6 +3,12 @@ import type { BlogDiscoveryManifestV1 } from "./blog-discovery-manifest";
 import { AGENT_RUNTIME_PAGES } from "./agents";
 import { LATEST_CHANGELOG_DATE } from "./changelog";
 import { COMPARE_PAGES } from "./compare";
+import {
+	PUBLIC_LOCALES,
+	buildWave1HreflangAlternates,
+	isLocalizedWave1Path,
+	localizePublicUrl,
+} from "./i18n/public-routes";
 import { stepGuides } from "./step-guides";
 import { useCases } from "./usecases";
 
@@ -34,7 +40,7 @@ export function buildRootSitemap(manifest: BlogDiscoveryManifestV1 | null): Meta
 		return !latest || modified > latest ? modified : latest;
 	}, undefined);
 
-	return [
+	const baseEntries: MetadataRoute.Sitemap = [
 		{ url: SITE_URL, changeFrequency: "weekly", priority: 1 },
 		{ url: `${SITE_URL}/solutions`, changeFrequency: "weekly", priority: 0.85 },
 		{
@@ -100,6 +106,17 @@ export function buildRootSitemap(manifest: BlogDiscoveryManifestV1 | null): Meta
 		{ url: `${SITE_URL}/terms`, changeFrequency: "yearly", priority: 0.3 },
 		{ url: `${SITE_URL}/dpa`, changeFrequency: "yearly", priority: 0.3 },
 	];
+
+	return baseEntries.flatMap((entry): MetadataRoute.Sitemap => {
+		const basePath = entry.url === SITE_URL ? "/" : entry.url.slice(SITE_URL.length);
+		if (!isLocalizedWave1Path(basePath)) return [entry];
+		const languages = buildWave1HreflangAlternates(basePath, SITE_URL);
+		return PUBLIC_LOCALES.map((locale) => ({
+			...entry,
+			url: localizePublicUrl(basePath, locale, SITE_URL),
+			alternates: { languages },
+		}));
+	});
 }
 
 function escapeXml(value: string): string {
@@ -116,9 +133,14 @@ export function serializeRootSitemap(entries: MetadataRoute.Sitemap): string {
 		const lastModified = entry.lastModified instanceof Date
 			? entry.lastModified.toISOString()
 			: entry.lastModified;
+		const alternateLinks = Object.entries(entry.alternates?.languages ?? {}).map(
+			([hreflang, href]) =>
+				`    <xhtml:link rel="alternate" hreflang="${escapeXml(hreflang)}" href="${escapeXml(String(href))}"/>`,
+		);
 		return [
 			"  <url>",
 			`    <loc>${escapeXml(entry.url)}</loc>`,
+			...alternateLinks,
 			...(lastModified ? [`    <lastmod>${escapeXml(lastModified)}</lastmod>`] : []),
 			...(entry.changeFrequency ? [`    <changefreq>${entry.changeFrequency}</changefreq>`] : []),
 			...(entry.priority !== undefined ? [`    <priority>${entry.priority}</priority>`] : []),
@@ -127,7 +149,7 @@ export function serializeRootSitemap(entries: MetadataRoute.Sitemap): string {
 	});
 	return [
 		'<?xml version="1.0" encoding="UTF-8"?>',
-		'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+		'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
 		...urls,
 		"</urlset>",
 		"",

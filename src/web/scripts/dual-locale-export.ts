@@ -8,34 +8,37 @@ import {
   writeFileSync,
 } from "node:fs"
 import { dirname, join, relative, sep } from "node:path"
+import {
+  buildWave1HreflangAlternates,
+  isLocalizedWave1Path,
+  localizePublicUrl,
+  toBcp47LangTag,
+  toLocaleUrlSegment,
+  type PublicLocale,
+} from "../src/lib/i18n/public-routes"
 import { readLocaleDictManifest } from "./ensure-paraglide.mjs"
 
 const NEXT_STATIC_REF_RE = /\/_next\/static\/[A-Za-z0-9_./~%-]+/g
 const LOCALE_DICT_FILE_RE = /^[a-zA-Z0-9_-]+\.[a-f0-9]{12}\.js$/
 const FIRST_CHUNK_SCRIPT_RE = /<script\b[^>]*\bsrc="\/_next\/static\/chunks\/[^"]+"[^>]*>/i
 
-const INCLUDED_LOCALIZED_SHELL_HTML = new Set([
+const INCLUDED_LOCALIZED_SHELL_EXACT = new Set([
   "c.html",
   "c/invite-shell.html",
+  "sign-in.html",
+  "sign-in.txt",
 ])
 
-const EXCLUDED_LOCALIZED_TOP_LEVEL = new Set([
-  "_next",
-  "_locales",
-  "community-shell",
+export const FORBIDDEN_LOCALIZED_PUBLIC_SUBDIRS = [
+  "blog",
+  "usecases",
+  "tutorials",
+  "tools",
+  "compare",
+  "changelog",
   "c",
-  "c.txt",
-  "d",
-  "d.html",
-  "d.txt",
-  "404.html",
-  "404.txt",
-  "demo",
-  "demo.html",
-  "demo.txt",
-  "analytics-events.html",
-  "analytics-events.txt",
-])
+  "sign-in",
+] as const
 
 function toPosix(relPath: string): string {
   return relPath.split(sep).join("/")
@@ -66,18 +69,36 @@ export function extractNextStaticRefs(html: string): string[] {
   return [...refs].sort()
 }
 
-export function isLocalizableExportArtifact(relPosixPath: string): boolean {
-  if (INCLUDED_LOCALIZED_SHELL_HTML.has(relPosixPath)) {
+export function isLocalizableShellArtifact(relPosixPath: string): boolean {
+  if (INCLUDED_LOCALIZED_SHELL_EXACT.has(relPosixPath)) return true
+  return (
+    relPosixPath.startsWith("sign-in/")
+    && (relPosixPath.endsWith(".html") || relPosixPath.endsWith(".txt"))
+  )
+}
+
+export function isLocalizedPublicRouteArtifact(
+  relPosixPath: string,
+  localeSegment: string,
+): boolean {
+  if (!localeSegment) return false
+  if (relPosixPath === `${localeSegment}.html` || relPosixPath === `${localeSegment}.txt`) {
     return true
   }
-  if (!relPosixPath.endsWith(".html") && !relPosixPath.endsWith(".txt")) {
-    return false
-  }
-  const topSegment = relPosixPath.split("/")[0] ?? ""
-  if (EXCLUDED_LOCALIZED_TOP_LEVEL.has(topSegment)) return false
-  if (topSegment.startsWith(".")) return false
-  if (relPosixPath === "robots.txt" || relPosixPath === "llms.txt") return false
-  return true
+  return (
+    relPosixPath.startsWith(`${localeSegment}/`)
+    && (relPosixPath.endsWith(".html") || relPosixPath.endsWith(".txt"))
+  )
+}
+
+export function isLocalizableExportArtifact(
+  relPosixPath: string,
+  localeSegment = "",
+): boolean {
+  return (
+    isLocalizableShellArtifact(relPosixPath)
+    || isLocalizedPublicRouteArtifact(relPosixPath, localeSegment)
+  )
 }
 
 /**
@@ -152,19 +173,106 @@ export function assertSyncLocaleDictScriptOrder(
   }
 }
 
+function resolvePublicBasePathFromRel(rel: string, localeSegment: string): string {
+  if (rel === `${localeSegment}.html`) return "/"
+  const sub = rel.slice(localeSegment.length + 1, -".html".length)
+  return `/${sub}`
+}
+
+export function assertLocalizedPublicHtmlSeo(
+  html: string,
+  rel: string,
+  locale: PublicLocale,
+): void {
+  const localeSegment = toLocaleUrlSegment(locale)
+  const basePath = resolvePublicBasePathFromRel(rel, localeSegment)
+  const label = `Localized public HTML (${locale}) "${rel}"`
+  if (!isLocalizedWave1Path(basePath)) {
+    throw new Error(`${label} is not in the Wave 1 localized allowlist (basePath="${basePath}").`)
+  }
+  const expectedLang = toBcp47LangTag(locale)
+  if (!new RegExp(`<html\\b[^>]*\\blang="${expectedLang}"`, "i").test(html)) {
+    throw new Error(`${label} must declare <html lang="${expectedLang}">.`)
+  }
+  if (!html.includes(`data-alook-ssr-locale="${locale}"`)) {
+    throw new Error(`${label} must declare data-alook-ssr-locale="${locale}".`)
+  }
+  const expectedCanonical = localizePublicUrl(basePath, locale)
+  const canonicalRe = new RegExp(
+    `<link\\b[^>]*\\brel="canonical"[^>]*\\bhref="${expectedCanonical.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`
+    + `|<link\\b[^>]*\\bhref="${expectedCanonical.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*\\brel="canonical"`,
+    "i",
+  )
+  if (!canonicalRe.test(html)) {
+    throw new Error(`${label} is missing self-referencing canonical "${expectedCanonical}".`)
+  }
+  const alternates = buildWave1HreflangAlternates(basePath)
+  for (const [hreflang, href] of Object.entries(alternates)) {
+    const escapedLang = hreflang.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const escapedHref = href.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const altRe = new RegExp(
+      `<link\\b[^>]*\\brel="alternate"[^>]*\\bhrefLang="${escapedLang}"[^>]*\\bhref="${escapedHref}"`
+      + `|<link\\b[^>]*\\bhrefLang="${escapedLang}"[^>]*\\brel="alternate"[^>]*\\bhref="${escapedHref}"`
+      + `|<link\\b[^>]*\\brel="alternate"[^>]*\\bhref="${escapedHref}"[^>]*\\bhrefLang="${escapedLang}"`,
+      "i",
+    )
+    if (!altRe.test(html)) {
+      throw new Error(`${label} is missing hreflang="${hreflang}" pointing to "${href}".`)
+    }
+  }
+}
+
+function verifyStaticRefsAgainstPass1(params: {
+  baseOutDir: string
+  rel: string
+  locale: string
+  localeHtml: string
+}): number {
+  const { baseOutDir, rel, locale, localeHtml } = params
+  const localeRefs = extractNextStaticRefs(localeHtml)
+  const baseHtmlPath = join(baseOutDir, rel)
+  if (!existsSync(baseHtmlPath)) {
+    throw new Error(
+      `Localized export (${locale}) emitted "${rel}" without a matching base export HTML file.`,
+    )
+  }
+  const baseRefs = extractNextStaticRefs(readFileSync(baseHtmlPath, "utf8"))
+  if (
+    localeRefs.length !== baseRefs.length
+    || localeRefs.some((ref, idx) => ref !== baseRefs[idx])
+  ) {
+    throw new Error(
+      `Localized export (${locale}) "${rel}" references divergent /_next/static/ chunks `
+      + `compared to Pass 1 base export.`,
+    )
+  }
+  for (const ref of localeRefs) {
+    const assetPath = join(baseOutDir, ref.slice(1))
+    if (!existsSync(assetPath)) {
+      throw new Error(
+        `Localized export (${locale}) "${rel}" references missing Pass 1 asset "${ref}".`,
+      )
+    }
+  }
+  return localeRefs.length
+}
+
 export interface StageLocalizedExportResult {
   locale: string
   copiedHtmlCount: number
   copiedRscCount: number
+  stagedPublicHtmlCount: number
+  stagedPublicRscCount: number
   verifiedStaticRefCount: number
 }
 
 /**
- * Copies prerendered HTML and RSC .txt payloads from a non-base locale static
- * export into `<baseOutDir>/_locales/<locale>/`, asserting that every
- * `/_next/static/` reference in the localized HTML matches Pass 1's static
- * chunks identically (aside from its synchronous per-locale dictionary script)
- * so zero duplicate JS/CSS assets are shipped.
+ * Merges a non-base locale pass into Pass 1's `baseOutDir`:
+ * 1. Overwrites `out/<prefix>.html`, `out/<prefix>.txt`, and `out/<prefix>/**`
+ *    (Wave 1 public routes + Flight payloads) directly in `baseOutDir` with
+ *    strict Pass 1 chunk-hash parity, sync dict injection, and fail-closed SEO checks.
+ * 2. Stages allowlisted App/Auth shells (`c.html`, `c/invite-shell.html`,
+ *    `sign-in.html`, `sign-in.txt`, `sign-in/**`) into `out/_locales/<locale>/`.
  */
 export function stageLocalizedExportArtifacts(params: {
   baseOutDir: string
@@ -181,48 +289,42 @@ export function stageLocalizedExportArtifacts(params: {
       )
     }
   }
+  const localeSegment =
+    locale === "zh-CN" || locale === "zh-TW" || locale === "ja" || locale === "ko"
+      ? toLocaleUrlSegment(locale)
+      : ""
   const targetLocaleDir = join(baseOutDir, "_locales", locale)
   rmSync(targetLocaleDir, { recursive: true, force: true })
   mkdirSync(targetLocaleDir, { recursive: true })
 
-  const localeFiles = walkFiles(localeOutDir).filter(isLocalizableExportArtifact)
+  const allLocaleFiles = walkFiles(localeOutDir)
   let copiedHtmlCount = 0
   let copiedRscCount = 0
+  let stagedPublicHtmlCount = 0
+  let stagedPublicRscCount = 0
   let verifiedStaticRefCount = 0
 
-  for (const rel of localeFiles) {
+  for (const rel of allLocaleFiles) {
+    const isPublic = isLocalizedPublicRouteArtifact(rel, localeSegment)
+    const isShell = !isPublic && isLocalizableShellArtifact(rel)
+    if (!isPublic && !isShell) continue
+
     const srcPath = join(localeOutDir, rel)
-    const dstPath = join(targetLocaleDir, rel)
+    const dstPath = isPublic ? join(baseOutDir, rel) : join(targetLocaleDir, rel)
 
     if (rel.endsWith(".html")) {
       const localeHtml = readFileSync(srcPath, "utf8")
-      const localeRefs = extractNextStaticRefs(localeHtml)
-      const baseHtmlPath = join(baseOutDir, rel)
-      if (!existsSync(baseHtmlPath)) {
-        throw new Error(
-          `Localized export (${locale}) emitted "${rel}" without a matching base export HTML file.`,
-        )
-      }
-      const baseRefs = extractNextStaticRefs(readFileSync(baseHtmlPath, "utf8"))
-      if (
-        localeRefs.length !== baseRefs.length
-        || localeRefs.some((ref, idx) => ref !== baseRefs[idx])
-      ) {
-        throw new Error(
-          `Localized export (${locale}) "${rel}" references divergent /_next/static/ chunks `
-          + `compared to Pass 1 base export.`,
-        )
-      }
-      for (const ref of localeRefs) {
-        const assetPath = join(baseOutDir, ref.slice(1))
-        if (!existsSync(assetPath)) {
-          throw new Error(
-            `Localized export (${locale}) "${rel}" references missing Pass 1 asset "${ref}".`,
-          )
-        }
-        verifiedStaticRefCount += 1
+      verifiedStaticRefCount += verifyStaticRefsAgainstPass1({
+        baseOutDir,
+        rel,
+        locale,
+        localeHtml,
+      })
+      if (isPublic && (locale === "zh-CN" || locale === "zh-TW" || locale === "ja" || locale === "ko")) {
+        assertLocalizedPublicHtmlSeo(localeHtml, rel, locale)
       }
       copiedHtmlCount += 1
+      if (isPublic) stagedPublicHtmlCount += 1
       mkdirSync(dirname(dstPath), { recursive: true })
       if (localeDictUrl) {
         const injectedHtml = injectSyncLocaleDictScript(localeHtml, localeDictUrl)
@@ -233,16 +335,40 @@ export function stageLocalizedExportArtifacts(params: {
       }
       continue
     }
-    copiedRscCount += 1
 
+    if (isPublic) {
+      const rscPayload = readFileSync(srcPath, "utf8")
+      if (rscPayload.includes('"data-alook-ssr-locale":"en"')) {
+        throw new Error(
+          `Localized RSC payload (${locale}) "${rel}" leaked Pass 1 "en" SSR locale marker.`,
+        )
+      }
+      stagedPublicRscCount += 1
+    }
+    copiedRscCount += 1
     mkdirSync(dirname(dstPath), { recursive: true })
     cpSync(srcPath, dstPath)
+  }
+
+  if (localeSegment) {
+    for (const forbidden of FORBIDDEN_LOCALIZED_PUBLIC_SUBDIRS) {
+      if (
+        existsSync(join(baseOutDir, localeSegment, forbidden))
+        || existsSync(join(baseOutDir, localeSegment, `${forbidden}.html`))
+      ) {
+        throw new Error(
+          `Localized export (${locale}) emitted forbidden English-shell/private route "${localeSegment}/${forbidden}".`,
+        )
+      }
+    }
   }
 
   return {
     locale,
     copiedHtmlCount,
     copiedRscCount,
+    stagedPublicHtmlCount,
+    stagedPublicRscCount,
     verifiedStaticRefCount,
   }
 }

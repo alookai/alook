@@ -49,7 +49,7 @@ describe("useLocaleDocumentTitle", () => {
     const view = render(<TitleSyncHarness />)
 
     expect(document.title).toBe(zhTitle)
-    expect(document.documentElement.lang).toBe("zh-CN")
+    expect(document.documentElement.lang).toBe("zh-Hans")
     expect((globalThis as { __ALOOK_LOCALE__?: string }).__ALOOK_LOCALE__).toBe("zh-CN")
 
     // Switching to Auto without reload resolves navigator.languages ("en-US") and restores the English title.
@@ -64,7 +64,7 @@ describe("useLocaleDocumentTitle", () => {
       applyLocalePreference("zh-CN", { reload: false, trackEvent: () => {} })
     })
     expect(document.title).toBe(zhTitle)
-    expect(document.documentElement.lang).toBe("zh-CN")
+    expect(document.documentElement.lang).toBe("zh-Hans")
 
     view.unmount()
   })

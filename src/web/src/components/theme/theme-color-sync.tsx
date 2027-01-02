@@ -54,7 +54,8 @@ export function ThemeColorSync() {
   const isCommunityRoute = pathname === "/c" || Boolean(pathname?.startsWith("/c/"));
 
   useEffect(() => {
-    if (document.documentElement.lang === "zh-CN") {
+    const docLang = document.documentElement.lang;
+    if (docLang === "zh-CN" || docLang === "zh-Hans") {
       void import("@/lib/brand-cjk-font").then((m) => m.injectBrandCjkFontStylesheet()).catch(() => {});
     }
     if (!resolvedTheme) return;

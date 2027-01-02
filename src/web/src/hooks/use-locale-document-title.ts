@@ -10,6 +10,7 @@ import {
   toCompiledLocale,
   type SupportedLocale,
 } from "@/lib/i18n/locale"
+import { toBcp47LangTag } from "@/lib/i18n/public-routes"
 
 function resolveActiveClientLocale(): SupportedLocale {
   const stored = readStoredLocalePreference()
@@ -30,8 +31,9 @@ export function syncLocaleDocumentTitle(): void {
   if (typeof document === "undefined") return
   const activeLocale = resolveActiveClientLocale()
   ;(globalThis as { __ALOOK_LOCALE__?: SupportedLocale }).__ALOOK_LOCALE__ = activeLocale
-  if (document.documentElement.lang !== activeLocale) {
-    document.documentElement.lang = activeLocale
+  const htmlLang = toBcp47LangTag(activeLocale)
+  if (document.documentElement.lang !== htmlLang) {
+    document.documentElement.lang = htmlLang
   }
   const nextTitle = brand_title({}, { locale: toCompiledLocale(activeLocale) })
   if (document.title !== nextTitle) {
