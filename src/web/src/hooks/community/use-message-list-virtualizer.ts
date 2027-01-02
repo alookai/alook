@@ -504,8 +504,8 @@ export function useMessageListVirtualizer({
         }
       }
       if (pendingOffset !== null) {
-        if (wasDeferredScrollAttach) {
-          // Defer tail offset refinement out of _willUpdate so directDomUpdates
+        if (wasDeferredScrollAttach && coldDesktopSwitchOnMount) {
+          // Defer cold tail offset refinement out of _willUpdate so directDomUpdates
           // does not dirty inline row styles right before _elementMaxScrollOffset().
           queueMicrotask(() => {
             if (syncOffsetCbRef.current === cb) syncInitialOffset(pendingOffset)
@@ -535,7 +535,7 @@ export function useMessageListVirtualizer({
         unsub?.()
       }
     },
-    [],
+    [coldDesktopSwitchOnMount],
   )
 
   const scrollToFn = useCallback(

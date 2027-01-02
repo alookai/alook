@@ -3,8 +3,8 @@ import * as m from "#paraglide/messages"
 import { useCallback, useMemo } from "react"
 import { useMutation, useQueryClient, type QueryClient, type UseMutationResult } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { CommunityChannelResourceSchema, isBlocked } from "@alook/shared"
-import type { CommunityChannelResource, MentionType } from "@alook/shared"
+import { isBlocked } from "@alook/shared"
+import type { MentionType } from "@alook/shared"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { toastApiError } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
@@ -17,13 +17,9 @@ import { appendContiguousTailMessageToWindow } from "@/lib/community/messages/me
 import type { CanonicalMessage, MessageStreamScope } from "@/lib/community/messages/message-stream"
 import { markOutboxPostFailedIfLive } from "@/lib/community/messages/message-send-intent"
 import { projectPostedMessage } from "@/lib/community/messages/message-wire"
-import {
-  preloadCanonicalMessageSignContext,
-  resolveOrHydrateCanonicalMessageSignSpec,
-} from "@/lib/community/messages/owner-message-sign-context"
+import { loadCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
 import { uploadAttachmentsWithRetry } from "./uploads"
 import type { SendAttachment } from "@/lib/community/models/message"
-import { seedCreatedThreadEntry } from "@/lib/community/navigation/conversation-entry"
 import { dismissInboxConversationIfCleared } from "@/lib/community/notifications/native-system-notification-dismissal"
 import { withMobilePushInstallationHeader } from "@/lib/community/notifications/mobile-system-notification"
 import { applyChildThreadDeleteClientEffects } from "@/lib/community/ws/channel-scope-projection"
@@ -44,7 +40,6 @@ import {
   completeCommunityPublication,
   markDecisionCardDismissedOptimistically,
   markDecisionCardRespondedOptimistically,
-  publishCommunityCreatedChannel,
   publishCommunityMessages,
   removeAttentionItemsOptimistically,
   restoreAttentionOptimisticDomains,
@@ -255,25 +250,19 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       const signal = assertCommand ? undefined : assertActive?.signal
       const guard = assertCommand ?? assertActive
       return runScopedSendFifo(queryClient, scope.id, signal, async () => {
-        origin.assert(token)
-        guard?.()
-        await preloadCanonicalMessageSignContext(origin.registry)
-        origin.assert(token)
-        guard?.()
         const resolvedReplyId = replyTo?.id ?? replyToId
-        const signSpec = await resolveOrHydrateCanonicalMessageSignSpec(
+        const signSpec = await loadCanonicalMessageSignSpec(
           queryClient,
           origin.registry,
           scope.id,
           token.viewerId,
-          {
-            replyToId: resolvedReplyId,
-            replyToSeq: replyToSeq ?? replyTo?.seq,
+          () => {
+            origin.assert(token)
+            guard?.()
           },
+          { replyToId: resolvedReplyId, replyToSeq: replyToSeq ?? replyTo?.seq },
           { isDmScope: scope.kind === "dm" },
         )
-        origin.assert(token)
-        guard?.()
         const result = await measureAnalyticsOperation(
           args.analyticsOperation ?? "message.send",
           () => origin.runWith(
@@ -424,19 +413,14 @@ export function useSubmitInboxDecisionCard() {
     mutationFn: ({ input, original }) => runWithAutoReloadBlocker(async () => {
       const { channelId, messageId, replyToSeq, content, nonce } = input
       origin.assert(original)
-      await preloadCanonicalMessageSignContext(origin.registry)
-      origin.assert(original)
-      const signSpec = await resolveOrHydrateCanonicalMessageSignSpec(
+      const signSpec = await loadCanonicalMessageSignSpec(
         queryClient,
         origin.registry,
         channelId,
         original.viewerId,
-        {
-          replyToId: messageId,
-          replyToSeq,
-        },
+        () => origin.assert(original),
+        { replyToId: messageId, replyToSeq },
       )
-      origin.assert(original)
       const result = await measureAnalyticsOperation(
         "decision_card.respond",
         () => origin.runWith(original, (options) => webSdk.messages.send<SendMessageResult>(
@@ -557,19 +541,14 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
           origin.assert(original)
           uploadedIds = uploads.map((upload) => upload.id)
         }
-        await preloadCanonicalMessageSignContext(origin.registry)
-        origin.assert(original)
-        const signSpec = await resolveOrHydrateCanonicalMessageSignSpec(
+        const signSpec = await loadCanonicalMessageSignSpec(
           queryClient,
           origin.registry,
           channelId,
           original.viewerId,
-          {
-            replyToId,
-            replyToSeq,
-          },
+          () => origin.assert(original),
+          { replyToId, replyToSeq },
         )
-        origin.assert(original)
         const result = await measureAnalyticsOperation(
           "message.send",
           () => origin.runWith(original, (options) => webSdk.messages.send<SendMessageResult>(channelId, {
@@ -740,74 +719,7 @@ export { useToggleReactionApi, useAddReactionApi } from "./message-reactions"
 
 export { usePinMessage, useUnpinMessage, useMarkMessage, useUnmarkMessage, useToggleMark } from "./message-memberships"
 
-export type CreateThreadArgs = {
-  assertActive?: ActiveViewGuard
-  serverId: string | null
-  channelId: string // parent channel — used to invalidate the threads list
-  messageId?: string
-  name: string
-}
-
-export type CreateThreadResult = CommunityChannelResource
-
-export function useCreateThread() {
-  const origin = useCommunityMutationOrigin(), queryClient = useQueryClient()
-  type Intent = CreateThreadArgs & { original: ReturnType<typeof origin.begin>["token"]; resource: ReturnType<ReturnType<typeof queryClient.getQueryCache>["find"]> }
-  const native = useMutation<CreateThreadResult, Error, Intent>({
-    mutationFn: async (args) => {
-      const token = args.original
-      origin.assert(token); args.assertActive?.()
-      await origin.registry?.ready
-      origin.assert(token); args.assertActive?.()
-      await Promise.all([origin.registry!.collections.channels.preload(), origin.registry!.collections.messages.preload()])
-      origin.assert(token); args.assertActive?.()
-      const body = args.messageId
-        ? { type: "thread" as const, messageId: args.messageId, name: args.name }
-        : { type: "thread" as const, parentChannelId: args.channelId, name: args.name }
-      const data = await origin.runWith(
-        token,
-        (options) => webSdk.channels.create<CreateThreadResult>(body, options),
-        { signal: args.assertActive?.signal, assertActive: args.assertActive },
-      )
-      origin.assert(token); args.assertActive?.()
-      const rawDataOpenerSeq = typeof data === "object" && data !== null && "openerSeq" in data
-        ? (data as { openerSeq?: unknown }).openerSeq
-        : undefined
-      const parsedDataOpenerSeq = typeof rawDataOpenerSeq === "number"
-        && Number.isSafeInteger(rawDataOpenerSeq)
-        && rawDataOpenerSeq > 0
-        ? rawDataOpenerSeq
-        : undefined
-      const channel = CommunityChannelResourceSchema.parse(data)
-      if (
-        channel.type !== "thread" || channel.serverId !== args.serverId || channel.parentChannelId !== args.channelId
-        || (args.messageId && channel.parentMessageId !== args.messageId)
-      ) throw new Error("Created thread scope mismatch")
-      const proof = { token, signal: args.assertActive?.signal }
-      const cachedParentSeq = args.messageId
-        ? origin.registry?.collections.messages.get(args.messageId)?.seq
-        : undefined
-      const openerSeq = parsedDataOpenerSeq
-        ?? (typeof cachedParentSeq === "number" && Number.isSafeInteger(cachedParentSeq) && cachedParentSeq > 0
-          ? cachedParentSeq
-          : undefined)
-      await completeCommunityPublication(
-        queryClient,
-        () => publishCommunityCreatedChannel(
-          queryClient,
-          { ...channel, ...(openerSeq !== undefined ? { openerSeq } : {}), pending: false },
-          proof,
-        ),
-      )
-      if (args.messageId) await seedCreatedThreadEntry(queryClient, channel, args.messageId, proof)
-      if (args.resource && queryClient.getQueryCache().find({ queryKey: communityKeys.threads(args.channelId), exact: true }) === args.resource) void queryClient.invalidateQueries({ queryKey: communityKeys.threads(args.channelId), exact: true }, { cancelRefetch: false }).catch(() => undefined)
-      return data
-    },
-  })
-  const capture = useCallback((input: CreateThreadArgs): Intent => { input.assertActive?.(); return { ...input, original: origin.begin().token, resource: queryClient.getQueryCache().find({ queryKey: communityKeys.threads(input.channelId), exact: true }) } }, [origin, queryClient])
-  const assertCurrent = useCallback((args: Intent) => { origin.assert(args.original); args.assertActive?.() }, [origin])
-  return useNativeMutationFacade(native, capture, assertCurrent)
-}
+export { useCreateThread, type CreateThreadArgs, type CreateThreadResult } from "./thread"
 
 export function useMarkAllInboxRead() {
   const origin = useCommunityMutationOrigin()

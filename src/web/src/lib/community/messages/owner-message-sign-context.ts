@@ -176,3 +176,35 @@ export async function resolveOrHydrateCanonicalMessageSignSpec(
   }
   return resolveCanonicalMessageSignSpec(registry, channelId, viewerId, reply)
 }
+
+export async function loadCanonicalMessageSignSpec(
+  queryClient: QueryClient,
+  registry: CommunityDbRegistry | null | undefined,
+  channelId: string,
+  viewerId: string | null | undefined,
+  assertAlive: () => void,
+  reply?: { replyToId?: string | null; replyToSeq?: number | null },
+  options?: { isDmScope?: boolean },
+): Promise<OwnerSignSpec | null> {
+  await preloadCanonicalMessageSignContext(registry)
+  assertAlive()
+  const signSpec = await resolveOrHydrateCanonicalMessageSignSpec(
+    queryClient,
+    registry,
+    channelId,
+    viewerId,
+    reply,
+    options,
+  )
+  assertAlive()
+  return signSpec
+}
+
+export function extractPositiveOpenerSeq(data: unknown, cachedSeq?: number): number | undefined {
+  const raw = typeof data === "object" && data !== null && "openerSeq" in data
+    ? (data as { openerSeq?: unknown }).openerSeq
+    : undefined
+  if (typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0) return raw
+  if (typeof cachedSeq === "number" && Number.isSafeInteger(cachedSeq) && cachedSeq > 0) return cachedSeq
+  return undefined
+}

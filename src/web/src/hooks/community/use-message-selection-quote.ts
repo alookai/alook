@@ -113,12 +113,12 @@ export function useMessageSelectionQuote({
         !selection
         || !selection.anchorNode
         || (
-          !container.contains(selection.anchorNode)
-          && (!selection.focusNode || !container.contains(selection.focusNode))
-        )
-        || (
           selection.anchorNode === selection.focusNode
           && selection.anchorOffset === selection.focusOffset
+        )
+        || (
+          !container.contains(selection.anchorNode)
+          && (!selection.focusNode || !container.contains(selection.focusNode))
         )
         || selection.isCollapsed
       ) {
