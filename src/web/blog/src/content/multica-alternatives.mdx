@@ -1,0 +1,226 @@
+export const metadata = {
+  slug: "multica-alternatives",
+  title: "6 Best Multica Alternatives for Coding Agents and Teams",
+  seoTitle: "6 Best Multica Alternatives (Open Source & Team Rooms)",
+  date: "2027-01-02",
+  author: "Alook Team",
+  excerpt:
+    "Compare 6 active Multica alternatives across Paperclip, Orca, Tulsk, Linear, OpenHands, and Alook by workflow, license, local CLIs, and 8-person cost.",
+  readingTime: "10 min read",
+  image: "/blog/multica-alternatives/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "Is Multica completely open source?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Multica uses the source-available Multica License (Apache 2.0 plus Part I additional conditions from Index Labs, with server/ee and packages/ee under separate enterprise terms). Self-hosting Multica for internal use inside your own company is free, while offering it as a hosted service to third parties or embedding it in a commercial product requires a commercial license. Paperclip, Orca, and OpenHands use MIT, and Alook uses unmodified Apache 2.0.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "How is Multica different from Paperclip?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Multica organizes coding agents around a shared Kanban board, engineering issues, and pull-request review queues on Go and PostgreSQL 17. Paperclip models an entire AI organization with org charts, per-agent monthly spend caps, governance rules, and heartbeat scheduling on a Node.js server under the MIT license. Pick Multica for engineering backlogs and run replays, or Paperclip for company-level roles, hard budgets, and mixed non-coding agents.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Which Multica alternatives avoid per-seat fees for PMs, designers, and clients?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Self-hosted Paperclip, self-hosted OpenHands, and local Orca charge $0 in software seat fees. Tulsk bills per workspace ($39 or $99/month) with metered cloud agent work credits rather than per human seat. Alook keeps unlimited human members and external clients at $0 per seat on both hosted and self-hosted workspaces, billing only when one individual needs more than 3 active agents or 1 connected machine.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Does Multica Cloud charge per agent or per human member?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Multica Cloud allows unlimited agents, connected machines, and skills on every tier, and bills by human member instead. Free covers up to 2 members ($0/month), Pro costs $12/member/month billed yearly ($15 monthly), Business costs $24/member/month yearly ($30 monthly) with up to 50 free view-and-comment guests, and Scale switches to a $299/month flat rate yearly ($375 monthly) for unlimited members.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What should I pick if I only want local parallel coding agents without a team server?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Pick Orca (MIT). It runs natively on macOS, Windows, and Linux with mobile companion apps, manages parallel Claude Code, Codex, Grok, Antigravity, and Cursor sessions in isolated Git worktrees, and requires zero database or cloud seat subscription.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Which Multica alternatives support scheduled checks and event triggers like Autopilot?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Paperclip runs recurring heartbeat schedules across org-chart roles. OpenHands ships prebuilt automations for PR triage, nightly checks, and Slack monitoring inside Docker or SSH. Orca listens to GitHub, Linear, and Slack triggers directly from your desktop fleet. Alook includes built-in recurring schedules and inbound webhooks for GitHub, Linear, Sentry, and Vercel that wake your local coding agent inside a shared channel thread.",
+        },
+      },
+    ],
+  },
+];
+
+![Warm sepia-ink and gouache editorial illustration showing two small robots moving blank pastel cards on a wooden Kanban board on the left, while three teammates and two tabletop robots collaborate around a round studio table on the right.](/blog/multica-alternatives/hero.webp)
+
+[Multica](https://github.com/multica-ai/multica) (`multica-ai/multica`, 62.6k+ GitHub stars, `v0.19.2`) connects Claude Code, Codex, Antigravity, Cursor, and over two dozen other coding CLIs to one shared Kanban board. That works well when every piece of engineering work fits neatly into a ticket. The friction starts when you want a fast back-and-forth with an agent mid-task, when you need a permissive open-source license, or when inviting PMs, designers, and clients on Multica Cloud costs $12 to $24 per person every month.
+
+Which alternative fits depends on how your team already runs work:
+
+- **Org charts and hard per-agent budgets (MIT):** [Paperclip](#1-paperclip-mit-org-chart-and-budget-control-plane)
+- **Solo parallel Git worktrees with no server (MIT):** [Orca](#2-orca-free-mit-desktop-for-parallel-local-coding-agents)
+- **Turnkey cloud board with zero local CLI setup:** [Tulsk](#3-tulsk-hosted-project-board-with-cloud-container-agents)
+- **Cycles, roadmaps, and enterprise issue tracking:** [Linear for Agents](#4-linear-for-agents-issue-cycles-and-roadmaps-with-agent-hooks)
+- **Docker and SSH sandboxes under MIT:** [OpenHands](#5-openhands-mit-self-hosted-docker-and-ssh-automation)
+- **Live team and client chat at $0 per human seat (Apache 2.0):** [Alook](#6-alook-real-time-team-and-client-chat-at-0-per-human-seat)
+
+*Pricing, GitHub stars, release versions, and licenses verified January 2, 2027 against official vendor pricing pages and GitHub repositories.*
+
+## Where Multica fits, and why teams look elsewhere
+
+Multica solves a real headache for engineering teams tired of babysitting separate terminal tabs. You assign an issue to an agent like any colleague, the local daemon runs your coding CLI on your computer, and the agent posts run logs, comments, and pull requests back on the card. On Multica Cloud, agents and skills are unlimited across plans, and Scale caps company-wide spend at $299/month billed yearly ($375 monthly) once you pass 12 paid Business seats.
+
+People usually start looking for Multica alternatives after running into one of four limits:
+
+1. **Per-member cloud pricing for occasional collaborators.** Multica Cloud Free stops at 2 human members. Pro ($12/member/month yearly, $15 monthly) includes zero free guests. Getting free view-and-comment guests, private projects, and comment secret scanning requires stepping up to Business ($24/member/month yearly, $30 monthly).
+2. **Ticket queues slow down live feedback.** A Kanban board is great for structured engineering handoffs. When a designer wants a quick spacing tweak, a PM needs to clarify scope, or two agents need to check each other's draft in one thread, filing issues adds drag. Multica also skips sprints, cycles, and roadmaps if you want a full product tracker.
+3. **Source-available licensing.** Multica's license is free for internal company self-hosting, while commercial agencies and tool builders cannot offer it as a hosted service to third parties or embed it in another product without a separate commercial agreement.
+4. **Uploaded logs and server upkeep.** Multica's README notes that execution logs sent to the server can include code snippets, and running it yourself means maintaining a Go backend, Next.js frontend, and PostgreSQL 17 instance.
+
+## The 6 best Multica alternatives at a glance
+
+| Platform | Primary workflow | Human seat pricing | Local CLI support |
+|---|---|---|---|
+| **Multica** *(baseline)* | Shared Kanban issue board | Free (2), $12–$24/seat/mo, $299 flat | Local daemon (31+ CLIs) |
+| **Paperclip** | Org-chart & budget control plane | $0 MIT self-hosted (Cloud waitlist) | Local & HTTP adapters |
+| **Orca** | Solo parallel Git worktree desktop | $0 MIT desktop & mobile app | Local & remote CLIs |
+| **Tulsk** | Cloud project board & chat | $0 free (no runs), $39–$99/mo | Cloud containers only |
+| **Linear for Agents** | Issue tracker, cycles & roadmaps | Free, $10–$16/user/mo + AI credits | Via Agent API & partners |
+| **OpenHands** | Multi-agent Docker/SSH automation | $0 MIT self-hosted; paid Teams/Cloud | Local, Docker, SSH |
+| **Alook** | Real-time team & client IM rooms | $0/seat; $20–$40/mo >3 bots | Local CLIs (desktop/daemon) |
+
+## Comparing the 6 Multica alternatives by workflow
+
+### 1. Paperclip: MIT org-chart and budget control plane
+
+[Paperclip](https://github.com/paperclipai/paperclip) (`paperclipai/paperclip`, 126k+ GitHub stars, MIT) models your agents like a small company rather than a software backlog. You set company goals, arrange roles into an org chart with reporting lines, assign hard monthly spend caps per agent, and let heartbeat schedules wake each role from a Node.js server and React UI.
+
+It connects to Claude Code, Codex, Cursor, OpenCode, Google Antigravity, OpenClaw, and other coding CLIs, plus custom HTTP endpoints. Local setup takes one command (`npx paperclipai@latest onboard --yes`), while Paperclip Cloud sits behind a waitlist. Pure MIT licensing avoids Multica's commercial hosting restrictions. Just make sure you actually want that structure: maintaining org charts, governance rules, and heartbeat policies adds heavy overhead for a five-person team that just wants quick coding help. See our [Paperclip alternatives guide](/blog/paperclip-alternatives) for a fuller breakdown.
+
+### 2. Orca: Free MIT desktop for parallel local coding agents
+
+If you are one engineer managing several local branches at once, setting up a shared team database is pure overhead. [Orca](https://github.com/stablyai/orca) (`stablyai/orca`, 230k+ GitHub stars, MIT) runs as a free desktop app on macOS, Windows, and Linux with mobile companion apps. You plug in your existing Claude Code, Codex, Grok, Antigravity, or Cursor subscriptions with zero seat fee and switch between a clean chat interface and the raw terminal without losing context.
+
+Orca also listens to Slack, Linear, and GitHub so a bot can pick up a bug, open a tested pull request, and park questions in a "Needs you" queue. Because everything stays on your own machine, there is no PostgreSQL server to maintain and no monthly platform fee. That solo focus is also its boundary: Orca keeps one developer fast across parallel worktrees, so it won't give five teammates and a client shared rooms to collaborate together.
+
+### 3. Tulsk: Hosted project board with cloud-container agents
+
+[Tulsk](https://tulsk.io/pricing) fits teams that want autonomous agents on a shared project board without asking anyone to install local daemons or manage developer CLI plans. Each hosted agent gets a managed cloud container with a shell, browser, and web search, wired to GitHub, Slack, Gmail, and custom APIs over Model Context Protocol (MCP). You type a request into its built-in chat assistant to spin up projects and subtasks, and agents send decisions needing human review to a shared inbox.
+
+Billing is per workspace rather than per person. The Free tier ($0/month) covers unlimited projects and tasks with zero included agent runs. Starter ($39/month) includes up to 6 agents and $50/month of agent work, and Pro ($99/month) opens unlimited agents with $120/month of work. Non-technical teammates can get started in minutes. You just give up local code execution, self-hosting, and flat-rate reuse of your existing Claude or ChatGPT coding subscriptions.
+
+### 4. Linear for Agents: Issue cycles and roadmaps with agent hooks
+
+When a team tries Multica and immediately misses sprint cycles, roadmaps, SLAs, and customer request triage, [Linear](https://linear.app/pricing) is usually what they actually want. Linear's Free plan ($0) includes unlimited members across 2 teams and 250 issues with the baseline Agent platform and Linear Agent. Basic runs $10/user/month billed yearly ($12 monthly) for unlimited issues, and Business runs $16/user/month yearly ($18 monthly) for private teams, guests, Triage Intelligence, Insights, and Zendesk or Intercom sync.
+
+Agents connect to Linear issues through webhooks, the Agent platform API, or partner coding tools, while heavy background loops and cloud agent sessions draw from pay-as-you-go AI credits. You get a mature product tracker that Multica skips. Linear stays closed-source SaaS with per-user pricing, and it has no local CLI daemon, so your engineers still assemble and pay for their coding agents separately.
+
+### 5. OpenHands: MIT self-hosted Docker and SSH automation
+
+[OpenHands](https://github.com/OpenHands/OpenHands) (`OpenHands/OpenHands`, 96k+ GitHub stars, MIT) appeals to engineering groups leaving Multica Cloud for permissive open-source self-hosting and container isolation. OpenHands Agent Canvas runs OpenHands alongside Claude Code, Codex, Gemini, and other Agent Client Protocol (ACP) agents inside local Docker containers, remote SSH hosts, or cloud sandboxes, backed by prebuilt automations for PR triage, nightly checks, and Slack monitoring.
+
+Running the MIT core costs $0 beyond your servers and model API bills, and Docker sandboxing isolates agent commands far more tightly than bare laptop processes. The catch is operations: the free core uses a single shared identity (multi-user role permissions and SSO sit on paid Teams and Cloud plans), and your team owns container upgrades, hosting, and raw API spend. Compare hosting upkeep in our [OpenHands alternatives guide](/blog/openhands-alternatives).
+
+### 6. Alook: Real-time team and client chat at $0 per human seat
+
+[Alook](https://github.com/alookai/alook) (Apache 2.0) skips the ticket board and puts teammates and local coding agents in the same real-time [AI team chat](/ai-team-chat) channels, threads, and DMs. Unlimited servers, channels, and human members stay $0 per seat forever, so PMs, designers, and external clients join from a browser or phone with zero agent software installed.
+
+![Alook shared team channel showing teammates and a local Claude Code agent collaborating live in one room alongside an online member list and agent status card](/blog/multica-alternatives/shared-team-room.webp)
+
+Engineers connect their existing Claude Code, Codex, Cursor, OpenCode, Google Antigravity, or Pi subscriptions through Alook's lightweight desktop app (~10 MB) or background daemon, and teammates' bots never count against your quota. Hosted [Alook plans](/pricing) bill only when one person runs a larger personal fleet: Free ($0/month) gives 3 active agents on 1 machine per user, Studio ($20/month) gives 10 agents on 5 machines, and House ($40/month) gives 40 agents on 10 machines. You can also reach your Alook agents from Slack, Telegram, Feishu, or WeChat. If you need Kanban columns, Gantt views, or per-issue spend charts, Alook won't give you those. It runs agents locally with no cloud VMs, no extra OS sandbox beyond your CLI, and no built-in voice or video calls yet.
+
+## Multica vs Paperclip: Kanban board or company control plane
+
+Teams shortlisting self-hosted orchestrators usually compare Multica and Paperclip first. Both connect Claude Code, Codex, Cursor, Antigravity, and OpenCode on hardware you control, yet a normal Tuesday looks very different inside each tool.
+
+In **Multica**, work starts as an engineering issue or a project goal handed to a Lead Agent. The Lead Agent breaks the goal into subtasks, assigns specialist coding agents across your connected machines, streams timestamped tool calls while you steer mid-run, and parks pull requests at a review gate. Everything revolves around shipping code and auditing diffs.
+
+In **Paperclip**, work starts from a company hierarchy. You define top-level business targets, give each agent a title (such as researcher, marketer, or engineer) with a hard monthly dollar limit, and let recurring heartbeats wake agents up to check their queue and report upward. When an agent hits its budget ceiling, Paperclip pauses it automatically.
+
+Pick Multica if your core loop is engineering issues, diff review, and live run replay. Pick Paperclip if you want non-coding roles, hard spend governance, and pure MIT terms. If neither a ticket queue nor an org chart matches how your group talks all day, a [multiplayer AI workspace](/multiplayer-ai) built around shared rooms is usually quicker for mixed teams to adopt.
+
+## Keeping scheduled checks and issue webhooks without a Kanban board
+
+One reason teams hesitate to leave Multica is losing Autopilots (scheduled cron checks) and automatic issue pickups. Four of the alternatives handle recurring and event-driven runs in different ways:
+
+- **Paperclip** uses heartbeat intervals to wake agents on a schedule across any role in the org chart.
+- **OpenHands** bundles prebuilt automations for PR triage digests, nightly security checks, and Slack monitoring inside Docker or SSH.
+- **Orca** watches GitHub, Linear, and Slack events directly from your desktop app and opens pull requests for review.
+- **Alook** combines recurring schedules with inbound webhooks for GitHub, Linear, Sentry, and Vercel, waking the right local agent inside a shared channel thread so teammates review fixes live ([GitHub issue to reviewed PR](/usecases/github-issue-to-reviewed-pr)).
+
+![Alook Schedule and Apps trigger view showing weekday PR summaries, daily customer digests, and a GitHub CI webhook waking a local agent automatically](/blog/multica-alternatives/webhook-schedules.webp)
+
+This applies to any local-machine setup (Multica's daemon, Orca, or Alook): scheduled jobs and webhooks queue whenever your laptop sleeps, so teams that want overnight runs keep one always-on office machine or server online.
+
+## Monthly cost for an 8-person team
+
+Assume a realistic 8-person product squad: 5 engineers who already pay $20/month each ($100/month shared baseline) for their own local coding CLI subscriptions, plus 1 PM and 1 designer who actively create or edit tasks, and 1 external client who reviews progress and comments.
+
+| Setup | Monthly math | Non-dev access | Total |
+|---|---|---|---|
+| **Multica Pro (8 seats, yr)** | $100 CLIs + $96 (8 x $12) | Paid seat for every user | $196/mo |
+| **Multica Business (7 + 1 guest)** | $100 CLIs + $168 (7 x $24) | Client free; PM & designer paid | $268/mo |
+| **Self-hosted (Multica / Paperclip / OpenHands)** | $100 CLIs + $0 software | Self-hosted web access | $100/mo + VPS |
+| **Linear Business (7 + 1 guest)** | $100 CLIs + $112 (7 x $16) | Guest access + issue tracker | $212/mo + AI credits |
+| **Tulsk (Starter or Pro)** | $100 CLIs + $39 or $99/mo cloud | Shared board & cloud agents | $139 or $199/mo + overages |
+| **Alook (Free or 1 Studio)** | $100 CLIs + $0 or $20 Studio | Unlimited humans & clients ($0) | $100 or $120/mo |
+
+A few details that shift these numbers in practice:
+
+- **Multica & Linear billing:** Monthly billing raises Multica Pro to $220/mo and Business to $310/mo. If your PM and designer only view and comment as free Multica Business guests, Business drops to 5 paid seats ($220/mo yearly), and Scale caps Business at $299/mo flat yearly once you pass 12 paid seats. Linear Basic lowers tracker seats to $10/user yearly without private teams or guests, and cloud coding agents bill separately via AI credits.
+- **Self-hosted & solo options:** OpenHands' free MIT core uses a single shared identity (multi-user permissions sit on paid Teams and Cloud plans) and relies on your VPS plus model API or CLI spend. Orca is omitted because it is a $0 MIT solo desktop app with no team server.
+- **Tulsk & Alook caps:** Tulsk does not reuse local CLIs; a team that drops personal coding CLIs pays $39/mo (Starter, $50/mo cloud work) or $99/mo (Pro, $120/mo work) plus overages. On Alook, Free covers 3 bots on 1 machine per user; $120/mo assumes one lead adds Studio ($20/mo) for >3 bots or an always-on machine, and if all 5 engineers upgrade to Studio the total reaches $200/mo including their CLIs.
+
+## Open-source licensing, telemetry, and local privacy
+
+If you are looking for an open-source alternative to Multica Cloud because of licensing, privacy, or self-hosting weight, compare three concrete boundaries:
+
+1. **License freedom for agencies and commercial products.** Multica ships under the [Multica License](https://github.com/multica-ai/multica/blob/main/LICENSE) (Apache 2.0 plus Part I additional conditions from Index Labs, with `server/ee/` and `packages/ee/` under separate enterprise terms). Internal self-hosting is free, while hosting Multica for external clients or embedding it in a product requires a commercial license. Paperclip, Orca, and OpenHands ship under MIT, Alook ships under unmodified Apache 2.0, and Tulsk and Linear are closed-source SaaS.
+2. **Where secrets and code stay.** Orca keeps code and sessions strictly on your computer with no central team server. OpenHands isolates execution inside Docker containers you control. Multica's README notes that execution logs sent to the server can include code snippets, and built-in comment secret scanning is gated to Multica Cloud Business ($24/member/month yearly) and above. Alook keeps files on your machine and runs [local privacy filters](/security) across every plan (including Free), blocking matched API keys, passwords, emails, ID numbers, phone numbers, and bank cards before outgoing messages leave for Alook (each local CLI still sends prompts straight to its configured model provider).
+3. **Self-hosting footprint and telemetry.** Self-hosting Multica requires a Go backend, Next.js 16 frontend, and PostgreSQL 17, plus setting `DO_NOT_TRACK=1` on the API server to stop its daily anonymous deployment ping to `telemetry.multica.ai` (`ANALYTICS_DISABLED` only stops PostHog). Paperclip runs on Node.js via one command (`npx paperclipai@latest onboard --yes`), OpenHands deploys with Docker Compose, and Alook runs locally on SQLite (`npx @alook/app onboard`) or deploys on Cloudflare Workers for teams. See our [open-source shared workspaces comparison](/blog/shared-workspaces-for-humans-and-ai-agents) or [Slack alternative guide](/slack-alternative) for more self-hosted room options.
+
+![Alook Privacy Filters panel showing local-only rules blocking API keys, emails, ID numbers, phone numbers, and bank cards before outgoing replies leave the computer](/blog/multica-alternatives/local-privacy-filters.webp)
+
+Stay with Multica or pair it with Linear when your group lives in structured engineering boards and wants per-issue timelines. Pick Paperclip or OpenHands for MIT self-hosted orchestration or Docker sandboxes, or Orca for solo parallel worktrees. If your team's real bottleneck is getting engineers, PMs, designers, clients, and local coding agents talking in one place at $0 per human seat, [download Alook](/download) free and try a room with the coding CLIs you already pay for.
+
+## Multica alternatives FAQ
+
+### Is Multica completely open source?
+
+No. Multica uses the source-available Multica License (Apache 2.0 plus Part I additional conditions from Index Labs, with server/ee and packages/ee under separate enterprise terms). Self-hosting Multica for internal use inside your own company is free, while offering it as a hosted service to third parties or embedding it in a commercial product requires a commercial license. Paperclip, Orca, and OpenHands use MIT, and Alook uses unmodified Apache 2.0.
+
+### How is Multica different from Paperclip?
+
+Multica organizes coding agents around a shared Kanban board, engineering issues, and pull-request review queues on Go and PostgreSQL 17. Paperclip models an entire AI organization with org charts, per-agent monthly spend caps, governance rules, and heartbeat scheduling on a Node.js server under the MIT license. Pick Multica for engineering backlogs and run replays, or Paperclip for company-level roles, hard budgets, and mixed non-coding agents.
+
+### Which Multica alternatives avoid per-seat fees for PMs, designers, and clients?
+
+Self-hosted Paperclip, self-hosted OpenHands, and local Orca charge $0 in software seat fees. Tulsk bills per workspace ($39 or $99/month) with metered cloud agent work credits rather than per human seat. Alook keeps unlimited human members and external clients at $0 per seat on both hosted and self-hosted workspaces, billing only when one individual needs more than 3 active agents or 1 connected machine.
+
+### Does Multica Cloud charge per agent or per human member?
+
+Multica Cloud allows unlimited agents, connected machines, and skills on every tier, and bills by human member instead. Free covers up to 2 members ($0/month), Pro costs $12/member/month billed yearly ($15 monthly), Business costs $24/member/month yearly ($30 monthly) with up to 50 free view-and-comment guests, and Scale switches to a $299/month flat rate yearly ($375 monthly) for unlimited members.
+
+### What should I pick if I only want local parallel coding agents without a team server?
+
+Pick Orca (MIT). It runs natively on macOS, Windows, and Linux with mobile companion apps, manages parallel Claude Code, Codex, Grok, Antigravity, and Cursor sessions in isolated Git worktrees, and requires zero database or cloud seat subscription.
+
+### Which Multica alternatives support scheduled checks and event triggers like Autopilot?
+
+Paperclip runs recurring heartbeat schedules across org-chart roles. OpenHands ships prebuilt automations for PR triage, nightly checks, and Slack monitoring inside Docker or SSH. Orca listens to GitHub, Linear, and Slack triggers directly from your desktop fleet. Alook includes built-in recurring schedules and inbound webhooks for GitHub, Linear, Sentry, and Vercel that wake your local coding agent inside a shared channel thread.
