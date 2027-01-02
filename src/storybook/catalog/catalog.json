@@ -8842,6 +8842,7 @@
       "application": "Web",
       "candidates": [
         "MemoServerSidebar",
+        "ServerSettingsDialogShell",
         "ServerSidebar",
         "ServerSidebarSlot"
       ],

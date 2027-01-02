@@ -1,7 +1,13 @@
 "use client"
 
 import * as m from "#paraglide/messages"
-import { useCallback, type ComponentType, type ComponentProps, type MouseEvent, type RefObject } from "react"
+import {
+  useCallback,
+  type ComponentProps,
+  type ComponentType,
+  type MouseEvent,
+  type ReactNode,
+} from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import {
@@ -61,9 +67,11 @@ export interface ServerSettingsHostProps {
     | NonNullable<ReturnType<typeof useCommunityRouteFrame>["ownerDeleteRouteScope"]>["token"]
     | undefined
   cancelPendingNavigation: () => void
-  dialogOpenChangeRef?: RefObject<
-    ((nextOpen: boolean, details?: { cancel?: () => void; reason?: string }) => void) | null
-  >
+  DialogShell: ComponentType<{
+    open: boolean
+    onOpenChange: (nextOpen: boolean, details?: { cancel?: () => void; reason?: string }) => void
+    children: ReactNode
+  }>
   ServerSettingsComponent: ComponentType<ComponentProps<typeof ServerSettingsType>>
 }
 
@@ -76,7 +84,7 @@ export function ServerSettingsHost({
   onCloseSettings,
   ownerDeleteRouteToken,
   cancelPendingNavigation,
-  dialogOpenChangeRef,
+  DialogShell,
   ServerSettingsComponent,
 }: ServerSettingsHostProps) {
   const { navigation } = useCommunityRouteFrame()
@@ -195,7 +203,6 @@ export function ServerSettingsHost({
     dirty: isAdmin && settingsEditor.dirty,
     disabled: settingsEditor.pending,
     onClose: closeSettings,
-    onOpenChangeRef: dialogOpenChangeRef,
   })
 
   const toastIfActive = (assert: () => void, message: string) => {
@@ -207,7 +214,8 @@ export function ServerSettingsHost({
 
   return (
     <>
-      <ServerSettingsComponent
+      <DialogShell open={settingsAdmitted} onOpenChange={settingsCloseGuard.onOpenChange}>
+        <ServerSettingsComponent
             isAdmin={isAdmin}
             isOwner={isOwner}
             myRole={role}
@@ -333,6 +341,7 @@ export function ServerSettingsHost({
             captureSaveFeedback={settingsView.capture}
             onOpenProfile={openProfile}
           />
+      </DialogShell>
       {settingsEditor.dirty || settingsCloseGuard.confirmOpen ? (
         <UnsavedChangesDialog
           open={settingsCloseGuard.confirmOpen}

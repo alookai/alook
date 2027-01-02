@@ -20,7 +20,16 @@ import { LazyServerSettingsHost } from "../settings/server-settings-lazy"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
@@ -92,6 +101,31 @@ import {
   useOptionalCommunityDbRegistry,
   useRouteChannelProjection,
 } from "@/lib/community-db/projections"
+
+function ServerSettingsDialogShell({
+  open,
+  onOpenChange,
+  children,
+}: {
+  open: boolean
+  onOpenChange: (nextOpen: boolean, details?: { cancel?: () => void; reason?: string }) => void
+  children: ReactNode
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        data-alook="settings-dialog"
+        className={[
+          "flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0",
+          "sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl",
+        ].join(" ")}
+        showCloseButton={false}
+      >
+        {children}
+      </DialogContent>
+    </Dialog>
+  )
+}
 
 type ServerSidebarProps = {
   serverId: string
@@ -603,13 +637,13 @@ function ServerSidebar({
   ])
 
   const [settingsMountedServerId, setSettingsMountedServerId] = useState<string | null>(null)
-  const settingsOpenChangeRef = useRef<
-    ((nextOpen: boolean, details?: { cancel?: () => void; reason?: string }) => void) | null
-  >(null)
   if (settingsAdmitted && settingsMountedServerId !== serverId) {
     setSettingsMountedServerId(serverId)
   }
   const mountSettingsHost = settingsAdmitted || settingsMountedServerId === serverId
+  const handleSettingsFallbackOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) onCloseSettings()
+  }
 
   return <>{serverReadFailed && !currentServer || forumSidebar.sidebar.status === "error" ? (
     <aside className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -627,47 +661,40 @@ function ServerSidebar({
       />
     </aside>
   ) : sidebar()}{mountSettingsHost ? (
-    <Dialog
-      open={settingsAdmitted}
-      onOpenChange={(nextOpen, details) => {
-        if (settingsOpenChangeRef.current) {
-          settingsOpenChangeRef.current(nextOpen, details)
-        } else if (!nextOpen) {
-          onCloseSettings()
-        }
+    <LazyServerSettingsHost
+      key={serverId}
+      loadControl={{
+        active: settingsAdmitted,
+        dismiss: onCloseSettings,
+        fallback: (
+          <ServerSettingsDialogShell
+            open={settingsAdmitted}
+            onOpenChange={handleSettingsFallbackOpenChange}
+          >
+            <SettingsDialogSkeleton
+              onClose={onCloseSettings}
+              label={community_shell_rail_server_settings()}
+            />
+          </ServerSettingsDialogShell>
+        ),
+        wrapStatus: (status) => (
+          <ServerSettingsDialogShell
+            open={settingsAdmitted}
+            onOpenChange={handleSettingsFallbackOpenChange}
+          >
+            {status}
+          </ServerSettingsDialogShell>
+        ),
       }}
-    >
-      <DialogContent
-        data-alook="settings-dialog"
-        className={[
-          "flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0",
-          "sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl",
-        ].join(" ")}
-        showCloseButton={false}
-      >
-        <LazyServerSettingsHost
-          key={serverId}
-          loadControl={{
-            active: settingsAdmitted,
-            dismiss: onCloseSettings,
-            fallback: (
-              <SettingsDialogSkeleton
-                onClose={onCloseSettings}
-                label={community_shell_rail_server_settings()}
-              />
-            ),
-          }}
-          serverId={serverId}
-          currentServer={currentServer}
-          settingsAdmitted={settingsAdmitted}
-          settingsSection={settingsSection}
-          setSettingsSection={setSettingsSection}
-          onCloseSettings={onCloseSettings}
-          ownerDeleteRouteToken={ownerDeleteRouteToken}
-          cancelPendingNavigation={cancelPendingNavigation}
-          dialogOpenChangeRef={settingsOpenChangeRef}
-        />
-      </DialogContent>
-    </Dialog>
+      DialogShell={ServerSettingsDialogShell}
+      serverId={serverId}
+      currentServer={currentServer}
+      settingsAdmitted={settingsAdmitted}
+      settingsSection={settingsSection}
+      setSettingsSection={setSettingsSection}
+      onCloseSettings={onCloseSettings}
+      ownerDeleteRouteToken={ownerDeleteRouteToken}
+      cancelPendingNavigation={cancelPendingNavigation}
+    />
   ) : null}</>
 }
