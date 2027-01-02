@@ -1,12 +1,19 @@
 import { fullResourceBundleFixture, serverResourceFixture, channelResourceFixture } from "@/test/community-resource-fixtures"
 import { useLayoutEffect } from "react"
 import { createElement, type PropsWithChildren } from "react"
-import { QueryClient } from "@tanstack/react-query"
+import { renderToStaticMarkup } from "react-dom/server"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { communityKeys } from "@/lib/query-keys"
 import { channelSchema } from "@/lib/community-db/schema"
+import {
+  commitCommunityChannelRoute,
+  recentCommunityRoutesKey,
+  recordRecentCommunityRoute,
+} from "@/lib/community/navigation/last-community-route"
+import { clearNavigationMemory } from "@/lib/community/navigation/navigation-memory"
 import { channelRefDirectoryQueryFn, useChannelRefDirectory, useCrossServerChannelRefCandidates } from "./use-channel-ref-directory"
 
 const api = vi.hoisted(() => vi.fn())
@@ -27,7 +34,12 @@ function seed(qc: QueryClient, channels = true) {
   qc.setQueryData(communityKeys.communityDbCollection("viewer", "servers"), [serverResourceFixture({ id: "srv", name: "Studio", discriminator: "0001", ownerId: "viewer" })])
   qc.setQueryData(communityKeys.communityDbCollection("viewer", "channels"), channels ? [channelSchema.parse({ ...channelResourceFixture({ id: "ch", serverId: "srv", name: "general" }), muted: false, tags: [], pending: false })] : [])
 }
-beforeEach(() => { api.mockReset() })
+beforeEach(() => {
+  api.mockReset()
+  clearNavigationMemory(recentCommunityRoutesKey("viewer"))
+  clearNavigationMemory(recentCommunityRoutesKey("account-a"))
+  clearNavigationMemory(recentCommunityRoutesKey("account-b"))
+})
 beforeEach(() => () => { act(() => { clients.splice(0).forEach((qc) => qc.clear()) }) })
 describe("native canonical channel directory", () => {
   it("keeps the request lease fetcher callable for a later invalidation", async () => {
@@ -126,5 +138,154 @@ describe("native canonical channel directory", () => {
     await waitFor(() => expect(view.result.current.channelRefCandidateSource).toMatchObject({ loading: false, failed: false }))
     expect(view.result.current.channelRefCandidates).toHaveLength(1)
     view.unmount()
+  })
+
+  it("orders cross-server DM / candidates by recent visits and updates reactively without extra fetches", async () => {
+    const qc = client()
+    const makeChannel = (
+      id: string,
+      serverId: string,
+      name: string,
+      position: number,
+      extra?: { type?: "text" | "forum" | "thread"; parentChannelId?: string },
+    ) => channelSchema.parse({
+      ...channelResourceFixture({ id, serverId, name, position, ...extra }),
+      muted: false,
+      tags: [],
+      pending: false,
+    })
+    qc.setQueryData(communityKeys.communityDbCollection("viewer", "servers"), [
+      serverResourceFixture({ id: "s1", name: "Alpha", discriminator: "1001", ownerId: "viewer" }),
+      serverResourceFixture({ id: "s2", name: "Beta", discriminator: "2002", ownerId: "viewer" }),
+    ])
+    qc.setQueryData(communityKeys.communityDbCollection("viewer", "channels"), [
+      makeChannel("c1", "s1", "general", 0),
+      makeChannel("c2", "s1", "design", 1),
+      makeChannel("c3", "s2", "ops", 0),
+      makeChannel("c4", "s2", "releases", 1),
+    ])
+
+    recordRecentCommunityRoute("viewer", "/c/me/dm_1")
+    recordRecentCommunityRoute("viewer", "/c/channels/s2/c4")
+    recordRecentCommunityRoute("viewer", "/c/me/bots")
+
+    const view = renderHook(() => useCrossServerChannelRefCandidates(), {
+      wrapper: ({ children }) => createElement(CommunityTestProvider, { client: qc }, children),
+    })
+
+    await waitFor(() => expect(view.result.current.channelRefCandidates.map((c) => c.id)).toEqual([
+      "c4",
+      "c3",
+      "c1",
+      "c2",
+    ]))
+    expect(api).not.toHaveBeenCalled()
+
+    act(() => {
+      commitCommunityChannelRoute("viewer", "s1", "c2")
+    })
+    await waitFor(() => expect(view.result.current.channelRefCandidates.map((c) => c.id)).toEqual([
+      "c2",
+      "c4",
+      "c1",
+      "c3",
+    ]))
+    expect(api).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it("credits the parent channel when a user recently visited a child thread or forum post", async () => {
+    const qc = client()
+    const makeChannel = (
+      id: string,
+      serverId: string,
+      name: string,
+      extra?: { type?: "text" | "forum" | "thread"; parentChannelId?: string },
+    ) => channelSchema.parse({
+      ...channelResourceFixture({ id, serverId, name, position: 0, ...extra }),
+      muted: false,
+      tags: [],
+      pending: false,
+    })
+    qc.setQueryData(communityKeys.communityDbCollection("viewer", "servers"), [
+      serverResourceFixture({ id: "s1", name: "Alpha", discriminator: "1001", ownerId: "viewer" }),
+      serverResourceFixture({ id: "s2", name: "Beta", discriminator: "2002", ownerId: "viewer" }),
+    ])
+    qc.setQueryData(communityKeys.communityDbCollection("viewer", "channels"), [
+      makeChannel("c1", "s1", "general"),
+      makeChannel("c2", "s2", "forum-ideas", { type: "forum" }),
+      makeChannel("t1", "s2", "post-1", { type: "thread", parentChannelId: "c2" }),
+    ])
+
+    recordRecentCommunityRoute("viewer", "/c/channels/s1/c1")
+    recordRecentCommunityRoute("viewer", "/c/channels/s2/t1")
+
+    const view = renderHook(() => useCrossServerChannelRefCandidates(), {
+      wrapper: ({ children }) => createElement(CommunityTestProvider, { client: qc }, children),
+    })
+
+    await waitFor(() => expect(view.result.current.channelRefCandidates.map((c) => c.id)).toEqual([
+      "c2",
+      "c1",
+    ]))
+    view.unmount()
+  })
+
+  it("isolates recent-visit ordering per account and handles SSR without a registry", async () => {
+    const qcA = client()
+    const qcB = client()
+    const seedAccount = (qc: QueryClient, accountId: string) => {
+      qc.setQueryData(communityKeys.communityDbCollection(accountId, "servers"), [
+        serverResourceFixture({ id: "s1", name: "Alpha", discriminator: "1001", ownerId: accountId }),
+        serverResourceFixture({ id: "s2", name: "Beta", discriminator: "2002", ownerId: accountId }),
+      ])
+      qc.setQueryData(communityKeys.communityDbCollection(accountId, "channels"), [
+        channelSchema.parse({
+          ...channelResourceFixture({ id: "c1", serverId: "s1", name: "general", position: 0 }),
+          muted: false,
+          tags: [],
+          pending: false,
+        }),
+        channelSchema.parse({
+          ...channelResourceFixture({ id: "c2", serverId: "s2", name: "ops", position: 0 }),
+          muted: false,
+          tags: [],
+          pending: false,
+        }),
+      ])
+    }
+    seedAccount(qcA, "account-a")
+    seedAccount(qcB, "account-b")
+    recordRecentCommunityRoute("account-a", "/c/channels/s2/c2")
+
+    const viewA = renderHook(() => useCrossServerChannelRefCandidates(), {
+      wrapper: ({ children }) => createElement(
+        CommunityTestProvider,
+        { client: qcA, userId: "account-a" },
+        children,
+      ),
+    })
+    const viewB = renderHook(() => useCrossServerChannelRefCandidates(), {
+      wrapper: ({ children }) => createElement(
+        CommunityTestProvider,
+        { client: qcB, userId: "account-b" },
+        children,
+      ),
+    })
+
+    await waitFor(() => expect(viewA.result.current.channelRefCandidates.map((c) => c.id)).toEqual(["c2", "c1"]))
+    await waitFor(() => expect(viewB.result.current.channelRefCandidates.map((c) => c.id)).toEqual(["c1", "c2"]))
+    viewA.unmount()
+    viewB.unmount()
+
+    const ssrClient = client()
+    function SsrProbe() {
+      const { channelRefCandidates } = useCrossServerChannelRefCandidates()
+      return createElement("span", null, String(channelRefCandidates.length))
+    }
+    const html = renderToStaticMarkup(
+      createElement(QueryClientProvider, { client: ssrClient }, createElement(SsrProbe)),
+    )
+    expect(html).toBe("<span>0</span>")
   })
 })
