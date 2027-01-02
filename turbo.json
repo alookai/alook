@@ -898,6 +898,25 @@
       "outputs": [],
       "cache": false
     },
+    "@alook/api#typecheck": {
+      "dependsOn": [
+        "^source"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/src/sdk/src/**"
+      ]
+    },
+    "@alook/api#lint": {
+      "dependsOn": [
+        "^source"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.oxlintrc.ts.json",
+        "$TURBO_ROOT$/src/sdk/src/**"
+      ]
+    },
     "@alook/api#test:runtime": {
       "dependsOn": [
         "^source"
@@ -906,7 +925,8 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/vitest.shared.mts",
         "$TURBO_ROOT$/vitest.config.mts",
-        "$TURBO_ROOT$/src/web/migrations/**"
+        "$TURBO_ROOT$/src/web/migrations/**",
+        "$TURBO_ROOT$/src/sdk/src/**"
       ],
       "outputs": [],
       "cache": false
