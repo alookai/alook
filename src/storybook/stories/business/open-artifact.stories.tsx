@@ -884,6 +884,7 @@ async function assertTocPopoverBoundedAndScrollable() {
 
   vp!.scrollTop = vp!.scrollHeight
   vp!.dispatchEvent(new Event("scroll"))
+  await expect(vp!.scrollTop).toBeGreaterThan(0)
   const items = popover.querySelectorAll<HTMLButtonElement>("li button")
   await expect(items).toHaveLength(18)
   const settledPopRect = popover.getBoundingClientRect()
@@ -963,6 +964,7 @@ export const DocReaderFullscreenTocRailScroll: Story = {
 
     vp!.scrollTop = vp!.scrollHeight
     vp!.dispatchEvent(new Event("scroll"))
+    await expect(vp!.scrollTop).toBeGreaterThan(0)
     const items = nav.querySelectorAll<HTMLButtonElement>("li button")
     await expect(items).toHaveLength(36)
     await expect(items[35]!.getBoundingClientRect().bottom).toBeLessThanOrEqual(

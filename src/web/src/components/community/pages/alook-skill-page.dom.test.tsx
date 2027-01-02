@@ -593,9 +593,12 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
     const typedAssets: bundleApi.PageBundleAssetItem[] = [
       { path: "references/motion.md", size: 640, contentType: "text/markdown" },
       { path: "references/guide.mdx", size: 220, contentType: "text/plain" },
+      { path: "references/csharp.md", size: 64, contentType: "text/markdown" },
+      { path: "references/README.MD", size: 96, contentType: "text/plain" },
       { path: "references/title-only.md", size: 40, contentType: "text/markdown" },
       { path: "references/empty.md", size: 4, contentType: "text/markdown" },
       { path: "notes.txt", size: 120, contentType: "text/plain" },
+      { path: "NOTES.TXT", size: 80, contentType: "text/plain" },
       { path: "empty.txt", size: 3, contentType: "text/plain" },
       { path: "LICENSE", size: 80, contentType: "text/plain" },
       { path: "scripts/collect_prs.py", size: 160, contentType: "text/x-python" },
@@ -623,6 +626,13 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       ".drawer { opacity: 1; }",
       "```",
       "",
+      "```",
+      "plain",
+      "```",
+      "",
+      "```",
+      "```",
+      "",
       "```mermaid",
       "flowchart LR",
       "  A --> B",
@@ -632,9 +642,12 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
     const previewMap: Record<string, string> = {
       "references/motion.md": mdRich,
       "references/guide.mdx": "Plain lead without H1.\n\n- First item",
+      "references/csharp.md": "# C#\n\nBody for C#.",
+      "references/README.MD": "# Title ###\r\nCRLF body line.",
       "references/title-only.md": "# Heading Only",
       "references/empty.md": "   ",
       "notes.txt": "Line one\n\nLine two",
+      "NOTES.TXT": "Uppercase plain text.",
       "empty.txt": "   ",
       LICENSE: "MIT License",
       "scripts/collect_prs.py": "print('ok')",
@@ -706,6 +719,21 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       })
       expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("guide.mdx")
 
+      // 2b. CommonMark 4.2 closing hashes (# C# preserved; # Title ### stripped across CRLF) & uppercase .MD
+      fireEvent.click(within(activeRail).getByRole("button", { name: "csharp.md" }))
+      await waitFor(() => {
+        expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("C#")
+        expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Body for C#.")
+      })
+
+      fireEvent.click(within(activeRail).getByRole("button", { name: "README.MD" }))
+      await waitFor(() => {
+        const upperMd = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(upperMd?.getAttribute("data-preview-kind")).toBe("markdown")
+        expect(upperMd?.textContent).toContain("CRLF body line.")
+      })
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("Title")
+
       // 3. Heading-only .md and whitespace-only .md
       fireEvent.click(within(activeRail).getByRole("button", { name: "title-only.md" }))
       await waitFor(() => {
@@ -724,6 +752,14 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
         const txtPreview = container.querySelector('[data-slot="skill-file-preview"]')
         expect(txtPreview?.getAttribute("data-preview-kind")).toBe("text")
         expect(txtPreview?.textContent).toContain("Line one")
+      })
+      expect(container.querySelector('[data-slot="skill-file-preview"] pre')).toBeNull()
+
+      fireEvent.click(within(activeRail).getByRole("button", { name: "NOTES.TXT" }))
+      await waitFor(() => {
+        const upperTxt = container.querySelector('[data-slot="skill-file-preview"]')
+        expect(upperTxt?.getAttribute("data-preview-kind")).toBe("text")
+        expect(upperTxt?.textContent).toContain("Uppercase plain text.")
       })
       expect(container.querySelector('[data-slot="skill-file-preview"] pre')).toBeNull()
 

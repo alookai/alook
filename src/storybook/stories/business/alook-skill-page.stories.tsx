@@ -627,6 +627,7 @@ export const SharePopoverManyWritersScroll: Story = {
 
     vp!.scrollTop = vp!.scrollHeight
     vp!.dispatchEvent(new Event("scroll"))
+    await expect(vp!.scrollTop).toBeGreaterThan(0)
     const rows = card.querySelectorAll<HTMLElement>('[data-slot="page-share-writer-row"]')
     await expect(rows).toHaveLength(9)
     const lastRect = rows[8]!.getBoundingClientRect()

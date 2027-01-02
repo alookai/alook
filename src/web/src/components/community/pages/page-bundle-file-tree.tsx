@@ -250,7 +250,7 @@ export function PageBundleMobileFileDrawer({
 }
 
 const MARKDOWN_EXTS = new Set(["md", "markdown", "mdx"])
-const LEADING_H1_RE = /^\s*#[ \t]+([^\n#][^\n]*?)[ \t]*#*[ \t]*(?:\n+|$)/
+const LEADING_H1_RE = /^\s*#[ \t]+([^\r\n#][^\r\n]*?)(?:[ \t]+#+)?[ \t]*(?:\r?\n+|$)/
 const CODE_LANG_RE = /language-([^\s]+)/
 const BUNDLE_MD_REMARK_PLUGINS: PluggableList = [remarkGfm]
 const BUNDLE_MD_REHYPE_PLUGINS: PluggableList = [[rehypeSanitize, defaultSchema]]
