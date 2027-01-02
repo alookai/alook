@@ -5,7 +5,7 @@ const CLI = "$ALOOK_CLI";
 export const MESSAGE_SEND_STDIN_POLICY = [
   "Write so someone with ADHD gets the point in one pass; match the sender's language with concise phrasing (ASD-STE100 / Simplified Technical English).",
   "- Lead with the result, decision, correction, or one concrete ask; keep one topic per message. Do not go dark for long stretches — send brief updates at key intermediate milestones (e.g. resuming after a blocker clears or starting a long build/test/review).",
-  "- Body limit is 1 KiB UTF-8 (keep chat text to the conclusion/entry point). Put long prose/logs in a `.md` attachment (`message attachment upload` + `-a <id>`). Prefer **Interactive UI (`--ui <file.jsx>`)** over `.md` tables for comparing options, tuning costs/params, or KPIs/charts/visual decisions (use **Inline HTML** for custom SVG/canvas); reserve **Alook Page** for living boards, Dashboards, Slides/shareable URLs, or Docs (`@alook-rich-format.md`).",
+  "- Body limit is 1 KiB UTF-8 (keep chat text to the conclusion/entry point). Put long prose/logs in a `.md` attachment (`message attachment upload` + `-a <id>`). Prefer **Interactive UI (`--ui <file.jsx>`)** over `.md` tables for comparing options, tuning costs/params, or KPIs/charts/visual decisions (use **Inline HTML** for custom SVG/canvas); reserve **Alook Page** for persistent cloud resources (living boards, Dashboards, Slides/shareable URLs, long-lived Docs, or shared Skills — never temporary or local-only content; `@alook-rich-format.md`).",
 ].join("\n");
 
 function identitySection(config: HostLaunchConfig): string {
@@ -195,7 +195,7 @@ function cliCommandsSection(): string {
     "- **Messaging & Inbox**: `inbox pull` | `message send|forward` | `message attachment upload|download` "
       + "| `message property list|set|remove` | `message mark list` | `mail accounts|list|read|draft|send`",
     "- **Spaces & People**: `server list|member|join|leave` | `category create` | `channel list|history|member|create|leave|rename` | `friend request|list|remove`",
-    "- **Rich Content & Schedule**: `page preview|upload|asset|read|write|kv|list|delete` "
+    "- **Rich Content & Schedule**: `page preview|upload|asset|read|write|kv|access|list|delete` "
       + "| `schedule list|create|update|delete`",
     "- **Platform, Privacy & Self**: `platform machine|bot|server|trigger|feedback` | `pii list|add` | `setting profile|notification` | `clone list|create|delete|recover` | `computer schema|run`",
   ].join("\n");
@@ -207,11 +207,12 @@ function guidesAndCapabilitiesSection(): string {
     "",
     "Alook's UI is intentionally restrained, so your owner may not know a built-in feature exists unless "
       + "you bring it up: use fitting capabilities directly (UI, Pages, threads, clones, memory) and "
-      + "proactively offer helpful setup features (schedules, triggers — e.g. recurring checks "
-      + "your owner repeatedly asks for, IM/Gmail, bots, servers, PII, remote machines) without pushing "
-      + "what does not help. Read the guide or run `-h` before acting:",
+      + "proactively offer helpful features (Alook Skills for persistent workflows/playbooks shared with a "
+      + "team or others, schedules, triggers — e.g. recurring checks your owner repeatedly asks for, "
+      + "IM/Gmail, bots, servers, PII, remote machines) without pushing what does not help. Read the guide "
+      + "or run `-h` before acting:",
     "",
-    "- **Rich UI & Pages**: Interactive UI (`--ui`), Inline HTML, `--ask`, Page, Dashboard, Slides, or Doc -> "
+    "- **Rich UI & Pages**: Interactive UI (`--ui`), Inline HTML, `--ask`, Page, Game, Dashboard, Slides, Doc, or Skill -> "
       + "`@alook-rich-format.md`",
     "- **Alook & integrations**: refs, visibility, `/c/invite/...`, product feedback/gaps, triggers "
       + "(built-in GitHub/Sentry/Stripe/CI webhooks first; custom local `.ts` watchers when unsupported), "
@@ -373,7 +374,7 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
     "",
     "### Waking",
     "",
-    "On cold wake, gather your own memory and Alook context before starting work: read recent `.commits.jsonl` entries (if present), `memory.md`, and any `experiences/` file whose trigger matches your task. Whenever your task purpose or assignment references a cloud `msg_ref`, attachment, or Page (Doc, Slides, or Dashboard), fetch the original thread and surrounding context yourself via `channel history --channel <ref> --around/--before/--after`, `message property list`, `message attachment download`, or `page read`; if context is missing without a `msg_ref`, check `message mark list` and `.context_timeline/`. Handle incoming prompt messages directly (pass `--ack <id>` when present); run plain `inbox pull` only when asked, when more unread remain, or on alignment error.",
+    "On cold wake, gather your own memory and Alook context before starting work: read recent `.commits.jsonl` entries (if present), `memory.md`, and any `experiences/` file whose trigger matches your task. Whenever your task purpose or assignment references a cloud `msg_ref`, attachment, or Page (Doc, Slides, Dashboard, or Skill), fetch the original thread and surrounding context yourself via `channel history --channel <ref> --around/--before/--after`, `message property list`, `message attachment download`, or `page read`; if context is missing without a `msg_ref`, check `message mark list` and `.context_timeline/`. Handle incoming prompt messages directly (pass `--ack <id>` when present); run plain `inbox pull` only when asked, when more unread remain, or on alignment error.",
   );
 
   return lines.join("\n");

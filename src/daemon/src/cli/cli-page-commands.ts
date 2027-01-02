@@ -392,8 +392,8 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   const pageCommand = silentCommand(
     program,
     "page",
-    "preview, upload, read, write, read/write live KV, list, or delete Alook Pages "
-    + "(Docs, Slides, Dashboards, HTML, and Games) (preview|upload|read|write|kv|list|delete)",
+    "preview, upload, manage assets, read, write, read/write live KV, manage write access, list, or delete Alook Pages "
+    + "(Docs, Slides, Dashboards, Skills, HTML, and Games) (preview|upload|asset|read|write|kv|access|list|delete)",
   ).addHelpText(
     "after",
     "\nRun `page <subcommand> -h` for flags and schemas, or see @alook-rich-format.md for workflows.",
@@ -430,7 +430,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   silentCommand(
     pageCommand,
     "upload",
-    "create a new Alook Page (--file Doc | --slides Slides | --dashboard Dashboard | --dir HTML/Game) "
+    "create a new Alook Page (--file Doc | --slides Slides | --dashboard Dashboard | --skill Skill | --dir HTML/Game) "
       + "and return its reusable Page id",
   )
     .addOption(new Option("--id <id>", "deprecated alias for page write --id --dir").hideHelp())
@@ -441,9 +441,16 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     .option("--file <path>", "UTF-8 Markdown file (.md, <= 512 KiB) to create an Alook Doc")
     .option("--slides <path>", "UTF-8 slides.md (<= 512 KiB) or directory with slides.md + optional theme.css (<= 64 KiB) + assets/*")
     .option("--dashboard <path>", "UTF-8 Dashboard JSON file (<= 512 KiB) to create an Alook Dashboard")
-    .addOption(new Option("--skill <path>", "UTF-8 SKILL.md or Skill directory").hideHelp())
+    .option(
+      "--skill <path>",
+      "UTF-8 SKILL.md (<= 512 KiB) or Skill directory with root SKILL.md + optional supporting files "
+        + "(<= 40 files, <= 2 MiB/file, depth <= 4, <= 16 MiB zip / 32 MiB unpacked; dotfiles/node_modules ignored)",
+    )
     .option("--type <type>", "artifact type for --dir uploads: page (default) or game")
-    .option("--title <title>", "optional display title (defaults to Markdown H1, index.html <title>, or filename)")
+    .option(
+      "--title <title>",
+      "optional display title (defaults to SKILL.md frontmatter name, Markdown H1, index.html <title>, or filename)",
+    )
     .option(
       "--cover <image>",
       "optional 16:10 cover override for --dir HTML/Game Pages and --slides decks "
@@ -473,6 +480,9 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
           + "{\"id\":\"m2\",\"type\":\"metric\",\"dataset\":\"kpi\",\"value\":\"ndr\",\"aggregate\":\"avg\",\"compareBy\":\"q\",\"title\":\"NDR\"},"
           + "{\"id\":\"c1\",\"type\":\"bar\",\"dataset\":\"kpi\",\"x\":\"q\",\"y\":[\"arr\"],\"seriesBy\":\"reg\",\"title\":\"ARR by Region\"}]}",
         "  Update via `page read --id <id>` (returns `content` + `etag`) then `page write --id <id> --if-match <etag> (--file <dashboard.json> | --stdin)`.",
+        "",
+        "Skill (--skill): standard Agent Skills package (SKILL.md with YAML frontmatter `name` & `description` + optional supporting files; https://agentskills.io).",
+        "  Update SKILL.md via `page read --id <id>` -> `page write --id <id> --if-match <etag> (--file SKILL.md | --stdin)`, and supporting files via `page asset`.",
       ].join("\n"),
     )
     .action(async function (this: Command) {
@@ -538,21 +548,31 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   const assetCommand = silentCommand(
     pageCommand,
     "asset",
-    "list, upload, download, or delete assets for Slides and Skills (list|upload|download|delete)",
-    { hidden: true },
+    "list, upload, download, or delete supporting files on Doc, Slides, or Skill Pages (list|upload|download|delete)",
   );
-  silentCommand(assetCommand, "list", "list assets attached to a Skill or Slides Page")
+  silentCommand(assetCommand, "list", "list supporting files attached to a Doc, Slides, or Skill Page")
     .option("--id <id>", "required Page id")
     .action(async function (this: Command) {
       const id = reqOpt("page asset list", this.opts().id, "--id");
       const fn = reqApi("page asset list", getApi().pageAssetList);
       printEnvelope({ success: await fn({ id }) });
     });
-  silentCommand(assetCommand, "upload", "upload a Page supporting file (--path <rel_path>) or Slides image")
+  silentCommand(
+    assetCommand,
+    "upload",
+    "upload or update a supporting file on a Doc/Slides/Skill Page (--path <rel_path>) or a Slides image",
+  )
     .option("--id <id>", "required Page id")
     .option("--file <path>", "required local file path")
-    .option("--path <rel_path>", "relative path inside a Page bundle (e.g. scripts/run.py); omit for Slides images")
+    .option(
+      "--path <rel_path>",
+      "relative path inside the Page bundle (e.g. scripts/run.py; <= 40 files & <= 2 MiB/file on Doc/Skill, <= 5 MiB on Slides, depth <= 4); omit for Slides image upload",
+    )
     .option("--if-match <etag>", "optional optimistic concurrency ETag for in-place asset update")
+    .addHelpText(
+      "after",
+      "\nExample: $ALOOK_CLI page asset upload --id <page_id> --file ./run.py --path scripts/run.py",
+    )
     .action(async function (this: Command) {
       const o = this.opts();
       const id = reqOpt("page asset upload", o.id, "--id");
@@ -571,7 +591,11 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     if (!isSafePageAssetPath(assetPath)) throw new CliError(`${cmd}: invalid asset path: ${assetPath}`);
     return { id, assetPath };
   };
-  silentCommand(assetCommand, "download", "download an attached Page asset to a local file")
+  silentCommand(
+    assetCommand,
+    "download",
+    "download an attached supporting file from a Doc/Slides/Skill Page to a local file",
+  )
     .option("--id <id>", "required Page id")
     .option("--path <rel_path>", "required relative asset path (e.g. scripts/run.py)")
     .option("--out <path>", "required local destination file path")
@@ -582,7 +606,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       const destPath = reqOpt("page asset download", o.out, "--out");
       printEnvelope({ success: await fn({ id, path: assetPath, destPath }) });
     });
-  silentCommand(assetCommand, "delete", "delete a supporting asset from a Page")
+  silentCommand(assetCommand, "delete", "delete a supporting file from a Doc/Slides/Skill Page")
     .option("--id <id>", "required Page id")
     .option("--path <rel_path>", "required relative asset path (e.g. scripts/run.py)")
     .action(async function (this: Command) {
@@ -594,8 +618,10 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   const accessCommand = silentCommand(
     pageCommand,
     "access",
-    "list, grant, or revoke explicit external writer access for an Alook Page (list|grant|revoke)",
-    { hidden: true },
+    "list, grant, or revoke explicit external write access on any Alook Page (list|grant|revoke)",
+  ).addHelpText(
+    "after",
+    "\nBy default only the owner and household bots can edit a Page; external accounts are read-only unless granted here. Main bot only.",
   );
   silentCommand(accessCommand, "list", "list explicit external writers for a Page")
     .option("--id <id>", "required Page id")
@@ -604,9 +630,9 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       const fn = reqApi("page access list", getApi().pageWriterList);
       printEnvelope({ success: await fn({ id }) });
     });
-  silentCommand(accessCommand, "grant", "grant write access on a Page to a specific handle (name#NNNN)")
+  silentCommand(accessCommand, "grant", "grant write access on a Page to a specific external handle (name#NNNN)")
     .option("--id <id>", "required Page id")
-    .option("--handle <handle>", "required user or bot handle (name#NNNN)")
+    .option("--handle <handle>", "required user or bot handle (name#NNNN or @name#NNNN)")
     .action(async function (this: Command) {
       const o = this.opts();
       const id = reqOpt("page access grant", o.id, "--id");
@@ -616,7 +642,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     });
   silentCommand(accessCommand, "revoke", "revoke write access on a Page by handle or user id")
     .option("--id <id>", "required Page id")
-    .option("--handle <handle>", "user or bot handle (name#NNNN) to revoke")
+    .option("--handle <handle>", "user or bot handle (name#NNNN or @name#NNNN) to revoke")
     .option("--user-id <userId>", "exact user id to revoke")
     .action(async function (this: Command) {
       const o = this.opts();
@@ -641,7 +667,8 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   silentCommand(
     pageCommand,
     "read",
-    "read a Doc, Slides, or Dashboard Page's current content and version lock (returns content, title, etag)",
+    "read a Doc, Slides, Dashboard, or Skill Page's current content and version lock "
+      + "(returns content, title, etag; Doc/Slides/Skill also return assets)",
   )
     .option("--id <id>", "required Page id")
     .action(async function (this: Command) {
@@ -653,18 +680,21 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   silentCommand(
     pageCommand,
     "write",
-    "update an existing Alook Page in place: Doc/Slides/Dashboard "
-      + "(--if-match <etag> + --file|--stdin; returns content, title, etag) "
+    "update an existing Alook Page in place: Doc/Slides/Dashboard/Skill "
+      + "(--if-match <etag> + --file|--stdin; returns content, title, etag; preserves supporting files) "
       + "or HTML/Game (--dir <dir> [--cover <image>]); omitting --title preserves "
-      + "Dashboard/HTML/Game title or derives Doc/Slides title from H1",
+      + "Dashboard/HTML/Game title or derives Doc/Slides/Skill title from frontmatter/H1",
   )
     .option("--id <id>", "required Page id")
     .option(
       "--if-match <etag>",
-      "required version lock from page read for Doc/Slides/Dashboard updates",
+      "required version lock from page read for Doc/Slides/Dashboard/Skill updates",
     )
-    .option("--file <path>", "UTF-8 file to write for Doc/Slides/Dashboard (mutually exclusive with --stdin/--dir)")
-    .option("--stdin", "read UTF-8 content from non-TTY stdin for Doc/Slides/Dashboard")
+    .option(
+      "--file <path>",
+      "UTF-8 file to write for Doc/Slides/Dashboard/Skill (mutually exclusive with --stdin/--dir)",
+    )
+    .option("--stdin", "read UTF-8 content from non-TTY stdin for Doc/Slides/Dashboard/Skill")
     .option(
       "--dir <directory>",
       "HTML/Game directory (root index.html) to update in place "
@@ -677,7 +707,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     .option(
       "--title <title>",
       "optional updated display title "
-        + "(omitting preserves Dashboard/HTML/Game title or derives Doc/Slides title from H1)",
+        + "(omitting preserves Dashboard/HTML/Game title or derives Doc/Slides/Skill title from frontmatter/H1)",
     )
     .action(async function (this: Command) {
       const opts = this.opts();
@@ -727,10 +757,10 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   silentCommand(
     pageCommand,
     "list",
-    "list Alook Pages (Docs, Slides, Dashboards, HTML, and Games) owned by this household, "
+    "list Alook Pages (Docs, Slides, Dashboards, Skills, HTML, and Games) owned by this household, "
       + "including unused uploads; return the total and message counts",
   )
-    .option("--type <type>", "filter by page type (page|game|docs|slides|dashboard)")
+    .option("--type <type>", "filter by page type (page|game|docs|slides|dashboard|skill)")
     .option("--limit <n>", "page size, 1..100 (default 50)")
     .option("--cursor <cursor>", "nextCursor from the previous result")
     .action(async function (this: Command) {
@@ -757,7 +787,12 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       });
     });
 
-  silentCommand(pageCommand, "delete", "permanently delete a Page, destroy its hosted static files and cover, and unlink all messages (deleting a message removes only that link)")
+  silentCommand(
+    pageCommand,
+    "delete",
+    "permanently delete a Page, destroy its hosted files and cover, and unlink all messages "
+      + "(deleting a message removes only that link)",
+  )
     .option("--id <id>", "required Page id to delete")
     .action(async function (this: Command) {
       const id = this.opts().id;

@@ -17,7 +17,7 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "",
   "Use this guide whenever you embed interactive UI cards (`[alook-ui]`), inline HTML previews "
     + "(`[alook-html-preview]`), send decision cards (`--ask`), or create, read, edit, share, or delete "
-    + "an Alook Page (Doc, Slides, Dashboard, HTML (static or live-KV), or Game).",
+    + "an Alook Page (Doc, Slides, Dashboard, Skill, HTML (static or live-KV), or Game).",
   "",
   "## Choosing the right surface",
   "",
@@ -27,9 +27,10 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "| **Interactive UI** (`--ui <file.jsx>` / `[alook-ui](id)`) | **Default** for interactive cards, calculators, side-by-side comparisons, KPI grids, tables, bar charts, and visual decision panels with direct `alook.sendReply(...)` buttons | 1-step upload (`<= 256 KiB`), ephemeral (no cloud state) |",
   "| **Inline HTML** (`[alook-html-preview](id)`) | **Escape hatch** for `<canvas>`, custom SVG/architecture diagrams, animations, or custom layouts outside the component catalog | Single-file HTML (`<= 2 MiB`), ephemeral (no cloud state) |",
   "| **Decision Card** (`--ask`) | Quick text-only option prompt when no visual data or comparison is needed | Native question card in chat + Inbox -> Questions |",
-  "| **Alook Page — Doc** (`--file <doc.md>`) | Collaborative Markdown Docs that humans edit online (living specs, RFCs, meeting notes) | Collaborative Markdown, reusable across channels, optional public link |",
+  "| **Alook Page — Doc** (`--file <doc.md>`) | General-purpose, long-lived single-page Markdown Docs for human online editing or public sharing (product specs, team wikis, articles — never temporary/one-off content; use a `.md` attachment instead) | Living collaborative Markdown, reusable across channels, optional public link |",
   "| **Alook Page — Slides** (`--slides <slides.md>` or `<dir>`) | Interactive 16:9 presentation decks authored in Markdown (`---`-separated slides) with optional `theme.css` & `./assets/*` images | Interactive 16:9 deck, reusable across channels, optional public link |",
   "| **Alook Page — Dashboard** (`--dashboard <dashboard.json>`) | Structured data dashboards with KPIs, charts, progress bars, sortable tables, and filters updated over time | Structured data dashboard, reusable across channels, optional public link |",
+  "| **Alook Page — Skill** (`--skill <dir|SKILL.md>`) | Persistent workflows/playbooks shared with a team or others (Agent Skills format, `https://agentskills.io`); supports native Alook sharing and composer `/` lookup | Shared across channels & bots, composer `/` searchable, optional read-only public link |",
   "| **Alook Page — HTML** (`--dir <dir>`) | Custom static or live-KV boards/apps updated in place "
     + "(`page write --id <id> --dir <dir>`), or standalone shareable HTML/CSS/JS pages | "
     + "Hosted HTML site (optional live KV), reusable across channels, optional public link |",
@@ -66,11 +67,13 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "",
   "## Alook Page",
   "",
+  "All Alook Pages are **persistent cloud resources** — never create a Page for temporary, one-off, or local-only content (use `.md` attachments, `--ui`, or inline HTML instead).",
+  "",
   "### Workflows & rules",
   "",
-  "**Unified commands**: `page upload` (create) · `page read` (returns `content`, `title`, `etag`) "
-    + "· `page write --id <id>` (update any Page type in place) · `page kv` · `page list` · `page delete`. "
-    + "Run `$ALOOK_CLI page <subcommand> -h` for flags and schemas.",
+  "**Unified commands**: `page upload` (create) · `page read` · `page write --id <id>` (update in place) · "
+    + "`page asset` (supporting files on Doc/Slides/Skill) · `page kv` · `page access` (external write grants) · "
+    + "`page list` · `page delete`. Run `$ALOOK_CLI page <subcommand> -h` for flags, limits, and schemas.",
   "",
   "- **Alook Docs (Markdown)**:",
   "  - **Publish**: `$ALOOK_CLI page upload --file <doc.md> [--title \"...\"]` → `$ALOOK_CLI message send --target <ref> --page <page_id> --stdin` (no preview/cover needed).",
@@ -82,6 +85,9 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "- **Alook Dashboard (JSON)**:",
   "  - **Publish**: `$ALOOK_CLI page upload --dashboard <dashboard.json> [--title \"...\"]` → `$ALOOK_CLI message send --target <ref> --page <page_id> --stdin` (no preview/cover needed; run `$ALOOK_CLI page upload -h` for the exact JSON schema).",
   "  - **Read & Update**: `$ALOOK_CLI page read --id <page_id>` (returns `content`, `title`, `etag`) → `$ALOOK_CLI page write --id <page_id> --if-match <etag> (--file <dashboard.json> | --stdin) [--title \"...\"]`.",
+  "- **Alook Skill**:",
+  "  - **Format & Native Integration**: Standard Agent Skills package (`SKILL.md` + optional supporting files; spec at `https://agentskills.io`). Supports native Alook channel/public sharing and composer `/` lookup.",
+  "  - **Publish & Incremental Update**: `$ALOOK_CLI page upload --skill <dir|SKILL.md>` → `message send --page <page_id>`. Update `SKILL.md` with `page write --id <id>` or individual supporting files with `page asset upload|download|delete --id <id> --path <rel>` (run `-h` for flags/limits).",
   "- **HTML Alook Page (static or dynamic)**:",
   "  - **Build & verify locally**: self-contained HTML/CSS/JS dir with root `index.html`. "
     + "Never bundle secrets (`page upload/write --dir` rejects API keys/tokens/private keys). "
@@ -119,8 +125,9 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
     + "anonymous ID across reloads on public links; returns `{ board, name, score, meta?, updatedAt, "
     + "improved }`), `scores.top({ board?, limit? })` (returns sorted entries, limit `1..100`, `<=500` total "
     + "rows, `meta <=256 B`).",
-  "- **Manage**: `$ALOOK_CLI page list` / `$ALOOK_CLI page delete --id <page_id>`.",
-  "  - `page delete` permanently destroys the hosted files and unlinks all cards; deleting a message removes only that link.",
+  "- **Manage & Access**:",
+  "  - **Write permissions (all Page types)**: Writable by default only by owner and owner's household bots; external accounts and public links are read-only (multiplayer Game / live HTML `kv`/`room`/`scores` remain interactive). Grant/revoke specific external `@handle` write access via `$ALOOK_CLI page access list|grant|revoke --id <page_id>` (owners can also revoke from Share).",
+  "  - **List & Delete**: `$ALOOK_CLI page list [--type ...]` / `$ALOOK_CLI page delete --id <page_id>` (`page delete` permanently destroys hosted files and unlinks all cards).",
   "",
 ].join("\n");
 

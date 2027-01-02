@@ -178,18 +178,51 @@ describe("CLI page kv commands", () => {
     }
   });
 
-  it("renders self-consistent help for page and page kv subcommands", async () => {
+  it("renders self-consistent help for page and page subcommands (upload, asset, access, read, write, list, kv)", async () => {
     for (const [argv, snippets] of [
       [
         ["page", "-h"],
-        ["read/write live KV", "(preview|upload|read|write|kv|list|delete)", "--dashboard", "@alook-rich-format.md"],
+        [
+          "read/write live KV",
+          "(preview|upload|asset|read|write|kv|access|list|delete)",
+          "Skills",
+          "--dashboard",
+          "--skill",
+          "asset",
+          "access",
+          "@alook-rich-format.md",
+        ],
       ],
-      [["page", "upload", "-h"], ["--dashboard", "Dashboard JSON", "no 8/9", "percent uses points", "compareBy", "seriesBy pivots y[0]", "Example:", "--stdin"]],
-      [["page", "read", "-h"], ["returns content, title, etag"]],
+      [
+        ["page", "upload", "-h"],
+        [
+          "--dashboard",
+          "--skill",
+          "SKILL.md",
+          "https://agentskills.io",
+          "Dashboard JSON",
+          "no 8/9",
+          "percent uses points",
+          "compareBy",
+          "seriesBy pivots y[0]",
+          "Example:",
+          "--stdin",
+        ],
+      ],
+      [["page", "asset", "-h"], ["list", "upload", "download", "delete", "Doc, Slides, or Skill"]],
+      [
+        ["page", "asset", "upload", "-h"],
+        ["--id", "--file", "--path", "--if-match", "Example: $ALOOK_CLI page asset upload"],
+      ],
+      [["page", "access", "-h"], ["list", "grant", "revoke", "Main bot only"]],
+      [["page", "access", "grant", "-h"], ["--id", "--handle", "@name#NNNN"]],
+      [["page", "access", "revoke", "-h"], ["--id", "--handle", "--user-id"]],
+      [["page", "read", "-h"], ["Skill", "returns content, title, etag", "assets"]],
       [
         ["page", "write", "-h"],
-        ["--dir", "--if-match", "returns content, title, etag", "preserves Dashboard/HTML/Game title"],
+        ["--dir", "--if-match", "Skill", "returns content, title, etag", "preserves Dashboard/HTML/Game title"],
       ],
+      [["page", "list", "-h"], ["Skills", "page|game|docs|slides|dashboard|skill"]],
       [["page", "kv", "-h"], ["window.alook.kv", "never wake bots", "get", "set", "inc", "del"]],
       [["page", "kv", "get", "-h"], ["--id", "--key", '"entries"']],
       [
@@ -203,15 +236,11 @@ describe("CLI page kv commands", () => {
       await main([...argv]);
       const help = cap.text();
       const normalized = help.replace(/\s+/g, " ");
-      for (const s of snippets) expect(normalized).toContain(s);
-      if (argv.length === 2 && argv[1] === "-h") {
-        expect(normalized).not.toContain("Skills");
-        expect(normalized).not.toContain("asset ");
-      }
+      for (const s of snippets) expect(normalized, `${argv.join(" ")} missing ${s}`).toContain(s);
       if (argv[1] === "upload") {
-        const optionsSection = help.split("Options:")[1]?.split("Dashboard JSON")[0] ?? "";
+        const optionsSection = help.split("Options:")[1]?.split("\nDashboard JSON")[0] ?? "";
         expect(optionsSection).not.toContain("--id <id>");
-        expect(optionsSection).not.toContain("--skill");
+        expect(optionsSection).toContain("--skill <path>");
         const exampleMatch = help.match(/Example:\n\s+(\{[^\n]+\})/);
         expect(exampleMatch).not.toBeNull();
         expect(parseDashboardContent(exampleMatch![1]!).ok).toBe(true);
