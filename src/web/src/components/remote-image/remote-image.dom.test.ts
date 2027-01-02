@@ -746,6 +746,46 @@ it("defaults decoding to async on RemoteContentImage and RemoteIdentityImage", (
   identityView.unmount()
 })
 
+it("sets sync decoding and eager loading on byte-backed share-card images without overriding live defaults", () => {
+  const avatarDataUrl = "data:image/png;base64,iVBORw0KGgo="
+  const markdownDataUrl = "data:image/png;base64,AQID"
+  const resolved = new Map<string, string | null>([
+    ["identity:/avatar/share.png", avatarDataUrl],
+    ["content:/markdown/share.png", markdownDataUrl],
+  ])
+
+  const identityView = renderCommunity(React.createElement(
+    ShareImageResolvedAssetsContext,
+    { value: resolved },
+    React.createElement(RemoteIdentityImage, {
+      src: "/avatar/share.png",
+      alt: "Share Avatar",
+      profilePhoto: true,
+    }),
+  ))
+  const identityImg = identityView.container.querySelector<HTMLImageElement>('img[data-share-byte-backed="true"]')!
+  expect(identityImg).toBeTruthy()
+  expect(identityImg).toHaveAttribute("decoding", "sync")
+  expect(identityImg).toHaveAttribute("loading", "eager")
+  identityView.unmount()
+
+  const markdownView = renderCommunity(React.createElement(
+    ShareImageResolvedAssetsContext,
+    { value: resolved },
+    React.createElement(RemoteMarkdownImage, {
+      src: "/markdown/share.png",
+      alt: "Share Diagram",
+      decoding: "async",
+      loading: "lazy",
+    }),
+  ))
+  const markdownImg = markdownView.container.querySelector<HTMLImageElement>('img[data-share-byte-backed="true"]')!
+  expect(markdownImg).toBeTruthy()
+  expect(markdownImg).toHaveAttribute("decoding", "sync")
+  expect(markdownImg).toHaveAttribute("loading", "eager")
+  markdownView.unmount()
+})
+
 it("keeps the same ready img DOM node mounted when toggling onActivate (selection mode)", async () => {
   const onActivate = vi.fn()
   const rendered = renderCommunity(React.createElement(RemoteContentImage, {

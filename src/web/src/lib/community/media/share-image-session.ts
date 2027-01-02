@@ -4,7 +4,12 @@ import { renderFaceSvg } from "@/lib/avatar/face"
 import { webInternalTransport } from "@/lib/alook-sdk"
 import { BRAND_CJK_FONT_FAMILY, matchesUnicodeRange } from "@/lib/brand-cjk-font"
 import { resolveCachedBaseFontCss, resolveCachedWoff2DataUrl } from "./share-image-font-cache"
-import { rasterizeWebKitSingleSvg } from "./share-image-webkit-raster"
+import {
+  createShareRasterizeOptions,
+  isWebKitShareBrowser, throwIfAborted,
+  rasterizeWebKitSingleSvg,
+  setSyncShareImageDecoding,
+} from "./share-image-webkit-raster"
 import { syncShareStickerFrame } from "./share-sticker-frame"
 const SHARE_IMAGE_ASSET_TIMEOUT_MS = 15_000
 const SHARE_IMAGE_RENDER_TIMEOUT_MS = 15_000
@@ -143,10 +148,6 @@ type ShareImageAssetBudget = {
 
 function abortError(): DOMException {
   return new DOMException("Share image aborted", "AbortError")
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw abortError()
 }
 
 function nextPaint(): Promise<void> {
@@ -977,6 +978,7 @@ function installImageBytes(image: HTMLImageElement, dataUrl: string): void {
   image.removeAttribute("srcset")
   image.removeAttribute("crossorigin")
   image.removeAttribute("loading")
+  setSyncShareImageDecoding(image)
   image.style.opacity = "1"
   image.dataset.shareByteBacked = "true"
   image.dataset.remoteImageState = "ready"
@@ -1320,8 +1322,7 @@ export async function capturePreparedShareImage(
       const frozen = freezeTree(card)
       throwIfAborted(signal)
       const isSticker = card.hasAttribute("data-share-sticker")
-      const isWebKit = /AppleWebKit/.test(navigator.userAgent)
-        && !/Chrome|Chromium|Android|Edg\/|OPR\//.test(navigator.userAgent)
+      const isWebKit = isWebKitShareBrowser(navigator.userAgent)
       const backgroundColor = isSticker
         ? null
         : getComputedStyle(card).getPropertyValue("--card").trim() || null
@@ -1336,15 +1337,14 @@ export async function capturePreparedShareImage(
           fontEmbedCSS, timeoutMs, maxBytes: options.maxBytes, signal,
         })
       }
-      const buildOptions = (scale: number): ModernScreenshotOptions => ({
+      const buildOptions = (scale: number) => createShareRasterizeOptions({
         width: frozen.width,
         height: frozen.height,
         scale,
         backgroundColor,
-        font: { cssText: fontEmbedCSS },
-        fetch: { bypassingCache: false },
-        timeout: timeoutMs,
-        ...(isWebKit ? { features: { fixSvgXmlDecode: false } } : {}),
+        fontEmbedCSS,
+        timeoutMs,
+        isWebKit,
       })
       let warmed = false
       let lastBlob: Blob | null = null

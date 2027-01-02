@@ -229,6 +229,7 @@ export const ShareCard = memo(function ShareCard({
                                       width={attachment.width}
                                       height={attachment.height}
                                       loading="eager"
+                                      decoding="sync"
                                       className="block size-full object-cover"
                                     />
                                     {showOverflow && (
@@ -254,6 +255,7 @@ export const ShareCard = memo(function ShareCard({
                                     width={attachment.width}
                                     height={attachment.height}
                                     loading="eager"
+                                    decoding="sync"
                                     className="block h-auto max-h-75 w-auto max-w-full rounded-lg object-contain"
                                     style={{ aspectRatio: attachmentAspectRatio(attachment.width, attachment.height) }}
                                   />
