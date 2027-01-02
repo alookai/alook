@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 75 published slugs exactly once", () => {
+  it("covers all 76 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(75);
-    expect(new Set(slugs).size).toBe(75);
+    expect(slugs).toHaveLength(76);
+    expect(new Set(slugs).size).toBe(76);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -67,6 +67,7 @@ describe("blogTopics", () => {
         "multi-agent-workflow-patterns",
 
         "paperclip-alternatives",
+        "multica-alternatives",
         "grok-bot-alternatives",
         "grok-bot-group-chat-removed-alternatives",
         "grok-build-alternatives",
@@ -198,6 +199,8 @@ describe("blogTopics", () => {
 
       "paperclip-alternatives":
         "Choose a Paperclip alternative for direct agent work, coding review, reusable research, or shared team conversations",
+      "multica-alternatives":
+        "Compare 6 Multica alternatives by workflow, license, local CLIs, and 8-person cost",
       "grok-bot-alternatives":
         "Compare local, open-source, and team-ready Grok Bot alternatives by runtime control and monthly cost",
       "grok-bot-group-chat-removed-alternatives":
@@ -316,6 +319,7 @@ describe("topic discovery", () => {
       "multi-agent-workflow-patterns",
 
       "paperclip-alternatives",
+      "multica-alternatives",
       "grok-bot-alternatives",
       "grok-bot-group-chat-removed-alternatives",
       "grok-build-alternatives",
