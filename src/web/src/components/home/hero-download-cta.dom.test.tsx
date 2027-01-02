@@ -545,4 +545,35 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     )
     expect(cta).toHaveAttribute("href", "/download?ref=multiplayer_ai_host")
   })
+
+  it("keeps Blog download CTAs unlocalized under non-English cookies while localizing main-zone CTAs", () => {
+    mocks.downloadEnvironment = { platform: "unknown", architecture: "unknown" }
+    setLocale("zh-CN", { reload: false })
+    try {
+      render(
+        <div>
+          <HeroDownloadCta
+            zone="blog"
+            surface="blog_sidebar"
+            downloadRef="blog"
+            testId="blog-download-cta"
+          />
+          <HeroDownloadCta
+            zone="main"
+            surface="hero"
+            downloadRef="multiplayer_ai_host"
+            testId="main-download-cta"
+          />
+        </div>,
+      )
+
+      expect(screen.getByTestId("blog-download-cta")).toHaveAttribute("href", "/download?ref=blog")
+      expect(screen.getByTestId("main-download-cta")).toHaveAttribute(
+        "href",
+        "/zh-cn/download?ref=multiplayer_ai_host",
+      )
+    } finally {
+      setLocale("en", { reload: false })
+    }
+  })
 })

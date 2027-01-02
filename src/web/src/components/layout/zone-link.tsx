@@ -3,6 +3,7 @@ import { getLocale } from "#paraglide/runtime";
 import {
   isCrossLocaleNavigation,
   localizePublicPath,
+  toPublicLocale,
   type PublicLocale,
 } from "@/lib/i18n/public-routes";
 
@@ -20,11 +21,7 @@ export function isCrossZoneNavigation(href: string, zone: PublicZone): boolean {
 }
 
 function resolveMainZoneLocale(explicitLocale?: PublicLocale): PublicLocale {
-  if (explicitLocale) return explicitLocale;
-  const active = getLocale();
-  return active === "zh-CN" || active === "zh-TW" || active === "ja" || active === "ko"
-    ? active
-    : "en";
+  return explicitLocale ?? toPublicLocale(getLocale());
 }
 
 export function ZoneLink({

@@ -2,8 +2,17 @@ export type PublicLocale = "en" | "zh-CN" | "zh-TW" | "ja" | "ko"
 
 export const PUBLIC_LOCALES = ["en", "zh-CN", "zh-TW", "ja", "ko"] as const
 export const LOCALIZED_PUBLIC_LOCALES = ["zh-CN", "zh-TW", "ja", "ko"] as const
+export type LocalizedPublicLocale = (typeof LOCALIZED_PUBLIC_LOCALES)[number]
 export const LOCALE_URL_SEGMENTS = ["zh-cn", "zh-tw", "ja", "ko"] as const
 export type LocalizedUrlSegment = (typeof LOCALE_URL_SEGMENTS)[number]
+
+export function isLocalizedPublicLocale(locale: string): locale is LocalizedPublicLocale {
+  return locale === "zh-CN" || locale === "zh-TW" || locale === "ja" || locale === "ko"
+}
+
+export function toPublicLocale(locale: string): PublicLocale {
+  return isLocalizedPublicLocale(locale) ? locale : "en"
+}
 
 export const WAVE1_CAMPAIGN_PILLAR_SLUGS = [
   "multiplayer-ai",
@@ -122,8 +131,6 @@ export interface StrippedLocalePath {
   locale: PublicLocale
   basePath: string
   matchedSegment: LocalizedUrlSegment | "en" | null
-  rawSegment: string | null
-  isCanonicalCase: boolean
   isExplicitEnPrefix: boolean
 }
 
@@ -135,13 +142,10 @@ export function stripLocalePrefix(pathname: string): StrippedLocalePath {
       locale: "en",
       basePath: normalized,
       matchedSegment: null,
-      rawSegment: null,
-      isCanonicalCase: true,
       isExplicitEnPrefix: false,
     }
   }
-  const rawSegment = match[1]!
-  const lowerSegment = rawSegment.toLowerCase()
+  const lowerSegment = match[1]!.toLowerCase()
   const rest = match[2] ? normalizePathname(match[2]) : "/"
 
   if (lowerSegment === "en") {
@@ -149,8 +153,6 @@ export function stripLocalePrefix(pathname: string): StrippedLocalePath {
       locale: "en",
       basePath: rest,
       matchedSegment: "en",
-      rawSegment,
-      isCanonicalCase: rawSegment === "en",
       isExplicitEnPrefix: true,
     }
   }
@@ -161,19 +163,14 @@ export function stripLocalePrefix(pathname: string): StrippedLocalePath {
       locale: "en",
       basePath: normalized,
       matchedSegment: null,
-      rawSegment: null,
-      isCanonicalCase: true,
       isExplicitEnPrefix: false,
     }
   }
 
-  const canonicalSegment = LOCALE_TO_SEGMENT[locale]
   return {
     locale,
     basePath: rest,
-    matchedSegment: canonicalSegment,
-    rawSegment,
-    isCanonicalCase: rawSegment === canonicalSegment,
+    matchedSegment: LOCALE_TO_SEGMENT[locale],
     isExplicitEnPrefix: false,
   }
 }

@@ -61,6 +61,56 @@ function findInterceptedPublicAssets(
   return assetPaths.filter((pathname) => matchesWorkerFirst(rules, pathname))
 }
 
+function expectStagingNoIndexRunWorkerFirst(toml: string): string[] {
+  expect(toml).not.toMatch(/^run_worker_first\s*=\s*true\s*$/m)
+  const rules = parseRunWorkerFirstRules(toml)
+  expect(rules).not.toBeNull()
+  expect(rules![0]).toBe("/*")
+  for (const rule of rules!) {
+    expect(rule.match(/\*/g)?.length ?? 0, rule).toBeLessThanOrEqual(1)
+  }
+  for (const stagingWorkerRoute of [
+    "/",
+    "/pricing",
+    "/pricing.txt",
+    "/solutions",
+    "/download",
+    "/contact",
+    "/zh-cn",
+    "/zh-cn/pricing",
+    "/zh-cn/__next._tree.txt",
+    "/zh-tw/solutions",
+    "/ja/multiplayer-ai",
+    "/ko/pricing",
+    "/robots.txt",
+    "/sitemap.xml",
+    "/llms.txt",
+    "/_locales/zh-CN/c.html",
+    "/c",
+    "/c/me",
+    "/sign-in",
+    "/sign-in/mobile",
+    "/sign-in.txt",
+  ]) {
+    expect(matchesWorkerFirst(rules!, stagingWorkerRoute), stagingWorkerRoute).toBe(true)
+  }
+  for (const staticAsset of [
+    "/_next/static/chunks/app.js",
+    "/fonts/dm-sans-600.ttf",
+    "/landing/typewriter-workspace.webp",
+    "/contact/gus-photo.jpeg",
+    "/download/testflight.png",
+    "/download/character-blue.svg",
+    "/alook.svg",
+    "/favicon.ico",
+    "/sw.js",
+    "/manifest.json",
+  ]) {
+    expect(matchesWorkerFirst(rules!, staticAsset), staticAsset).toBe(false)
+  }
+  return rules!
+}
+
 function expectNarrowWebRunWorkerFirst(toml: string): string[] {
   expect(toml).not.toMatch(/^run_worker_first\s*=\s*true\s*$/m)
   const rules = parseRunWorkerFirstRules(toml)
@@ -506,7 +556,8 @@ describe("Wrangler and Workers configuration", () => {
           run_worker_first: "[",
         },
       ])
-      expect(expectNarrowWebRunWorkerFirst(staging)).toEqual(parseRunWorkerFirstRules(prod))
+      expectNarrowWebRunWorkerFirst(prod)
+      expectStagingNoIndexRunWorkerFirst(staging)
       expect(readTableEntries(staging, "[[env.staging.services]]")).toEqual([])
       expect(readTableEntries(prod, "[[analytics_engine_datasets]]")).toEqual([
         { binding: '"ANALYTICS"', dataset: '"alook_analytics"' },

@@ -615,7 +615,14 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
       const localeRedirect = resolveLocalePrefixRedirect(url)
       if (localeRedirect) return localeRedirect
 
-      if (env.ASSETS && isKnownStaticPublicPath(normalizedPath)) {
+      const isStaging = isStagingRequest(hostname, env)
+      const allowStagingStaticFallback =
+        isStaging
+        && normalizedPath !== "/c"
+        && !normalizedPath.startsWith("/c/")
+        && normalizedPath !== "/d"
+        && !normalizedPath.startsWith("/d/")
+      if (env.ASSETS && (isKnownStaticPublicPath(normalizedPath) || allowStagingStaticFallback)) {
         const assetResponse = await env.ASSETS.fetch(sanitized)
         if (assetResponse.ok || assetResponse.status === 304) {
           if (method === "HEAD" && assetResponse.body) {

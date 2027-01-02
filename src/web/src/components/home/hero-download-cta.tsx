@@ -7,7 +7,8 @@ import { download_for_windows } from "#paraglide/messages/download_for_windows"
 import { home_hero_download_cta } from "#paraglide/messages/home_hero_download_cta"
 import { getLocale } from "#paraglide/runtime"
 import { ArrowDown } from "lucide-react"
-import { localizePublicPath, type PublicLocale } from "@/lib/i18n/public-routes"
+import { localizePublicPath, toPublicLocale } from "@/lib/i18n/public-routes"
+import type { PublicZone } from "@/components/layout/zone-link"
 import { SiAndroid, SiApple, SiLinux } from "@icons-pack/react-simple-icons"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
@@ -188,6 +189,7 @@ function withDownloadRef(href: string, downloadRef?: string): string {
 export function HeroDownloadCta({
   fallbackLabel = home_hero_download_cta(),
   surface = "hero",
+  zone = "main",
   downloadRef,
   size,
   testId = "hero-download-cta",
@@ -202,6 +204,7 @@ export function HeroDownloadCta({
 }: {
   fallbackLabel?: string
   surface?: DesktopDownloadSurface
+  zone?: PublicZone
   downloadRef?: string
   size?: "default" | "sm" | "lg"
   testId?: string
@@ -220,11 +223,11 @@ export function HeroDownloadCta({
   const { catalog } = useDownloadCatalog(catalogRequested && needsDirectInstallerCatalog(environment))
   const action = resolveHeroDownloadAction(environment, catalog.installers, fallbackLabel)
   const { label, href: rawHref, sizeLabel, iconPlatform } = action
-  const active = getLocale()
-  const locale: PublicLocale =
-    active === "zh-CN" || active === "zh-TW" || active === "ja" || active === "ko" ? active : "en"
   const hrefWithRef = withDownloadRef(rawHref, downloadRef)
-  const href = rawHref.startsWith("/download") ? localizePublicPath(hrefWithRef, locale) : hrefWithRef
+  const href =
+    zone === "main" && rawHref.startsWith("/download")
+      ? localizePublicPath(hrefWithRef, toPublicLocale(getLocale()))
+      : hrefWithRef
   const variant = highlight ? "default" : "secondary"
   const requestCatalog = () => {
     if (!catalogRequested && needsDirectInstallerCatalog(environment)) {

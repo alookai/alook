@@ -1328,7 +1328,7 @@ const eslintConfig = defineConfig([
       "@next/next/no-script-component-in-head": "off", "@next/next/no-styled-jsx-in-document": "off", "@next/next/no-title-in-document-head": "off",
       "@next/next/no-typos": "off", "@next/next/google-font-display": "off", "@next/next/google-font-preconnect": "off",
       "@next/next/inline-script-id": "off", "@next/next/next-script-for-ga": "off", "@next/next/no-assign-module-variable": "off",
-      "react/jsx-child-element-spacing": "warn", "@next/next/no-html-link-for-pages": "off",
+      "react/jsx-child-element-spacing": "warn",
       "tailwind-canonical-classes/tailwind-canonical-classes": ["warn", { cssPath: "./src/app/globals.css" }],
       "@next/next/no-img-element": "off", "@next/next/no-before-interactive-script-outside-document": "off",
     },
@@ -1356,17 +1356,17 @@ const eslintConfig = defineConfig([
     },
   },
   {
+    // Root `[locale]` causes Next's rule to flag cross-zone/document-nav `<a>` tags and test harnesses.
     files: [
       "**/*.test.ts",
       "**/*.test.tsx",
-      "**/*.integration.test.ts",
-      "lib/db/test-utils.ts",
+      "src/app/(auth)/sign-in/mobile/mobile-sign-in-client.tsx",
+      "src/components/home/faq-connect-machine-replay.tsx",
+      "src/components/privacy/privacy-policy-content.tsx",
+      "src/components/terms/terms-content.tsx",
     ],
     rules: {
-      "@typescript-eslint/no-explicit-any": "off",
-      "@typescript-eslint/no-unused-vars": "off",
-      "@typescript-eslint/no-require-imports": "off",
-      "@typescript-eslint/no-unsafe-function-type": "off",
+      "@next/next/no-html-link-for-pages": "off",
     },
   },
   {

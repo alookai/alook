@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { getImageProps } from "next/image"
 
 import config from "../next.config"
@@ -344,5 +344,32 @@ describe("HTTP cache configuration", () => {
     expect(config.images?.unoptimized).toBe(true)
     expect(props.src).toBe("/landing/people/lin.webp")
     expect(props.srcSet).toBeUndefined()
+  })
+
+  it("guards unknown single-segment paths in next dev via afterFiles rewrite without affecting static export", async () => {
+    expect(config.output).toBe("export")
+    expect(config.rewrites).toBeUndefined()
+
+    const prevEnv = process.env.NODE_ENV
+    Object.assign(process.env, { NODE_ENV: "development" })
+    vi.resetModules()
+    try {
+      const devMod = await import("../next.config")
+      const devConfig = devMod.default
+      expect(devConfig.output).toBeUndefined()
+      expect(typeof devConfig.rewrites).toBe("function")
+      const rewrites = await devConfig.rewrites!()
+      expect(rewrites).toEqual({
+        afterFiles: [
+          {
+            source: "/:segment((?!zh-cn$|zh-tw$|ja$|ko$)[^/]+)",
+            destination: "/__alook_not_found/0/404",
+          },
+        ],
+      })
+    } finally {
+      Object.assign(process.env, { NODE_ENV: prevEnv })
+      vi.resetModules()
+    }
   })
 })

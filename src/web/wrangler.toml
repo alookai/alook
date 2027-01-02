@@ -93,14 +93,28 @@ binding = "ASSETS"
 html_handling = "drop-trailing-slash"
 not_found_handling = "none"
 run_worker_first = [
-  "/_locales/*",
-  "/c",
-  "/c/me",
-  "/c/me/bots",
-  "/c/me/machines",
-  "/sign-in",
-  "/sign-in/*",
-  "/sign-in.txt",
+  "/*",
+  "!/_next/static/*",
+  "!/.well-known/*",
+  "!/9e13112945a2377d2cc34382b88296d3.txt",
+  "!/agent.md",
+  "!/alook.svg",
+  "!/analytics-events.html",
+  "!/apple-touch-icon.png",
+  "!/contact/*",
+  "!/download/*",
+  "!/favicon.ico",
+  "!/fonts/*",
+  "!/icon-192.png",
+  "!/icon-512.png",
+  "!/landing/*",
+  "!/manifest.json",
+  "!/official-server-badge-flat.svg",
+  "!/onboard.md",
+  "!/partner-server-badge-flat.svg",
+  "!/providers/*",
+  "!/social/*",
+  "!/sw.js",
 ]
 
 [[env.staging.r2_buckets]]

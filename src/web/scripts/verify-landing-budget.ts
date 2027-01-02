@@ -89,9 +89,9 @@ export const FORBIDDEN_PUBLIC_HTML_SUBSTRINGS: readonly string[] = [
 // that must render on `/pricing` and must NEVER leak into `/` or `/sign-in` initial JS chunks.
 export const PRICING_PARAGLIDE_CANARY = "Zero per-seat fees. Zero token markup."
 
-// Calibrated to the optimized baseline with ~10–15% headroom so routine copy edits
+// Calibrated to the optimized Wave 1 baseline with ~9–15% headroom so routine copy edits
 // never flake while any real JS/CSS/preload leak immediately breaks the production build:
-//   HTML: 225.3 KiB raw / 35.4 KiB gz
+//   HTML: EN 225.3 KiB raw / 35.4 KiB gz; CJK localized homes 45.4–45.7 KiB gz (6-way hreflang + og:locale)
 //   JS  : 15 chunks, 1,221.6 KiB raw / 394.1 KiB gz (pre-fix: 2,693 KiB raw / 817 KiB gz)
 //   CSS : 5 files, 411.8 KiB raw / 70.8 KiB gz (pre-split: 589.6 KiB raw / 91.6 KiB gz)
 //   Image preloads: 3 tiny hero avatars (Hero LCP uses <picture> + fetchPriority="high" for single-image theme download)
@@ -122,9 +122,10 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
 
 // Budgets for other critical public routes that must stay decoupled from the `/c`
 // community runtime, sync `zod`, community theme CSS, showcase CSS, and lazy-only vendors:
-//   /pricing (prerendered HTML): CSS 407.0 KiB raw / 69.1 KiB gz (pre-split: 585.4 KiB raw / 90.6 KiB gz)
+//   /agents, /agents/claude-code (prerendered HTML): CSS 423.2 KiB raw (Turbopack chunk sharing across Wave 1 routes)
+//   /pricing (prerendered HTML): JS gz <= 420 KiB; CSS 407.0 KiB raw / 69.1 KiB gz (pre-split: 585.4 KiB raw / 90.6 KiB gz)
 //   /sign-in (dynamic client-reference manifest): CSS 274.8 KiB raw / 44.2 KiB gz (pre-split: 453.1 KiB raw / 65.7 KiB gz)
-//   /security (prerendered HTML when present): CSS 394.8 KiB raw / 66.5 KiB gz (pre-split: 573.2 KiB raw / 88.0 KiB gz)
+//   /security (prerendered HTML when present): CSS 440.3 KiB raw (Turbopack chunk sharing across Wave 1 routes) / <= 74 KiB gz
 //   /tools (prerendered HTML): JS 16ch 1,353.1 KiB raw / 418.4 KiB gz | CSS 5f 476.4 KiB raw / 77.4 KiB gz
 const AGENTS_ROUTE_BUDGET = {
   kind: "html" as const,

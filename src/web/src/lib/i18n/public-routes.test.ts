@@ -8,6 +8,7 @@ import {
   fromLocaleUrlSegment,
   generateLocalizedStaticParams,
   isCrossLocaleNavigation,
+  isLocalizedPublicLocale,
   isLocalizedWave1Path,
   isWave1CampaignPillarSlug,
   localizePublicPath,
@@ -18,6 +19,7 @@ import {
   toLocaleUrlSegment,
   toOgAlternateLocales,
   toOgLocale,
+  toPublicLocale,
 } from "./public-routes"
 
 describe("public-routes i18n SEO SSOT", () => {
@@ -51,6 +53,12 @@ describe("public-routes i18n SEO SSOT", () => {
     expect(fromLocaleUrlSegment("ja")).toBe("ja")
     expect(fromLocaleUrlSegment("ko")).toBe("ko")
     expect(fromLocaleUrlSegment("fr")).toBeNull()
+    expect(isLocalizedPublicLocale("zh-CN")).toBe(true)
+    expect(isLocalizedPublicLocale("en")).toBe(false)
+    expect(isLocalizedPublicLocale("fr")).toBe(false)
+    expect(toPublicLocale("ja")).toBe("ja")
+    expect(toPublicLocale("en")).toBe("en")
+    expect(toPublicLocale("fr")).toBe("en")
   })
 
   it("strips locale prefixes case-insensitively and classifies Wave 1 paths and pillars", () => {
@@ -58,48 +66,36 @@ describe("public-routes i18n SEO SSOT", () => {
       locale: "en",
       basePath: "/",
       matchedSegment: null,
-      rawSegment: null,
-      isCanonicalCase: true,
       isExplicitEnPrefix: false,
     })
     expect(stripLocalePrefix("/zh-cn")).toEqual({
       locale: "zh-CN",
       basePath: "/",
       matchedSegment: "zh-cn",
-      rawSegment: "zh-cn",
-      isCanonicalCase: true,
       isExplicitEnPrefix: false,
     })
     expect(stripLocalePrefix("/ZH-TW/pricing/")).toEqual({
       locale: "zh-TW",
       basePath: "/pricing",
       matchedSegment: "zh-tw",
-      rawSegment: "ZH-TW",
-      isCanonicalCase: false,
       isExplicitEnPrefix: false,
     })
     expect(stripLocalePrefix("/en")).toEqual({
       locale: "en",
       basePath: "/",
       matchedSegment: "en",
-      rawSegment: "en",
-      isCanonicalCase: true,
       isExplicitEnPrefix: true,
     })
     expect(stripLocalePrefix("/EN/solutions")).toEqual({
       locale: "en",
       basePath: "/solutions",
       matchedSegment: "en",
-      rawSegment: "EN",
-      isCanonicalCase: false,
       isExplicitEnPrefix: true,
     })
     expect(stripLocalePrefix("/pricing")).toEqual({
       locale: "en",
       basePath: "/pricing",
       matchedSegment: null,
-      rawSegment: null,
-      isCanonicalCase: true,
       isExplicitEnPrefix: false,
     })
 

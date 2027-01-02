@@ -749,6 +749,8 @@ describe("thin edge Worker runtime", () => {
     const assets = makeAssets({
       "/": '<html lang="en">home-en</html>',
       "/zh-cn": '<html lang="zh-Hans">home-zh</html>',
+      "/zh-cn/__next._tree.txt": "0:zh-cn-flight-tree",
+      "/robots.txt": "User-agent: *\nAllow: /\n",
       "/pricing": '<html lang="en">pricing-en</html>',
       "/pricing.txt": "0:pricing-en-rsc",
       "/solutions": '<html lang="en">solutions-en</html>',
@@ -779,6 +781,8 @@ describe("thin edge Worker runtime", () => {
     const stagingPaths = [
       "/",
       "/zh-cn",
+      "/zh-cn/__next._tree.txt",
+      "/robots.txt",
       "/pricing",
       "/pricing.txt",
       "/solutions",
@@ -886,5 +890,13 @@ describe("thin edge Worker runtime", () => {
       expect(prodSignIn.status).toBe(200)
       expect(prodSignIn.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
     }
+
+    // Non-OK ASSETS.fetch on a known static public path cancels the body and falls through to 404.
+    const missingStaticAssets = makeAssets({ "/404": "<main>404</main>" })
+    const missingStaticRes = await runFetch("https://alook.ai/pricing", {
+      ASSETS: missingStaticAssets,
+    })
+    expect(missingStaticRes.status).toBe(404)
+    expect(missingStaticRes.headers.get("X-Robots-Tag")).toBe("noindex")
   })
 })

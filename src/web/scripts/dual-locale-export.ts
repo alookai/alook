@@ -10,6 +10,7 @@ import {
 import { dirname, join, relative, sep } from "node:path"
 import {
   buildWave1HreflangAlternates,
+  isLocalizedPublicLocale,
   isLocalizedWave1Path,
   localizePublicUrl,
   toBcp47LangTag,
@@ -289,10 +290,7 @@ export function stageLocalizedExportArtifacts(params: {
       )
     }
   }
-  const localeSegment =
-    locale === "zh-CN" || locale === "zh-TW" || locale === "ja" || locale === "ko"
-      ? toLocaleUrlSegment(locale)
-      : ""
+  const localeSegment = isLocalizedPublicLocale(locale) ? toLocaleUrlSegment(locale) : ""
   const targetLocaleDir = join(baseOutDir, "_locales", locale)
   rmSync(targetLocaleDir, { recursive: true, force: true })
   mkdirSync(targetLocaleDir, { recursive: true })
@@ -320,7 +318,7 @@ export function stageLocalizedExportArtifacts(params: {
         locale,
         localeHtml,
       })
-      if (isPublic && (locale === "zh-CN" || locale === "zh-TW" || locale === "ja" || locale === "ko")) {
+      if (isPublic && isLocalizedPublicLocale(locale)) {
         assertLocalizedPublicHtmlSeo(localeHtml, rel, locale)
       }
       copiedHtmlCount += 1
