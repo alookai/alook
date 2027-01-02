@@ -30,6 +30,11 @@ export const blogTopics = [
       { slug: "ai-agent-collaboration-platforms", userJob: "Choose an agent collaboration platform by application, workflow, and workspace needs" },
       { slug: "multi-agent-workflow-patterns", userJob: "Pick a workflow pattern for my multi-agent setup" },
       { slug: "paperclip-alternatives", userJob: "Choose a Paperclip alternative for direct agent work, coding review, reusable research, or shared team conversations" },
+      {
+        slug: "multica-alternatives",
+        userJob:
+          "Compare 6 Multica alternatives by workflow, license, local CLIs, and 8-person cost",
+      },
       { slug: "grok-bot-alternatives", userJob: "Compare local, open-source, and team-ready Grok Bot alternatives by runtime control and monthly cost" },
       { slug: "grok-bot-group-chat-removed-alternatives", userJob: "Migrate off read-only or quota-draining Grok Bot group chats to explicit @mention team rooms and verified alternatives" },
       { slug: "grok-build-alternatives", userJob: "Compare active Grok Build (formerly Cursor) alternatives across $0/seat team rooms, AI IDEs, and open CLIs by pricing and BYOK rules" },

@@ -1044,6 +1044,17 @@ describe("canonical execution plan", () => {
     expect(result.jobs.rust).toBe(false)
   })
 
+  it("includes @alook/api typecheck, lint, and runtime tests when src/sdk/src files change", () => {
+    const result = plan(["src/sdk/src/transport.ts"])
+
+    expect(result.full).toBe(false)
+    expect(result.suites.static).toContain("@alook/api")
+    expect(result.suites.static_tasks).toEqual(
+      expect.arrayContaining(["@alook/api#typecheck", "@alook/api#lint", "@alook/sdk#typecheck"]),
+    )
+    expect(result.suites.unit_tasks).toContain("@alook/api#test:runtime")
+  })
+
   it.each([
     [[".github/workflows/ci.yml"], "policy_change"],
     [["pnpm-lock.yaml"], undefined],

@@ -355,7 +355,42 @@ function parseXhrHeaders(raw: string): Headers {
   return headers
 }
 
+interface XhrProgressEventLike {
+  loaded: number
+  total: number
+  lengthComputable: boolean
+}
+
+interface XhrUploadLike {
+  onprogress: ((event: XhrProgressEventLike) => void) | null
+  onload: (() => void) | null
+}
+
+interface XhrLike {
+  withCredentials: boolean
+  status: number
+  statusText: string
+  responseText: string
+  upload: XhrUploadLike
+  onload: (() => void) | null
+  onerror: (() => void) | null
+  onabort: (() => void) | null
+  open(method: string, url: string, async: boolean): void
+  setRequestHeader(name: string, value: string): void
+  getAllResponseHeaders(): string
+  send(body: FormData): void
+  abort(): void
+}
+
+type XhrConstructor = new () => XhrLike
+
+function getXhrConstructor(): XhrConstructor | undefined {
+  const ctor = (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest
+  return typeof ctor === "function" ? (ctor as XhrConstructor) : undefined
+}
+
 function sendFormDataWithXhr(
+  XhrCtor: XhrConstructor,
   url: string,
   init: RequestInit,
   progress: AlookUploadProgressHooks,
@@ -366,7 +401,7 @@ function sendFormDataWithXhr(
       reject(signal.reason ?? abortErr())
       return
     }
-    const xhr = new XMLHttpRequest()
+    const xhr = new XhrCtor()
     let settled = false
     const finish = (cb: () => void) => {
       if (settled) return
@@ -383,12 +418,12 @@ function sendFormDataWithXhr(
     signal?.addEventListener("abort", onAbort, { once: true })
 
     xhr.open((init.method ?? "POST").toUpperCase(), url, true)
-    xhr.withCredentials = init.credentials === "include"
+    xhr.withCredentials = (init as { credentials?: string }).credentials === "include"
     new Headers(init.headers).forEach((value, key) => {
       if (key.toLowerCase() === "content-type") return
       xhr.setRequestHeader(key, value)
     })
-    xhr.upload.onprogress = (event) => {
+    xhr.upload.onprogress = (event: XhrProgressEventLike) => {
       if (settled) return
       progress.onProgress?.(event.loaded, event.lengthComputable ? event.total : undefined)
     }
@@ -523,15 +558,14 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
           const activeFetch = globalThis.fetch
           const isMockedFetch = typeof activeFetch === "function"
             && ("mock" in activeFetch || "_isMockFunction" in activeFetch)
-          const useXhr = Boolean(
-            p.uploadProgress
+          const xhrCtor = p.uploadProgress
             && p.init.body instanceof FormData
             && !config.fetch
             && !isMockedFetch
-            && typeof XMLHttpRequest === "function",
-          )
-          const fetchPromise = useXhr
-            ? sendFormDataWithXhr(p.url, attemptInit, p.uploadProgress!)
+            ? getXhrConstructor()
+            : undefined
+          const fetchPromise = xhrCtor
+            ? sendFormDataWithXhr(xhrCtor, p.url, attemptInit, p.uploadProgress!)
             : doFetch()(p.url, attemptInit)
           void fetchPromise.then((lateRes) => {
             if (attempt.isTimedOut()) void lateRes.body?.cancel?.().catch(() => {})
