@@ -130,9 +130,11 @@ describe("provider telemetry persistence SQL", () => {
     expect(profile.get("bot_1")).toMatchObject({
       about_me: "", banner_color: null, status_emoji: "💬", status_text: "Working",
     });
+    expect(run(prepareActivityProfileUpsert(db, "machine_1", "bot_1", "💬", "Working")).changes).toBe(0);
     sqlite.prepare("UPDATE community_user_profile SET about_me = ?, banner_color = ? WHERE user_id = ?")
       .run("Profile description", "#71846c", "bot_1");
-    run(prepareActivityProfileUpsert(db, "machine_1", "bot_1", null, null));
+    expect(run(prepareActivityProfileUpsert(db, "machine_1", "bot_1", null, null)).changes).toBe(1);
+    expect(run(prepareActivityProfileUpsert(db, "machine_1", "bot_1", null, null)).changes).toBe(0);
     run(prepareActivityProfileUpsert(db, "foreign_machine", "bot_1", "💬", "wrong"));
     expect(profile.get("bot_1")).toMatchObject({
       about_me: "Profile description", banner_color: "#71846c", status_emoji: null, status_text: "",

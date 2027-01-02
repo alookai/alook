@@ -27,6 +27,7 @@ import {
   safeCloseWebSocket,
   safeSendWebSocket,
 } from "./internal"
+import { clearPersistedTelemetryDedupe } from "./telemetry-cache"
 import type {
   CommunityMachineConnectionState,
   CommunityMachineHandle,
@@ -36,6 +37,8 @@ import type {
 } from "./internal"
 
 const MACHINE_READY_GRACE_MS = 15_000
+const MACHINE_LEASE_RENEW_INTERVAL_MS = 300_000
+const HEARTBEAT_ALARM_JITTER_MS = 5_000
 
 type DiagnosticAlarmHint = Readonly<{ machineId: string; deadlineAt: number }>
 
@@ -84,7 +87,10 @@ export async function scheduleHeartbeatAlarm(context: WsDurableContext): Promise
   const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
   const hasMachineSocket = authenticatedMachineSockets(context).length > 0
   const candidates: number[] = []
-  if (hasMachineSocket || handle || identity) candidates.push(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
+  if (hasMachineSocket || handle || identity) {
+    const jitter = Math.floor((Math.random() * 2 - 1) * HEARTBEAT_ALARM_JITTER_MS)
+    candidates.push(now + Math.max(1_000, COMMUNITY_MACHINE_HEARTBEAT_MS + jitter))
+  }
   if (hint) candidates.push(Math.max(now, hint.deadlineAt))
   if (candidates.length === 0) {
     await context.ctx.storage.deleteAlarm()
@@ -211,6 +217,7 @@ export async function clearLocalMachineLifecycle(
   if (options?.clearCaches) {
     context.quotaPersistenceCache?.clear()
     context.telemetryCache?.clear()
+    await clearPersistedTelemetryDedupe(context)
     if (context.machineRuntimeSync) {
       context.machineRuntimeSync.latestActivitySeqByBotId.clear()
       context.machineRuntimeSync.latestReadySocket = null
@@ -496,6 +503,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
     userId: string
     machineId: string
     presenceRenewedAt?: number
+    lastLeaseRenewedAt?: number
   }> = []
   let expiredMachineSocket = false
   const expiredSockets = new Set<WebSocket>()
@@ -550,19 +558,64 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
       userId: state.userId,
       machineId: state.machineId,
       presenceRenewedAt: state.presenceRenewedAt,
+      lastLeaseRenewedAt: state.lastLeaseRenewedAt,
     })
   }
 
   if (liveMachines.length > 0) {
-    const db = createDb(context.env.DB)
     const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
     if (isForceClosed()) return
+    const hasPendingSync = Boolean(
+      sync && (
+        sync.pendingOnlinePresenceBroadcast
+        || sync.pendingOwnedBotRuntimeSync
+        || sync.pendingClearedStatusBotIds.size > 0
+        || sync.pendingStatusUpdates.size > 0
+        || sync.pendingOfflineLastSeenAt !== null
+      ),
+    )
+    let dbInstance: ReturnType<typeof createDb> | undefined
+    const getDb = () => (dbInstance ??= createDb(context.env.DB))
     let currentLeaseCount = 0
     let heartbeatUnavailable = false
     for (const machine of liveMachines) {
       if (identity && identity.userId === machine.userId && identity.machineId === machine.machineId) {
+        const stampAttachment = (patch: Partial<CommunityMachineConnectionState>) => {
+          if (!isWebSocketOpen(machine.ws)) return
+          const latest = machine.ws.deserializeAttachment() as ConnectionState
+          if (
+            latest?.type === "community-machine"
+            && latest.authenticated
+            && latest.userId === machine.userId
+            && latest.machineId === machine.machineId
+          ) {
+            machine.ws.serializeAttachment({
+              ...latest,
+              ...patch,
+            } satisfies CommunityMachineConnectionState)
+          }
+        }
+        const maybeRenewBotsPresence = async () => {
+          if (
+            machine.presenceRenewedAt === undefined
+            || now - machine.presenceRenewedAt >= BOT_PRESENCE_RENEW_INTERVAL_MS
+          ) {
+            const renewed = await renewMachineBotsPresence(context, identity.machineId)
+            if (renewed && !isForceClosed()) stampAttachment({ presenceRenewedAt: now })
+          }
+        }
+        const needsLeaseRenew =
+          hasPendingSync
+          || machine.lastLeaseRenewedAt === undefined
+          || now < machine.lastLeaseRenewedAt
+          || now - machine.lastLeaseRenewedAt >= MACHINE_LEASE_RENEW_INTERVAL_MS
+        if (!needsLeaseRenew) {
+          currentLeaseCount++
+          await maybeRenewBotsPresence()
+          continue
+        }
         try {
-          const heartbeat = await queries.communityMachineSession.transitionMachineSessionEpoch(db, {
+          const heartbeat = await queries.communityMachineSession.transitionMachineSessionEpoch(getDb(), {
             type: "renew",
             epoch: identity,
           })
@@ -581,21 +634,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
             continue
           }
           currentLeaseCount++
-          const stampPresenceRenewedAt = () => {
-            if (!isWebSocketOpen(machine.ws)) return
-            const latest = machine.ws.deserializeAttachment() as ConnectionState
-            if (
-              latest?.type === "community-machine" &&
-              latest.authenticated &&
-              latest.userId === machine.userId &&
-              latest.machineId === machine.machineId
-            ) {
-              machine.ws.serializeAttachment({
-                ...latest,
-                presenceRenewedAt: now,
-              } satisfies CommunityMachineConnectionState)
-            }
-          }
+          stampAttachment({ lastLeaseRenewedAt: now })
           const stillLive = () =>
             !isForceClosed() && hasLiveMachineSocket(context, identity.userId, identity.machineId, undefined, true)
           const lastSeenAt = heartbeat.machine.lastSeenAt ?? new Date().toISOString()
@@ -612,18 +651,8 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
             { serializeClearedStatusFlush: true },
           )
           if (isForceClosed()) return
-          if (published) {
-            stampPresenceRenewedAt()
-          } else if (
-            !onlineBroadcastNeeded
-            && (
-              machine.presenceRenewedAt === undefined
-              || now - machine.presenceRenewedAt >= BOT_PRESENCE_RENEW_INTERVAL_MS
-            )
-          ) {
-            const renewed = await renewMachineBotsPresence(context, identity.machineId)
-            if (renewed && !isForceClosed()) stampPresenceRenewedAt()
-          }
+          if (published) stampAttachment({ presenceRenewedAt: now })
+          else if (!onlineBroadcastNeeded) await maybeRenewBotsPresence()
         } catch (err) {
           heartbeatUnavailable = true
           context.log.warn("current-epoch heartbeat failed", { err: String(err) })

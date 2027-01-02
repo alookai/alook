@@ -70,6 +70,7 @@ import { getWakeTypingSeq, reconcileWakeTypingFromReady } from "./machine-wake-t
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { prepareQuotaReplace } from "./provider-telemetry-persistence"
 import { notifyMachineQuotaUpdated } from "./machine-telemetry"
+import { hydrateTelemetryDedupe, persistTelemetryDedupe } from "./telemetry-cache"
 
 function canonicalRuntimes(list: CommunityMachineRuntime[]): string {
   const sorted = [...list].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -283,7 +284,9 @@ export async function handleReadyFrame(
       ownerSigEnforced,
       ownerMsgSig,
       ownerBotCert,
-      ...(heartbeatEnabled ? { lastHeartbeatAckAt: Date.now() } : {}),
+      ...(heartbeatEnabled
+        ? { lastHeartbeatAckAt: Date.now(), lastLeaseRenewedAt: Date.now() }
+        : {}),
       pendingHeartbeatNonce: undefined,
       platform: normalizeAnalyticsPlatform(ready.platform),
       ...(ready.daemonVersion ? { daemonVersion: ready.daemonVersion } : {}),
@@ -449,20 +452,25 @@ export async function handleReadyFrame(
         } catch { }
       }
       try {
+        await hydrateTelemetryDedupe(context)
+        if (isForceClosed()) return true
         const nowMs = now.getTime()
         const quotasChanged = acceptedQuotas.filter(
           (snapshot) => !context.quotaPersistenceCache?.shouldSkip(identity.machineId, snapshot, quotaDay, nowMs),
         )
-        await context.env.DB.batch(
-          acceptedQuotas.map((snapshot) => prepareQuotaReplace(context.env.DB, identity, snapshot, nowIso, quotaDay))
-        )
-        if (isForceClosed()) return true
-        for (const snapshot of acceptedQuotas) {
-          context.quotaPersistenceCache?.record(identity.machineId, snapshot, quotaDay, nowMs)
-        }
         if (quotasChanged.length > 0) {
+          await context.env.DB.batch(
+            quotasChanged.map((snapshot) =>
+              prepareQuotaReplace(context.env.DB, identity, snapshot, nowIso, quotaDay),
+            ),
+          )
+          if (isForceClosed()) return true
+          for (const snapshot of quotasChanged) {
+            context.quotaPersistenceCache?.record(identity.machineId, snapshot, quotaDay, nowMs)
+          }
+          await persistTelemetryDedupe(context, startForceCloseGen)
           await Promise.all(
-            quotasChanged.map((snapshot) => notifyMachineQuotaUpdated(context, identity, nowIso, snapshot))
+            quotasChanged.map((snapshot) => notifyMachineQuotaUpdated(context, identity, nowIso, snapshot)),
           )
         }
       } catch (err) {

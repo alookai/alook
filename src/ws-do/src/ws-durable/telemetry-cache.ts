@@ -9,9 +9,14 @@ import {
 } from "@alook/shared"
 import type { queries } from "@alook/shared/db"
 import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-map"
+import type { WsDurableContext } from "./internal"
+import type { PersistedQuotaEntry } from "./quota-persistence-cache"
 
 const DEFAULT_READ_CACHE_TTL_MS = 30_000
 const DEFAULT_MAX_ENTRIES = 256
+const TELEMETRY_DEDUPE_KEY = "telemetry_dedupe_v1"
+const MAX_PERSISTED_DEDUPE_CHARS = 48_000
+const PERSISTED_MAP_CAPS = { m: 64, p: 64, t: 128, u: 256 } as const
 export const CLONE_FINGERPRINT_TTL_MS = 90_000
 
 type BotBindingResult = NonNullable<Awaited<ReturnType<typeof queries.communityBot.getBotBinding>>>
@@ -20,24 +25,22 @@ type BotBindingWithOwnerResult = NonNullable<
 >
 type BotProfileResult = Awaited<ReturnType<typeof queries.communityUserProfile.getProfile>>
 
-interface CachedModelObservation {
-  machineId: string
-  backendId: string
-  runtimeConfigRevision: number
-  model: string
-  observedAtIso: string
+function buildModelFingerprint(machineId: string, report: AgentModelReport): string {
+  return JSON.stringify([
+    machineId, report.backendId, report.runtimeConfigRevision,
+    report.model, report.source, report.provider ?? null, report.afterSetup ? 1 : 0,
+  ])
 }
 
 function buildUsageFingerprint(snapshot: Pick<DailyUsageSnapshot, "metrics" | "breakdowns">): string {
-  const breakdowns = snapshot.breakdowns && snapshot.breakdowns.length > 0
-    ? snapshot.breakdowns
+  const breakdowns = snapshot.breakdowns?.length
+    ? snapshot.breakdowns.map(({ backendId, model, metrics: m }) => [
+        backendId, model, m.input, m.output, m.cache, m.cacheRead ?? null, m.cacheWrite ?? null, m.activeMs ?? null,
+      ])
     : null
   return JSON.stringify([
-    snapshot.metrics.input,
-    snapshot.metrics.output,
-    snapshot.metrics.cache,
-    snapshot.metrics.activeMs ?? null,
-    breakdowns,
+    snapshot.metrics.input, snapshot.metrics.output, snapshot.metrics.cache,
+    snapshot.metrics.activeMs ?? null, breakdowns,
   ])
 }
 
@@ -78,7 +81,7 @@ function buildCloneFingerprint(clones: readonly HostAgentCloneSnapshot[]): strin
 }
 
 export class MachineTelemetryCache {
-  private readonly modelObservations = new Map<string, CachedModelObservation>()
+  private readonly modelObservations = new Map<string, string>()
   private readonly usageFingerprints = new Map<string, string>()
   private readonly turnEndFingerprints = new Map<string, string>()
   private readonly usagePrunedDay = new Map<string, string>()
@@ -103,35 +106,40 @@ export class MachineTelemetryCache {
   }
 
   shouldSkipModelObservation(machineId: string, report: AgentModelReport): boolean {
-    const cached = this.modelObservations.get(report.agentId)
-    if (!cached) return false
-    const observedAtIso = new Date(report.observedAt).toISOString()
-    return (
-      cached.machineId === machineId
-      && cached.backendId === report.backendId
-      && cached.runtimeConfigRevision === report.runtimeConfigRevision
-      && observedAtIso <= cached.observedAtIso
-    )
+    return this.modelObservations.get(report.agentId) === buildModelFingerprint(machineId, report)
   }
 
   recordModelObservation(machineId: string, report: AgentModelReport): boolean {
-    const previous = this.modelObservations.get(report.agentId)
-    if (this.shouldSkipModelObservation(machineId, report)) return false
-    const observedAtIso = new Date(report.observedAt).toISOString()
-    setBoundedMapEntry(
-      this.modelObservations,
-      report.agentId,
-      {
-        machineId,
-        backendId: report.backendId,
-        runtimeConfigRevision: report.runtimeConfigRevision,
-        model: report.model,
-        observedAtIso,
-      },
-      this.maxEntries,
-    )
-    return previous?.machineId !== machineId || previous.backendId !== report.backendId
-      || previous.runtimeConfigRevision !== report.runtimeConfigRevision || previous.model !== report.model
+    const next = buildModelFingerprint(machineId, report)
+    if (this.modelObservations.get(report.agentId) === next) return false
+    setBoundedMapEntry(this.modelObservations, report.agentId, next, this.maxEntries)
+    return true
+  }
+
+  exportPersistedDedupe(): Record<"m" | "p" | "t" | "u", Array<[string, string]>> {
+    return {
+      m: [...this.modelObservations.entries()].slice(-PERSISTED_MAP_CAPS.m),
+      p: [...this.usagePrunedDay.entries()].slice(-PERSISTED_MAP_CAPS.p),
+      t: [...this.turnEndFingerprints.entries()].slice(-PERSISTED_MAP_CAPS.t),
+      u: [...this.usageFingerprints.entries()].slice(-PERSISTED_MAP_CAPS.u),
+    }
+  }
+
+  hydratePersistedDedupe(data: Partial<Record<"m" | "p" | "t" | "u", Record<string, string>>>): void {
+    if (this.clearSeq > 0) return
+    const buckets: Array<[Record<string, string> | undefined, Map<string, string>, boolean]> = [
+      [data.m, this.modelObservations, true],
+      [data.p, this.usagePrunedDay, false],
+      [data.t, this.turnEndFingerprints, false],
+      [data.u, this.usageFingerprints, false],
+    ]
+    for (const [source, target, directKey] of buckets) {
+      for (const [key, value] of Object.entries(source ?? {})) {
+        const agentId = directKey ? key : key.split("\u0000")[1]
+        if (typeof value !== "string" || !agentId || this.getAgentGeneration(agentId) > 0 || target.has(key)) continue
+        setBoundedMapEntry(target, key, value, this.maxEntries)
+      }
+    }
   }
 
   shouldSkipUsage(machineId: string, snapshot: DailyUsageSnapshot): boolean {
@@ -377,4 +385,168 @@ export class MachineTelemetryCache {
     this.botProfiles.clear()
     this.botRuntimeFingerprints.clear()
   }
+}
+
+interface PersistedTelemetryDedupeV1 {
+  v: 1
+  q?: Record<string, PersistedQuotaEntry>
+  m?: Record<string, string>
+  p?: Record<string, string>
+  t?: Record<string, string>
+  u?: Record<string, string>
+}
+
+interface DedupeStorageState {
+  hydrated: boolean
+  persisted: boolean
+  inFlightWrites: number
+  clearGen: number
+  hydrating: Promise<void> | null
+  writeQueue: Promise<void>
+}
+
+const dedupeStates = new WeakMap<DurableObjectState, DedupeStorageState>()
+const getDedupeState = (ctx: DurableObjectState): DedupeStorageState => {
+  let state = dedupeStates.get(ctx)
+  if (!state) {
+    state = {
+      hydrated: false, persisted: false, inFlightWrites: 0,
+      clearGen: 0, hydrating: null, writeQueue: Promise.resolve(),
+    }
+    dedupeStates.set(ctx, state)
+  }
+  return state
+}
+const enqueueDedupeWrite = (state: DedupeStorageState, task: () => Promise<void>): Promise<void> => {
+  const run = state.writeQueue.catch(() => {}).then(task)
+  state.writeQueue = run.then(() => {}, () => {})
+  return run
+}
+const isDedupeFenced = (ctx: WsDurableContext, state: DedupeStorageState, clearGen: number, fcGen: number): boolean =>
+  state.clearGen !== clearGen || (ctx.machineRuntimeSync?.forceCloseGen ?? 0) !== fcGen
+
+function buildDedupePayload(context: WsDurableContext): PersistedTelemetryDedupeV1 | null {
+  let usedChars = 16
+  let hasEntries = false
+  const payload: PersistedTelemetryDedupeV1 = { v: 1 }
+  const pack = <V>(
+    entries: Array<[string, V]> | undefined,
+    costOf: (v: V) => number,
+  ): Record<string, V> | undefined => {
+    if (!entries?.length) return undefined
+    const chosen: Array<[string, V]> = []
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const [k, v] = entries[i]!
+      const cost = k.length + costOf(v) + 12
+      if (usedChars + cost > MAX_PERSISTED_DEDUPE_CHARS) continue
+      usedChars += cost
+      chosen.push([k, v])
+    }
+    if (chosen.length === 0) return undefined
+    hasEntries = true
+    return Object.fromEntries(chosen.reverse())
+  }
+  const q = pack(context.quotaPersistenceCache?.exportPersistedEntries(), (e) => e[0].length + 36)
+  if (q) payload.q = q
+  const t = context.telemetryCache?.exportPersistedDedupe()
+  for (const f of ["m", "p", "t", "u"] as const) {
+    const packed = pack(t?.[f], (v) => v.length)
+    if (packed) payload[f] = packed
+  }
+  return hasEntries ? payload : null
+}
+
+function enqueueDedupeSnapshotWrite(
+  context: WsDurableContext,
+  onlyIfPersisted: boolean,
+  expectedFcGen?: number,
+): Promise<void> {
+  if ((!context.telemetryCache && !context.quotaPersistenceCache) || typeof context.ctx.storage?.put !== "function") {
+    return Promise.resolve()
+  }
+  const state = getDedupeState(context.ctx)
+  if (onlyIfPersisted && state.hydrated && !state.persisted && state.inFlightWrites === 0) return Promise.resolve()
+  const clearGen = state.clearGen
+  const fcGen = expectedFcGen ?? (context.machineRuntimeSync?.forceCloseGen ?? 0)
+  state.inFlightWrites += 1
+  return enqueueDedupeWrite(state, async () => {
+    try {
+      if (isDedupeFenced(context, state, clearGen, fcGen)) return
+      if (!state.hydrated) {
+        await hydrateTelemetryDedupe(context)
+        if (isDedupeFenced(context, state, clearGen, fcGen)) return
+      }
+      if (onlyIfPersisted && !state.persisted) return
+      const payload = buildDedupePayload(context)
+      if (!payload) {
+        if (state.persisted && typeof context.ctx.storage?.delete === "function") {
+          await context.ctx.storage.delete(TELEMETRY_DEDUPE_KEY)
+          if (!isDedupeFenced(context, state, clearGen, fcGen)) state.persisted = false
+        }
+        return
+      }
+      await context.ctx.storage.put(TELEMETRY_DEDUPE_KEY, payload)
+      if (!isDedupeFenced(context, state, clearGen, fcGen)) state.persisted = true
+    } catch (err) { context.log.warn("telemetry_dedupe_persist_failed", { err: String(err) }) }
+    finally { state.inFlightWrites -= 1 }
+  })
+}
+
+export async function hydrateTelemetryDedupe(context: WsDurableContext): Promise<void> {
+  if (!context.telemetryCache && !context.quotaPersistenceCache) return
+  const state = getDedupeState(context.ctx)
+  if (state.hydrated || typeof context.ctx.storage?.get !== "function") {
+    state.hydrated = true
+    return
+  }
+  if (!state.hydrating) {
+    const clearGen = state.clearGen
+    const fcGen = context.machineRuntimeSync?.forceCloseGen ?? 0
+    const task = Promise.resolve(context.ctx.storage.get<PersistedTelemetryDedupeV1>(TELEMETRY_DEDUPE_KEY))
+      .then((raw) => {
+        if (isDedupeFenced(context, state, clearGen, fcGen) || state.hydrated) return
+        state.hydrated = true
+        if (!raw || typeof raw !== "object" || raw.v !== 1) return
+        state.persisted = true
+        context.telemetryCache?.hydratePersistedDedupe(raw)
+        if (raw.q) context.quotaPersistenceCache?.hydratePersistedEntries(raw.q)
+      })
+      .catch((err) => { context.log.warn("telemetry_dedupe_hydrate_failed", { err: String(err) }) })
+    state.hydrating = task
+    try { await task } finally { if (state.hydrating === task) state.hydrating = null }
+    return
+  }
+  await state.hydrating
+}
+
+export const persistTelemetryDedupe = (context: WsDurableContext, expectedForceCloseGen?: number): Promise<void> =>
+  enqueueDedupeSnapshotWrite(context, false, expectedForceCloseGen)
+
+export function clearPersistedTelemetryDedupe(context: WsDurableContext): Promise<void> {
+  const state = getDedupeState(context.ctx)
+  const needsDelete = !state.hydrated || state.persisted || state.inFlightWrites > 0
+  const clearGen = ++state.clearGen
+  state.hydrated = true
+  state.hydrating = null
+  if (!needsDelete || typeof context.ctx.storage?.delete !== "function") {
+    state.persisted = false
+    return Promise.resolve()
+  }
+  state.persisted = true
+  return enqueueDedupeWrite(state, async () => {
+    if (state.clearGen !== clearGen) return
+    try {
+      await context.ctx.storage.delete(TELEMETRY_DEDUPE_KEY)
+      if (state.clearGen === clearGen) state.persisted = false
+    } catch (err) { context.log.warn("telemetry_dedupe_clear_failed", { err: String(err) }) }
+  })
+}
+
+export function invalidatePersistedAgentDedupe(
+  context: WsDurableContext,
+  agentId: string,
+  options?: { lifecycle?: boolean },
+): Promise<void> {
+  context.telemetryCache?.invalidateAgent(agentId, options)
+  return enqueueDedupeSnapshotWrite(context, true)
 }

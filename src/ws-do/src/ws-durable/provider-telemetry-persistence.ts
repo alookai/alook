@@ -275,5 +275,7 @@ export function prepareActivityProfileUpsert(
     ON CONFLICT(user_id) DO UPDATE SET
       status_emoji = excluded.status_emoji,
       status_text = excluded.status_text
+    WHERE community_user_profile.status_emoji IS NOT excluded.status_emoji
+       OR community_user_profile.status_text IS NOT excluded.status_text
   `).bind(botId, statusEmoji, statusText ?? "", botId, machineId, machineId);
 }

@@ -56,6 +56,7 @@ export type ConnectionState =
     ownerBotCert?: boolean
     controlHeartbeat?: boolean
     lastHeartbeatAckAt?: number
+    lastLeaseRenewedAt?: number
     pendingHeartbeatNonce?: string
     presenceRenewedAt?: number
     platform?: AnalyticsPlatform

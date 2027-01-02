@@ -204,3 +204,31 @@ export const DailyQuotaHistorySchema = z.array(DailyQuotaHistoryEntrySchema).max
   (entries) => new Set(entries.map((entry) => entry.day)).size === entries.length,
   { error: "duplicate daily quota history day" },
 );
+
+const MAX_QUOTA_COALESCE_TTL_MS = 240_000;
+const QUOTA_EXPIRY_EXTENSION_THRESHOLD_MS = 60_000;
+
+export function providerQuotaFingerprint(obs: ProviderQuotaObservation): string {
+  return JSON.stringify(
+    obs.status === "available"
+      ? [obs.sourceEpoch, obs.status, obs.planName ?? null, obs.limits]
+      : [obs.sourceEpoch, obs.status, obs.code, obs.retryable],
+  );
+}
+
+export function shouldSkipQuotaRefresh(
+  cached:
+    | { readonly fingerprint: string; readonly persistedAtMs: number; readonly expiresAtMs: number | null }
+    | undefined,
+  incomingFingerprint: string,
+  obs: ProviderQuotaObservation,
+  nowMs: number,
+): boolean {
+  if (!cached || cached.fingerprint !== incomingFingerprint || nowMs < cached.persistedAtMs) return false;
+  if (obs.status !== "available") return nowMs - cached.persistedAtMs < MAX_QUOTA_COALESCE_TTL_MS;
+  if (cached.expiresAtMs === null) return false;
+  if (nowMs + obs.freshForSeconds * 1_000 > cached.expiresAtMs + QUOTA_EXPIRY_EXTENSION_THRESHOLD_MS) return false;
+  const persistedFreshMs = Math.max(0, cached.expiresAtMs - cached.persistedAtMs);
+  const ttlMs = Math.min(MAX_QUOTA_COALESCE_TTL_MS, Math.floor(persistedFreshMs * 0.6));
+  return ttlMs > 0 && nowMs - cached.persistedAtMs < ttlMs;
+}

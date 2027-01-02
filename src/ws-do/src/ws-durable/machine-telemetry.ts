@@ -54,6 +54,7 @@ import {
   prepareMachineTimeZoneUpdate,
   prepareUsageUpsert,
 } from "./provider-telemetry-persistence"
+import { hydrateTelemetryDedupe, persistTelemetryDedupe } from "./telemetry-cache"
 
 const IDLE_RESET_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000
 const TOKEN_USAGE_RECOVERY_DAYS = 2
@@ -317,6 +318,15 @@ export async function handleActivityFrame(
     && context.telemetryCache?.getAgentLifecycleGeneration(agentId) !== startLifecycleGen
   const isAborted = (): boolean =>
     isStaleAfterOffline() || isLifecycleInvalidated() || isForceClosed()
+  if (
+    validUsage !== undefined
+    || validTurnEnds !== undefined
+    || validQuota !== undefined
+    || observedModel !== undefined
+  ) {
+    await hydrateTelemetryDedupe(context)
+    if (isAborted()) return true
+  }
   let boundActivityBinding: { isActive: boolean } | null = null
   let shouldClearPendingStatus = false
   let failedBroadcastStatus: PendingBotStatusUpdate | null = null
@@ -499,6 +509,14 @@ export async function handleActivityFrame(
         await notifyMachineQuotaUpdated(context, identity, nowIso, quotaToPersist.snapshot)
       }
       if (
+        usageToPersist.length > 0
+        || turnEndsToPersist.length > 0
+        || pruneDayToPersist !== undefined
+        || quotaToPersist !== undefined
+      ) {
+        await persistTelemetryDedupe(context, startForceCloseGen)
+      }
+      if (
         profileStatementIndex >= 0
         && preset
         && (results[profileStatementIndex]?.meta.changes ?? 0) > 0
@@ -645,7 +663,7 @@ export async function handleActivityFrame(
     && !context.telemetryCache?.shouldSkipModelObservation(identity.machineId, observedModel)
   ) {
     try {
-      const written = await withD1Retry(
+      const outcome = await withD1Retry(
         () => queries.communityBot.recordBotModelObservation(
           getDb(),
           identity.userId,
@@ -654,16 +672,17 @@ export async function handleActivityFrame(
         ),
         { route: "ws-do:agent-activity-model" },
       )
-      if (
-        written
-        && !isAborted()
-        && (context.telemetryCache?.recordModelObservation(identity.machineId, observedModel) ?? true)
-      ) {
-        await notifyUserDO(context, identity.userId, {
-          type: WS_EVENTS.BOT_MODEL_CHANGED,
-          botId: agentId,
-          runtimeConfigRevision: observedModel.runtimeConfigRevision,
-        })
+      const sameGen = startGen === undefined || context.telemetryCache?.getAgentGeneration(agentId) === startGen
+      if (outcome !== "rejected" && !isAborted() && sameGen) {
+        const changed = context.telemetryCache?.recordModelObservation(identity.machineId, observedModel) ?? true
+        if (changed || outcome === "written") await persistTelemetryDedupe(context, startForceCloseGen)
+        if (outcome === "written" && changed) {
+          await notifyUserDO(context, identity.userId, {
+            type: WS_EVENTS.BOT_MODEL_CHANGED,
+            botId: agentId,
+            runtimeConfigRevision: observedModel.runtimeConfigRevision,
+          })
+        }
       }
     } catch (err) { context.log.warn("agent model observation write failed", { agentId, err: String(err) }) }
   }

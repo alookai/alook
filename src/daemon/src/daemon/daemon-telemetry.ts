@@ -13,6 +13,7 @@ import type {
   TokenUsageModelDelta,
 } from "@alook/agent-driver";
 import {
+  dayKeyInTimeZone,
   isProviderQuotaBackend,
   tokenUsageCapability,
   type BotContextUsage,
@@ -33,9 +34,14 @@ import {
   OpTelemetryBuffer,
   parentRuntimeWorkerKey,
   recordWsControlTelemetryEvent,
+  splitIntervalByLocalDay,
   type DaemonOpEvent,
 } from "../telemetry/index.js";
 import type { CreateDaemonOptions } from "./daemon-types.js";
+import {
+  applyUnavailableUsageToWindow,
+  createDaemonTelemetryDedupeTracker,
+} from "./daemon-telemetry-dedupe.js";
 
 export interface DaemonTelemetryDeps {
   opts: Pick<
@@ -165,6 +171,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     ProviderQuotaSnapshot["agentBackendId"],
     { snapshot: ProviderQuotaSnapshot; readAt: number }
   >();
+  const dedupe = createDaemonTelemetryDedupeTracker();
   const authFailureBackoffByBackend = new Map<BuiltinBackendId, { failures: number; retryAfterMs: number }>();
   const authRecoveryGenByBackend = new Map<BuiltinBackendId, number>();
 
@@ -191,8 +198,12 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     if (deps.isStopping()) return;
     const router = deps.getRouter();
     const channel = deps.getChannel();
-    if (router && channel) {
-      channel.sendReady?.({ ...router.buildReady(), ...(quotas ? { providerQuotas: quotas } : {}) });
+    if (router && channel?.sendReady) {
+      channel.sendReady({ ...router.buildReady(), ...(quotas ? { providerQuotas: quotas } : {}) });
+      if (quotas && (channel.status === undefined || channel.status === "open")) {
+        const nowMs = Date.now();
+        for (const quota of quotas) dedupe.markQuotaSent(quota, nowMs);
+      }
     }
   };
   const recordProviderQuota = (
@@ -223,14 +234,31 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   const resolveModel = (agentId: string): string | null =>
     deps.getManager()?.agentCurrentModel(agentId) ?? null;
 
+  const markDirtyDayAt = (agentId: string, ms: number): void => {
+    if (isBotRemoved(agentId) || !Number.isFinite(ms)) return;
+    dedupe.markDirtyDays(agentId, [dayKeyInTimeZone(ms, dailyTokenUsage.timeZone)]);
+  };
+  const markDirtySegments = (botId: string, segments: readonly { startMs: number; endMs: number }[]): void => {
+    if (isBotRemoved(botId)) return;
+    const tz = dailyTokenUsage.timeZone;
+    const days = segments.flatMap((s) => splitIntervalByLocalDay(s.startMs, s.endMs, tz));
+    dedupe.markDirtyDays(botId, days.filter((p) => p.durationMs > 0).map((p) => p.day));
+  };
+
   const activeRuntimeTracker = new ActiveRuntimeTracker({
     recordSegment: (botId, startMs, endMs, attribution) => {
       if (usageSealed) return;
-      return trackTelemetry(dailyTokenUsage.recordActiveDuration(botId, startMs, endMs, attribution));
+      return trackTelemetry(
+        dailyTokenUsage.recordActiveDuration(botId, startMs, endMs, attribution)
+          .then(() => markDirtySegments(botId, [{ startMs, endMs }])),
+      );
     },
     recordSegments: (botId, segments) => {
       if (usageSealed) return;
-      return trackTelemetry(dailyTokenUsage.recordActiveDurations(botId, segments));
+      return trackTelemetry(
+        dailyTokenUsage.recordActiveDurations(botId, segments)
+          .then(() => markDirtySegments(botId, segments)),
+      );
     },
     resolveAttribution: (botId, workerKey) => {
       if (workerKey !== parentRuntimeWorkerKey(botId)) return undefined;
@@ -313,7 +341,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       updateAuthFailureBackoff(backend, tagged, startedAtGen);
       recordProviderQuota(backend, tagged);
       const snapshot = providerQuotaSnapshot(backend);
-      if (snapshot) requestReadyQuotaResend([snapshot]);
+      if (snapshot && dedupe.shouldResendReadyQuota(backend, snapshot)) {
+        requestReadyQuotaResend([snapshot]);
+      }
     }
     void deps.accountCoordinator?.observeActiveQuota(backend, observed, observedAccountId).catch(() => {});
   };
@@ -370,19 +400,24 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       entry.timer = null;
     }
   };
-  const recordReportedActivity = (payload: HostAgentActivity): void => {
+  const recordReportedActivity = (payload: HostAgentActivity, maxDirtySeq?: number): void => {
     if (payload.clones !== undefined) {
       if (payload.clones.length > 0) reportedClonesAgents.add(payload.agentId);
       else reportedClonesAgents.delete(payload.agentId);
     }
     if (payload.contextUsage === null) reportedContextUsageAgents.delete(payload.agentId);
     else if (payload.contextUsage !== undefined) reportedContextUsageAgents.add(payload.agentId);
+    dedupe.recordReportedActivity(payload, maxDirtySeq);
   };
-  const sendActivityPayload = (channel: WsControlChannel, payload: HostAgentActivity): Promise<void> => {
+  const sendActivityPayload = (
+    channel: WsControlChannel,
+    payload: HostAgentActivity,
+    maxDirtySeq?: number,
+  ): Promise<void> => {
     const guard = getReportGuard(payload.agentId);
     return Promise.resolve(channel.reportAgentActivity(payload, { syncWakeCoordinator: false })).then((sent) => {
       if (sent === false || guard.cancelled) return;
-      recordReportedActivity(payload);
+      recordReportedActivity(payload, maxDirtySeq);
     });
   };
   const resolveClonesField = (
@@ -436,7 +471,11 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     }
   };
 
-  const resolveUsageAndQuota = async (agentId: string): Promise<UsageAndQuotaFields> => {
+  const resolveUsageAndQuota = async (
+    agentId: string,
+    options?: { fullWindow?: boolean },
+  ): Promise<{ fields: UsageAndQuotaFields; dirtySeq: number }> => {
+    const readDirtySeq = dedupe.currentDirtySeq();
     const mainBackendId = deps.getManager()?.agentBackendId(agentId) ?? null;
     const backendId = mainBackendId ?? deps.getLocalClones?.()?.activeBackendId(agentId) ?? undefined;
     const quota = isProviderQuotaBackend(backendId)
@@ -459,87 +498,27 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       || (rawUsageWindow?.turnEnds?.length ?? 0) > 0;
     const usageWindow = rawUsageWindow && hasWindowData ? rawUsageWindow : null;
     if (usageWindow && unavailableApplies) {
-      const existingToday = usageWindow.snapshots.find((snapshot) => snapshot.day === usageWindow.usageDay);
-      const hasRecordedTokens = (m: { input: number | null; output: number | null; cache: number | null }): boolean =>
-        typeof m.input === "number" || typeof m.output === "number" || typeof m.cache === "number";
-      const hasSameBackendRecordedTokens = existingToday?.breakdowns?.length
-        ? existingToday.breakdowns.some(
-          (entry) => entry.backendId === unavailable.backendId && hasRecordedTokens(entry.metrics),
-        )
-        : Boolean(existingToday && hasRecordedTokens(existingToday.metrics));
-      if (!existingToday) {
-        usageWindow.snapshots.push({
-          botId: agentId,
-          day: usageWindow.usageDay,
-          metrics: { input: null, output: null, cache: null },
-        });
-      } else if (!hasSameBackendRecordedTokens) {
-        const existingActiveMs = existingToday.metrics.activeMs;
-        const nextBreakdowns: NonNullable<NonNullable<typeof existingToday>["breakdowns"]> = [];
-        const addSat = (acc: number, n: number) => Math.min(Number.MAX_SAFE_INTEGER, acc + n);
-        let input = 0, output = 0, cache = 0;
-        let hasTokens = false;
-        for (const entry of existingToday.breakdowns ?? []) {
-          if (entry.backendId === unavailable.backendId) {
-            if (entry.metrics.activeMs !== undefined && entry.metrics.activeMs !== null) {
-              nextBreakdowns.push({
-                backendId: entry.backendId,
-                model: entry.model,
-                metrics: { input: null, output: null, cache: null, activeMs: entry.metrics.activeMs },
-              });
-            }
-            continue;
-          }
-          nextBreakdowns.push(entry);
-          const m = entry.metrics;
-          if (hasRecordedTokens(m)) {
-            hasTokens = true;
-            if (typeof m.input === "number") input = addSat(input, m.input);
-            if (typeof m.output === "number") output = addSat(output, m.output);
-            if (typeof m.cache === "number") cache = addSat(cache, m.cache);
-          }
-        }
-        usageWindow.snapshots = usageWindow.snapshots.filter((snapshot) => snapshot.day !== usageWindow.usageDay);
-        usageWindow.snapshots.push({
-          botId: agentId,
-          day: usageWindow.usageDay,
-          metrics: {
-            input: hasTokens ? input : null,
-            output: hasTokens ? output : null,
-            cache: hasTokens ? cache : null,
-            ...(existingActiveMs !== undefined ? { activeMs: existingActiveMs } : {}),
-          },
-          ...(nextBreakdowns.length > 0 ? { breakdowns: nextBreakdowns } : {}),
-        });
-      }
+      applyUnavailableUsageToWindow(agentId, unavailable.backendId, usageWindow);
     }
+    const { snapshots, turnEnds } = dedupe.filterUsageWindow(agentId, usageWindow, options?.fullWindow === true);
     return {
-      ...(usageWindow?.usageTimeZone && usageWindow?.usageDay ? {
-        usageTimeZone: usageWindow.usageTimeZone,
-        usageDay: usageWindow.usageDay,
-      } : {}),
-      ...(usageWindow && usageWindow.snapshots.length > 0 ? { dailyUsage: usageWindow.snapshots } : {}),
-      ...(usageWindow && usageWindow.turnEnds && usageWindow.turnEnds.length > 0
-        ? { dailyTurnEnds: usageWindow.turnEnds }
-        : {}),
-      ...(quota ? { quota: structuredClone(quota) } : {}),
-    };
-  };
-  const activityPayload = async (
-    info: { agentId: string; state: HostAgentActivity["state"]; mainState?: HostAgentActivity["state"] },
-    options?: { includeUsage?: boolean; forceClones?: boolean; forceContextUsage?: boolean },
-  ): Promise<HostAgentActivity> => {
-    if (info.state !== "idle" && !options?.includeUsage) return syncActivityPayload(info, options);
-    const telemetry = await resolveUsageAndQuota(info.agentId);
-    return {
-      ...syncActivityPayload(info, options),
-      ...telemetry,
+      dirtySeq: readDirtySeq,
+      fields: {
+        ...(usageWindow?.usageTimeZone && usageWindow?.usageDay ? {
+          usageTimeZone: usageWindow.usageTimeZone,
+          usageDay: usageWindow.usageDay,
+        } : {}),
+        ...(snapshots.length > 0 ? { dailyUsage: snapshots } : {}),
+        ...(turnEnds.length > 0 ? { dailyTurnEnds: turnEnds } : {}),
+        ...(quota ? { quota: structuredClone(quota) } : {}),
+      },
     };
   };
 
   const activityReportTails = new Map<string, Promise<void>>();
   const activityReportGenerations = new Map<string, number>();
   const pendingIdleReports = new Map<string, number>();
+  const idleReportSeq = new Map<string, number>();
 
   const enqueueUsageReport = (
     agentId: string,
@@ -565,30 +544,21 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
           return;
         }
         if (deps.isStopping() || guard.cancelled || isBotRemoved(agentId)) return;
-        const requestedState = mode.kind === "idle"
-          ? "idle"
-          : (effectiveActivity(agentId) ?? "idle");
-        const payload = await activityPayload(
-          {
-            agentId,
-            state: requestedState,
-            mainState: mode.kind === "idle" ? "idle" : mainActivity(agentId),
-          },
-          { includeUsage: true },
-        );
+        const { fields, dirtySeq } = await resolveUsageAndQuota(agentId);
         if (deps.isStopping() || guard.cancelled || isBotRemoved(agentId)) return;
         const stillCurrentIdle = mode.kind === "idle" && activityReportGenerations.get(agentId) === mode.gen;
-        if (stillCurrentIdle) {
-          await sendActivityPayload(channel, payload);
-          return;
-        }
-        const hasUsageOrQuota = payload.dailyUsage !== undefined
-          || payload.dailyTurnEnds !== undefined
-          || payload.usageDay !== undefined
-          || payload.quota !== undefined;
-        if (!hasUsageOrQuota) return;
-        const liveState = effectiveActivity(agentId) ?? "idle";
-        await sendActivityPayload(channel, { ...payload, state: liveState, mainState: mainActivity(agentId) });
+        const hasUsageOrQuota = fields.dailyUsage !== undefined
+          || fields.dailyTurnEnds !== undefined
+          || fields.usageDay !== undefined
+          || fields.quota !== undefined;
+        if (!stillCurrentIdle && !hasUsageOrQuota) return;
+        const state = stillCurrentIdle ? "idle" : (effectiveActivity(agentId) ?? "idle");
+        const mainState = stillCurrentIdle ? "idle" : mainActivity(agentId);
+        await sendActivityPayload(
+          channel,
+          { ...syncActivityPayload({ agentId, state, mainState }), ...fields },
+          dirtySeq,
+        );
       })
       .catch(() => {
         log.warn("agent activity telemetry report failed", {
@@ -615,7 +585,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       void sendActivityPayload(channel, syncActivityPayload(info)).catch(() => {});
       return;
     }
+    idleReportSeq.set(info.agentId, (idleReportSeq.get(info.agentId) ?? 0) + 1);
     cancelContextTimer(info.agentId);
+    dedupe.cancelWorkingUsageTimer(info.agentId);
     enqueueUsageReport(info.agentId, { kind: "idle", gen });
   };
 
@@ -701,7 +673,19 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
 
   const syncDailyUsage = (agentId: string): void => {
     if (deps.isStopping()) return;
+    dedupe.cancelWorkingUsageTimer(agentId);
     enqueueUsageReport(agentId, { kind: "usage_only" });
+  };
+  const scheduleWorkingUsageSync = (agentId: string): void => {
+    if (deps.isStopping() || isBotRemoved(agentId)) return;
+    const state = effectiveActivity(agentId);
+    if (state !== "starting" && state !== "running") {
+      syncDailyUsage(agentId);
+      return;
+    }
+    dedupe.scheduleWorkingUsageTimer(agentId, () => {
+      if (!deps.isStopping() && !isBotRemoved(agentId)) enqueueUsageReport(agentId, { kind: "usage_only" });
+    });
   };
 
   const reportTelemetryForIdleAgent = (agentId: string): void => {
@@ -758,7 +742,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       guard.cancelled = true;
       activeReportGuards.delete(agentId);
     }
+    dedupe.clearAgent(agentId);
     activityReportGenerations.delete(agentId);
+    idleReportSeq.delete(agentId);
     clearContextUsage(agentId, { notify: false });
     stopActivityReassert(agentId);
     reportedClonesAgents.delete(agentId);
@@ -811,23 +797,33 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       const resolvedModel = model !== undefined
         ? model
         : (backendId === parentBackendId ? resolveModel(agentId) : null);
+      const occurredAtMs = identity ? Date.parse(identity.occurredAt) : Date.now();
       void trackTelemetry(dailyTokenUsage.record(agentId, usage, identity, {
         backendId,
         model: resolvedModel,
         ...(byModel && byModel.length > 0 ? { byModel } : {}),
       })
-        .then(() => syncDailyUsage(agentId))
+        .then(() => {
+          markDirtyDayAt(agentId, occurredAtMs);
+          scheduleWorkingUsageSync(agentId);
+        })
         .catch(() => {
           log.warn("daily token usage persistence failed", { agentId });
         }));
     },
     recordTurnEndReason: (agentId, reason, occurredAtMs) => {
       if (usageSealed) return;
+      const targetMs = occurredAtMs ?? Date.now();
+      const startIdleSeq = idleReportSeq.get(agentId) ?? 0;
+      const coveredByIdle = (pendingIdleReports.get(agentId) ?? 0) > 0;
       void trackTelemetry(dailyTokenUsage.recordTurnEndReason(agentId, reason, occurredAtMs)
+        .then(() => {
+          markDirtyDayAt(agentId, targetMs);
+          if (!coveredByIdle && (idleReportSeq.get(agentId) ?? 0) === startIdleSeq) scheduleWorkingUsageSync(agentId);
+        })
         .catch(() => {
           log.warn("daily turn end reason persistence failed", { agentId });
         }));
-      if ((pendingIdleReports.get(agentId) ?? 0) === 0) syncDailyUsage(agentId);
     },
     recordOpTelemetry: (event) => { if (!deps.isStopping()) opTelemetry.record(event); },
     incrementOpCounter: (key, base, delta) => { if (!deps.isStopping()) opTelemetry.increment(key, base, delta); },
@@ -880,6 +876,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       }
       if (isProviderQuotaBackend(backend)) {
         providerQuotaByBackend.delete(backend);
+        dedupe.clearQuotaSent(backend);
       }
       if (supportsBuiltinQuotaPolling(backend)) {
         refreshMachineQuota(backend, { forceDirty: true });
@@ -939,7 +936,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
           entries.map(async ([agentId, initial]) => ({
             agentId,
             initial,
-            telemetry: await resolveUsageAndQuota(agentId),
+            telemetry: await resolveUsageAndQuota(agentId, { fullWindow: true }),
           })),
         );
         const failed = results.find(
@@ -956,20 +953,22 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
             result as PromiseFulfilledResult<{
               agentId: string;
               initial: { state: HostAgentActivity["state"]; mainState: HostAgentActivity["state"] };
-              telemetry: UsageAndQuotaFields;
+              telemetry: { fields: UsageAndQuotaFields; dirtySeq: number };
             }>
           ).value;
           if (isBotRemoved(agentId)) continue;
           const liveState = effectiveActivity(agentId) ?? "idle";
           const liveMainState = mainActivity(agentId);
           if (liveState !== initial.state || liveMainState !== initial.mainState) continue;
-          activities.push({
+          const activity: HostAgentActivity = {
             ...syncActivityPayload(
               { agentId, state: liveState, mainState: liveMainState },
               { forceClones: true, forceContextUsage: true },
             ),
-            ...telemetry,
-          });
+            ...telemetry.fields,
+          };
+          dedupe.tagPayloadDirtySeq(activity, telemetry.dirtySeq);
+          activities.push(activity);
         }
         return activities;
       })());
@@ -978,6 +977,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       usageSealed = true;
       for (const agentId of contextThrottle.keys()) cancelContextTimer(agentId);
       contextThrottle.clear();
+      dedupe.clearAllWorkingUsageTimers();
       await Promise.allSettled([...telemetryTasks, ...activityReportTails.values()]);
     },
   };

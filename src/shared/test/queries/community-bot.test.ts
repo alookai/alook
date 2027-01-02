@@ -795,21 +795,21 @@ describe("native model observations", () => {
       })
       await save("A", "high")
       expect((await read()).modelPending).toBeUndefined()
-      expect(await report(1, "actual")).toBe(true)
+      expect(await report(1, "actual")).toBe("written")
       await save("A")
       expect((await read()).modelObservation).toMatchObject({ model: "actual", runtimeConfigRevision: 1, validThroughRevision: 2 })
       await save("B")
       await save("A")
-      expect(await report(1, "A")).toBe(false)
-      expect(await report(3, "B")).toBe(false)
+      expect(await report(1, "A")).toBe("rejected")
+      expect(await report(3, "B")).toBe("rejected")
       expect((await read()).modelPending).toBe(true)
-      expect(await report(4, "A")).toBe(true)
+      expect(await report(4, "A")).toBe("written")
       await save("B")
       await save(null)
       await save(null, "high")
-      expect(await report(5, "B")).toBe(false)
+      expect(await report(5, "B")).toBe("rejected")
       expect((await read()).modelPending).toBe(true)
-      expect(await report(7, "auto")).toBe(true)
+      expect(await report(7, "auto")).toBe("written")
       expect((await read()).modelObservation?.model).toBe("auto")
       expect((await read()).modelPending).toBeUndefined()
     } finally { sqlite.close() }
@@ -823,10 +823,12 @@ describe("native model observations", () => {
       const save = (modelName: string | null, reasoningEffort: "high" | "low" | null) =>
         q.updateBotRuntimeConfig(db, botId, "owner_1", { runtime: "grok", modelName, reasoningEffort })
       const initial = { agentId: botId, backendId: "grok", runtimeConfigRevision: 0, sessionInstanceId: "old", model: "default-model", source: "session" as const, observedAt: "2026-11-17T02:00:00.000Z" }
-      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", initial)).toBe(true)
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", initial)).toBe("written")
       await save(null, "high")
       expect((await read()).modelObservation).toMatchObject({ ...initial, validThroughRevision: 1 })
-      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", { ...initial, runtimeConfigRevision: 1, model: "unverified" })).toBe(false)
+      expect(await q.recordBotModelObservation(
+        db, "owner_1", "machine_1", { ...initial, runtimeConfigRevision: 1, model: "unverified" },
+      )).toBe("rejected")
       await save(null, "low")
       expect((await read()).modelObservation).toMatchObject({ ...initial, validThroughRevision: 2 })
       await save("chosen", "low")
@@ -837,8 +839,12 @@ describe("native model observations", () => {
       await save(null, "high")
       expect((await read()).modelPending).toBe(true)
       expect((await read()).modelObservation).toBeUndefined()
-      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", { ...initial, runtimeConfigRevision: 6 })).toBe(false)
-      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", { ...initial, source: "response", runtimeConfigRevision: 6, model: "actual" })).toBe(true)
+      expect(await q.recordBotModelObservation(
+        db, "owner_1", "machine_1", { ...initial, runtimeConfigRevision: 6 },
+      )).toBe("rejected")
+      expect(await q.recordBotModelObservation(
+        db, "owner_1", "machine_1", { ...initial, source: "response", runtimeConfigRevision: 6, model: "actual" },
+      )).toBe("written")
       expect((await read()).modelObservation?.model).toBe("actual")
     } finally { sqlite.close() }
   })
@@ -862,11 +868,13 @@ describe("native model observations", () => {
     try {
       const { botId } = await q.createBot(db, { ownerId: "owner_1", name: "Grok", machineId: "machine_1", runtime: "grok" })
       const report = { agentId: botId, backendId: "grok", runtimeConfigRevision: 0, sessionInstanceId: "old", model: "initial", source: "session" as const, observedAt: "2026-11-17T02:00:00.000Z" }
-      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", report)).toBe(true)
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", report)).toBe("written")
       await q.updateBotRuntimeConfig(db, botId, "owner_1", { runtime: "grok", modelName: "chosen", reasoningEffort: null })
       const current = { ...report, runtimeConfigRevision: 1, sessionInstanceId: "new" }
-      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", current)).toBe(false)
-      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", { ...current, afterSetup: true, model: "fallback" })).toBe(true)
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", current)).toBe("rejected")
+      expect(await q.recordBotModelObservation(
+        db, "owner_1", "machine_1", { ...current, afterSetup: true, model: "fallback" },
+      )).toBe("written")
       expect((await q.listBotsForOwner(db, "owner_1"))[0]?.modelObservation?.model).toBe("fallback")
     } finally { sqlite.close() }
   })
@@ -896,6 +904,85 @@ describe("native model observations", () => {
       expect(JSON.parse(stored().model_observation).model).toBe("served")
       sqlite.prepare("UPDATE community_bot_binding SET runtime='claude' WHERE user_id=?").run(botId)
       expect((await q.listBotsForOwner(db, "owner_1"))[0]?.modelObservation).toBeUndefined()
+    } finally { sqlite.close() }
+  })
+
+  it("skips no-op model_observation writes when only observedAt advances and writes on semantic diff", async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      const { botId } = await q.createBot(db, {
+        ownerId: "owner_1", name: "dedupe", description: "", machineId: "machine_1", runtime: "codex",
+      })
+      const base = {
+        agentId: botId,
+        backendId: "codex",
+        runtimeConfigRevision: 0,
+        sessionInstanceId: "epoch",
+        model: "gpt-5.4",
+        provider: "openai",
+        source: "session" as const,
+        observedAt: "2026-11-17T02:00:00.000Z",
+      }
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", base)).toBe("written")
+      // Newer observedAt with identical semantic fields -> unchanged (0 row writes, safe to cache).
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", {
+        ...base,
+        observedAt: "2026-11-17T02:05:00.000Z",
+      })).toBe("unchanged")
+      // Stale T1 <= T2 with a DIFFERENT model -> rejected (must NOT poison dedupe cache).
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", {
+        ...base,
+        model: "stale-model",
+        observedAt: "2026-11-17T01:59:00.000Z",
+      })).toBe("rejected")
+      // Semantic upgrades (source, provider, afterSetup, model) with newer observedAt -> written.
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", {
+        ...base,
+        source: "response",
+        observedAt: "2026-11-17T02:06:00.000Z",
+      })).toBe("written")
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", {
+        ...base,
+        source: "response",
+        provider: "azure",
+        observedAt: "2026-11-17T02:07:00.000Z",
+      })).toBe("written")
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", {
+        ...base,
+        source: "response",
+        provider: "azure",
+        afterSetup: true,
+        observedAt: "2026-11-17T02:08:00.000Z",
+      })).toBe("written")
+      const exactMatch = {
+        ...base,
+        source: "response" as const,
+        provider: "azure",
+        afterSetup: true as const,
+        observedAt: "2026-11-17T02:09:00.000Z",
+      }
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", exactMatch)).toBe("unchanged")
+      // Soft-deleted bot or inactive binding must return "rejected" even on exact semantic match.
+      sqlite.prepare("UPDATE user SET deletedAt='2026-11-17T02:10:00.000Z' WHERE id=?").run(botId)
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", exactMatch)).toBe("rejected")
+      sqlite.prepare("UPDATE user SET deletedAt=NULL WHERE id=?").run(botId)
+      sqlite.prepare("UPDATE community_bot_binding SET is_active=0 WHERE user_id=?").run(botId)
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", exactMatch)).toBe("rejected")
+      // Omitted optional source (undefined) must never emit invalid SQL and must return "unchanged" in 1 SQL.
+      sqlite.prepare("UPDATE community_bot_binding SET is_active=1 WHERE user_id=?").run(botId)
+      const omittedSource = {
+        agentId: botId,
+        backendId: "codex",
+        runtimeConfigRevision: 0,
+        sessionInstanceId: "epoch",
+        model: "gpt-5.4-omit",
+        observedAt: "2026-11-17T02:11:00.000Z",
+      } as unknown as Parameters<typeof q.recordBotModelObservation>[3]
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", omittedSource)).toBe("written")
+      const prepareSpy = vi.spyOn(sqlite, "prepare")
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", omittedSource)).toBe("unchanged")
+      expect(prepareSpy).toHaveBeenCalledTimes(1)
+      prepareSpy.mockRestore()
     } finally { sqlite.close() }
   })
 
