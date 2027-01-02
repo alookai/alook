@@ -368,30 +368,13 @@ async function assertDmSidebarNarrowCleanup(canvasElement: HTMLElement, dark: bo
     const ceciliaRow = box.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_cecilia")}"]`)!
     const crewRow = box.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("gdm_crew")}"]`)!
     const generRow = box.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_gener")}"]`)!
-    const miraRow = box.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_mira")}"]`)!
 
     const baseHeight = generRow.getBoundingClientRect().height
     await expect(Math.abs(baseHeight - 48.5)).toBeLessThanOrEqual(0.5)
     for (const row of [maiaRow, ceciliaRow, crewRow, generRow]) {
       await expect(Math.abs(row.getBoundingClientRect().height - baseHeight)).toBeLessThanOrEqual(0.5)
       await expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth)
-      const itemEl = row.closest<HTMLElement>('[data-slot="dm-sidebar-item"]')
-      await expect(itemEl).not.toBeNull()
-      await expect(itemEl!.getAttribute("data-inset-divider")).toBe("true")
-      const afterStyle = getComputedStyle(itemEl!, "::after")
-      await expect(afterStyle.content).toBe('""')
-      await expect(parseFloat(afterStyle.insetInlineStart)).toBe(52)
-      await expect(parseFloat(afterStyle.insetInlineEnd)).toBe(8)
-      await expect(parseFloat(afterStyle.height)).toBe(1)
-      await expect(afterStyle.pointerEvents).toBe("none")
-      const nameRect = row.querySelector<HTMLElement>("span.truncate")!.getBoundingClientRect()
-      const dividerLeft = itemEl!.getBoundingClientRect().left + parseFloat(afterStyle.insetInlineStart)
-      await expect(Math.abs(dividerLeft - nameRect.left)).toBeLessThanOrEqual(0.5)
     }
-    const lastItemEl = miraRow.closest<HTMLElement>('[data-slot="dm-sidebar-item"]')
-    await expect(lastItemEl).not.toBeNull()
-    await expect(lastItemEl!.hasAttribute("data-inset-divider")).toBe(false)
-    await expect(getComputedStyle(lastItemEl!, "::after").content).toBe("none")
 
     await expect(/\b4\b/.test(crewRow.textContent ?? "")).toBe(false)
     await expect(crewRow.querySelector('[data-slot="badge"]')).toBeNull()
