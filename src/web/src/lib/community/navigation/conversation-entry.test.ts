@@ -1077,5 +1077,12 @@ describe("local New boundary derivation and cross-window lookup", () => {
       replyToRef: null,
       dmRecipientHandle: "peer#0042",
     })
+
+    // Non-DM, non-DM-sidechat entries must still reject non-null peer in CommunityConversationEntryReadSchema
+    const { CommunityConversationEntryReadSchema } = await import("@alook/shared")
+    expect(() => CommunityConversationEntryReadSchema.parse({
+      ...entry(),
+      peer: dmEntry.peer,
+    })).toThrow("Conversation entry peer mismatch")
   })
 })

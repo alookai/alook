@@ -82,8 +82,8 @@ describe("useSlidingListIndicator", () => {
       }
       expect(setAttrSpy).not.toHaveBeenCalled()
 
-      // Clearing activeId removes data-visible cleanly.
-      view.rerender(<Harness activeId={undefined} />)
+      // Missing item node hides the placed indicator cleanly inside rAF.
+      view.rerender(<Harness activeId="missing" />)
       if (rafQueue.length > 0) {
         await act(async () => {
           rafQueue.shift()!(performance.now())
@@ -91,6 +91,18 @@ describe("useSlidingListIndicator", () => {
         })
       }
       expect(removeAttrSpy).toHaveBeenCalledWith("data-visible")
+      expect(indicator).not.toHaveAttribute("data-visible")
+
+      // Re-acquiring a valid item restores data-visible, and clearing activeId resets it immediately.
+      view.rerender(<Harness activeId="a" />)
+      if (rafQueue.length > 0) {
+        await act(async () => {
+          rafQueue.shift()!(performance.now())
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+      }
+      expect(indicator).toHaveAttribute("data-visible", "true")
+      view.rerender(<Harness activeId={undefined} />)
       expect(indicator).not.toHaveAttribute("data-visible")
     } finally {
       globalThis.requestAnimationFrame = origRaf

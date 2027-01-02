@@ -2916,13 +2916,15 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
     })
 
     // 1. Positive integer openerSeq on raw API response survives CommunityChannelResourceSchema.parse stripping
+    capturedQc.setQueryData(communityKeys.threads("dm_root_th"), [])
+    const invalidateSpy = vi.spyOn(capturedQc, "invalidateQueries")
     apiFetchMock.mockResolvedValueOnce(
       makeThreadResponse("th_with_seq", "m_unloaded_opener", {
         openerSeq: 1,
         ref: "/.dm/gus#1813/#1",
       }),
     )
-    mountHook(() => mod.useCreateThread())
+    const createThreadHook = mountHook(() => mod.useCreateThread())
     await runMutation({
       serverId: null,
       channelId: "dm_root_th",
@@ -2930,16 +2932,25 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
       name: "Side th_with_seq",
     })
     expect(canonicalRegistry.collections.channels.get("th_with_seq")?.openerSeq).toBe(1)
+    expect(invalidateSpy).toHaveBeenCalledWith(
+      { queryKey: communityKeys.threads("dm_root_th"), exact: true },
+      { cancelRefetch: false },
+    )
+    invalidateSpy.mockRestore()
 
-    // 2. When API omits openerSeq, falls back to cached parent message seq cleanly
+    // 2. When API omits openerSeq, falls back to cached parent message seq cleanly (also exercises mutate() facade)
     apiFetchMock.mockResolvedValueOnce(makeThreadResponse("th_fallback_seq", "m_parent_opener"))
-    await runMutation({
-      serverId: null,
-      channelId: "dm_root_th",
-      messageId: "m_parent_opener",
-      name: "Side th_fallback_seq",
+    await act(async () => {
+      createThreadHook.mutate({
+        serverId: null,
+        channelId: "dm_root_th",
+        messageId: "m_parent_opener",
+        name: "Side th_fallback_seq",
+      })
     })
-    expect(canonicalRegistry.collections.channels.get("th_fallback_seq")?.openerSeq).toBe(14)
+    await waitFor(() => {
+      expect(canonicalRegistry.collections.channels.get("th_fallback_seq")?.openerSeq).toBe(14)
+    })
 
     // 3. Invalid non-positive / non-integer openerSeq values are safely ignored (falling back to undefined when parent msg uncached)
     for (const [suffix, badVal] of [["zero", 0], ["neg", -3], ["float", 1.5], ["str", "7"]] as const) {
