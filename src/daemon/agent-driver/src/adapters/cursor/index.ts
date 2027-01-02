@@ -10,14 +10,16 @@
 import type {
   AdapterLaunchContext,
   BackendAdapter,
+  ProbeResult,
   RuntimeLane,
   RuntimeLaneOpenOptions,
   SpawnedProcess,
 } from "../../internal/adapter.js";
 import { spawnAcpCliProcess } from "../../internal/acp-lane-helpers.js";
+import { makeModelDiscoveryError } from "../../internal/model-discovery-error.js";
 import { probeCliRuntimeAsync } from "../../internal/probe.js";
 import { CursorAcpLane, type CursorAcpProcessFactory } from "./acp-lane.js";
-import { CURSOR_ACP_ARGS, probeCursorAcpCatalog } from "./catalog-probe.js";
+import { CURSOR_ACP_ARGS, probeCursorAcpCatalogWithResult } from "./catalog-probe.js";
 import type { RuntimeReasoningCatalog } from "../../contract.js";
 import { discoverCursorRecentContext } from "./recent-context.js";
 
@@ -37,23 +39,36 @@ export class CursorDriver implements BackendAdapter, CursorAcpProcessFactory {
   }
 
   constructor(
-    private readonly catalogProbe: (command?: string) => Promise<RuntimeReasoningCatalog | undefined> = probeCursorAcpCatalog,
+    private readonly catalogProbe?: (command?: string) => Promise<RuntimeReasoningCatalog | undefined>,
   ) {}
 
-  async probe(command?: string, includeModels = true) {
+  async probe(command?: string, includeModels = true): Promise<ProbeResult> {
     const result = await probeCliRuntimeAsync("cursor-agent", {}, command);
     if (result.status !== "healthy") return result;
     if (!includeModels) return result;
-    let reasoning: RuntimeReasoningCatalog | undefined;
-    try {
-      reasoning = await this.catalogProbe(command);
-    } catch {
-      reasoning = undefined;
+    if (!this.catalogProbe) {
+      const catalog = await probeCursorAcpCatalogWithResult(command);
+      return {
+        ...result,
+        reasoning: catalog.reasoning,
+        ...(catalog.modelDiscoveryError ? { modelDiscoveryError: catalog.modelDiscoveryError } : {}),
+      };
     }
-    return {
-      ...result,
-      reasoning,
-    };
+    try {
+      const reasoning = await this.catalogProbe(command);
+      return {
+        ...result,
+        reasoning,
+        ...(!reasoning ? { modelDiscoveryError: makeModelDiscoveryError("cursor_model", "parse_empty") } : {}),
+      };
+    } catch (error) {
+      const isTimeout = error instanceof Error && /ETIMEDOUT|timeout/i.test(error.message);
+      return {
+        ...result,
+        reasoning: undefined,
+        modelDiscoveryError: makeModelDiscoveryError("cursor_model", isTimeout ? "timeout" : "probe_failed"),
+      };
+    }
   }
 
   async openLane(ctx: AdapterLaunchContext, options?: RuntimeLaneOpenOptions): Promise<RuntimeLane> {

@@ -160,6 +160,11 @@ describe("CodexDriver reasoning catalog probe", () => {
       status: "healthy",
       version: "0.test",
       reasoning: undefined,
+      modelDiscoveryError: {
+        reason: "spawn_error",
+        code: "codex_model_probe_spawn_error",
+        message: "Model discovery command could not be started.",
+      },
     });
   });
 
@@ -244,6 +249,11 @@ describe("CodexDriver reasoning catalog probe", () => {
       status: "healthy",
       version: "0.test",
       reasoning: undefined,
+      modelDiscoveryError: {
+        reason: "protocol_error",
+        code: "codex_model_probe_protocol_error",
+        message: "Model discovery received an invalid runtime response.",
+      },
     });
     expect(proc.kill).toHaveBeenCalledWith("SIGTERM");
   });
@@ -314,6 +324,10 @@ describe("CodexDriver reasoning catalog probe", () => {
     await expect(new CodexDriver().probe()).resolves.toMatchObject({
       status: "healthy",
       reasoning: undefined,
+      modelDiscoveryError: {
+        reason: "parse_empty",
+        code: "codex_model_catalog_empty",
+      },
     });
   });
 
@@ -388,7 +402,13 @@ describe("CodexDriver reasoning catalog probe", () => {
     });
     runtimeMocks.spawnAgentProcess.mockReturnValueOnce(proc as never);
 
-    await expect(new CodexDriver().probe()).resolves.toMatchObject({ reasoning: undefined });
+    await expect(new CodexDriver().probe()).resolves.toMatchObject({
+      reasoning: undefined,
+      modelDiscoveryError: {
+        reason: "output_limit",
+        code: "codex_model_probe_output_limit",
+      },
+    });
   });
 
   it("treats initialize rejection as an unavailable catalog", async () => {
@@ -402,6 +422,10 @@ describe("CodexDriver reasoning catalog probe", () => {
     await expect(new CodexDriver().probe()).resolves.toMatchObject({
       status: "healthy",
       reasoning: undefined,
+      modelDiscoveryError: {
+        reason: "protocol_error",
+        code: "codex_model_probe_protocol_error",
+      },
     });
   });
 
@@ -423,7 +447,7 @@ describe("CodexDriver reasoning catalog probe", () => {
   }));
 
   it.each([
-    ["darwin", 10_000],
+    ["darwin", 12_000],
     ["win32", 30_000],
   ] as const)(
     "times out a silent catalog process on %s after %dms",
@@ -443,7 +467,14 @@ describe("CodexDriver reasoning catalog probe", () => {
       expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
 
-      await expect(pending).resolves.toMatchObject({ status: "healthy", reasoning: undefined });
+      await expect(pending).resolves.toMatchObject({
+        status: "healthy",
+        reasoning: undefined,
+        modelDiscoveryError: {
+          reason: "timeout",
+          code: "codex_model_probe_timeout",
+        },
+      });
       expect(proc.kill).toHaveBeenCalledOnce();
     } finally {
       platformSpy.mockRestore();

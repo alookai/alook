@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeLaunchContext, fakePrepared } from "../../testing/adapter-fixture.js";
 import { OpenCodeDriver } from "./index.js";
 import { resolveOpenCodeCompatibility } from "./compatibility.js";
+import * as probeModule from "../../internal/probe.js";
+import {
+  MODEL_DISCOVERY_PROBE_TIMEOUT_MS,
+  WINDOWS_DIRECT_MODEL_DISCOVERY_PROBE_TIMEOUT_MS,
+} from "../../internal/model-discovery-error.js";
 import * as recentContext from "./recent-context.js";
 import { OpenCodeV2ServiceLane } from "./v2-service-lane.js";
 
@@ -129,9 +134,116 @@ describe("OpenCodeDriver persistent v2 service", () => {
     expect(JSON.stringify(args)).not.toContain("session-secret");
   });
 
-  it("keeps runtime health healthy when models --pure fails", async () => {
-    expect(await new OpenCodeDriver(() => ({ ok: false, error: "ETIMEDOUT" }), () => ({ status: "healthy", version: "1.18.35" })).probe(process.execPath))
-      .toMatchObject({ status: "healthy", reasoning: undefined });
+  it("keeps runtime health healthy when models --pure fails and reports typed modelDiscoveryError", async () => {
+    const cases = [
+      [
+        { ok: false as const, error: "ETIMEDOUT" },
+        "timeout",
+        "opencode_model_probe_timeout",
+      ],
+      [
+        { ok: false as const, error: "2", detail: "Bearer sk-secret /home/alice/x" },
+        "exit_nonzero",
+        "opencode_model_probe_exit_nonzero",
+      ],
+      [
+        { ok: false as const, error: "ENOENT" },
+        "spawn_error",
+        "opencode_model_probe_spawn_error",
+      ],
+      [
+        { ok: false as const, error: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" },
+        "output_limit",
+        "opencode_model_probe_output_limit",
+      ],
+      [
+        { ok: true as const, output: "not-a-provider-model-line\n" },
+        "parse_empty",
+        "opencode_model_catalog_empty",
+      ],
+    ] as const;
+
+    for (const [probeOut, expectedReason, expectedCode] of cases) {
+      const result = await new OpenCodeDriver(
+        () => probeOut,
+        () => ({ status: "healthy", version: "1.18.35" }),
+      ).probe(process.execPath);
+      expect(result).toMatchObject({
+        status: "healthy",
+        reasoning: undefined,
+        modelDiscoveryError: {
+          reason: expectedReason,
+          code: expectedCode,
+        },
+      });
+      expect(result.modelDiscoveryError?.message).not.toContain("sk-secret");
+      expect(result.modelDiscoveryError?.message).not.toContain("/home/alice");
+    }
+  });
+
+  it("uses remaining POSIX (12s) and Win32 (15s) direct budgets and forwards options.env to both probes", async () => {
+    vi.useFakeTimers();
+    const platformSpy = vi.spyOn(process, "platform", "get");
+    const outputSpy = vi.spyOn(probeModule, "probeCommandOutputAsync").mockResolvedValue({
+      ok: true,
+      output: "openai/gpt-5\n",
+    });
+    try {
+      vi.setSystemTime(new Date("2027-01-01T00:00:00.000Z"));
+      const customEnv = { PATH: "/custom/opencode/bin", OPENCODE_CONFIG_DIR: "/isolated/cfg" };
+      const version = vi.fn(async () => {
+        vi.advanceTimersByTime(1_500);
+        return { status: "healthy" as const, version: "1.18.35" };
+      });
+
+      platformSpy.mockReturnValue("linux");
+      const posixResult = await new OpenCodeDriver(undefined, version).probe(
+        "/custom/opencode/bin/opencode",
+        true,
+        { env: customEnv },
+      );
+      expect(posixResult).toMatchObject({
+        status: "healthy",
+        reasoning: { models: [{ id: "openai/gpt-5" }] },
+      });
+      expect(posixResult.modelDiscoveryError).toBeUndefined();
+      expect(version).toHaveBeenCalledWith(
+        "opencode",
+        { env: customEnv, baseEnv: customEnv },
+        "/custom/opencode/bin/opencode",
+      );
+      expect(outputSpy).toHaveBeenLastCalledWith(
+        "/custom/opencode/bin/opencode",
+        ["models", "--pure"],
+        "linux",
+        {
+          timeoutMs: MODEL_DISCOVERY_PROBE_TIMEOUT_MS - 1_500,
+          env: customEnv,
+          baseEnv: customEnv,
+        },
+      );
+
+      // Windows `.cmd` shim path uses the 15s direct budget minus `--version` elapsed time.
+      platformSpy.mockReturnValue("win32");
+      await new OpenCodeDriver(undefined, version).probe(
+        "C:\\Users\\dev\\AppData\\Roaming\\npm\\opencode.cmd",
+        true,
+        { env: customEnv },
+      );
+      expect(outputSpy).toHaveBeenLastCalledWith(
+        "C:\\Users\\dev\\AppData\\Roaming\\npm\\opencode.cmd",
+        ["models", "--pure"],
+        "win32",
+        {
+          timeoutMs: WINDOWS_DIRECT_MODEL_DISCOVERY_PROBE_TIMEOUT_MS - 1_500,
+          env: customEnv,
+          baseEnv: customEnv,
+        },
+      );
+    } finally {
+      platformSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("declares persistent HTTP/SSE steering with transport-owned terminal receipts", () => {

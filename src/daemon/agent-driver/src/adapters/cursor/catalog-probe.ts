@@ -1,9 +1,14 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RuntimeReasoningCatalog } from "../../contract.js";
+import type { ModelDiscoveryError, RuntimeReasoningCatalog } from "../../contract.js";
 import { acpProbeInitializeParams } from "../../internal/acp-lane-helpers.js";
 import { runAcpProbeProcess, type DiscoveryProcessDependencies } from "../../internal/discovery-process.js";
+import {
+  classifyDiscoveryProcessError,
+  makeModelDiscoveryError,
+  MODEL_DISCOVERY_PROBE_TIMEOUT_MS,
+} from "../../internal/model-discovery-error.js";
 import {
   findAcpSelectConfigOption,
   flattenAcpSelectOptions,
@@ -31,10 +36,15 @@ export function parseCursorAcpModelCatalog(session: unknown): RuntimeReasoningCa
   return models.length > 0 ? { updateMode: "unsupported", models } : undefined;
 }
 
-export async function probeCursorAcpCatalog(
+interface CursorCatalogProbeResult {
+  readonly reasoning?: RuntimeReasoningCatalog;
+  readonly modelDiscoveryError?: ModelDiscoveryError;
+}
+
+export async function probeCursorAcpCatalogWithResult(
   command?: string,
   options: DiscoveryProcessDependencies = {},
-): Promise<RuntimeReasoningCatalog | undefined> {
+): Promise<CursorCatalogProbeResult> {
   let tempCwd: string | undefined;
   let cwd = options.cwd;
   if (!cwd) {
@@ -42,21 +52,30 @@ export async function probeCursorAcpCatalog(
       tempCwd = mkdtempSync(join(tmpdir(), "alook-cursor-catalog-probe-"));
       cwd = tempCwd;
     } catch {
-      return undefined;
+      return { modelDiscoveryError: makeModelDiscoveryError("cursor_model", "probe_failed") };
     }
   }
 
   try {
-    return await runAcpProbeProcess<RuntimeReasoningCatalog | undefined>({
+    return await runAcpProbeProcess<CursorCatalogProbeResult>({
       binary: "cursor-agent",
       args: [...CURSOR_ACP_ARGS],
       label: "Cursor",
       command,
       deps: { ...options, cwd },
-      onSpawnError: () => undefined,
-      onMalformedJson: (session) => session.finish(undefined),
-      onExit: (session) => session.finish(undefined),
-      onError: () => undefined,
+      defaultTimeoutMs: MODEL_DISCOVERY_PROBE_TIMEOUT_MS,
+      onSpawnError: () => ({
+        modelDiscoveryError: makeModelDiscoveryError("cursor_model", "spawn_error"),
+      }),
+      onMalformedJson: (session) => session.finish({
+        modelDiscoveryError: makeModelDiscoveryError("cursor_model", "protocol_error"),
+      }),
+      onExit: (session) => session.finish({
+        modelDiscoveryError: makeModelDiscoveryError("cursor_model", "protocol_error"),
+      }),
+      onError: (error) => ({
+        modelDiscoveryError: classifyDiscoveryProcessError("cursor_model", error),
+      }),
       onStart: (session) => {
         session.request(
           "initialize",
@@ -65,22 +84,36 @@ export async function probeCursorAcpCatalog(
       },
       onMessage: (message, session) => {
         if (message.id !== session.expectedId) return;
-        if (message.error !== undefined || !Object.prototype.hasOwnProperty.call(message, "result")) {
-          return session.finish(undefined);
+        if (message.error !== undefined) {
+          const reason = session.expectedMethod === "authenticate" ? "auth_required" : "protocol_error";
+          return session.finish({
+            modelDiscoveryError: makeModelDiscoveryError("cursor_model", reason),
+          });
+        }
+        if (!Object.prototype.hasOwnProperty.call(message, "result")) {
+          return session.finish({
+            modelDiscoveryError: makeModelDiscoveryError("cursor_model", "protocol_error"),
+          });
         }
         if (session.expectedMethod === "authenticate") {
           session.request("session/new", { cwd, mcpServers: [] });
           return;
         }
         const result = asRecord(message.result);
-        if (!result) return session.finish(undefined);
+        if (!result) {
+          return session.finish({
+            modelDiscoveryError: makeModelDiscoveryError("cursor_model", "protocol_error"),
+          });
+        }
         if (session.expectedMethod === "initialize") {
           const authMethods = Array.isArray(result.authMethods) ? result.authMethods : [];
           if (
             result.protocolVersion !== ACP_PROTOCOL_VERSION
             || !authMethods.some((method) => asRecord(method)?.id === AUTH_METHOD_ID)
           ) {
-            return session.finish(undefined);
+            return session.finish({
+              modelDiscoveryError: makeModelDiscoveryError("cursor_model", "protocol_error"),
+            });
           }
           session.request("authenticate", { methodId: AUTH_METHOD_ID });
           return;
@@ -90,9 +123,17 @@ export async function probeCursorAcpCatalog(
           || typeof result.sessionId !== "string"
           || !result.sessionId.trim()
         ) {
-          return session.finish(undefined);
+          return session.finish({
+            modelDiscoveryError: makeModelDiscoveryError("cursor_model", "protocol_error"),
+          });
         }
-        session.finish(parseCursorAcpModelCatalog(result));
+        const reasoning = parseCursorAcpModelCatalog(result);
+        if (!reasoning) {
+          return session.finish({
+            modelDiscoveryError: makeModelDiscoveryError("cursor_model", "parse_empty"),
+          });
+        }
+        session.finish({ reasoning });
       },
     });
   } finally {
@@ -104,4 +145,11 @@ export async function probeCursorAcpCatalog(
       }
     }
   }
+}
+
+export async function probeCursorAcpCatalog(
+  command?: string,
+  options: DiscoveryProcessDependencies = {},
+): Promise<RuntimeReasoningCatalog | undefined> {
+  return (await probeCursorAcpCatalogWithResult(command, options)).reasoning;
 }

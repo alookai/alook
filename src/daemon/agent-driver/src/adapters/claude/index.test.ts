@@ -7,14 +7,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { probeCommandOutputAsync as ProbeOutputFn, probeCommandVersionAsync as ProbeVersionFn } from "../../internal/probe.js";
 import { fakeLaunchContext } from "../../testing/adapter-fixture.js";
 import { ClaudeDriver, parseClaudeEffortOptions } from "./index.js";
+import {
+  MODEL_DISCOVERY_PROBE_TIMEOUT_MS,
+  WINDOWS_DIRECT_MODEL_DISCOVERY_PROBE_TIMEOUT_MS,
+} from "../../internal/model-discovery-error.js";
 
 type VersionProbeResult = Awaited<ReturnType<typeof ProbeVersionFn>>;
 type CommandOutputProbeResult = Awaited<ReturnType<typeof ProbeOutputFn>>;
 
 const spawnAgentProcess = vi.hoisted(() => vi.fn());
 const resolveClaudeCommand = vi.hoisted(() => vi.fn<() => string | null>());
-const probeCommandVersionAsync = vi.hoisted(() => vi.fn<(command: string) => Promise<VersionProbeResult>>());
-const probeCommandOutputAsync = vi.hoisted(() => vi.fn<(command: string, args: string[]) => Promise<CommandOutputProbeResult>>());
+const probeCommandVersionAsync = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<VersionProbeResult>>());
+const probeCommandOutputAsync = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<CommandOutputProbeResult>>());
 vi.mock("../../internal/kill-tree.js", async () => ({
   ...(await vi.importActual<typeof import("../../internal/kill-tree.js")>("../../internal/kill-tree.js")),
   spawnAgentProcess,
@@ -155,7 +159,12 @@ describe("ClaudeDriver", () => {
     });
     expect(resolveClaudeCommand).toHaveBeenCalledTimes(1);
     expect(probeCommandVersionAsync).toHaveBeenCalledWith("/usr/local/bin/claude");
-    expect(probeCommandOutputAsync).toHaveBeenCalledWith("/usr/local/bin/claude", ["--help"]);
+    expect(probeCommandOutputAsync).toHaveBeenCalledWith(
+      "/usr/local/bin/claude",
+      ["--help"],
+      process.platform,
+      expect.objectContaining({ timeoutMs: expect.any(Number) }),
+    );
   });
 
   it("probes --version and --help on an explicit command override without PATH discovery", async () => {
@@ -173,7 +182,12 @@ describe("ClaudeDriver", () => {
     });
     expect(resolveClaudeCommand).not.toHaveBeenCalled();
     expect(probeCommandVersionAsync).toHaveBeenCalledWith("/custom/claude");
-    expect(probeCommandOutputAsync).toHaveBeenCalledWith("/custom/claude", ["--help"]);
+    expect(probeCommandOutputAsync).toHaveBeenCalledWith(
+      "/custom/claude",
+      ["--help"],
+      process.platform,
+      expect.objectContaining({ timeoutMs: expect.any(Number) }),
+    );
   });
 
   it("falls back to unsupported with empty efforts when --help fails or lacks --effort", async () => {
@@ -182,7 +196,7 @@ describe("ClaudeDriver", () => {
     probeCommandOutputAsync.mockResolvedValueOnce({ ok: false, error: "ETIMEDOUT" });
     probeCommandOutputAsync.mockResolvedValueOnce({ ok: true, output: "  --model <model>\n" });
 
-    const expected = {
+    const baseExpected = {
       status: "healthy",
       version: "1.2.3",
       reasoning: {
@@ -190,8 +204,73 @@ describe("ClaudeDriver", () => {
         models: makeClaudeModels([]),
       },
     };
-    expect(await new ClaudeDriver().probe()).toEqual(expected);
-    expect(await new ClaudeDriver().probe()).toEqual(expected);
+    expect(await new ClaudeDriver().probe()).toEqual({
+      ...baseExpected,
+      modelDiscoveryError: {
+        reason: "timeout",
+        code: "claude_effort_probe_timeout",
+        message: "Model discovery timed out; retry the request.",
+      },
+    });
+    expect(await new ClaudeDriver().probe()).toEqual(baseExpected);
+  });
+
+  it("forwards options.env and remaining POSIX/Win32 model-discovery budget to --version and --help", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2027-01-01T00:00:00.000Z"));
+      const customEnv = { PATH: "/custom/bin", CLAUDE_CONFIG_DIR: "/isolated/claude" };
+      resolveClaudeCommand.mockReturnValue("/custom/bin/claude");
+      probeCommandVersionAsync.mockImplementation(async () => {
+        vi.advanceTimersByTime(1_500);
+        return { ok: true, version: "2.1.220" };
+      });
+      probeCommandOutputAsync.mockResolvedValue({
+        ok: false,
+        error: "1",
+        detail: "secret Bearer sk-abc123 /home/alice/key",
+      });
+
+      const linuxDriver = new ClaudeDriver({ geteuid: () => 1000, platform: "linux" });
+      const linuxResult = await linuxDriver.probe(undefined, true, { env: customEnv });
+      expect(probeCommandVersionAsync).toHaveBeenCalledWith(
+        "/custom/bin/claude",
+        [],
+        { env: customEnv, baseEnv: customEnv },
+      );
+      expect(probeCommandOutputAsync).toHaveBeenCalledWith(
+        "/custom/bin/claude",
+        ["--help"],
+        "linux",
+        { timeoutMs: MODEL_DISCOVERY_PROBE_TIMEOUT_MS - 1_500, env: customEnv, baseEnv: customEnv },
+      );
+      expect(linuxResult).toMatchObject({
+        status: "healthy",
+        reasoning: { updateMode: "unsupported", models: makeClaudeModels([]) },
+        modelDiscoveryError: {
+          reason: "exit_nonzero",
+          code: "claude_effort_probe_exit_nonzero",
+        },
+      });
+      expect(linuxResult.modelDiscoveryError?.message).not.toContain("sk-abc123");
+      expect(linuxResult.modelDiscoveryError?.message).not.toContain("/home/alice");
+
+      probeCommandOutputAsync.mockClear();
+      const winDriver = new ClaudeDriver({ geteuid: undefined, platform: "win32" });
+      await winDriver.probe("C:\\tools\\claude.cmd", true, { env: customEnv });
+      expect(probeCommandOutputAsync).toHaveBeenCalledWith(
+        "C:\\tools\\claude.cmd",
+        ["--help"],
+        "win32",
+        {
+          timeoutMs: WINDOWS_DIRECT_MODEL_DISCOVERY_PROBE_TIMEOUT_MS - 1_500,
+          env: customEnv,
+          baseEnv: customEnv,
+        },
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps an unhealthy default Claude probe unchanged without adding a catalog", async () => {

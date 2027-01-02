@@ -6,8 +6,15 @@ import type { SdkWorkerFactory } from "./sdk-worker-api.js";
 import { prepareCliTransport } from "./cli-transport.js";
 import { resolveLaunchFieldsOrDefault } from "./config.js";
 import { resolveOptionalPackage } from "./optional-package.js";
+import { makeModelDiscoveryError } from "./model-discovery-error.js";
 import { scrubbedProbeEnv } from "./probe.js";
-import { SdkWorkerLane } from "./sdk-worker-lane.js";
+import { SdkRequestError, SdkWorkerLane } from "./sdk-worker-lane.js";
+
+const PROPAGATED_SDK_PROBE_ERROR_CODES = new Set([
+  "sdk_probe_timeout",
+  "incompatible_configuration",
+  "authentication_required",
+]);
 
 export class OptionalSdkDriver<Id extends BuiltinBackendId> implements BackendAdapter<Id, BuiltinBackendSpecs[Id]["config"]> {
   readonly modelCatalogOrigin = "native_report" as const;
@@ -36,10 +43,29 @@ export class OptionalSdkDriver<Id extends BuiltinBackendId> implements BackendAd
     }, scrubbedProbeEnv());
     try {
       const result = await lane.probe() as ProbeResult;
-      if (result?.status !== "healthy" && result?.status !== "unhealthy") return { status: "unhealthy", lastError: "sdk_probe_invalid" };
+      if (result?.status !== "healthy" && result?.status !== "unhealthy") {
+        return { status: "unhealthy", lastError: "sdk_probe_invalid" };
+      }
+      if (
+        result.status === "healthy"
+        && includeModels
+        && (!result.reasoning || result.reasoning.models.length === 0)
+      ) {
+        return {
+          ...result,
+          version: installed.version,
+          modelDiscoveryError: makeModelDiscoveryError(`${this.id}_model`, "parse_empty"),
+        };
+      }
       return { ...result, version: installed.version };
-    } catch { return { status: "unhealthy", lastError: "sdk_probe_failed" }; }
-    finally { await lane.stop({ reason: "probe_complete", forceAfterMs: 250 }); }
+    } catch (error) {
+      if (error instanceof SdkRequestError && PROPAGATED_SDK_PROBE_ERROR_CODES.has(error.code)) {
+        return { status: "unhealthy", lastError: error.code };
+      }
+      return { status: "unhealthy", lastError: "sdk_probe_failed" };
+    } finally {
+      await lane.stop({ reason: "probe_complete", forceAfterMs: 250 });
+    }
   }
 
   async openLane(ctx: AdapterLaunchContext<Id, BuiltinBackendSpecs[Id]["config"]>): Promise<SdkWorkerLane> {

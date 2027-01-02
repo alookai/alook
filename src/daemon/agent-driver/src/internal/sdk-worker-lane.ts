@@ -16,10 +16,13 @@ import {
 } from "./kill-tree.js";
 import { scrubAgentSpawnEnv } from "./probe.js";
 import { scrubDriverErrorMessage } from "./errors.js";
+import { MODEL_DISCOVERY_PROBE_TIMEOUT_MS } from "./model-discovery-error.js";
 import { sdkWorkerMain, type SdkWorkerFactory, type SdkWorkerInit, type SdkWorkerEvent } from "./sdk-worker-api.js";
 
-class SdkRequestError extends Error {
-  constructor(readonly code: string, message: string) { super(message); }
+export class SdkRequestError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+  }
 }
 
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
@@ -99,7 +102,9 @@ export class SdkWorkerLane implements RuntimeLane {
   }
 
   async probe(
-    timeoutMs = supervisedProcessTimeoutMs(this.init.probe?.includeModels ? 10_000 : 5_000),
+    timeoutMs = supervisedProcessTimeoutMs(
+      this.init.probe?.includeModels ? MODEL_DISCOVERY_PROBE_TIMEOUT_MS : 5_000,
+    ),
   ): Promise<unknown> {
     return this.request("open", this.init, timeoutMs);
   }
@@ -135,7 +140,8 @@ export class SdkWorkerLane implements RuntimeLane {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         if (!this.pending.delete(id)) return;
-        reject(new Error(`SDK ${method} did not acknowledge before its deadline`));
+        const code = this.init.probe && method === "open" ? "sdk_probe_timeout" : "sdk_request_timeout";
+        reject(new SdkRequestError(code, `SDK ${method} did not acknowledge before its deadline`));
       }, timeoutMs);
       timer.unref?.();
       this.pending.set(id, { resolve, reject, timer });

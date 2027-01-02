@@ -13,7 +13,8 @@ vi.mock("./kill-tree.js", async () => {
     SESSION_STOP_GRACE_MS: 2_000,
   };
 });
-import { SdkWorkerLane } from "./sdk-worker-lane.js";
+import { SdkRequestError, SdkWorkerLane } from "./sdk-worker-lane.js";
+import { OptionalSdkDriver } from "./optional-sdk-driver.js";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -95,7 +96,7 @@ it("handles async stdin errors across active, non-Error, stopping, and exited st
 
 it.each([
   ["darwin", false, 5_000],
-  ["darwin", true, 10_000],
+  ["darwin", true, 12_000],
   ["win32", false, 30_000],
   ["win32", true, 30_000],
 ] as const)(
@@ -109,10 +110,66 @@ it.each([
       settled = true;
       throw error;
     });
-    const rejection = expect(pending).rejects.toThrow("SDK open did not acknowledge before its deadline");
+    const rejection = expect(pending).rejects.toMatchObject({
+      code: "sdk_probe_timeout",
+      message: "SDK open did not acknowledge before its deadline",
+    });
     await vi.advanceTimersByTimeAsync(expectedMs - 1);
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await rejection;
   },
 );
+
+it(
+  "propagates sdk_probe_timeout, typed SdkRequestError codes, and parse_empty in OptionalSdkDriver.probe()",
+  async () => {
+  vi.useFakeTimers();
+  vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+  processAuthority.stop.mockResolvedValue(undefined);
+  const child = Object.assign(new EventEmitter(), {
+    pid: 4_242, stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(),
+  });
+  processAuthority.spawn.mockReturnValue(child);
+
+  const driver = new OptionalSdkDriver(
+    "cursor-sdk",
+    "@cursor/sdk",
+    async () => ({ status: "healthy" }),
+    () => ({ entry: "/fake/cursor-sdk.mjs", version: "1.0.0" }),
+  );
+  const timedOut = driver.probe(undefined, true);
+  await vi.advanceTimersByTimeAsync(12_000);
+  await expect(timedOut).resolves.toEqual({
+    status: "unhealthy",
+    lastError: "sdk_probe_timeout",
+  });
+
+  const probeSpy = vi.spyOn(SdkWorkerLane.prototype, "probe");
+  probeSpy.mockRejectedValueOnce(new SdkRequestError("authentication_required", "sign in"));
+  await expect(driver.probe(undefined, true)).resolves.toEqual({
+    status: "unhealthy",
+    lastError: "authentication_required",
+  });
+
+  probeSpy.mockRejectedValueOnce(new Error("unexpected crash"));
+  await expect(driver.probe(undefined, true)).resolves.toEqual({
+    status: "unhealthy",
+    lastError: "sdk_probe_failed",
+  });
+
+  probeSpy.mockResolvedValueOnce({ status: "healthy", reasoning: { updateMode: "unsupported", models: [] } });
+  await expect(driver.probe(undefined, true)).resolves.toMatchObject({
+    status: "healthy",
+    version: "1.0.0",
+    modelDiscoveryError: {
+      reason: "parse_empty",
+      code: "cursor_sdk_model_catalog_empty",
+    },
+  });
+
+  probeSpy.mockResolvedValueOnce({ status: "healthy" });
+  const bootOnly = await driver.probe(undefined, false);
+  expect(bootOnly).toEqual({ status: "healthy", version: "1.0.0" });
+  expect(bootOnly.modelDiscoveryError).toBeUndefined();
+});

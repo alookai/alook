@@ -244,11 +244,24 @@ export function createAgentDriverSdkWithRegistry<Specs>(
             : undefined;
           const installMethod = result.installMethod ?? install?.installMethod;
           const updateCapability = result.updateCapability ?? install?.updateCapability;
+          const modelDiscoveryError = result.modelDiscoveryError
+            ? {
+                reason: result.modelDiscoveryError.reason,
+                code: stableErrorCode(result.modelDiscoveryError.code, "model_discovery_failed"),
+                message: scrubDriverErrorMessage(
+                  result.modelDiscoveryError.message,
+                  "Couldn't load models for this AI agent.",
+                ),
+              }
+            : undefined;
           return {
             status: "healthy",
             version: result.version,
             capabilities,
-            reasoning: result.reasoning && adapter.modelCatalogOrigin ? { ...result.reasoning, catalogOrigin: adapter.modelCatalogOrigin } : result.reasoning,
+            reasoning: result.reasoning && adapter.modelCatalogOrigin
+              ? { ...result.reasoning, catalogOrigin: adapter.modelCatalogOrigin }
+              : result.reasoning,
+            ...(modelDiscoveryError ? { modelDiscoveryError } : {}),
             ...(installMethod !== undefined ? { installMethod } : {}),
             ...(updateCapability !== undefined ? { updateCapability } : {}),
           };

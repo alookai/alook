@@ -24,6 +24,11 @@ import {
   type CommandOutputProbeResult,
   type ProbeDeps,
 } from "../../internal/probe.js";
+import {
+  classifyCommandOutputProbeError,
+  computeRemainingModelDiscoveryTimeoutMs,
+  makeModelDiscoveryError,
+} from "../../internal/model-discovery-error.js";
 import { parseOpenCodeModelCatalog } from "../../internal/model-catalog.js";
 import {
   OpenCodeServiceLane,
@@ -50,8 +55,16 @@ export class OpenCodeDriver implements BackendAdapter, OpenCodeServiceProcessFac
   } as const;
 
   constructor(
-    private readonly outputProbe: (command: string, args: string[]) => CommandOutputProbeResult | Promise<CommandOutputProbeResult> = probeCommandOutputAsync,
-    private readonly versionProbe: (binary: string, deps?: ProbeDeps, override?: string) => ProbeResult | Promise<ProbeResult> = probeCliRuntimeAsync,
+    private readonly outputProbe?: (
+      command: string,
+      args: string[],
+      deps?: ProbeDeps,
+    ) => CommandOutputProbeResult | Promise<CommandOutputProbeResult>,
+    private readonly versionProbe: (
+      binary: string,
+      deps?: ProbeDeps,
+      override?: string,
+    ) => ProbeResult | Promise<ProbeResult> = probeCliRuntimeAsync,
   ) {}
 
   async discoverRecentContext(request: Parameters<typeof discoverOpenCodeRecentContext>[0]) {
@@ -61,8 +74,15 @@ export class OpenCodeDriver implements BackendAdapter, OpenCodeServiceProcessFac
     return discoverOpenCodeRecentContext(request, { compatibility: resolveOpenCodeCompatibility(result.version) });
   }
 
-  async probe(command?: string, includeModels = true): Promise<ProbeResult> {
-    const result = await this.versionProbe("opencode", {}, command);
+  async probe(
+    command?: string,
+    includeModels = true,
+    options?: { readonly env?: Readonly<Record<string, string | undefined>> },
+  ): Promise<ProbeResult> {
+    const startedAt = Date.now();
+    const env = options?.env as NodeJS.ProcessEnv | undefined;
+    const versionDeps: ProbeDeps = env ? { env, baseEnv: env } : {};
+    const result = await this.versionProbe("opencode", versionDeps, command);
     if (result.status !== "healthy") return result;
     let compatibility: OpenCodeCompatibility;
     try {
@@ -71,12 +91,37 @@ export class OpenCodeDriver implements BackendAdapter, OpenCodeServiceProcessFac
       return { ...result, status: "unhealthy" as const, lastError: "unsupported_opencode_cli_version" };
     }
     if (!includeModels) return result;
-    const spec = resolveSpawnSpec("opencode", [...compatibility.modelArgs], command);
-    const output = await this.outputProbe(spec.command, spec.args);
-    return {
-      ...result,
-      reasoning: output.ok ? parseOpenCodeModelCatalog(output.output) : undefined,
+    const spec = resolveSpawnSpec(
+      "opencode",
+      [...compatibility.modelArgs],
+      command,
+      env ? { env } : {},
+    );
+    const outputDeps: ProbeDeps = {
+      timeoutMs: computeRemainingModelDiscoveryTimeoutMs(startedAt),
+      ...(env ? { env, baseEnv: env } : {}),
     };
+    const output = this.outputProbe
+      ? (env
+          ? await this.outputProbe(spec.command, spec.args, outputDeps)
+          : await this.outputProbe(spec.command, spec.args))
+      : await probeCommandOutputAsync(spec.command, spec.args, process.platform, outputDeps);
+    if (!output.ok) {
+      return {
+        ...result,
+        reasoning: undefined,
+        modelDiscoveryError: classifyCommandOutputProbeError("opencode_model", output.error),
+      };
+    }
+    const reasoning = parseOpenCodeModelCatalog(output.output);
+    if (!reasoning) {
+      return {
+        ...result,
+        reasoning: undefined,
+        modelDiscoveryError: makeModelDiscoveryError("opencode_model", "parse_empty"),
+      };
+    }
+    return { ...result, reasoning };
   }
 
   beginTurn(): string {
