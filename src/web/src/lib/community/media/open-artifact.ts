@@ -21,31 +21,12 @@ import { ALOOK_DOC_PAGE_KINDS, type AlookDocPageKind, type AlookPageEmbed } from
 import { webSdk } from "@/lib/alook-sdk"
 import type { DocHeading, DocNode } from "@alook/shared/doc-markdown-ast"
 import { ApiError, CommunityResourceError, getErrorDomainCode, getErrorMessage } from "@/lib/errors"
-import { normalizeAllowedOrigin } from "./open-artifact-policy"
 import {
   PageBundleAssetSchema,
   PageShareWriterSchema,
   type PageBundleAssetItem,
 } from "./page-bundle-api"
 import { PAGES_ERROR_MAP } from "./pages-error-map"
-
-const PRODUCTION_PAGE_HOST_ORIGIN = "https://page.alook.ai"
-
-export function resolvePageHostPreconnectOrigin(options?: {
-  envOrigin?: string
-  hostname?: string
-}): string | null {
-  const configured = options?.envOrigin ?? process.env.NEXT_PUBLIC_ALOOK_PAGE_ORIGIN
-  if (configured) {
-    return normalizeAllowedOrigin(configured)
-  }
-  const hostname = options?.hostname ?? (typeof window !== "undefined" ? window.location.hostname : "")
-  const normalizedHost = hostname.trim().toLowerCase().replace(/\.+$/, "")
-  if (normalizedHost === "alook.ai" || normalizedHost.endsWith(".alook.ai")) {
-    return PRODUCTION_PAGE_HOST_ORIGIN
-  }
-  return null
-}
 
 const ALOOK_PAGE_EMBED_KIND = "alook_page" as const
 

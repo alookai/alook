@@ -7,6 +7,22 @@ export const ARTIFACT_ID_RE = /^art_[a-z0-9]{10,40}$/;
 export const PRIVATE_HEADERS = {
   "cache-control": "private, no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff",
 };
+const MIME_BY_EXT = Object.fromEntries([
+  [[".html", ".htm"], "text/html; charset=utf-8"], [[".js", ".mjs"], "text/javascript; charset=utf-8"],
+  [[".css"], "text/css; charset=utf-8"], [[".json"], "application/json; charset=utf-8"],
+  [[".svg"], "image/svg+xml"], [[".png"], "image/png"], [[".webp"], "image/webp"],
+  [[".jpg", ".jpeg"], "image/jpeg"], [[".gif"], "image/gif"], [[".ico"], "image/x-icon"],
+  [[".woff"], "font/woff"], [[".woff2"], "font/woff2"], [[".ttf"], "font/ttf"], [[".otf"], "font/otf"],
+  [[".txt"], "text/plain; charset=utf-8"], [[".md"], "text/markdown; charset=utf-8"],
+  [[".xml"], "application/xml; charset=utf-8"], [[".wasm"], "application/wasm"],
+  [[".mp4"], "video/mp4"], [[".webm"], "video/webm"], [[".mp3"], "audio/mpeg"],
+  [[".wav"], "audio/wav"], [[".pdf"], "application/pdf"],
+].flatMap(([exts, mime]) => exts.map((ext) => [ext, mime])));
+export const contentTypeForPath = (p) => {
+  const dot = p.lastIndexOf(".");
+  if (dot === -1) return "application/octet-stream";
+  return MIME_BY_EXT[p.slice(dot).toLowerCase()] ?? "application/octet-stream";
+};
 export const errJson = (error, status = 400, code) => Response.json(
   { error, ...(code ? { code } : {}) },
   { status, ...(code ? { headers: { "x-alook-live-code": code.toLowerCase() } } : {}) },

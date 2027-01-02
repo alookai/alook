@@ -501,8 +501,8 @@ export function markAnalyticsTimerPhase(
   if (entry.matchId && matchId !== entry.matchId) return
   const now = analyticsNowMs()
   if (phase === "chunk_ready") {
-    if (entry.coldChunk === undefined && (entry.target === "cold" || entry.target === "cold_chunk")) {
-      entry.coldChunk = true
+    if (entry.coldChunk === undefined) {
+      entry.coldChunk = entry.target === "cold" || entry.target === "cold_chunk"
     }
     if (entry.coldChunk) entry.chunkReadyAt ??= now
     return

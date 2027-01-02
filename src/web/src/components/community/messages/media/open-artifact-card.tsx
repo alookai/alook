@@ -8,7 +8,6 @@ import { community_messages_action_play } from "#paraglide/messages/community_me
 import { community_messages_artifact_close_label } from "#paraglide/messages/community_messages_artifact_close_label"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useRef, useState } from "react"
-import { preconnect } from "react-dom"
 import { usePreloadWhen } from "@/hooks/use-preload-when"
 import {
   ArrowUpRight,
@@ -31,7 +30,6 @@ import {
 import {
   buildPageCoverUrl,
   describePageType,
-  resolvePageHostPreconnectOrigin,
   type AlookPageEmbed,
   type AlookPageOpenTarget,
 } from "@/lib/community/media/open-artifact"
@@ -278,10 +276,6 @@ export function OpenArtifactCard({
   const dashboardKpis = isDashboard ? parseDashboardCardExcerpt(page.excerpt) : []
   const isNativeMarkdown = isDoc || isSlides || isSkill
   const coverUrl = isDoc || isDashboard || isSkill ? null : buildPageCoverUrl(page.id, sourceMessageId)
-  const preconnectOrigin = isNativeMarkdown || isDashboard ? null : resolvePageHostPreconnectOrigin()
-  if (preconnectOrigin) {
-    preconnect(preconnectOrigin)
-  }
   const [coverStatus, setCoverStatus] = useState<{ url: string; state: "loaded" | "error" } | null>(null)
   const isLoaded = coverUrl !== null && coverStatus?.url === coverUrl && coverStatus.state === "loaded"
   const isError = coverUrl !== null && coverStatus?.url === coverUrl && coverStatus.state === "error"
@@ -432,21 +426,21 @@ export function OpenArtifactCard({
 function RuntimeOpenArtifactCard({
   page,
   sourceMessageId,
+  onPrefetch,
   disabled = false,
 }: {
   page: AlookPageEmbed
   sourceMessageId?: string
+  onPrefetch: () => void
   disabled?: boolean
 }) {
   const uiHandlers = useUiHandlers()
-  const handlePrefetch = usePageViewerPrefetchAction(page.id, sourceMessageId, page.type)
-
   return (
     <OpenArtifactCard
       page={page}
       sourceMessageId={sourceMessageId}
       disabled={disabled}
-      onPrefetch={handlePrefetch}
+      onPrefetch={onPrefetch}
       onOpen={(target) => uiHandlers.openPage?.(target)}
     />
   )
@@ -463,15 +457,24 @@ export function MessageOpenArtifactCard({
   onOpenPage?: (page: AlookPageOpenTarget) => void
   disabled?: boolean
 }) {
+  const handlePrefetch = usePageViewerPrefetchAction(page.id, sourceMessageId, page.type)
   if (onOpenPage) {
     return (
       <OpenArtifactCard
         page={page}
         sourceMessageId={sourceMessageId}
-        onOpen={onOpenPage}
         disabled={disabled}
+        onPrefetch={handlePrefetch}
+        onOpen={onOpenPage}
       />
     )
   }
-  return <RuntimeOpenArtifactCard page={page} sourceMessageId={sourceMessageId} disabled={disabled} />
+  return (
+    <RuntimeOpenArtifactCard
+      page={page}
+      sourceMessageId={sourceMessageId}
+      onPrefetch={handlePrefetch}
+      disabled={disabled}
+    />
+  )
 }

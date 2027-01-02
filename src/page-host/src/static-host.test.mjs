@@ -1813,4 +1813,190 @@ describe("static HTML page host", () => {
     expect(html).toContain(".badge-prefix { font-size: 0.75rem;");
     expect(html).toContain(".badge-wordmark { font-size: 0.9375rem;");
   });
+
+  it("caches verified /_p/ assets and manifest, enforces 403, quantizes sig, and purges on update/delete", async () => {
+    const bucket = createMemoryR2();
+    const env = makeEnv(bucket);
+    const artifactId = "art_privcache1234";
+    const serviceHeaders = { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" };
+    const iframeHeaders = { referer: "https://alook.ai/", "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate" };
+    const call = (url, init) => handleStaticPageHostRequest(new Request(url, init), env);
+    const zipV1 = makeZip([
+      { name: "index.html", data: "<!doctype html><h1>V1</h1><script src='./app.js'></script>" },
+      { name: "app.js", data: "console.log('v1');" },
+    ]);
+    const imp1 = await (await call(`https://page.alook.ai/alook/import/${artifactId}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip" },
+      body: zipV1,
+    })).json();
+
+    const cacheStore = new Map();
+    const cacheHeaders = new Map();
+    const origCaches = globalThis.caches;
+    globalThis.caches = {
+      default: {
+        async match(key) {
+          const entry = cacheStore.get(key);
+          if (!entry) return undefined;
+          return new Response(entry.body.slice(0), { status: entry.status, headers: new Headers(entry.headers) });
+        },
+        async put(key, res) {
+          const body = await res.arrayBuffer();
+          const hdrs = new Headers(res.headers);
+          cacheStore.set(key, { status: res.status, headers: hdrs, body });
+          cacheHeaders.set(key, hdrs);
+        },
+        async delete(key) {
+          cacheHeaders.delete(key);
+          return cacheStore.delete(key);
+        },
+      },
+    };
+    const origGet = bucket.get.bind(bucket);
+    const r2Gets = [];
+    bucket.get = async (key) => {
+      r2Gets.push(key);
+      return origGet(key);
+    };
+
+    vi.useFakeTimers();
+    try {
+      const t0 = 1_780_000_200_000;
+      vi.setSystemTime(t0);
+      const waitTasks = [];
+      const ctx = { waitUntil: (p) => { waitTasks.push(p); } };
+      const open1 = await (await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/direct-open/${artifactId}`, {
+          method: "POST", headers: serviceHeaders, body: JSON.stringify({ subject: "u_owner" }),
+        }),
+        env,
+        ctx,
+      )).json();
+      await Promise.all(waitTasks);
+      expect(waitTasks).toHaveLength(1);
+      expect(r2Gets.filter((k) => k.endsWith("manifest.json"))).toHaveLength(1);
+      const manifestKey = `https://page.alook.ai/__alook_edge/manifest/${artifactId}`;
+      expect(cacheHeaders.get(manifestKey)?.get("cache-control")).toBe("public, max-age=15");
+
+      // Within same 5-min bucket: identical sig AND manifest cache HIT (0 extra R2 reads)
+      vi.setSystemTime(t0 + 60_000);
+      const open2 = await (await call(`https://page.alook.ai/alook/direct-open/${artifactId}`, {
+        method: "POST", headers: serviceHeaders, body: JSON.stringify({ subject: "u_owner" }),
+      })).json();
+      expect(open2.directUrl).toBe(open1.directUrl);
+      expect(r2Gets.filter((k) => k.endsWith("manifest.json"))).toHaveLength(1);
+
+      // Decode sig expiry: strictly > 10m and <= 15m from t0
+      const sig1 = new URL(open1.directUrl).pathname.split("/")[3];
+      const payload1 = JSON.parse(Buffer.from(sig1.split(".")[0], "base64url").toString("utf8"));
+      expect(payload1.e - t0).toBeGreaterThan(10 * 60_000);
+      expect(payload1.e - t0).toBeLessThanOrEqual(15 * 60_000);
+
+      // Next 5-min bucket rotates sig
+      vi.setSystemTime(t0 + 5 * 60_000);
+      const open3 = await (await call(`https://page.alook.ai/alook/direct-open/${artifactId}`, {
+        method: "POST", headers: serviceHeaders, body: JSON.stringify({ subject: "u_owner" }),
+      })).json();
+      expect(open3.directUrl).not.toBe(open1.directUrl);
+
+      // First /_p/ HTML + JS fetch -> MISS (populates 60s edge cache); 2nd -> HIT (0 extra R2 reads)
+      const html1 = await call(open1.directUrl, { headers: iframeHeaders });
+      expect(html1.status).toBe(200);
+      expect(html1.headers.get("x-alook-cache")).toBe("MISS");
+      expect(html1.headers.get("cache-control")).toBe("private, max-age=60");
+      expect(html1.headers.get("referrer-policy")).toBe("strict-origin");
+      expect(html1.headers.get("x-content-type-options")).toBe("nosniff");
+      const contentKey = `${open1.contentOrigin}/__alook_edge/content/${imp1.ver}/index.html`;
+      expect(cacheHeaders.get(contentKey)?.get("cache-control")).toBe("public, max-age=60");
+
+      const html2 = await call(open3.directUrl, { headers: iframeHeaders });
+      expect(html2.status).toBe(200);
+      expect(html2.headers.get("x-alook-cache")).toBe("HIT");
+      expect(html2.headers.get("cache-control")).toBe("private, max-age=60");
+      expect(await html2.text()).toContain("V1");
+      expect(r2Gets.filter((k) => k.endsWith("index.html"))).toHaveLength(1);
+
+      const jsUrl = open1.directUrl.replace(/index\.html$/, "app.js");
+      const jsMiss = await call(jsUrl, { headers: { "sec-fetch-site": "same-origin" } });
+      expect(jsMiss.headers.get("x-alook-cache")).toBe("MISS");
+      expect(jsMiss.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+      const jsHit = await call(open3.directUrl.replace(/index\.html$/, "app.js"), {
+        headers: { "sec-fetch-site": "same-origin" },
+      });
+      expect(jsHit.headers.get("x-alook-cache")).toBe("HIT");
+      expect(jsHit.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+      expect(r2Gets.filter((k) => k.endsWith("app.js"))).toHaveLength(1);
+
+      // Security: warm edge cache MUST still return 403 for tampered sig, wrong origin, or expired token
+      const badSigUrl = open1.directUrl.replace(sig1, "tampered.token");
+      expect((await call(badSigUrl, { headers: iframeHeaders })).status).toBe(403);
+      expect((await call(open1.directUrl, { headers: { referer: "https://evil.example/" } })).status).toBe(403);
+      vi.setSystemTime(payload1.e + 1_000);
+      expect((await call(open1.directUrl, { headers: iframeHeaders })).status).toBe(403);
+      vi.setSystemTime(t0 + 60_000);
+
+      // Purge on update (stage + commitManifest) clears BOTH manifest & /_p/ content cache
+      const zipV2 = makeZip([{ name: "index.html", data: "<!doctype html><h1>V2</h1>" }]);
+      const staged = await (await call(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip", "x-alook-stage": "1" },
+        body: zipV2,
+      })).json();
+      expect((await call(`https://page.alook.ai/alook/resources/${artifactId}/manifest`, {
+        method: "PUT",
+        headers: serviceHeaders,
+        body: JSON.stringify({
+          ver: staged.ver, title: "V2", fileCount: staged.fileCount, expectedPreviousVer: imp1.ver,
+        }),
+      })).status).toBe(200);
+      expect(cacheStore.has(manifestKey)).toBe(false);
+      expect(cacheStore.has(contentKey)).toBe(false);
+
+      // Purge on delete clears manifest & content cache
+      const openV2 = await (await call(`https://page.alook.ai/alook/direct-open/${artifactId}`, {
+        method: "POST", headers: serviceHeaders, body: JSON.stringify({ subject: "u_owner" }),
+      })).json();
+      expect(openV2.contentVersion).toBe(staged.ver);
+      expect(cacheStore.has(manifestKey)).toBe(true);
+      expect((await call(`https://page.alook.ai/alook/resources/${artifactId}`, {
+        method: "DELETE", headers: { authorization: `Bearer ${SERVICE_KEY}` },
+      })).status).toBe(200);
+      expect(cacheStore.has(manifestKey)).toBe(false);
+      const afterDel = await call(`https://page.alook.ai/alook/direct-open/${artifactId}`, {
+        method: "POST", headers: serviceHeaders, body: JSON.stringify({ subject: "u_owner" }),
+      });
+      expect(afterDel.status).toBe(404);
+    } finally {
+      vi.useRealTimers();
+      globalThis.caches = origCaches;
+    }
+  });
+
+  it("emits additive frame.ready postMessage from page-sdk on DOMContentLoaded and interactive state", async () => {
+    const { ALOOK_PAGE_SDK_JS } = await import("./page-sdk.mjs");
+    const runSdk = (readyState) => {
+      const posted = [];
+      let domLoadedCb = null;
+      const win = {
+        parent: { postMessage: (msg, origin) => posted.push({ msg, origin }) },
+        addEventListener: () => {},
+        location: { protocol: "https:", host: "art-1.alook.page" },
+      };
+      const doc = {
+        readyState,
+        addEventListener: (ev, cb) => { if (ev === "DOMContentLoaded") domLoadedCb = cb; },
+      };
+      new Function("window", "document", ALOOK_PAGE_SDK_JS)(win, doc);
+      return { posted, fireDomLoaded: () => domLoadedCb?.() };
+    };
+
+    const interactive = runSdk("interactive");
+    expect(interactive.posted).toEqual([{ msg: { channel: "alook-page-v1", event: "frame.ready" }, origin: "*" }]);
+
+    const loading = runSdk("loading");
+    expect(loading.posted).toEqual([]);
+    loading.fireDomLoaded();
+    expect(loading.posted).toEqual([{ msg: { channel: "alook-page-v1", event: "frame.ready" }, origin: "*" }]);
+  });
 });

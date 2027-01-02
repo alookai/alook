@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { DesktopPaneContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
-import { OpenArtifactCard } from "./open-artifact-card"
+import { ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
+import * as apiClient from "@/lib/api/client"
+import { MessageOpenArtifactCard, OpenArtifactCard } from "./open-artifact-card"
 import { tid } from "@/lib/community/testids"
 
 const preloadSpies = vi.hoisted(() => ({
@@ -405,6 +407,38 @@ describe("OpenArtifactCard", () => {
     } finally {
       if (prevLocale === undefined) delete globalLocale.__ALOOK_LOCALE__
       else globalLocale.__ALOOK_LOCALE__ = prevLocale
+    }
+  })
+
+  it("keeps viewer-token prefetch active on MessageOpenArtifactCard even when onOpenPage is passed", async () => {
+    const apiSpy = vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
+      embedUrl: "https://art-msg.alook.page/_p/v1/sig/index.html",
+      directUrl: "https://art-msg.alook.page/_p/v1/sig/index.html",
+      contentOrigin: "https://art-msg.alook.page",
+      allowedOrigins: ["https://art-msg.alook.page"],
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    })
+    const onOpenPage = vi.fn()
+    const owner = createApplicationOwner("test-msg-prefetch")
+    const page = { kind: "alook_page" as const, id: "pg_msg_pref", type: "page", title: "Inbox Page" }
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <MessageOpenArtifactCard page={page} sourceMessageId="msg_inbox_1" onOpenPage={onOpenPage} />
+      </ApplicationOwnerProvider>,
+    )
+    try {
+      const btn = screen.getByTestId(tid.openArtifactCard("pg_msg_pref"))
+      fireEvent.pointerDown(btn)
+      expect(apiSpy).toHaveBeenCalledWith(
+        "/api/community/pages/pg_msg_pref/viewer-token",
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ sourceMessageId: "msg_inbox_1" }) }),
+      )
+      fireEvent.click(btn)
+      expect(onOpenPage).toHaveBeenCalledWith({ ...page, sourceMessageId: "msg_inbox_1" })
+    } finally {
+      view.unmount()
+      owner.queryClient.clear()
+      apiSpy.mockRestore()
     }
   })
 })

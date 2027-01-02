@@ -1,5 +1,6 @@
 import { getTableConfig } from "drizzle-orm/sqlite-core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { queries } from "../../src/db/exports";
 import { communityPageWriter } from "../../src/db/page-schema";
 import { createMigratedDb } from "../helpers/migrated-db";
 import { assertNoBusinessTableScans, type BoundQuery, queryPlan } from "../helpers/query-plan";
@@ -1658,6 +1659,55 @@ describe("Page ownership, bindings, and public share", () => {
     expect(await hasSharedDmOrGroupDm(store.db, ["bot"], "reader")).toBe(true);
     expect(await hasSharedDmOrGroupDm(store.db, ["owner"], "reader")).toBe(false);
     expect(await hasSharedDmOrGroupDm(store.db, ["owner"], "outsider")).toBe(false);
+
+    // Owner issuePageViewer resolves creator bot in 1 D1 wave using joined creatorBot* columns (0 extra user queries)
+    const getUsersSpy = vi.spyOn(queries.user, "getUsersByIdsInternal");
+    const ownerHost = {
+      fetch: async () => Response.json({
+        directUrl: "https://art-livehtml1234.alook.page/_p/v1/sig/index.html",
+        contentOrigin: "https://art-livehtml1234.alook.page",
+      }),
+    };
+    reads = [];
+    const ownerViewer = await issuePageViewer(
+      store.db, livePage!.id, "owner", "https://page.alook.ai", 1_780_000_000_000, "public-message",
+      { serviceKey: secret, pageHost: ownerHost },
+    );
+    expect(ownerViewer).toMatchObject({ canManageShare: true, canWrite: true, canSend: true, botName: "bot" });
+    expect(getUsersSpy).not.toHaveBeenCalled();
+    expect(reads).toHaveLength(1);
+
+    // Unlinked owner open (getOwnedPage path) also resolves creator bot in 1 D1 wave with 0 extra user queries
+    const ownerDirect = await issuePageViewer(
+      store.db, livePage!.id, "owner", "https://page.alook.ai", 1_780_000_000_000, undefined,
+      { serviceKey: secret, pageHost: ownerHost },
+    );
+    expect(ownerDirect).toMatchObject({ canManageShare: true, canWrite: true, canSend: true, botName: "bot" });
+    expect(getUsersSpy).not.toHaveBeenCalled();
+
+    // Soft-deleted creator bot still yields canSend=false with 0 extra user queries
+    store.sqlite.exec(`UPDATE user SET deletedAt = 1764547200000 WHERE id = 'bot';`);
+    const deletedBotViewer = await issuePageViewer(
+      store.db, livePage!.id, "owner", "https://page.alook.ai", 1_780_000_000_000, "public-message",
+      { serviceKey: secret, pageHost: ownerHost },
+    );
+    expect(deletedBotViewer).toMatchObject({ canManageShare: true, canWrite: true, canSend: false, botName: null });
+    expect(getUsersSpy).not.toHaveBeenCalled();
+    store.sqlite.exec(`UPDATE user SET deletedAt = NULL WHERE id = 'bot';`);
+
+    // issuePageViewer replica-miss fallback to primaryDb resolves creator bot in 1 fallback wave
+    const staleReplica = createMigratedDb();
+    try {
+      const fallbackViewer = await issuePageViewer(
+        staleReplica.db, livePage!.id, "owner", "https://page.alook.ai", 1_780_000_000_000, "public-message",
+        { serviceKey: secret, pageHost: ownerHost, fallbackDb: store.db },
+      );
+      expect(fallbackViewer).toMatchObject({ canManageShare: true, canWrite: true, canSend: true, botName: "bot" });
+      expect(getUsersSpy).not.toHaveBeenCalled();
+    } finally {
+      staleReplica.sqlite.close();
+    }
+    getUsersSpy.mockRestore();
     expect(await hasSharedDmOrGroupDm(store.db, ["bot", "owner"], "outsider")).toBe(true);
     expect(await hasSharedDmOrGroupDm(store.db, ["reader"], "outsider")).toBe(false);
     expect(await hasSharedDmOrGroupDm(store.db, ["bot"], "bot")).toBe(false);
