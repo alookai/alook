@@ -14,18 +14,12 @@ export * from "../contracts/machine-accounts-contract";
 import type { OwnerSecurityBlockFrame } from "../contracts/owner-security-blocks";
 export * from "../contracts/owner-security-blocks";
 import { UntrustedRuntimeConfigSchema } from "./runtime-config-schema";
-import {
-  AgentWakeCommandSchema,
-  LocalWakesArraySchema,
-  MAX_LOCAL_WAKE_FRAMES,
-  UnreadNoticeSchema,
-} from "./local-wakes";
 export {
   AgentWakeCommandSchema,
   LocalWakesArraySchema,
   MAX_LOCAL_WAKE_FRAMES,
   UnreadNoticeSchema,
-};
+} from "./local-wakes";
 import { EmailApproveSendCommandSchema, EmailConnectCommandSchema, type EmailApproveSendResultFrame, type EmailConnectResultFrame } from "../contracts/email-trigger-contract";
 import { ImConfigSyncCommandSchema, ImQrStartCommandSchema, type ExternalSendRequest, type ImCommand, type ImStatusFrame } from "../contracts/im-contract";
 import {
@@ -1276,7 +1270,8 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("sidechat:renamed"),
     botId: z.string().min(1),
-    channelId: z.string().min(1), name: z.string().min(1),
+    channelId: z.string().min(1),
+    name: z.string().min(1),
   }),
   DiagnosticCollectCommandSchema,
   OwnerRevocationListHostCommandSchema,

@@ -4609,7 +4609,6 @@
         "MachineConnectTile",
         "MachineHelpGallery",
         "MachineList",
-        "MachineUpdateDialog",
         "MobileSignInDialog"
       ],
       "kind": "composition",
@@ -4644,7 +4643,8 @@
       "source": "src/web/src/components/community/machines/machine-refresh-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "MachineRefreshDialog"
+        "MachineRefreshDialog",
+        "MachineUpdateDialog"
       ],
       "kind": "composition",
       "examples": [
@@ -4781,6 +4781,25 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/machines/remote-bot-approval-alert.tsx",
+      "application": "Web",
+      "candidates": [
+        "RemoteBotApprovalAlert"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-remote-bot-approval--desktop-states-light",
+          "region": "In-place MachineCard remote bot approval states (idle, command, errors, and #12 mutual exclusion)"
+        },
+        {
+          "story": "web-business-remote-bot-approval--mobile-states-light",
+          "region": "Mobile 390px in-place command wrapping, wrong-code feedback, and error states"
+        }
+      ],
+      "reason": "The authored stories mount RemoteBotApprovalAlert inside MachineCard across desktop light/dark and mobile 390px viewports."
     },
     {
       "source": "src/web/src/components/community/machines/remote-ssh-pair-panel-lazy.tsx",
@@ -16645,6 +16664,30 @@
       "title": "Web/Business/Reference links",
       "name": "Missing Channel",
       "source": "src/storybook/stories/business/reference-links.stories.tsx"
+    },
+    {
+      "id": "web-business-remote-bot-approval--desktop-states-light",
+      "title": "Web/Business/Remote Bot Approval",
+      "name": "Desktop States Light",
+      "source": "src/storybook/stories/business/remote-bot-approval.stories.tsx"
+    },
+    {
+      "id": "web-business-remote-bot-approval--desktop-states-dark",
+      "title": "Web/Business/Remote Bot Approval",
+      "name": "Desktop States Dark",
+      "source": "src/storybook/stories/business/remote-bot-approval.stories.tsx"
+    },
+    {
+      "id": "web-business-remote-bot-approval--mobile-states-light",
+      "title": "Web/Business/Remote Bot Approval",
+      "name": "Mobile States Light",
+      "source": "src/storybook/stories/business/remote-bot-approval.stories.tsx"
+    },
+    {
+      "id": "web-business-remote-bot-approval--mobile-states-dark",
+      "title": "Web/Business/Remote Bot Approval",
+      "name": "Mobile States Dark",
+      "source": "src/storybook/stories/business/remote-bot-approval.stories.tsx"
     },
     {
       "id": "web-business-schedule--week-view",

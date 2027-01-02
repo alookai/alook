@@ -46,6 +46,7 @@ import { PresenceStatus } from "../presence-status"
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
 import { ArrowUp, Check, Copy, Monitor, MoreVertical, Shield, ShieldAlert } from "@/components/icons/lucide"
 import { isPresenceOnline, resolveMachineAccountPoolId } from "@alook/shared"
+import { isDesktop, isTauri } from "@alook/shared/mode"
 import { OWNER_ED25519_PUBKEY_RE } from "@alook/shared/owner-auth"
 import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
@@ -71,7 +72,11 @@ import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { tid } from "@/lib/community/testids"
-import { getAccountProtectionEnabled, subscribeAccountProtection } from "@/lib/owner-auth/egress-stub"
+import {
+  getAccountProtectionEnabled,
+  getDesktopRole,
+  subscribeAccountProtection,
+} from "@/lib/owner-auth/egress-stub"
 import {
   getUpgradableRuntimeIds,
   type MachineWithOptionalCapabilities,
@@ -83,10 +88,16 @@ import {
   type UseMachineAccountsResult,
 } from "@/hooks/community/use-machine-accounts"
 import type { VerifiedOwnerRoot } from "@/hooks/community/use-owner-security-inventory"
+import {
+  useRemoteBotApproval,
+  type RemoteBotApprovalState,
+  type StartRemoteBotApprovalFn,
+} from "@/hooks/community/use-remote-bot-approval"
 import { overlayLoad } from "@/lib/overlay-load"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useCommunityPreviewNavigation } from "../shell/community-preview-navigation"
 import { MachineRuntimes } from "./machine-runtimes"
+import { RemoteBotApprovalAlert } from "./remote-bot-approval-alert"
 
 const MachineAccountsDialog = createPreloadableLazy(
   () => import("./machine-runtime-accounts").then((mod) => mod.MachineAccountsDialog),
@@ -129,6 +140,11 @@ interface MachineCardProps {
   refreshing?: boolean
   suppressEmptyRuntimeNotice?: boolean
   verifiedOwnerRoot?: VerifiedOwnerRoot | null
+  isLocalMachine?: boolean
+  canApproveRemoteBot?: boolean
+  onBotApproved?: () => void
+  startRemoteBotApproval?: StartRemoteBotApprovalFn
+  initialRemoteBotApproval?: RemoteBotApprovalState
   latestRuntimeVersions?: Readonly<Record<string, string | null>>
   onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
   onTriggerMachineRuntimeUpdates?: (machineId: string, runtimeIds: readonly string[]) => unknown | Promise<unknown>
@@ -213,6 +229,11 @@ function MachineCardBody({
   refreshing = false,
   suppressEmptyRuntimeNotice = false,
   verifiedOwnerRoot = null,
+  isLocalMachine = false,
+  canApproveRemoteBot,
+  onBotApproved,
+  startRemoteBotApproval,
+  initialRemoteBotApproval,
   latestRuntimeVersions,
   onTriggerRuntimeUpdate,
   onTriggerMachineRuntimeUpdates,
@@ -223,6 +244,7 @@ function MachineCardBody({
   const [updatingClis, setUpdatingClis] = useState(false)
   const [manageAccountsOpen, setManageAccountsOpen] = useState(false)
   const [selectedAccountRuntimeId, setSelectedAccountRuntimeId] = useState<string | undefined>(undefined)
+  const [nowMs] = useState(() => Date.now())
   const isOnline = isPresenceOnline(machine.status)
   const ownerSecurity = machine.ownerSecurity
   const protectionState = useSyncExternalStore(
@@ -230,7 +252,13 @@ function MachineCardBody({
     () => getAccountProtectionEnabled(),
     () => undefined,
   )
+  const desktopRole = useSyncExternalStore(
+    subscribeAccountProtection,
+    () => getDesktopRole(),
+    () => undefined,
+  )
   const protectionEnabled = protectionState === true
+  const isMainDesktop = canApproveRemoteBot ?? (isTauri() && isDesktop() && desktopRole === "main_computer")
   const hasPinnedRoot = Boolean(ownerSecurity?.pinnedRootKeyId)
   const rootMismatch = Boolean(
     hasPinnedRoot
@@ -241,6 +269,31 @@ function MachineCardBody({
   const rebindCommand = rootMismatch && verifiedOwnerRoot
     ? buildOwnerRebindCommand(machine.id, verifiedOwnerRoot.rootPubKey)
     : null
+  const hasValidMachineBotCert = Boolean(
+    typeof ownerSecurity?.machineBotCertExpiresAt === "number"
+    && ownerSecurity.machineBotCertExpiresAt > nowMs,
+  )
+  const displayName = machineName(machine)
+  const isEligibleForRemoteBotApproval = Boolean(
+    !rebindCommand
+    && !rootMismatch
+    && !rootPendingOrUnverified
+    && !isLocalMachine
+    && (
+      initialRemoteBotApproval !== undefined
+      || (protectionEnabled && isMainDesktop && !hasValidMachineBotCert)
+    ),
+  )
+  const remoteBotApproval = useRemoteBotApproval({
+    machineId: machine.id,
+    machineLabel: displayName,
+    active: isEligibleForRemoteBotApproval,
+    onApproved: onBotApproved,
+    startApproval: startRemoteBotApproval,
+    initialState: initialRemoteBotApproval,
+  })
+  const showRemoteBotApproval = isEligibleForRemoteBotApproval
+    && (isOnline || remoteBotApproval.state.phase !== "idle")
   const badgeStatus = rebindCommand || rootMismatch || rootPendingOrUnverified || !isOnline || !ownerSecurity
     ? null
     : ownerSecurity.ownerSig && ownerSecurity.ownerSigEnforced
@@ -301,7 +354,6 @@ function MachineCardBody({
     [machine.lastSeenAt],
   )
   const platformLabel = formatMachinePlatform(machine.platform, machine.arch)
-  const displayName = machineName(machine)
   const copyLastRuntimeErrorPrompt = async () => {
     const requested = machine.lastRuntimeError?.requested?.trim() || null
     const prompt = buildRuntimeFixPrompt({
@@ -564,6 +616,17 @@ function MachineCardBody({
         >
           {community_machines_rebind_desc()}
         </Alert>
+      )}
+      {showRemoteBotApproval && (
+        <RemoteBotApprovalAlert
+          machineLabel={displayName}
+          state={remoteBotApproval.state}
+          remainingMs={remoteBotApproval.remainingMs}
+          copiedCommand={remoteBotApproval.copiedCommand}
+          onStart={() => { void remoteBotApproval.start() }}
+          onCancel={remoteBotApproval.cancel}
+          onCopy={(command) => { void remoteBotApproval.copyCommand(command) }}
+        />
       )}
       {!isOnline && !refreshing && !updating && (
         <div className="flex justify-end">
