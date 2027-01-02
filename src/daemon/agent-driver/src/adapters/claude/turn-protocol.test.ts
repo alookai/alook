@@ -45,34 +45,38 @@ describe("ClaudeTurnProtocol", () => {
     expect(protocol.claimResult(root)).toBe(receipt);
   });
 
-  it("claims Claude's ownerless native-interrupt terminal after queued input replays", () => {
+  it("claims Claude's ownerless native-interrupt terminal immediately and returns unacked steering inputs", () => {
     const protocol = new ClaudeTurnProtocol();
     const receipt = protocol.beginTurn();
     const root = uuidOf(receipt);
-    const steering = protocol.steeringInputUuid();
+    const steerRefs = [{ commandId: "steer-1", attemptId: "steer-1" }];
+    const steering = protocol.steeringInputUuid(steerRefs);
     protocol.acknowledge(root);
     protocol.noteInterruptRequested();
 
     expect(protocol.claimResult(root)).toBeNull();
+    expect(protocol.claimOwnerlessTerminal("interrupted")).toEqual({
+      receipt,
+      unacknowledgedInputs: steerRefs,
+    });
     expect(protocol.claimInterruptedResult()).toBeNull();
     protocol.acknowledge(steering);
-    expect(protocol.claimInterruptedResult()).toBe(receipt);
-    expect(protocol.claimInterruptedResult()).toBeNull();
     expect(protocol.claimResult(steering)).toBeNull();
   });
 
-  it("promotes unreplayed steering after an ownerless interrupted segment boundary", () => {
+  it("claims an ownerless error terminal even without an interrupt request and returns unacked steering inputs", () => {
     const protocol = new ClaudeTurnProtocol();
     const receipt = protocol.beginTurn();
     const root = uuidOf(receipt);
-    const steering = protocol.steeringInputUuid();
+    const steerRefs = [{ commandId: "steer-err", attemptId: "steer-err" }];
+    protocol.steeringInputUuid(steerRefs);
     protocol.acknowledge(root);
-    protocol.noteInterruptRequested();
 
-    expect(protocol.claimInterruptedResult()).toBeNull();
-    protocol.acknowledge(steering);
-    expect(protocol.claimResult(steering)).toBe(receipt);
-    expect(protocol.claimResult(steering)).toBeNull();
+    expect(protocol.claimOwnerlessTerminal("error")).toEqual({
+      receipt,
+      unacknowledgedInputs: steerRefs,
+    });
+    expect(protocol.claimOwnerlessTerminal("error")).toBeNull();
   });
 
   it("rejects ownerless terminals without a native interrupt request", () => {

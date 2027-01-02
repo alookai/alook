@@ -65,6 +65,8 @@ export function emitSessionEvent<Specs, Id extends BackendId<Specs>>(
         );
       }
     }
+  } else if (payload.type === "command_failed") {
+    markCommandRetryableFailure(ctx, payload.commandId, payload.error.code, payload.error.retryable);
   }
 }
 
@@ -95,12 +97,13 @@ export function returnCommandInput<Specs, Id extends BackendId<Specs>>(
   });
 }
 
-export function markCommandRetryableFailure<Specs, Id extends BackendId<Specs>>(
+function markCommandRetryableFailure<Specs, Id extends BackendId<Specs>>(
   ctx: LogicalSessionContext<Specs, Id>,
   commandId: string,
   code: string,
+  retryable = false,
 ): void {
-  if (!isTurnBoundaryBeforeAcceptanceCode(code)) return;
+  if (!retryable && !isTurnBoundaryBeforeAcceptanceCode(code)) return;
   const record = ctx.latestCommands.get(commandId);
   if (record && !record.admitted) record.retryableFailure = true;
 }

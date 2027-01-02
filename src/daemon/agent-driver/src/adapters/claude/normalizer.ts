@@ -14,7 +14,7 @@ import { messageModelObservation } from "../../internal/model-observation.js";
  *
  * The `session_id` on any line keeps `currentSessionId` fresh for resume.
  */
-import type { TokenUsageModelDelta } from "../../contract.js";
+import type { InputReference, TokenUsageModelDelta } from "../../contract.js";
 import type { AdapterEvent } from "../../internal/adapter.js";
 import { contextUsageTelemetry, SettledUsageProjector, sumContextUsageTokens } from "../../internal/token-usage.js";
 import { tryParseJsonLine } from "../../internal/utils.js";
@@ -318,14 +318,37 @@ export class ClaudeEventNormalizer {
       this.turnProtocol
       && !rawOwner
       && event.subtype === "error_during_execution"
-      && CLAUDE_INTERRUPT_TERMINAL_REASONS.has(event.terminal_reason)
+      && CLAUDE_INTERRUPT_TERMINAL_REASONS.has(event.terminal_reason),
     );
-    const turnOwner = rawOwner
-      ? this.turnProtocol?.claimResult(rawOwner) ?? (this.turnProtocol ? null : `claude:${rawOwner}`)
-      : interruptedTerminal
-        ? this.turnProtocol!.claimInterruptedResult()
-        : null;
+    const ownerlessErrorTerminal = Boolean(
+      this.turnProtocol
+      && !rawOwner
+      && !interruptedTerminal
+      && (event.is_error === true || CLAUDE_RESULT_ERROR_CODES.has(event.subtype)),
+    );
+    let unacknowledgedInputs: InputReference[] = [];
+    let turnOwner: string | null;
+    if (rawOwner) {
+      turnOwner = this.turnProtocol?.claimResult(rawOwner) ?? (this.turnProtocol ? null : `claude:${rawOwner}`);
+    } else if (interruptedTerminal || ownerlessErrorTerminal) {
+      const claimed = this.turnProtocol!.claimOwnerlessTerminal(interruptedTerminal ? "interrupted" : "error");
+      turnOwner = claimed?.receipt ?? null;
+      unacknowledgedInputs = claimed?.unacknowledgedInputs ?? [];
+    } else {
+      turnOwner = null;
+    }
     if (this.turnProtocol && !turnOwner) return;
+    if (unacknowledgedInputs.length > 0) {
+      out.push({
+        kind: "input_returned",
+        inputs: unacknowledgedInputs,
+        evidence: "unknown",
+        reason: interruptedTerminal
+          ? "Claude interrupted before confirming queued input"
+          : "Claude errored before confirming queued input",
+        retryable: true,
+      });
+    }
     const capturedSyntheticError = this.syntheticAssistantErrorText;
     const capturedSyntheticCode = this.syntheticAssistantErrorCode;
     const capturedRateLimitHint = this.pendingRateLimitHint;
@@ -336,7 +359,7 @@ export class ClaudeEventNormalizer {
     const usage = this.buildUsageTelemetry(event, rawOwner);
     if (usage) out.push(usage);
     this.emitResultContextWindow(event, out);
-    if (!interruptedTerminal && (event.is_error || event.subtype === "error_during_execution")) {
+    if (!interruptedTerminal && (event.is_error || CLAUDE_RESULT_ERROR_CODES.has(event.subtype))) {
       const rawResult = typeof event.result === "string"
         ? event.result
         : event.result != null

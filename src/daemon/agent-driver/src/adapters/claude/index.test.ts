@@ -371,12 +371,15 @@ describe("ClaudeDriver", () => {
     expect(process.kill).not.toHaveBeenCalled();
   });
 
-  it("accepts a B-owned terminal after Claude's ownerless interrupted A boundary", async () => {
+  it(
+    "claims Claude's ownerless interrupted terminal and returns unacked stdin steer as retryable instead of hanging",
+    async () => {
     const { process } = makeFakeClaudeProcess();
     const driver = new ClaudeDriver();
     const receipt = driver.beginTurn();
     const root = receipt.slice("claude:".length);
-    const steering = JSON.parse(driver.encodeMessage("queued", null, { mode: "busy" }));
+    const steerInput = [{ commandId: "steer-1", attemptId: "steer-1" }];
+    driver.encodeMessage("queued", null, { mode: "busy", inputs: steerInput });
     driver.normalizeLine(JSON.stringify({ type: "user", uuid: root, isReplay: true }));
     await driver.interrupt({ requestId: "interrupt-queued", reason: "owner_request" }, process);
 
@@ -385,18 +388,21 @@ describe("ClaudeDriver", () => {
       subtype: "error_during_execution",
       terminal_reason: "aborted_tools",
       is_error: true,
-    }))).toEqual([]);
-    expect(driver.normalizeLine(JSON.stringify({ type: "user", uuid: steering.uuid, isReplay: true }))).toEqual([]);
-    expect(driver.normalizeLine(JSON.stringify({
-      type: "result",
-      subtype: "success",
-      terminal_reason: "completed",
-      is_error: false,
-      user_message_uuid: steering.uuid,
-    }))).toEqual([{
-      kind: "turn_end",
-      sessionId: undefined,
-      turnOwner: receipt, outcome: "success" }]);
+    }))).toEqual([
+      {
+        kind: "input_returned",
+        inputs: steerInput,
+        evidence: "unknown",
+        reason: "Claude interrupted before confirming queued input",
+        retryable: true,
+      },
+      {
+        kind: "turn_end",
+        sessionId: undefined,
+        turnOwner: receipt,
+        outcome: "interrupted",
+      },
+    ]);
     expect(process.kill).not.toHaveBeenCalled();
   });
 

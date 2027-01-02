@@ -169,7 +169,12 @@ export class OpenCodeV2ServiceLane extends OpenCodeServiceLane {
         { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, text, delivery, resume: true }) },
         "prompt admission",
       );
-      if (!response.ok) throw new OpenCodeHttpError(response.status, "prompt admission");
+      if (!response.ok) {
+        if (delivery === "steer" && response.status === 409) {
+          return { ok: false, reason: "runtime_busy", error: "OpenCode CLI v2 rejected busy steering" };
+        }
+        throw new OpenCodeHttpError(response.status, "prompt admission");
+      }
       const input = record(record(body)?.data);
       if (input?.id !== id || input.sessionID !== this.sessionId || input.type !== "user" || input.delivery !== delivery) {
         throw new OpenCodeProtocolError("OpenCode CLI v2 returned an invalid prompt receipt");

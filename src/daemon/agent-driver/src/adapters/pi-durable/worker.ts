@@ -26,6 +26,7 @@ export async function piDurableWorker(init: SdkWorkerInit, emit: (event: Adapter
   } } : {}) };
   const { mkdirSync } = await load("node:fs");
   const { join } = await load("node:path");
+  const { randomUUID } = await load("node:crypto");
   const directory = join(init.storageDir ?? join(init.cwd, ".alook"), "pi-durable");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const owner = new DatabaseSync(join(directory, "owner.sqlite"));
@@ -188,7 +189,6 @@ export async function piDurableWorker(init: SdkWorkerInit, emit: (event: Adapter
       if (closed) return { ok: false, reason: "closed" };
       if (input.mode === "busy" && !active) return { ok: false, reason: "runtime_busy" };
       if (input.mode === "idle" && active) return { ok: false, reason: "runtime_busy" };
-      const { randomUUID } = await load("node:crypto");
       const requestId = `alook:${randomUUID()}`;
       const root: NonNullable<typeof active> = active ?? { owner: input.terminalOwner ?? requestId, root: requestId, pending: new Set<string>(), interrupted: false };
       root.pending.add(requestId);
@@ -198,6 +198,7 @@ export async function piDurableWorker(init: SdkWorkerInit, emit: (event: Adapter
       catch (error) {
         root.pending.delete(requestId);
         if (root.root === requestId) active = undefined;
+        else void settleRoot();
         if (/ConversationBusy|ConversationIdle/.test((error as Error)?.name ?? "")) return { ok: false, reason: "runtime_busy" };
         throw error;
       }

@@ -62,10 +62,18 @@ export async function cursorSdkWorker(init: SdkWorkerInit, emit: (event: Adapter
       const receipt = input.terminalOwner ?? active?.id;
       if (input.mode === "busy") {
         if (!active || typeof active.steer !== "function") return { ok: false, reason: "runtime_busy" };
-        const outcome = await active.steer(input.text);
-        return outcome === "complete_delivered"
-          ? { ok: true, acceptedAs: "steer", receipt }
-          : { ok: false, reason: "runtime_busy", error: "Cursor SDK returned the input for follow-up delivery" };
+        try {
+          const outcome = await active.steer(input.text);
+          return outcome === "complete_delivered"
+            ? { ok: true, acceptedAs: "steer", receipt }
+            : { ok: false, reason: "runtime_busy", error: "Cursor SDK returned the input for follow-up delivery" };
+        } catch (error) {
+          return {
+            ok: false,
+            reason: "runtime_busy",
+            error: error instanceof Error ? error.message : "Cursor SDK steer failed",
+          };
+        }
       }
       if (active) return { ok: false, reason: "runtime_busy" };
       let textSeen = false;

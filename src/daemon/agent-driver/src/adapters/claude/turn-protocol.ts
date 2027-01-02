@@ -53,7 +53,10 @@ export class ClaudeTurnProtocol {
     const input = this.delivered.get(uuid);
     if (!input || this.finalized) return;
     input.acknowledged = true;
-    if (input.followOn) this.segmentOwnerUuid = uuid;
+    if (input.followOn) {
+      this.segmentOwnerUuid = uuid;
+      this.awaitingFollowOn = false;
+    }
   }
 
   inputReferences(uuid: string): readonly InputReference[] {
@@ -89,17 +92,22 @@ export class ClaudeTurnProtocol {
     return this.receipt(this.rootUuid);
   }
 
-  /** Claims or advances Claude's ownerless result emitted after a native interrupt. */
-  claimInterruptedResult(): string | null {
-    if (this.finalized || !this.rootUuid || !this.interruptRequested) return null;
-    const unacknowledged = [...this.delivered.values()].filter((input) => !input.acknowledged);
-    if (unacknowledged.length > 0) {
-      this.awaitingFollowOn = true;
-      for (const input of unacknowledged) input.followOn = true;
-      return null;
-    }
+  /** Claims an ownerless interrupt/error terminal and returns unacked steers for retry. */
+  claimOwnerlessTerminal(
+    kind: "interrupted" | "error",
+  ): { receipt: string; unacknowledgedInputs: InputReference[] } | null {
+    if (this.finalized || !this.rootUuid) return null;
+    if (kind === "interrupted" && !this.interruptRequested) return null;
+    const unacknowledgedInputs = [...this.delivered.entries()]
+      .filter(([uuid, input]) => uuid !== this.rootUuid && !input.acknowledged)
+      .flatMap(([, input]) => input.inputs ?? []);
     this.finalized = true;
-    return this.receipt(this.rootUuid);
+    return { receipt: this.receipt(this.rootUuid), unacknowledgedInputs };
+  }
+
+  /** Claims Claude's ownerless result emitted after a native interrupt. */
+  claimInterruptedResult(): string | null {
+    return this.claimOwnerlessTerminal("interrupted")?.receipt ?? null;
   }
 
   private receipt(uuid: string): string {

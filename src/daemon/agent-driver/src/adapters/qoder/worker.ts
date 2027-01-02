@@ -102,7 +102,12 @@ export async function qoderWorker(init: SdkWorkerInit, emit: (event: AdapterEven
           active.pending.delete(frame.command_uuid);
           if (frame.state !== "completed") {
             emit({ kind: "input_returned", inputs: input.references, evidence: input.started ? "unknown" : "explicitly_rejected", reason: "Qoder cancelled or discarded an owned input", retryable: !input.started });
-            if (!input.started && !active.pending.size && !active.result) active.result = { terminal_reason: "aborted_queued", is_error: false };
+            if (!active.pending.size && !active.result) {
+              active.result = {
+                terminal_reason: input.started ? "aborted_started" : "aborted_queued",
+                is_error: false,
+              };
+            }
           }
           finish();
         }
@@ -130,7 +135,11 @@ export async function qoderWorker(init: SdkWorkerInit, emit: (event: AdapterEven
       } else if (frame.type === "result") {
         active.result = frame;
         finish();
-      } else if (frame.type === "system" && frame.subtype === "status" && frame.status === "compacting") emit({ kind: "compaction_started" });
+      } else if (frame.type === "system" && frame.subtype === "status" && frame.status === "compacting") {
+        emit({ kind: "compaction_started" });
+      } else if (frame.type === "system" && frame.subtype === "compact_boundary") {
+        emit({ kind: "compaction_finished" });
+      }
     }
     if (!closed) throw new Error("Qoder SDK ended its persistent stream");
   })();

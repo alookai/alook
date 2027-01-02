@@ -42,7 +42,7 @@ import type {
 } from "./logical-session-types.js";
 import { buildSessionSnapshot } from "./logical-session-events.js";
 import { sendPhysicalLane } from "./logical-session-lane.js";
-import { handleAdapterEvent, reopenClosedLane } from "./logical-session-adapter-events.js";
+import { handleAdapterEvent } from "./logical-session-adapter-events.js";
 import { flushSafeBoundaryQueue } from "./logical-session-steering.js";
 import {
   acceptSessionTurnAdmission,
@@ -116,7 +116,6 @@ implements AgentSession<Specs, Id> {
       resolveClosed,
       ops: {
         onAdapterEvent: (event, physicalOwner, generation) => this.onAdapterEvent(event, physicalOwner, generation),
-        reopenClosedLaneForWork: (event, physicalOwner, generation) => this.reopenClosedLaneForWork(event, physicalOwner, generation),
         sendLane: (text, mode, messages) => this.sendLane(text, mode, messages),
         acceptTurnAdmission: (admission, laneAdmission) => this.acceptTurnAdmission(admission, laneAdmission),
         enqueueLaneAdmission: (operation) => this.enqueueLaneAdmission(operation),
@@ -219,14 +218,6 @@ implements AgentSession<Specs, Id> {
     generation: number,
   ): void {
     handleAdapterEvent(this.ctx, event, physicalOwner, generation);
-  }
-
-  private reopenClosedLaneForWork(
-    event: AdapterEvent,
-    physicalOwner: RuntimeLane,
-    generation: number,
-  ): string | undefined {
-    return reopenClosedLane(this.ctx, event, physicalOwner, generation);
   }
 
   private acceptTurnAdmission(admission: TurnAdmission, laneAdmission: LaneAdmission): void {

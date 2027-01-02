@@ -197,6 +197,9 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
       return { ok: false, reason: "runtime_busy", error: "prompt admission is already pending" };
     }
     const encoded = this.driver.encodeMessage(input.text, input.sessionId ?? null, { mode: input.mode, inputs: input.inputs });
+    if (encoded === null && input.mode === "busy" && this.driver.execution.lifetime === "session") {
+      return { ok: false, reason: "runtime_busy", error: "runtime is not ready to accept busy steering" };
+    }
     if (!encoded) return { ok: false, reason: "unsupported" };
     if (input.mode === "idle") {
       const admission = this.admitPrompt(input.terminalOwner, `${this.driver.id}:send:${++this.admissionSequence}`);

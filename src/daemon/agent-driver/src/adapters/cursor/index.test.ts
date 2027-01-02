@@ -395,7 +395,9 @@ describe("CursorDriver persistent ACP transport", () => {
     expect(server.prompts).toHaveLength(1);
   });
 
-  it("registers a steer before write so a synchronous response owns the current prompt", async () => {
+  it(
+    "registers a steer before write and waits until both steer and root settle before emitting one turn_end",
+    async () => {
     const server = installServer({
       onMessage: (process, message, srv) => {
         if (message.method === "session/prompt" && srv.prompts.length === 1) {
@@ -414,14 +416,16 @@ describe("CursorDriver persistent ACP transport", () => {
       acceptedAs: "steer",
       receipt: "cursor:acp:5",
     });
+    expect(events.filter((event) => event.kind === "turn_end")).toEqual([]);
+    completePrompt(spawned[0]!, server.prompts[0]!);
+    await settle();
     expect(events.filter((event) => event.kind === "turn_end")).toEqual([{
       kind: "turn_end",
       stopReason: "end_turn",
       sessionId: "cursor-acp-session",
-      turnOwner: "cursor:acp:4", outcome: "success" }]);
-    completePrompt(spawned[0]!, server.prompts[0]!);
-    await settle();
-    expect(events.filter((event) => event.kind === "turn_end")).toHaveLength(1);
+      turnOwner: "cursor:acp:4",
+      outcome: "success",
+    }]);
   });
 
   it("rolls a failed steer write back to the exact previous prompt and tool state", async () => {
@@ -449,30 +453,47 @@ describe("CursorDriver persistent ACP transport", () => {
       turnOwner: "cursor:acp:4", outcome: "success" }]);
   });
 
-  it("lets only the latest prompt RPC error fail the root turn", async () => {
+  it(
+    "returns steered RPC error as retryable input_returned while keeping root turn alive until root settles",
+    async () => {
     const server = installServer();
     const lane = await new CursorDriver().openLane(baseCtx());
     const events = eventsFrom(lane);
     await lane.start({ text: "root" });
-    await lane.send({ text: "latest", mode: "busy" });
+    const steerInputs = [{ commandId: "latest", attemptId: "latest-1" }];
+    await lane.send({ text: "latest", mode: "busy", inputs: steerInputs });
     const process = spawned[0]!;
 
     fail(process, server.prompts[1]!, "latest failed");
     await settle();
+    expect(events.filter((event) => event.kind === "error")).toEqual([]);
+    expect(events.filter((event) => event.kind === "turn_end")).toEqual([]);
+    expect(events).toContainEqual({
+      kind: "input_returned",
+      inputs: steerInputs,
+      evidence: "explicitly_rejected",
+      reason: "latest failed",
+      retryable: true,
+    });
+    emitSessionUpdate(process, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "still alive" },
+    });
+    expect(events).toContainEqual({ kind: "assistant_message_delta", text: "still alive" });
+
+    fail(process, server.prompts[0]!, "root failed");
+    await settle();
     expect(events.filter((event) => event.kind === "error")).toEqual([{
       kind: "error",
       code: "cursor.rpc.-32000",
-      message: "latest failed",
+      message: "root failed",
     }]);
     expect(events.filter((event) => event.kind === "turn_end")).toEqual([{
       kind: "turn_end",
       sessionId: "cursor-acp-session",
-      turnOwner: "cursor:acp:4", outcome: "failed" }]);
-
-    fail(process, server.prompts[0]!, "old failed later");
-    await settle();
-    expect(events.filter((event) => event.kind === "error")).toHaveLength(1);
-    expect(events.filter((event) => event.kind === "turn_end")).toHaveLength(1);
+      turnOwner: "cursor:acp:4",
+      outcome: "failed",
+    }]);
   });
 
   it.each([
