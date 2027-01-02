@@ -673,4 +673,91 @@ describe("@alook/sdk transport", () => {
       }
     }
   })
+
+  it("still routes FormData uploadProgress through XHR when globalThis.fetch is a plain wrapper", async () => {
+    const prevXhr = globalThis.XMLHttpRequest
+    const prevFetch = globalThis.fetch
+    let xhrCount = 0
+    let wrapperCalls = 0
+    class MinimalXhr {
+      status = 201
+      statusText = "Created"
+      responseText = JSON.stringify({ id: "att_wrapped_xhr" })
+      withCredentials = false
+      upload: { onprogress: (() => void) | null; onload: (() => void) | null } = { onprogress: null, onload: null }
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onabort: (() => void) | null = null
+      open() {}
+      setRequestHeader() {}
+      getAllResponseHeaders() {
+        return `Content-Type: application/json\r\n${HDR}: ${V}\r\n`
+      }
+      send() {
+        xhrCount += 1
+        queueMicrotask(() => this.onload?.())
+      }
+      abort() {}
+    }
+    const plainWrapper: typeof fetch = (input, init) => {
+      wrapperCalls += 1
+      return prevFetch(input, init)
+    }
+    vi.stubGlobal("XMLHttpRequest", MinimalXhr as unknown as typeof XMLHttpRequest)
+    vi.stubGlobal("fetch", plainWrapper)
+    try {
+      const fd = new FormData()
+      fd.append("file", new Blob(["abc"]), "pic.png")
+      const transport = createAlookTransport({ auth: cookieAuth() })
+      await expect(transport.post<{ id: string }>("/api/community/channels/c1/attachments", fd, {
+        uploadProgress: { onProgress: () => {} },
+      })).resolves.toEqual({ id: "att_wrapped_xhr" })
+      expect(xhrCount).toBe(1)
+      expect(wrapperCalls).toBe(0)
+    } finally {
+      vi.stubGlobal("fetch", prevFetch)
+      if (prevXhr === undefined) {
+        delete (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest
+      } else {
+        vi.stubGlobal("XMLHttpRequest", prevXhr)
+      }
+    }
+  })
+
+  it("routes FormData uploadProgress through stubbed vi.fn globalThis.fetch instead of XHR", async () => {
+    const prevXhr = globalThis.XMLHttpRequest
+    const prevFetch = globalThis.fetch
+    let xhrCount = 0
+    class UnusedXhr {
+      upload = { onprogress: null, onload: null }
+      open() {
+        xhrCount += 1
+      }
+      setRequestHeader() {}
+      send() {}
+      abort() {}
+    }
+    const stubbedFetch = vi.fn().mockResolvedValue(
+      Response.json({ id: "att_stub_fetch" }, { status: 201, headers: { [HDR]: String(V) } }),
+    )
+    vi.stubGlobal("XMLHttpRequest", UnusedXhr as unknown as typeof XMLHttpRequest)
+    vi.stubGlobal("fetch", stubbedFetch)
+    try {
+      const fd = new FormData()
+      fd.append("file", new Blob(["abc"]), "pic.png")
+      const transport = createAlookTransport({ auth: cookieAuth() })
+      await expect(transport.post<{ id: string }>("/api/community/channels/c1/attachments", fd, {
+        uploadProgress: { onProgress: () => {} },
+      })).resolves.toEqual({ id: "att_stub_fetch" })
+      expect(stubbedFetch).toHaveBeenCalledTimes(1)
+      expect(xhrCount).toBe(0)
+    } finally {
+      vi.stubGlobal("fetch", prevFetch)
+      if (prevXhr === undefined) {
+        delete (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest
+      } else {
+        vi.stubGlobal("XMLHttpRequest", prevXhr)
+      }
+    }
+  })
 })

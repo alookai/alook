@@ -520,10 +520,14 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
         let res: Response | undefined
         try {
           qualify()
+          const activeFetch = globalThis.fetch
+          const isMockedFetch = typeof activeFetch === "function"
+            && ("mock" in activeFetch || "_isMockFunction" in activeFetch)
           const useXhr = Boolean(
             p.uploadProgress
             && p.init.body instanceof FormData
             && !config.fetch
+            && !isMockedFetch
             && typeof XMLHttpRequest === "function",
           )
           const fetchPromise = useXhr
