@@ -5,6 +5,7 @@ import ts from "typescript"
 import { describe, expect, it } from "vitest"
 import { scriptKindFor } from "./ast-scan-helpers"
 import {
+  countRustProductionLines,
   countSourceLines,
   isGuardedProductionSourceFile,
   MAX_PRODUCTION_FILE_LINES,
@@ -51,6 +52,296 @@ describe("production file line-limit ratchet contract", () => {
     expect(isGuardedProductionSourceFile("src/web/public/sw.js")).toBe(false)
     expect(isGuardedProductionSourceFile("src/web/public/community-shell/chunk.js")).toBe(false)
     expect(isGuardedProductionSourceFile("src/daemon/bundled/index.js")).toBe(false)
+
+    expect(isGuardedProductionSourceFile("src/desktop/src-tauri/src/lib.rs")).toBe(true)
+    expect(isGuardedProductionSourceFile("src/desktop/src-tauri/build.rs")).toBe(true)
+    expect(isGuardedProductionSourceFile("src/desktop/src-tauri/plugins/file-save/src/lib.rs")).toBe(true)
+    expect(isGuardedProductionSourceFile("src/desktop/src-tauri/crates/alook-cli-shim/src/main.rs")).toBe(true)
+    expect(isGuardedProductionSourceFile("src/desktop/src-tauri/src/owner_auth_tests.rs")).toBe(false)
+    expect(isGuardedProductionSourceFile("src/desktop/src-tauri/src/foo_test.rs")).toBe(false)
+    expect(isGuardedProductionSourceFile("src/desktop/src-tauri/src/autostart/tests.rs")).toBe(false)
+    expect(isGuardedProductionSourceFile("src/desktop/src-tauri/tests/integration.rs")).toBe(false)
+    expect(isGuardedProductionSourceFile("src/desktop/src-tauri/gen/apple/main.rs")).toBe(false)
+    expect(isGuardedProductionSourceFile("src/desktop/src-tauri/target/debug/build.rs")).toBe(false)
+  })
+
+  it("counts Rust production lines across comments, strings, chars/lifetimes, and cfg(test) algebra", () => {
+    expect(countRustProductionLines("")).toBe(0)
+    expect(countRustProductionLines("\n")).toBe(0)
+
+    const wholeFileTest = [
+      "#![cfg(test)]",
+      "fn helper() {}",
+      "fn more() {}",
+    ].join("\n")
+    expect(countRustProductionLines(wholeFileTest)).toBe(0)
+
+    const lexAndAlgebra = [
+      "#![allow(dead_code)]",
+      "// #[cfg(test)] in line comment does not exclude",
+      "/* outer /* nested #[cfg(test)] */ comment */",
+      'const RAW: &str = r#"#[cfg(test)] mod fake { fn a() {} }"#;',
+      'const RAW2: &[u8] = br##"quote " and { brace\n#[cfg(test)]"##;',
+      'const CSTR: &core::ffi::CStr = cr#"#[cfg(test)]"#;',
+      'const QSTR: &str = "escaped \\" and \\\\ \\\n next";',
+      'const BSTR: &[u8] = b"bytes";',
+      "const CH: char = '{';",
+      "const ESC_CH: char = '\\'';",
+      "const UNICODE_CH: char = '😀';",
+      "const BYTE_CH: u8 = b'{';",
+      "const BYTE_ESC: u8 = b'\\n';",
+      "fn lifetimes<'a, 'b>(r#type: &'a str, _b: &'b str) -> &'a str { r#type }",
+      "#[cfg(any(windows, test))]",
+      "fn win_or_test() {}",
+      '#[cfg(any(target_os = "macos", test))]',
+      "fn mac_or_test() {}",
+      "#[cfg(any(desktop, test))]",
+      "fn desktop_or_test() {}",
+      "#[cfg(not(test))]",
+      "fn prod_only() {}",
+      "#[cfg(all(desktop, not(test)))]",
+      "fn desktop_prod_only() {}",
+      '#[cfg(all(desktop, any(test, not(target_os = "macos"))))]',
+      "fn mixed_kept() {}",
+      "#[cfg(any(not(test), windows))]",
+      "fn any_not_test_kept() {}",
+      '#[cfg(feature = "extra")]',
+      "fn feat_kept() {}",
+      "#[cfg(custom_pred(test))]",
+      "fn custom_kept() {}",
+      "#[cfg_attr(test, derive(Debug))]",
+      "struct KeptStruct {",
+      "    prod_field: u32,",
+      "    #[cfg(test)]",
+      "    test_field_comma: u32,",
+      "    #[cfg(test)]",
+      "    test_field_last: u32",
+      "}",
+      "#[cfg(test)]",
+      "fn excluded_basic() {",
+      "    let _ = 1;",
+      "}",
+      "#[allow(dead_code)]",
+      "#[cfg(all(test, desktop))]",
+      "pub(crate) async unsafe fn excluded_generic<A, B>(a: A, _b: B)",
+      "where",
+      "    A: Clone,",
+      "    B: Copy,",
+      "{",
+      "    let _ = a;",
+      "}",
+      "#[cfg(all(desktop, test))]",
+      "const EXCLUDED_CONST: usize = {",
+      "    let x = 1;",
+      "    x",
+      "};",
+      "#[cfg(any(test, all(test, unix)))]",
+      "mod excluded_external;",
+      "#[cfg(not(not(test)))]",
+      "fn excluded_double_not() {}",
+      "fn with_inline_test_blocks() {",
+      "    #[cfg(test)]",
+      "    {",
+      "        let _ = 1;",
+      "    }",
+      "    #[cfg(test)]",
+      "    thread_local! {",
+      "        static COUNTER: usize = 0;",
+      "    }",
+      "    #[cfg(test)]",
+      "    let _stmt = [1, 2];",
+      "    let _prod = 42;",
+      "}",
+      "mod platform {",
+      "    fn prod_in_mod() {}",
+      "    #[cfg(test)]",
+      "    pub(crate) async unsafe fn mod_test_generic<A, B>(_a: A, _b: B) {}",
+      "    #[cfg(test)]",
+      "    mod hook_tests {",
+      "        #[test]",
+      "        fn nested() {}",
+      "    }",
+      "}",
+    ].join("\n")
+
+    // Total lines = 87 (85 array elements + 2 embedded newlines in RAW2 & QSTR); excluded lines:
+    // test_field_comma (2) + test_field_last (2) + excluded_basic (4) + excluded_generic (9)
+    // + EXCLUDED_CONST (5) + excluded_external (2) + excluded_double_not (2)
+    // + inline block (4) + thread_local! (4) + stmt (2) + mod_test_generic (2) + hook_tests (5)
+    // = 43 excluded -> 44 prod
+    expect(countRustProductionLines(lexAndAlgebra)).toBe(44)
+    expect(countRustProductionLines("#[cfg(test\nfn malformed() {}")).toBe(2)
+    expect(countRustProductionLines("#![cfg(test\nfn malformed() {}")).toBe(2)
+
+    const counts = scanProductionFileLineCounts(root)
+    for (const guardedRust of [
+      "src/desktop/src-tauri/src/external_daemon.rs",
+      "src/desktop/src-tauri/src/updater.rs",
+      "src/desktop/src-tauri/src/owner_auth.rs",
+      "src/desktop/src-tauri/src/daemon_local_machines.rs",
+    ]) {
+      const lines = counts.get(guardedRust)
+      expect(lines, guardedRust).toBeGreaterThan(0)
+      expect(lines, guardedRust).toBeLessThanOrEqual(MAX_PRODUCTION_FILE_LINES)
+    }
+    expect(counts.has("src/desktop/src-tauri/src/owner_auth_tests.rs")).toBe(false)
+  })
+
+  it("handles escaped single quotes and = inside generics, bounds, if, match, and use blocks", () => {
+    const escapedQuotes = [
+      "#[cfg(test)]",
+      "fn test_chars() {",
+      "    let pair = ('\\'', '{');",
+      "    let byte_pair = (b'\\'', b'{');",
+      "    let _ = (pair, byte_pair);",
+      "}",
+      "fn prod_1() {}",
+      "fn prod_2() {}",
+      "fn prod_3() {}",
+    ].join("\n")
+    expect(countRustProductionLines(escapedQuotes)).toBe(3)
+
+    const genericDefaultStruct = [
+      "#[cfg(test)]",
+      "struct S<T = String> {",
+      "    val: T,",
+      "}",
+      "fn prod_1() {}",
+      "fn prod_2() {}",
+      "fn prod_3() {}",
+    ].join("\n")
+    expect(countRustProductionLines(genericDefaultStruct)).toBe(3)
+
+    const assocTypeBoundFn = [
+      "#[cfg(test)]",
+      "fn f<I: Iterator<Item = u8>>(i: I) -> usize {",
+      "    i.count()",
+      "}",
+      "fn prod_1() {}",
+      "fn prod_2() {}",
+      "fn prod_3() {}",
+    ].join("\n")
+    expect(countRustProductionLines(assocTypeBoundFn)).toBe(3)
+
+    const dynReturnTypeFn = [
+      "#[cfg(test)]",
+      "fn f() -> Box<dyn Iterator<Item = u8>> {",
+      "    Box::new(std::iter::empty())",
+      "}",
+      "fn prod_1() {}",
+      "fn prod_2() {}",
+    ].join("\n")
+    expect(countRustProductionLines(dynReturnTypeFn)).toBe(2)
+
+    const whereOutputFn = [
+      "#[cfg(test)]",
+      "fn f<F>(_f: F)",
+      "where",
+      "    F: std::future::Future<Output = ()>,",
+      "{",
+      "}",
+      "fn prod_1() {}",
+      "fn prod_2() {}",
+    ].join("\n")
+    expect(countRustProductionLines(whereOutputFn)).toBe(2)
+
+    const inlineIfStmt = [
+      "fn prod(x: u8) {",
+      "    #[cfg(test)]",
+      "    if x == 1 {",
+      "        let _ = 1;",
+      "    }",
+      "    let _a = x;",
+      "    let _b = _a + 1;",
+      "}",
+    ].join("\n")
+    expect(countRustProductionLines(inlineIfStmt)).toBe(4)
+
+    const matchArmBlock = [
+      "fn prod(x: u8) -> u8 {",
+      "    match x {",
+      "        0 => 0,",
+      "        #[cfg(test)]",
+      "        1 => { let _ = 1; }",
+      "        #[cfg(test)]",
+      "        2 => 2,",
+      "        3 => 3,",
+      "        _ => 4,",
+      "    }",
+      "}",
+    ].join("\n")
+    expect(countRustProductionLines(matchArmBlock)).toBe(7)
+
+    const multilineUseBlock = [
+      "#[cfg(test)]",
+      "use std::collections::{",
+      "    HashMap,",
+      "}",
+      ";",
+      "fn prod_1() {}",
+    ].join("\n")
+    expect(countRustProductionLines(multilineUseBlock)).toBe(1)
+
+    const constFnAndExternCrate = [
+      "#[cfg(test)]",
+      "pub const fn test_const_fn() -> usize {",
+      "    1",
+      "}",
+      "#[cfg(test)]",
+      "extern crate alloc;",
+      "#[cfg(test)]",
+      "default fn test_default_fn() {}",
+      "#[cfg(test)]",
+      "extern \"C\" fn test_extern_fn() {}",
+      "fn prod_1() {}",
+    ].join("\n")
+    expect(countRustProductionLines(constFnAndExternCrate)).toBe(1)
+  })
+
+  it("enforces Rust 1,000-line prod ratchet while allowing #[cfg(test)] growth and skipping test files", () => {
+    const fixtureRoot = mkdtempSync(resolve(tmpdir(), "file-line-limit-rust-"))
+    try {
+      const rustDir = resolve(fixtureRoot, "src/desktop/src-tauri/src")
+      mkdirSync(rustDir, { recursive: true })
+
+      const makeProdLines = (n: number) =>
+        Array.from({ length: n }, (_, i) => `pub fn f_${i}() -> usize { ${i} }`).join("\n")
+      const makeTestBlock = (n: number) => [
+        "#[cfg(test)]",
+        "mod tests {",
+        ...Array.from({ length: n }, (_, i) => `    #[test] fn t_${i}() {}`),
+        "}",
+      ].join("\n")
+
+      writeFileSync(resolve(rustDir, "unratcheted.rs"), `${makeProdLines(1001)}\n`)
+      writeFileSync(resolve(rustDir, "ratcheted_grew.rs"), `${makeProdLines(1051)}\n${makeTestBlock(10)}\n`)
+      writeFileSync(resolve(rustDir, "ratcheted_tests_only.rs"), `${makeProdLines(1050)}\n${makeTestBlock(60)}\n`)
+      writeFileSync(resolve(rustDir, "standalone_tests.rs"), `${makeProdLines(1500)}\n`)
+
+      const report = validateFileLineLimits(fixtureRoot, {
+        schemaVersion: 1,
+        policy: "test",
+        maxLines: 1000,
+        maxLinesByFile: {
+          "src/desktop/src-tauri/src/ratcheted_grew.rs": 1050,
+          "src/desktop/src-tauri/src/ratcheted_tests_only.rs": 1050,
+        },
+      })
+      expect(report.scannedFileCount).toBe(3)
+      expect(report.overLimitFiles).toEqual({
+        "src/desktop/src-tauri/src/ratcheted_grew.rs": 1051,
+        "src/desktop/src-tauri/src/ratcheted_tests_only.rs": 1050,
+        "src/desktop/src-tauri/src/unratcheted.rs": 1001,
+      })
+      expect(report.violations).toEqual([
+        'Ratcheted file "src/desktop/src-tauri/src/ratcheted_grew.rs" grew beyond its cap: '
+          + "actual=1051, allowed=1050. Reduce or split it instead of raising the cap.",
+        'Production file "src/desktop/src-tauri/src/unratcheted.rs" has 1001 lines (limit 1000). '
+          + "Split it into cohesive modules instead of adding it to file-line-limit-ratchet.json.",
+      ])
+    } finally {
+      rmSync(fixtureRoot, { recursive: true, force: true })
+    }
   })
 
   it("rejects new >1,000-line production files (including .jsx, src/desktop, and /test/ routes) and growth above ratchet caps", () => {
@@ -217,7 +508,7 @@ function findSameLineMultiStatements(
 
 describe("AST same-line multi-statement packing contract", () => {
   it("forbids top-level multi-statement packing repo-wide and multiline-block packing across strict backend/CLI/shared roots", () => {
-    const files = [...scanProductionFileLineCounts(root).keys()]
+    const files = [...scanProductionFileLineCounts(root).keys()].filter((file) => !file.endsWith(".rs"))
     const violations = files.flatMap((file) => findSameLineMultiStatements(
       file,
       readFileSync(resolve(root, file), "utf8"),
