@@ -7047,4 +7047,78 @@ describe("local triggers daemon lifecycle wiring", () => {
       rmSync(trustDir, { recursive: true, force: true });
     }
   });
+
+  it("defers ambient wakes during cooldown and replays them through createDaemon once turn succeeds", async () => {
+    const starts: string[] = [];
+    const sends: string[] = [];
+    await withDaemon({
+      machineKey: "cmk_cooldown_replay",
+      backend: "codex-cli",
+      workdir: ["daemon-cooldown-replay-", "bot_cd"],
+      fetch: {
+        runnerKey: "runner_test",
+        bots: [botMeta("bot_cd", { name: "CodexBot", runtime: "codex-cli" })],
+      },
+      captureSessions: true,
+      sessionOpts: {
+        onStart: (input) => starts.push(input.text),
+        onSend: (input) => sends.push(input.text),
+      },
+    }, async ({ ws, sessions, stopBot, removeBot }) => {
+      // 1. First turn fails with codex.usage_limit_exceeded -> arms cooldown.
+      ws.emit("message", makeWakeFrame("bot_cd", {
+        launchId: "w_init",
+        unreadNotice: { kind: "unread_notice", channel: "/.dm/owner#0001", latestSeq: 1, direct: true },
+      }, "codex-cli"));
+      await vi.waitFor(() => expect(sessions).toHaveLength(1));
+      await sessions[0]!.fire("runtime_event", {
+        kind: "error",
+        code: "codex.usage_limit_exceeded",
+        message: "You hit your 5-hour usage limit",
+      });
+      await sessions[0]!.fire("runtime_event", { kind: "turn_end", outcome: "failed" });
+      await drainEventTasks();
+
+      // 2. Ambient non-mention channel wake is deferred (no send to session).
+      ws.emit("message", makeWakeFrame("bot_cd", {
+        launchId: "w_amb",
+        unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 10, direct: false },
+      }, "codex-cli"));
+      await drainEventTasks();
+      expect(sends).toHaveLength(0);
+
+      // 3. Direct owner DM bypasses cooldown; ok completion clears cooldown & replays deferred ambient wake.
+      ws.emit("message", makeWakeFrame("bot_cd", {
+        launchId: "w_dm",
+        unreadNotice: { kind: "unread_notice", channel: "/.dm/owner#0001", latestSeq: 2, direct: true },
+      }, "codex-cli"));
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+      await sessions[0]!.fire("runtime_event", { kind: "turn_end", outcome: "success" });
+      await vi.waitFor(() => expect(sends).toHaveLength(2));
+
+      // 4. Config update clears cooldown via createDaemonRouter; stopping/removing drops deferred wakes.
+      ws.emit("message", JSON.stringify({
+        type: "agent:runtime_config_update",
+        agentId: "bot_cd",
+        config: defaultRuntimeConfig("codex-cli"),
+      }));
+      await drainEventTasks();
+      await sessions[0]!.fire("runtime_event", {
+        kind: "error",
+        code: "codex.usage_limit_exceeded",
+        message: "Limit again",
+      });
+      await sessions[0]!.fire("runtime_event", { kind: "turn_end", outcome: "failed" });
+      await drainEventTasks();
+      ws.emit("message", makeWakeFrame("bot_cd", {
+        launchId: "w_amb_drop",
+        unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 11, direct: false },
+      }, "codex-cli"));
+      await drainEventTasks();
+      stopBot("bot_cd");
+      removeBot("bot_cd");
+      await drainEventTasks();
+      expect(sends).toHaveLength(2);
+    });
+  });
 });
