@@ -250,7 +250,7 @@ export function PageBundleMobileFileDrawer({
 }
 
 const MARKDOWN_EXTS = new Set(["md", "markdown", "mdx"])
-const LEADING_H1_RE = /^\s*#[ \t]+([^\r\n#][^\r\n]*?)(?:[ \t]+#+)?[ \t]*(?:\r?\n+|$)/
+const LEADING_H1_LINE_RE = /^(?:[ \t]*\r?\n)* {0,3}#[ \t]+([^\r\n]+)(?:(?:\r?\n)+|$)/
 const CODE_LANG_RE = /language-([^\s]+)/
 const BUNDLE_MD_REMARK_PLUGINS: PluggableList = [remarkGfm]
 const BUNDLE_MD_REHYPE_PLUGINS: PluggableList = [[rehypeSanitize, defaultSchema]]
@@ -265,9 +265,16 @@ function classifyBundlePreviewKind(asset: AlookSkillAssetItem): "markdown" | "te
 
 function splitMarkdownAssetHeading(markdown: string): { heading: string | null; body: string } {
   const body = parseSkillFrontmatter(markdown).bodyMarkdown
-  const match = LEADING_H1_RE.exec(body)
+  const match = LEADING_H1_LINE_RE.exec(body)
   if (!match) return { heading: null, body }
-  return { heading: match[1]!.trim(), body: body.slice(match[0].length) }
+  let heading = match[1]!.trimEnd()
+  let end = heading.length
+  while (end > 0 && heading[end - 1] === "#") end -= 1
+  if (end === 0 || heading[end - 1] === " " || heading[end - 1] === "\t") {
+    heading = heading.slice(0, end).trimEnd()
+  }
+  if (!heading) return { heading: null, body }
+  return { heading, body: body.slice(match[0].length) }
 }
 
 function extractReactText(node: ReactNode): string {

@@ -787,6 +787,88 @@ describe("Surface 2: Skill Detail Sheet + PageBundleFileTree", () => {
       clearMermaidSvgCache()
     }
   })
+
+  it("extracts leading H1 in linear time and respects CommonMark indented-code and hashtag edges", async () => {
+    const edgeAssets: bundleApi.PageBundleAssetItem[] = [
+      { path: "references/redos.md", size: 80_020, contentType: "text/markdown" },
+      { path: "references/indented.md", size: 40, contentType: "text/markdown" },
+      { path: "references/hashtag.md", size: 32, contentType: "text/markdown" },
+      { path: "references/hashes-only.md", size: 24, contentType: "text/markdown" },
+      { path: "references/fsharp.md", size: 32, contentType: "text/markdown" },
+      { path: "references/crlf.md", size: 40, contentType: "text/markdown" },
+    ]
+    const redosMd = `# a${" ".repeat(80_000)}x\nBody`
+    const edgePreviews: Record<string, string> = {
+      "references/redos.md": redosMd,
+      "references/indented.md": "    # not-a-heading\n    code()",
+      "references/hashtag.md": "# #hashtag\n\nTagged body.",
+      "references/hashes-only.md": "# ###\n\nBody after empty heading.",
+      "references/fsharp.md": "# F#\n\nFunctional notes.",
+      "references/crlf.md": "# Title ###\r\n\r\nCRLF body.",
+    }
+    vi.spyOn(bundleApi, "fetchPageBundleAssetText").mockImplementation(async (_id, relPath) => ({
+      text: edgePreviews[relPath] ?? "",
+      etag: `etag-${relPath}`,
+    }))
+
+    const { container } = renderSkillSheet(
+      makeSkillDoc({ id: "pg_skill_h1_edges", assets: edgeAssets }),
+      { page: { ...SKILL_PAGE, id: "pg_skill_h1_edges" } },
+    )
+    const rail = await waitFor(() => {
+      const el = container.querySelector('[data-slot="skill-file-tree-rail"]')
+      expect(el).not.toBeNull()
+      return el as HTMLElement
+    })
+
+    const startMs = performance.now()
+    fireEvent.click(within(rail).getByRole("button", { name: "redos.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Body")
+    })
+    const elapsedMs = performance.now() - startMs
+    expect(elapsedMs).toBeLessThan(200)
+    expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toMatch(/^a +x$/)
+
+    // 4-space indented code block must NOT be promoted as H1
+    fireEvent.click(within(rail).getByRole("button", { name: "indented.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-file-preview"] pre code')?.textContent).toContain(
+        "# not-a-heading",
+      )
+    })
+    expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("indented.md")
+
+    // # #hashtag promotes to "#hashtag"
+    fireEvent.click(within(rail).getByRole("button", { name: "hashtag.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("#hashtag")
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Tagged body.")
+    })
+
+    // # ### has empty heading text after stripping closing hashes -> must NOT promote
+    fireEvent.click(within(rail).getByRole("button", { name: "hashes-only.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain(
+        "Body after empty heading.",
+      )
+    })
+    expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("hashes-only.md")
+
+    // # F# preserves trailing hash when not preceded by whitespace
+    fireEvent.click(within(rail).getByRole("button", { name: "fsharp.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("F#")
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("Functional notes.")
+    })
+
+    // # Title ###\r\n\r\nBody strips closing hashes across CRLF
+    fireEvent.click(within(rail).getByRole("button", { name: "crlf.md" }))
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="skill-asset-header"] h1')?.textContent).toBe("Title")
+      expect(container.querySelector('[data-slot="skill-file-preview"]')?.textContent).toContain("CRLF body.")
+    })
+  })
 })
 
 describe("Surface 5: PageSharePopover Can edit writers list", () => {
