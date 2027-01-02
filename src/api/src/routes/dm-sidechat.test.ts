@@ -1,5 +1,10 @@
 import type { DatabaseSync } from "node:sqlite"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityChannelResourceSchema } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_CONTRACT_HEADER,
+  CommunityChannelResourceSchema,
+  formatCanonicalRef,
+} from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createBudgetedD1, createMigratedBudgetSqlite, signBetterAuthSessionCookie } from "../../../shared/test/helpers/budget-d1"
@@ -140,8 +145,17 @@ describe("DM sidechat pure-reuse API routes", () => {
     expect(res.status).toBe(status)
     if (status === 201) {
       const json = (await res.json()) as Record<string, unknown>
-      expect(CommunityChannelResourceSchema.parse(json).parentChannelId).toBe("dm_bot")
+      const parsed = CommunityChannelResourceSchema.parse(json)
+      expect(parsed.parentChannelId).toBe("dm_bot")
+      const persistedOpener = sqlite
+        .prepare("SELECT seq FROM community_message WHERE id = ?")
+        .get(parsed.parentMessageId) as { seq: number }
+      expect(json.openerSeq).toBe(persistedOpener.seq)
       expect(json.ref).toBe(expectedRef)
+      const peerSegment = who === "owner" ? "Cecilia#7971" : "Alice#1001"
+      expect(
+        formatCanonicalRef({ type: "thread", peerSegment, rootSeq: json.openerSeq as number }),
+      ).toBe(expectedRef)
     }
   })
 
@@ -359,5 +373,32 @@ describe("DM sidechat pure-reuse API routes", () => {
     expect(JSON.parse(persistedRow?.embeds ?? "[]")).toEqual([
       { kind: "owner_message_auth", v: 1, ...validAuth },
     ])
+  })
+
+  it("preserves openerSeq on Idempotency-Key replay of DM sidechat creation", async () => {
+    const headers = { ...humanHeaders("tok-owner"), "idempotency-key": "dm-sidechat-replay-opener-seq" }
+    const body = JSON.stringify({ type: "thread", parentChannelId: "dm_bot", name: "Idempotent Plan" })
+    const countThreads = () => (sqlite
+      .prepare("SELECT COUNT(*) AS c FROM community_channel WHERE parent_channel_id = 'dm_bot'")
+      .get() as { c: number }).c
+    const beforeCount = countThreads()
+    const first = await api("/api/community/channels", { method: "POST", headers, body })
+    expect(first.status).toBe(201)
+    const firstJson = (await first.json()) as { id: string; parentMessageId: string; openerSeq?: number; ref?: string }
+    const persistedOpener = sqlite
+      .prepare("SELECT seq FROM community_message WHERE id = ?")
+      .get(firstJson.parentMessageId) as { seq: number }
+    expect(firstJson.openerSeq).toBe(persistedOpener.seq)
+    expect(countThreads()).toBe(beforeCount + 1)
+
+    const replay = await api("/api/community/channels", { method: "POST", headers, body })
+    expect(replay.status).toBe(201)
+    const replayJson = (await replay.json()) as { id: string; openerSeq?: number; ref?: string }
+    expect(replayJson).toMatchObject({
+      id: firstJson.id,
+      openerSeq: persistedOpener.seq,
+      ref: firstJson.ref,
+    })
+    expect(countThreads()).toBe(beforeCount + 1)
   })
 })

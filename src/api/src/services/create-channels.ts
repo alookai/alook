@@ -495,11 +495,16 @@ export async function createDmForUser(
   return { ok: true, value: dm }
 }
 
+const positiveOpenerSeq = (seq: unknown): number | undefined =>
+  typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0 ? seq : undefined
+
 export async function createThreadForUser(
   deps: ApiFanoutDeps,
   params: { messageId: string; actorUserId: string; name?: unknown },
 ): Promise<
-  ApiCommunityOperationResult<Awaited<ReturnType<typeof queries.communityChannel.createChannel>>>
+  ApiCommunityOperationResult<
+    Awaited<ReturnType<typeof queries.communityChannel.createChannel>> & { openerSeq?: number }
+  >
 > {
   const { db } = deps
   const { messageId, actorUserId } = params
@@ -583,6 +588,9 @@ export async function createThreadForUser(
     }
   }
 
+  const openerSeq = positiveOpenerSeq(message.seq)
+  const openerField = openerSeq !== undefined ? { openerSeq } : {}
+
   const existingThread = preflight
     ? preflight.existingThread
     : await queries.communityChannel.getThreadChannelByParentMessage(
@@ -590,7 +598,7 @@ export async function createThreadForUser(
         message.channelId,
         messageId,
       )
-  if (existingThread) return { ok: true, value: existingThread }
+  if (existingThread) return { ok: true, value: { ...existingThread, ...openerField } }
 
   const seedRows: {
     userId: string
@@ -663,7 +671,7 @@ export async function createThreadForUser(
     }
   }
 
-  return { ok: true, value: childChannel }
+  return { ok: true, value: { ...childChannel, ...openerField } }
 }
 
 type CreateMessageSuccess = Extract<
@@ -835,5 +843,12 @@ export async function createDmThreadForOwnerBot(
     peerSegment: formatHandle(peer.name, peer.discriminator),
     rootSeq: created.message.seq,
   }) ?? undefined
-  return { ok: true as const, value: { channel: created.thread, ...(ref ? { ref } : {}) } }
+  return {
+    ok: true as const,
+    value: {
+      channel: created.thread,
+      openerSeq: created.message.seq,
+      ...(ref ? { ref } : {}),
+    },
+  }
 }
