@@ -108,10 +108,15 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "  - **Build & verify locally**: self-contained HTML/CSS/JS dir with root `index.html` (no secrets). "
     + "Run `$ALOOK_CLI page preview --dir <dir> --out preview.png` (or `--players 2` for a local side-by-side "
     + "2-player room/score test) and inspect the 16:10 screenshot first.",
+  "  - **60fps runtime hygiene**: cap canvas `dpr <= 2`, measure size via `ResizeObserver` "
+    + "(never write DOM + read `getBoundingClientRect()` inside `rAF`), cache `ctx.font` and pre-bake "
+    + "pixel sprites offscreen, use `touch-action: none` + `pointerdown` + `window.focus()` "
+    + "(do not block focus with `e.preventDefault()` alone), and load "
+    + "`<script src=\"/_alook/sdk.js\" defer></script>`.",
   "  - **Publish & Update**: `$ALOOK_CLI page upload --dir <dir> --type game [--title \"...\"] "
     + "[--cover preview.png]` → `$ALOOK_CLI message send --target <ref> --page <page_id> --stdin`. Update in "
     + "place with `$ALOOK_CLI page write --id <page_id> --dir <dir> [--title \"...\"] [--cover <image>]`.",
-  "  - **Live multiplayer & leaderboard (optional)**: `<script src=\"/_alook/sdk.js\"></script>` + literal "
+  "  - **Live multiplayer & leaderboard (optional)**: `<script src=\"/_alook/sdk.js\" defer></script>` + literal "
     + "`window.alook.room` / `alook.room` / `alook?.room` or `window.alook.scores` / `alook.scores` / "
     + "`alook?.scores` (no destructuring; `kv`, `ready`, `send` also work) auto-enables live mode:",
   "    - `room.join({ room?, name?, maxPlayers? })` (defaults: `room: \"main\"`, `maxPlayers: 16`; resolves "

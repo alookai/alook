@@ -2,7 +2,6 @@
 
 import {
   isAlookDocSheetSurfaceLoaded,
-  preloadAlookDocSheetSurface,
 } from "@/components/community/pages/alook-doc-sheet-lazy"
 import { isAlookSlidesSheetSurfaceLoaded } from "@/components/community/pages/alook-slides-sheet-lazy"
 import { isAlookDashboardSheetSurfaceLoaded } from "@/components/community/pages/alook-dashboard-sheet-lazy"
@@ -10,10 +9,7 @@ import { startAnalyticsTimer, startPointerDownAnalyticsTimer } from "@/lib/analy
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 
 const openArtifactSheetLazy = createPreloadableLazy(
-  () => {
-    void preloadAlookDocSheetSurface().catch(() => {})
-    return import("./open-artifact-sheet").then((mod) => mod.OpenArtifactSheet)
-  },
+  () => import("./open-artifact-sheet").then((mod) => mod.OpenArtifactSheet),
 )
 
 export const LazyOpenArtifactSheet = openArtifactSheetLazy.Component

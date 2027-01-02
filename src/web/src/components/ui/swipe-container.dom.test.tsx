@@ -755,4 +755,83 @@ describe("shared Drawer interaction", () => {
       root.remove()
     }
   })
+
+  it("skips swipe touch/pointer listeners on SwipeViewport when swipeEnabled is false while isolating clicks", () => {
+    const parentClick = vi.fn()
+    const parentContextMenu = vi.fn()
+    const changed = vi.fn()
+    render(
+      <div onClick={parentClick} onContextMenu={parentContextMenu}>
+        <SwipeRoot kind="overlay" open swipeEnabled={false} onOpenChange={changed}>
+          <SwipePortal>
+            <SwipeViewport data-testid="disabled-swipe-vp">
+              <SwipePopup>
+                <SwipeTitle>Game</SwipeTitle>
+                <button type="button" data-testid="game-btn">Play</button>
+              </SwipePopup>
+            </SwipeViewport>
+          </SwipePortal>
+        </SwipeRoot>
+      </div>,
+    )
+    const viewport = screen.getByTestId("disabled-swipe-vp")
+    const reactPropsKey = Object.keys(viewport).find((k) => k.startsWith("__reactProps$"))
+    const reactProps = reactPropsKey
+      ? (viewport as unknown as Record<string, Record<string, unknown>>)[reactPropsKey]
+      : {}
+    expect(reactProps.onTouchStart).toBeUndefined()
+    expect(reactProps.onTouchMove).toBeUndefined()
+    expect(reactProps.onPointerDown).toBeUndefined()
+    expect(reactProps.onPointerMove).toBeUndefined()
+    fireEvent.click(screen.getByTestId("game-btn"))
+    fireEvent.contextMenu(screen.getByTestId("game-btn"))
+    expect(parentClick).not.toHaveBeenCalled()
+    expect(parentContextMenu).not.toHaveBeenCalled()
+    expect(changed).not.toHaveBeenCalled()
+  })
+
+  it("keeps active swipe across inline ref changes and clears data-swiping when swipeEnabled flips false", () => {
+    const changed = vi.fn()
+    const makeTree = (swipeEnabled: boolean, refCb: (node: HTMLDivElement | null) => void) => (
+      <SwipeRoot kind="overlay" open swipeEnabled={swipeEnabled} onOpenChange={changed}>
+        <SwipePortal>
+          <SwipeViewport data-testid="dynamic-swipe-vp" ref={refCb}>
+            <SwipePopup data-testid="dynamic-swipe-popup">
+              <SwipeTitle>Dynamic</SwipeTitle>
+              <div data-testid="dynamic-swipe-body">drag me</div>
+            </SwipePopup>
+          </SwipeViewport>
+        </SwipePortal>
+      </SwipeRoot>
+    )
+    const view = render(makeTree(true, () => {}))
+    const popup = screen.getByTestId("dynamic-swipe-popup")
+    const body = screen.getByTestId("dynamic-swipe-body")
+    const restoreGeom = mockElementGeometry(popup, { width: 320, height: 600 })
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => body })
+    try {
+      touch(body, "touchStart", 40, 100)
+      touch(body, "touchMove", 160, 100)
+      expect(popup).toHaveAttribute("data-swiping")
+
+      // Passing a fresh inline ref callback mid-swipe while enabled stays true must NOT cancel the gesture
+      view.rerender(makeTree(true, () => {}))
+      expect(popup).toHaveAttribute("data-swiping")
+
+      // Flipping swipeEnabled to false mid-swipe clears data-swiping and detaches touch handlers
+      view.rerender(makeTree(false, () => {}))
+      expect(popup).not.toHaveAttribute("data-swiping")
+      const viewport = screen.getByTestId("dynamic-swipe-vp")
+      const reactPropsKey = Object.keys(viewport).find((k) => k.startsWith("__reactProps$"))
+      const reactProps = reactPropsKey
+        ? (viewport as unknown as Record<string, Record<string, unknown>>)[reactPropsKey]
+        : {}
+      expect(reactProps.onTouchStart).toBeUndefined()
+      expect(reactProps.onTouchMove).toBeUndefined()
+      expect(changed).not.toHaveBeenCalled()
+    } finally {
+      restoreGeom()
+      view.unmount()
+    }
+  })
 })

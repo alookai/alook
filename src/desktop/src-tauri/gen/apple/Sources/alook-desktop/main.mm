@@ -168,6 +168,7 @@ static void alookInstallCommunityRootScrollLock(UIViewController *controller, WK
     UIView *host = controller.view;
     if (host == nil || webView.superview != host) return;
     webView.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    webView.scrollView.delaysContentTouches = NO;
     NSMutableArray<AlookCommunityRootURLObserver *> *observers = objc_getAssociatedObject(host, kAlookCommunityRootURLObserversKey);
     if (observers == nil) {
         observers = [NSMutableArray array];
@@ -465,6 +466,18 @@ static void alookInstallStartupOverlayInWindow(UIWindow *window) {
     alookAttachStartupOverlay(gAlookStartupOverlay, window, isDark);
 }
 
+static void alookSyncWebViewOpaqueSurface(UIViewController *viewController, UIColor *background) {
+    if (!gAlookStartupCompleted || !alookIsTauriRootController(viewController) || background == nil) return;
+    for (UIView *subview in viewController.view.subviews) {
+        if (![subview isKindOfClass:[WKWebView class]]) continue;
+        WKWebView *webView = (WKWebView *)subview;
+        webView.backgroundColor = background;
+        webView.scrollView.backgroundColor = background;
+        webView.underPageBackgroundColor = background;
+        webView.opaque = YES;
+    }
+}
+
 static void alookApplyTheme(UIViewController *viewController, BOOL isDark) {
     NSNumber *resolvedTheme = objc_getAssociatedObject(viewController, kAlookResolvedDarkThemeKey);
     BOOL statusBarNeedsUpdate = resolvedTheme == nil || resolvedTheme.boolValue != isDark;
@@ -475,7 +488,9 @@ static void alookApplyTheme(UIViewController *viewController, BOOL isDark) {
         OBJC_ASSOCIATION_RETAIN_NONATOMIC
     );
     UIColor *webBackground = objc_getAssociatedObject(viewController, kAlookWebBackgroundKey);
-    viewController.view.backgroundColor = webBackground ?: (isDark ? alookDarkColor() : alookLightColor());
+    UIColor *resolvedBackground = webBackground ?: (isDark ? alookDarkColor() : alookLightColor());
+    viewController.view.backgroundColor = resolvedBackground;
+    alookSyncWebViewOpaqueSurface(viewController, resolvedBackground);
     if (statusBarNeedsUpdate) [viewController setNeedsStatusBarAppearanceUpdate];
 }
 
@@ -525,6 +540,7 @@ static void alookFinishStartupOverlay(UIViewController *viewController) {
         @YES,
         OBJC_ASSOCIATION_RETAIN_NONATOMIC
     );
+    alookApplyTheme(viewController, alookEffectiveDarkTheme(viewController));
 }
 
 static NSString *const kThemeObserverScript =
@@ -796,11 +812,11 @@ static BOOL alookViewContainsFirstResponder(UIView *view) {
     if (![NSThread isMainThread] || gAlookStartupFailed) return NO;
     if (!alookIsTauriRootController(controller) ||
         ![controller.view.subviews containsObject:webView]) return NO;
+    if ([objc_getAssociatedObject(controller, kAlookStartupCompletedKey) boolValue]) return YES;
     webView.opaque = NO;
     webView.backgroundColor = UIColor.clearColor;
     webView.scrollView.backgroundColor = UIColor.clearColor;
     webView.underPageBackgroundColor = UIColor.clearColor;
-    if ([objc_getAssociatedObject(controller, kAlookStartupCompletedKey) boolValue]) return YES;
     alookPrepareStartupOverlay(controller);
     if (objc_getAssociatedObject(controller, kAlookStartupOverlayKey) == nil) return NO;
     gAlookNativeCreationReady = YES;

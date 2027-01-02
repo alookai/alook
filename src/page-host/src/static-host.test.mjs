@@ -1900,7 +1900,7 @@ describe("static HTML page host", () => {
       })).json();
       expect(open3.directUrl).not.toBe(open1.directUrl);
 
-      // First /_p/ HTML + JS fetch -> MISS (populates 60s edge cache); 2nd -> HIT (0 extra R2 reads)
+      // First /_p/ HTML + JS fetch -> MISS (populates 3600s HTML / 86400s asset edge cache); 2nd -> HIT (0 R2 reads)
       const html1 = await call(open1.directUrl, { headers: iframeHeaders });
       expect(html1.status).toBe(200);
       expect(html1.headers.get("x-alook-cache")).toBe("MISS");
@@ -1908,7 +1908,7 @@ describe("static HTML page host", () => {
       expect(html1.headers.get("referrer-policy")).toBe("strict-origin");
       expect(html1.headers.get("x-content-type-options")).toBe("nosniff");
       const contentKey = `${open1.contentOrigin}/__alook_edge/content/${imp1.ver}/index.html`;
-      expect(cacheHeaders.get(contentKey)?.get("cache-control")).toBe("public, max-age=60");
+      expect(cacheHeaders.get(contentKey)?.get("cache-control")).toBe("public, max-age=3600");
 
       const html2 = await call(open3.directUrl, { headers: iframeHeaders });
       expect(html2.status).toBe(200);
@@ -1921,6 +1921,10 @@ describe("static HTML page host", () => {
       const jsMiss = await call(jsUrl, { headers: { "sec-fetch-site": "same-origin" } });
       expect(jsMiss.headers.get("x-alook-cache")).toBe("MISS");
       expect(jsMiss.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+      const jsKey = `${open1.contentOrigin}/__alook_edge/content/${imp1.ver}/app.js`;
+      expect(cacheHeaders.get(jsKey)?.get("cache-control")).toBe("public, max-age=86400");
+      const sdkRes = await call(`${open1.contentOrigin}/_alook/sdk.js`);
+      expect(sdkRes.headers.get("cache-control")).toBe("public, max-age=3600, stale-while-revalidate=86400");
       const jsHit = await call(open3.directUrl.replace(/index\.html$/, "app.js"), {
         headers: { "sec-fetch-site": "same-origin" },
       });
@@ -1998,5 +2002,246 @@ describe("static HTML page host", () => {
     expect(loading.posted).toEqual([]);
     loading.fireDomLoaded();
     expect(loading.posted).toEqual([{ msg: { channel: "alook-page-v1", event: "frame.ready" }, origin: "*" }]);
+  });
+
+  it("streams R2 misses via body.tee() with waitUntil and reveals public-shell on frame.ready", async () => {
+    const bucket = createMemoryR2();
+    const env = makeEnv(bucket);
+    const artifactId = "art_streamtee1234";
+    const serviceHeaders = { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" };
+    const iframeHeaders = { referer: "https://alook.ai/", "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate" };
+    const imp = await (await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip" },
+        body: makeZip([{ name: "index.html", data: "<!doctype html><h1>Stream Tee</h1>" }]),
+      }),
+      env,
+    )).json();
+    const open = await (await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/direct-open/${artifactId}`, {
+        method: "POST", headers: serviceHeaders, body: JSON.stringify({ subject: "u_stream" }),
+      }),
+      env,
+    )).json();
+
+    const cacheStore = new Map();
+    const origCaches = globalThis.caches;
+    globalThis.caches = {
+      default: {
+        async match(key) {
+          const entry = cacheStore.get(key);
+          return entry
+            ? new Response(entry.body.slice(0), { status: entry.status, headers: new Headers(entry.headers) })
+            : undefined;
+        },
+        async put(key, res) {
+          cacheStore.set(key, { status: res.status, headers: new Headers(res.headers), body: await res.arrayBuffer() });
+        },
+        async delete(key) { return cacheStore.delete(key); },
+      },
+    };
+    const origGet = bucket.get.bind(bucket);
+    let arrayBufCalled = 0;
+    let teeCalled = 0;
+    bucket.get = async (key) => {
+      const obj = await origGet(key);
+      if (!obj || !key.endsWith("index.html")) return obj;
+      const stream = new Response(obj.body).body;
+      const origTee = stream.tee.bind(stream);
+      stream.tee = () => {
+        teeCalled += 1;
+        return origTee();
+      };
+      return {
+        ...obj,
+        body: stream,
+        async arrayBuffer() {
+          arrayBufCalled += 1;
+          return obj.arrayBuffer();
+        },
+      };
+    };
+    try {
+      const waitTasks = [];
+      const res = await handleStaticPageHostRequest(
+        new Request(open.directUrl, { headers: iframeHeaders }),
+        env,
+        { waitUntil: (p) => { waitTasks.push(p); } },
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-alook-cache")).toBe("MISS");
+      expect(res.headers.get("content-length")).toBe(String(Buffer.byteLength("<!doctype html><h1>Stream Tee</h1>")));
+      expect(teeCalled).toBe(1);
+      expect(arrayBufCalled).toBe(0);
+      expect(await res.text()).toContain("Stream Tee");
+      await Promise.all(waitTasks);
+      const cached = cacheStore.get(`${open.contentOrigin}/__alook_edge/content/${imp.ver}/index.html`);
+      expect(new TextDecoder().decode(cached.body)).toContain("Stream Tee");
+
+      // Failed cache.put cancels the teed cache branch cleanly without breaking the client stream
+      cacheStore.clear();
+      let cacheBranchCancelled = false;
+      const origPut = globalThis.caches.default.put;
+      const origBucketGet2 = bucket.get;
+      bucket.get = async (key) => {
+        const obj = await origBucketGet2(key);
+        if (!obj || !key.endsWith("index.html")) return obj;
+        const innerTee = obj.body.tee.bind(obj.body);
+        obj.body.tee = () => {
+          const [c1, c2] = innerTee();
+          const origCancel = c2.cancel.bind(c2);
+          c2.cancel = (...args) => {
+            cacheBranchCancelled = true;
+            return origCancel(...args);
+          };
+          return [c1, c2];
+        };
+        return obj;
+      };
+      globalThis.caches.default.put = async () => { throw new Error("cache put failed"); };
+      const failWaitTasks = [];
+      const failRes = await handleStaticPageHostRequest(
+        new Request(open.directUrl, { headers: iframeHeaders }),
+        env,
+        { waitUntil: (p) => { failWaitTasks.push(p); } },
+      );
+      expect(await failRes.text()).toContain("Stream Tee");
+      await Promise.all(failWaitTasks);
+      expect(cacheBranchCancelled).toBe(true);
+      globalThis.caches.default.put = origPut;
+    } finally {
+      globalThis.caches = origCaches;
+    }
+
+    // Public shell reveals iframe immediately on trusted frame.ready before iframe load fires
+    const { renderPublicSharePageResponse } = await import("./public-shell.mjs");
+    const html = await renderPublicSharePageResponse({
+      token: "R".repeat(43), title: "Early Shell", contentOrigin: open.contentOrigin,
+      directUrl: `${open.contentOrigin}/_pub/${imp.ver}/sig/index.html`, isLive: false,
+    }).text();
+    const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][1][1];
+    const listeners = [];
+    const fw = { postMessage: () => {} };
+    const frameEl = {
+      contentWindow: fw, dataset: { visible: "false" },
+      addEventListener: () => {}, removeAttribute: () => {},
+    };
+    const overlayEl = { hidden: false, classList: { added: [], add(c) { this.added.push(c); }, remove() {} } };
+    const vm = await import("node:vm");
+    vm.runInNewContext(script, {
+      Error, encodeURIComponent, setTimeout: () => 1, clearTimeout: () => {},
+      document: {
+        getElementById: (id) => (
+          id === "alook-public-frame" ? frameEl : id === "alook-public-loading" ? overlayEl : null
+        ),
+      },
+      window: { addEventListener: (_t, fn) => listeners.push(fn) },
+    });
+    listeners.forEach((fn) => fn({
+      source: fw, origin: "https://evil.example", data: { channel: "alook-page-v1", event: "frame.ready" },
+    }));
+    expect(frameEl.dataset.visible).toBe("false");
+    listeners.forEach((fn) => fn({
+      source: fw, origin: open.contentOrigin, data: { channel: "alook-page-v1", event: "frame.ready" },
+    }));
+    expect(frameEl.dataset.visible).toBe("true");
+    expect(overlayEl.classList.added).toContain("fade-out");
+  });
+
+  it("purges edge live-auth/pub/<hash> across isolates on live->static update and delete", async () => {
+    const bucket = createMemoryR2();
+    const env = makeEnv(bucket);
+    env.PAGE_LIVE = {
+      idFromName: (name) => name,
+      get: () => ({ fetch: async () => new Response("ok") }),
+    };
+    const artifactId = "art_pubpurge12345";
+    const serviceHeaders = { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" };
+    const token = "P".repeat(43);
+    const tokenHash = createHash("sha256").update(token).digest("hex").slice(0, 24);
+    await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip" },
+        body: makeZip([{ name: "index.html", data: "<script>window.alook.scores.list()</script>" }]),
+      }),
+      env,
+    );
+    const pubRes = await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/public-share/${artifactId}`, {
+        method: "POST",
+        headers: serviceHeaders,
+        body: JSON.stringify({ tokenHash, title: "Live Pub" }),
+      }),
+      env,
+    );
+    expect(pubRes.status).toBe(200);
+    const pubLiveAuthUrl = `https://art-pubpurge12345.alook.page/__alook_edge/live-auth/pub/${tokenHash}`;
+    const deletedKeys = [];
+    const origCaches = globalThis.caches;
+    globalThis.caches = {
+      default: {
+        async match() { return undefined; },
+        async put() {},
+        async delete(key) { deletedKeys.push(key); return true; },
+      },
+    };
+    try {
+      // Simulate another isolate whose in-memory tracked-URL map is empty
+      resetStaticHostMemoForTests();
+      await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip" },
+          body: makeZip([{ name: "index.html", data: "<h1>Now Static</h1>" }]),
+        }),
+        env,
+      );
+      expect(deletedKeys).toContain(pubLiveAuthUrl);
+
+      deletedKeys.length = 0;
+      resetStaticHostMemoForTests();
+      const delRes = await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/resources/${artifactId}`, {
+          method: "DELETE",
+          headers: { authorization: `Bearer ${SERVICE_KEY}` },
+        }),
+        { ...env, ALOOK_PUBLIC_SHARE_ORIGIN: "" },
+      );
+      expect(delRes.status).toBe(200);
+      expect(deletedKeys).toContain(pubLiveAuthUrl);
+    } finally {
+      globalThis.caches = origCaches;
+    }
+
+    // Cover host-utils edge cases: embedOrigins validation, recordCacheUrl LRU cap, extractTitleFromHtml, deletePrefix
+    const {
+      deletePrefix, embedOrigins: parseOrigins, extractTitleFromHtml, recordCacheUrl,
+    } = await import("./host-utils.mjs");
+    expect(() => parseOrigins("not-json")).toThrow();
+    expect(() => parseOrigins("[]")).toThrow();
+    expect(() => parseOrigins("[123]")).toThrow();
+    expect(() => parseOrigins('["http://example.com"]')).toThrow();
+    expect(parseOrigins('["http://localhost:3000","https://alook.ai"]')).toEqual([
+      "http://localhost:3000", "https://alook.ai",
+    ]);
+    expect(extractTitleFromHtml(null)).toBeNull();
+    resetStaticHostMemoForTests();
+    for (let i = 0; i <= 2_001; i += 1) recordCacheUrl(`art_lru${String(i).padStart(8, "0")}`, `https://x.test/${i}`);
+    for (let i = 0; i <= 65; i += 1) recordCacheUrl("art_lru00002001", `https://x.test/u/${i}`);
+    resetStaticHostMemoForTests();
+    let listPage = 0;
+    const deletedBatches = [];
+    await deletePrefix({
+      async list({ cursor }) {
+        listPage += 1;
+        return listPage === 1 && !cursor
+          ? { objects: [{ key: "p/1" }], truncated: true, cursor: "c1" }
+          : { objects: [{ key: "p/2" }], truncated: false };
+      },
+      async delete(keys) { deletedBatches.push(keys); },
+    }, "p/");
+    expect(deletedBatches).toEqual([["p/1"], ["p/2"]]);
   });
 });

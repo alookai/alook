@@ -5,6 +5,7 @@ import { Drawer } from "@base-ui/react/drawer"
 import { useRender } from "@base-ui/react/use-render"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useRegisterModalOverlay } from "@/hooks/use-modal-overlay-state"
+import { useSwipeViewportLifecycle } from "@/hooks/use-swipe-viewport-lifecycle"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { cn } from "@/lib/utils"
 import {
@@ -119,10 +120,18 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
     cancelActiveSwipeRef.current = null
   }, [cancelActiveSwipeRef])
   const mergedRef = React.useCallback((node: HTMLDivElement | null) => {
-    if (!node) detachOverlayWatch()
     if (typeof ref === "function") ref(node)
     else if (ref) ref.current = node
-  }, [detachOverlayWatch, ref])
+  }, [ref])
+  const cancelOnDisable = React.useCallback(() => {
+    if (sequence.current.owned && !sequence.current.retired) {
+      cancelledRef.current = true
+      cancelActiveSwipeRef.current?.()
+    }
+    detachOverlayWatch()
+    sequence.current = { started: false, owned: false, touch: false, retired: false }
+  }, [cancelActiveSwipeRef, cancelledRef, detachOverlayWatch])
+  useSwipeViewportLifecycle(enabled, cancelOnDisable, detachOverlayWatch)
   const begin = (admitted: boolean, touch: boolean) => {
     detachOverlayWatch()
     sequence.current = { started: true, owned: admitted, touch, retired: false }
@@ -169,6 +178,18 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
         timeStamp: performance.now(),
       } as unknown as React.TouchEvent<HTMLDivElement>, activeCancel)
     })
+  }
+  if (!enabled) {
+    return (
+      <div
+        {...props}
+        hidden={passthrough ? undefined : props.hidden}
+        ref={mergedRef}
+        data-swipe-viewport={kind}
+        onClick={(event) => { onClick?.(event); if (kind === "overlay") event.stopPropagation() }}
+        onContextMenu={(event) => { onContextMenu?.(event); if (kind === "overlay") event.stopPropagation() }}
+      />
+    )
   }
   return <div {...props} hidden={passthrough ? undefined : props.hidden} ref={mergedRef} data-swipe-viewport={kind}
     onPointerDown={(event) => {

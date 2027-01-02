@@ -2,6 +2,143 @@ import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { StaticZipError } from "./zip.mjs";
 
+const cachedUrlsByArtifact = new Map();
+
+export function resetEdgeCacheMemoForTests() {
+  cachedUrlsByArtifact.clear();
+}
+
+export function recordCacheUrl(artifactId, url) {
+  if (!artifactId || !url) return;
+  let set = cachedUrlsByArtifact.get(artifactId);
+  if (!set) {
+    if (cachedUrlsByArtifact.size >= 2_000) {
+      cachedUrlsByArtifact.delete(cachedUrlsByArtifact.keys().next().value);
+    }
+    set = new Set();
+    cachedUrlsByArtifact.set(artifactId, set);
+  }
+  if (set.size >= 64) set.delete(set.values().next().value);
+  set.add(url);
+}
+
+export function liveAuthCacheUrl(origin, scope, tokenHash) {
+  if (!origin) return null;
+  const suffix = scope === "pub" ? `pub/${tokenHash ?? ""}` : "member";
+  return `${origin}/__alook_edge/live-auth/${suffix}`;
+}
+
+export async function purgeTrackedArtifactCache(cache, artifactId, extraUrls = []) {
+  const urls = new Set(extraUrls.filter((u) => typeof u === "string" && u.length > 0));
+  const tracked = cachedUrlsByArtifact.get(artifactId);
+  if (tracked) {
+    for (const u of tracked) urls.add(u);
+    cachedUrlsByArtifact.delete(artifactId);
+  }
+  if (!cache || urls.size === 0) return;
+  await Promise.all([...urls].map((u) => cache.delete(u).catch(() => false)));
+}
+
+function isLoopbackHost(hostname) {
+  return hostname === "localhost"
+    || hostname.endsWith(".localhost")
+    || hostname === "127.0.0.1"
+    || hostname === "[::1]";
+}
+
+export function embedOrigins(value) {
+  let origins;
+  try { origins = JSON.parse(value); } catch { throw new Error("Invalid Alook embedding origins"); }
+  if (!Array.isArray(origins) || origins.length === 0 || origins.length > 16) {
+    throw new Error("Invalid Alook embedding origins");
+  }
+  return [...new Set(origins.map((entry) => {
+    if (typeof entry !== "string") throw new Error("Invalid Alook embedding origin");
+    const url = new URL(entry);
+    const local = isLoopbackHost(url.hostname);
+    if (
+      entry !== url.origin
+      || url.username
+      || url.password
+      || url.hostname.includes("*")
+      || (url.protocol !== "https:" && !(url.protocol === "http:" && local))
+    ) {
+      throw new Error("Invalid Alook embedding origin");
+    }
+    return url.origin;
+  }))];
+}
+
+export function normalizeHostname(hostname) {
+  return typeof hostname === "string" ? hostname.toLowerCase().replace(/\.+$/, "") : "";
+}
+
+export function artifactIdFromHostname(hostname) {
+  const normalized = normalizeHostname(hostname);
+  if (!normalized) return null;
+  const label = normalized.split(".")[0] ?? "";
+  if (!label.startsWith("art-")) return null;
+  const id = `art_${label.slice(4)}`;
+  return ARTIFACT_ID_RE.test(id) ? id : null;
+}
+
+export function normalizeTitle(raw) {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.replace(/\s+/g, " ").trim().slice(0, 256);
+  return cleaned || null;
+}
+
+export function decodeHeaderTitle(raw) {
+  if (typeof raw !== "string") return null;
+  try {
+    return normalizeTitle(decodeURIComponent(raw));
+  } catch {
+    return normalizeTitle(raw);
+  }
+}
+
+export function extractTitleFromHtml(htmlBytes) {
+  try {
+    const snippet = new TextDecoder("utf-8", { fatal: false }).decode(htmlBytes.subarray(0, 16_384));
+    const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(snippet);
+    if (!match) return null;
+    const cleaned = match[1].replace(/\s+/g, " ").trim().slice(0, 256);
+    return cleaned || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function runPool(items, limit, worker) {
+  let index = 0;
+  let firstError = null;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (!firstError && index < items.length) {
+      const item = items[index];
+      index += 1;
+      try {
+        await worker(item);
+      } catch (error) {
+        if (!firstError) firstError = error;
+        return;
+      }
+    }
+  });
+  await Promise.allSettled(workers);
+  if (firstError) throw firstError;
+}
+
+export async function deletePrefix(bucket, prefix) {
+  let cursor;
+  for (let page = 0; page < 50; page += 1) {
+    const listed = await bucket.list({ prefix, limit: 500, cursor });
+    const keys = (listed.objects ?? []).map((o) => o.key);
+    if (keys.length > 0) await bucket.delete(keys);
+    if (!listed.truncated || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+}
+
 export const TOKEN_HASH_RE = /^[a-f0-9]{24}$/;
 export const ARTIFACT_ID_RE = /^art_[a-z0-9]{10,40}$/;
 export const PRIVATE_HEADERS = {

@@ -23,9 +23,10 @@ import { community_messages_artifact_send_update } from "#paraglide/messages/com
 import { community_messages_artifact_slides_desc } from "#paraglide/messages/community_messages_artifact_slides_desc"
 import { community_messages_on_this_page } from "#paraglide/messages/community_messages_on_this_page"
 import { community_shell_feedback_send } from "#paraglide/messages/community_shell_feedback_send"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { useQuery } from "@tanstack/react-query"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { useThemeScope } from "@/lib/theme/theme-scope"
 import {
   trackEmptyStateCtaClick,
@@ -153,10 +154,14 @@ function DocTocPopover({ headings }: { headings: DocHeading[] }) {
 function OpenArtifactSheetContainer({
   open,
   fullscreen,
+  isGame,
+  isMobile,
   children,
 }: {
   open: boolean
   fullscreen: boolean
+  isGame: boolean
+  isMobile: boolean
   children: React.ReactNode
 }) {
   const resize = useSheetResize({
@@ -165,6 +170,7 @@ function OpenArtifactSheetContainer({
   })
   const sheetRef = useRef<HTMLDivElement>(null)
   useFlipMorph(sheetRef, fullscreen, open)
+  const gameFullscreen = isGame && fullscreen
 
   return (
     <SheetContent
@@ -172,19 +178,40 @@ function OpenArtifactSheetContainer({
       data-alook="artifact-sheet"
       data-testid={tid.openArtifactSheet}
       data-fullscreen={fullscreen ? "true" : "false"}
+      data-game-surface={isGame ? "true" : undefined}
       side="right"
-      showOverlay
+      showOverlay={!isMobile}
+      overlayClassName={isGame ? "backdrop-blur-none!" : undefined}
+      showOverlayEdgeFade={!isGame}
+      initialFocus={isGame ? sheetRef : undefined}
       showCloseButton={false}
       style={{
         "--open-artifact-width": `${resize.width}px`,
         "--open-artifact-max-width": "85vw",
+        "--open-artifact-sheet-w":
+          "clamp(26.25rem,var(--open-artifact-width),"
+          + "min(var(--open-artifact-max-width),calc(var(--app-safe-width)-1rem)))",
         maxWidth: "none",
       } as React.CSSProperties}
       className={cn(
         "data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:max-w-none data-[side=right]:overflow-hidden",
-        fullscreen
-          ? "data-[side=right]:sm:inset-2 data-[side=right]:sm:left-2 data-[side=right]:sm:right-2 data-[side=right]:sm:h-auto data-[side=right]:sm:w-auto data-[side=right]:sm:rounded-xl data-[side=right]:sm:border"
-          : "data-[side=right]:sm:inset-y-2 data-[side=right]:sm:right-2 data-[side=right]:sm:h-auto data-[side=right]:sm:w-[clamp(26.25rem,var(--open-artifact-width),min(var(--open-artifact-max-width),calc(var(--app-safe-width)-1rem)))] data-[side=right]:sm:rounded-xl data-[side=right]:sm:border",
+        (isMobile || gameFullscreen) && "shadow-none",
+        gameFullscreen
+          ? cn(
+              "data-[side=right]:sm:inset-0 data-[side=right]:sm:h-full data-[side=right]:sm:w-full",
+              "data-[side=right]:sm:rounded-none data-[side=right]:sm:border-0",
+            )
+          : fullscreen
+            ? cn(
+                "data-[side=right]:sm:inset-2 data-[side=right]:sm:left-2 data-[side=right]:sm:right-2",
+                "data-[side=right]:sm:h-auto data-[side=right]:sm:w-auto",
+                "data-[side=right]:sm:rounded-xl data-[side=right]:sm:border",
+              )
+            : cn(
+                "data-[side=right]:sm:inset-y-2 data-[side=right]:sm:right-2 data-[side=right]:sm:h-auto",
+                "data-[side=right]:sm:w-(--open-artifact-sheet-w)",
+                "data-[side=right]:sm:rounded-xl data-[side=right]:sm:border",
+              ),
       )}
     >
       {!fullscreen && <SheetResizeHandle {...resize} />}
@@ -193,7 +220,7 @@ function OpenArtifactSheetContainer({
   )
 }
 
-export function OpenArtifactSheet({
+export const OpenArtifactSheet = memo(function OpenArtifactSheet({
   page,
   sourceMessageId,
   open,
@@ -204,6 +231,7 @@ export function OpenArtifactSheet({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const isMobile = useIsMobile()
   const [fullscreen, setFullscreen] = useState(false)
   const [openSession, setOpenSession] = useState<{ key: string | null; nonce: number }>({
     key: null,
@@ -249,10 +277,12 @@ export function OpenArtifactSheet({
     return null
   }
 
+  const isGame = displayedPage?.type === "game"
+
   return (
     <Sheet
       open={open}
-      swipeEnabled={displayedPage?.type !== "game"}
+      swipeEnabled={!isGame}
       onOpenChange={onOpenChange}
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen) {
@@ -260,9 +290,9 @@ export function OpenArtifactSheet({
           setRetainedTarget(null)
         }
       }}
-      modal
+      modal={isMobile || "trap-focus"}
     >
-      <OpenArtifactSheetContainer key={pageKey} open={open} fullscreen={fullscreen}>
+      <OpenArtifactSheetContainer key={pageKey} open={open} fullscreen={fullscreen} isGame={isGame} isMobile={isMobile}>
         {displayedPage?.type === "docs" || displayedPage?.type === "skill" ? (
           <LazyAlookDocSheetSurface
             loadControl={{ active: open, dismiss: () => onOpenChange(false) }}
@@ -353,7 +383,7 @@ export function OpenArtifactSheet({
       </OpenArtifactSheetContainer>
     </Sheet>
   )
-}
+})
 
 function OpenArtifactSheetSurface({
   openNonce,
@@ -450,6 +480,13 @@ function OpenArtifactSheetSurface({
     open,
     frameResetKey,
     useCallback((outcome: "ok" | "timeout") => {
+      if (outcome === "ok" && typeInfo.kind === "game") {
+        const active = document.activeElement
+        const sheet = iframeRef.current?.closest('[data-slot="sheet-content"]')
+        if (!active || active === document.body || active === sheet) {
+          iframeRef.current?.focus()
+        }
+      }
       if (outcome === "ok") markAnalyticsTimerPhase("page.open", "fetch_ready", pageId)
       finishAnalyticsTimer("page.open", {
         outcome,
@@ -457,7 +494,7 @@ function OpenArtifactSheetSurface({
         matchId: pageId,
         afterPaint: outcome === "ok",
       })
-    }, [pageId]),
+    }, [pageId, typeInfo.kind]),
   )
   useFinishAnalyticsTimerOnPaint(
     "page.open",

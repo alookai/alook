@@ -2,9 +2,12 @@ import { Buffer } from "node:buffer";
 import { createHmac, randomBytes } from "node:crypto";
 import { recordPageHostAnalytics } from "./analytics.mjs";
 import {
-  ARTIFACT_ID_RE, isLiveAuthorizedInR2, PRIVATE_HEADERS, readBodyBytes,
+  ARTIFACT_ID_RE, isLiveAuthorizedInR2, liveAuthCacheUrl, PRIVATE_HEADERS, readBodyBytes, recordCacheUrl,
   signHmacToken, TOKEN_HASH_RE, verifyHmacToken,
 } from "./host-utils.mjs";
+
+const LIVE_AUTH_EDGE_TTL_S = 15;
+const getEdgeCache = () => (typeof caches !== "undefined" && caches?.default ? caches.default : null);
 
 const LIVE_EXTS = new Set([".html", ".htm", ".js", ".mjs"]);
 const LIVE_ERROR_CODES = new Set([
@@ -104,7 +107,33 @@ const ROUTES = {
   "/_alook/live/scores": [false, "/scores", "page_host.live_scores"],
 };
 
-export async function handleLiveContentRequest(request, url, env, artifactId) {
+async function isLiveAuthorizedAtEdge(env, origin, artifactId, scope, tokenHash, ctx) {
+  const cache = getEdgeCache();
+  const cacheUrl = cache ? liveAuthCacheUrl(origin, scope, tokenHash) : null;
+  if (cache && cacheUrl) {
+    const hit = await cache.match(cacheUrl).catch(() => null);
+    if (hit) {
+      await Promise.resolve(hit.body?.cancel?.()).catch(() => {});
+      return true;
+    }
+  }
+  const ok = await isLiveAuthorizedInR2(env.PAGES_BUCKET, artifactId, scope, tokenHash);
+  if (ok && cache && cacheUrl) {
+    recordCacheUrl(artifactId, cacheUrl);
+    const putTask = cache.put(
+      cacheUrl,
+      new Response("1", {
+        status: 200,
+        headers: { "content-type": "text/plain", "cache-control": `public, max-age=${LIVE_AUTH_EDGE_TTL_S}` },
+      }),
+    ).catch(() => {});
+    if (ctx?.waitUntil) ctx.waitUntil(putTask);
+    else await putTask;
+  }
+  return ok;
+}
+
+export async function handleLiveContentRequest(request, url, env, artifactId, ctx) {
   const startedAt = Date.now();
   const route = ROUTES[url.pathname];
   if (!route) return liveJson({ error: "Not found" }, 404);
@@ -137,7 +166,7 @@ export async function handleLiveContentRequest(request, url, env, artifactId) {
     }
   }
   const isPub = ticket.s === "pub";
-  if (!(await isLiveAuthorizedInR2(env.PAGES_BUCKET, artifactId, ticket.s, ticket.h))) {
+  if (!(await isLiveAuthorizedAtEdge(env, url.origin, artifactId, ticket.s, ticket.h, ctx))) {
     const code = isPub ? "PUBLIC_REVOKED" : "NOT_LIVE";
     return reject({ error: "Live disabled", code }, 403, code.toLowerCase(), ticket.s);
   }
