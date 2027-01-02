@@ -1,6 +1,7 @@
 import { createRef, forwardRef } from "react"
 import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { EditorContent } from "@tiptap/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -368,7 +369,7 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
     const onDirty = vi.fn()
     const onAcceptSend = vi.fn(() => true)
     const ref = createRef<ComposerHandle>()
-    let latestView: ReturnType<typeof useComposerController> | null = null
+    const latestViewRef: { current: ReturnType<typeof useComposerController> | null } = { current: null }
 
     try {
       renderCommunity(
@@ -382,11 +383,11 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
           onAcceptSend={onAcceptSend}
           onDirty={onDirty}
           enableSlashSkills={true}
-          onView={(v) => { latestView = v }}
+          onView={(v) => { latestViewRef.current = v }}
         />,
       )
 
-      await waitFor(() => expect(latestView?.editor).toBeTruthy())
+      await waitFor(() => expect(latestViewRef.current?.editor).toBeTruthy())
       expect(ref.current?.isEmpty()).toBe(true)
       expect(isDocumentCleanForAutoUpdate()).toBe(true)
 
@@ -405,21 +406,21 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
       expect(isDocumentCleanForAutoUpdate()).toBe(true)
 
       // Real `/` typing with 0 channels arms skill fetch; Enter selects skill instead of sending "/release"
-      const editor = latestView!.editor!
+      const editor = latestViewRef.current!.editor!
       act(() => {
         editor.view.dom.focus()
         editor.commands.focus()
         editor.commands.insertContent("/release")
       })
       await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(1))
-      await waitFor(() => expect(latestView?.slashSkills.length).toBeGreaterThan(0))
+      await waitFor(() => expect(latestViewRef.current?.slashSkills?.length ?? 0).toBeGreaterThan(0))
 
       const enterEvent = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
       act(() => {
         editor.view.dom.dispatchEvent(enterEvent)
       })
       expect(onAcceptSend).not.toHaveBeenCalled()
-      await waitFor(() => expect(latestView?.pendingPage?.id).toBe("sk_1"))
+      await waitFor(() => expect(latestViewRef.current?.pendingPage?.id).toBe("sk_1"))
     } finally {
       unregisterProbe()
     }
@@ -428,7 +429,7 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
   it("keeps slash skills opt-in: enabled on Channel & DM hosts, disabled by default on Inbox & Task hosts", () => {
     const listSpy = vi.spyOn(bundleApi, "listOwnedSkillPages").mockResolvedValue(SKILLS)
     const ref = createRef<ComposerHandle>()
-    let latestView: ReturnType<typeof useComposerController> | null = null
+    const latestViewRef: { current: ReturnType<typeof useComposerController> | null } = { current: null }
     renderCommunity(
       <ControllerHarness
         ref={ref}
@@ -438,14 +439,14 @@ describe("Surface 3 & 4: Unified / Alook Skills Picker + Pending Skill Chip", ()
         channelRefCandidates={[]}
         sendContract="accepted"
         onAcceptSend={vi.fn(() => true)}
-        onView={(v) => { latestView = v }}
+        onView={(v) => { latestViewRef.current = v }}
       />,
     )
-    expect(latestView?.slashSkills).toEqual([])
+    expect(latestViewRef.current?.slashSkills).toEqual([])
     expect(listSpy).not.toHaveBeenCalled()
 
     // Explicit host opt-in audit across all <Composer> hosts
-    const root = resolve(process.cwd(), "src/components/community")
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
     const channelHost = readFileSync(resolve(root, "channels/channel-message-surface.tsx"), "utf8")
     const dmHost = readFileSync(resolve(root, "channels/dm/dm-view.tsx"), "utf8")
     const inboxHost = readFileSync(resolve(root, "shell/inbox/inbox-reply-composer.tsx"), "utf8")
