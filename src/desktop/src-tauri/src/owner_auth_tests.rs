@@ -1771,13 +1771,13 @@ fn renew_device_rejects_non_primary_and_rolls_back_on_save_io_error() {
         now + OWNER_DEVICE_MAX_LIFETIME_MS, Some(OWNER_DEVICE_CERT_ISSUE_TTL_MS), now,
     ).unwrap();
     let renew_at = now + 8 * 86_400_000;
-    let nonce = "renew_non_primary_nonce_1234";
+    let nonce = owner_auth_crypto::random_b64url(16).unwrap();
     let pop_in = signing_input(OWNER_AUTH_RENEW_DOMAIN, &serde_json::json!({
         "v": 1, "ownerUserId": owner_uid, "deviceKeyId": dev_key_id, "iat": renew_at, "nonce": nonce,
     })).unwrap();
     let pop_sig = URL_SAFE_NO_PAD.encode(dev_kp.sign(pop_in.as_bytes()).as_ref());
 
-    let non_primary_err = renew_device_in(&dir, owner_uid, &cert, &pop_sig, renew_at, nonce, &ks, renew_at)
+    let non_primary_err = renew_device_in(&dir, owner_uid, &cert, &pop_sig, renew_at, &nonce, &ks, renew_at)
         .unwrap_err();
     assert!(non_primary_err.contains("this computer is not your main computer"), "got: {non_primary_err}");
     let after_reject = get_existing_state_in(&dir, owner_uid, None, &ks, renew_at).unwrap().unwrap();
@@ -1788,11 +1788,11 @@ fn renew_device_rejects_non_primary_and_rolls_back_on_save_io_error() {
     let devices_file = dir.join(format!("owner-devices-{owner_uid}.json"));
     std::fs::remove_file(&devices_file).unwrap();
     std::fs::create_dir(&devices_file).unwrap();
-    assert!(renew_device_in(&dir, owner_uid, &cert, &pop_sig, renew_at, nonce, &ks, renew_at).is_err());
+    assert!(renew_device_in(&dir, owner_uid, &cert, &pop_sig, renew_at, &nonce, &ks, renew_at).is_err());
     std::fs::remove_dir(&devices_file).unwrap();
 
     // Same nonce succeeds once disk recovers because transact_devices rolled back recent_renew_nonces.
-    let (renewed, _) = renew_device_in(&dir, owner_uid, &cert, &pop_sig, renew_at, nonce, &ks, renew_at).unwrap();
+    let (renewed, _) = renew_device_in(&dir, owner_uid, &cert, &pop_sig, renew_at, &nonce, &ks, renew_at).unwrap();
     assert_eq!(renewed.device_key_id, dev_key_id);
     assert_eq!(renewed.expires_at, renew_at + OWNER_DEVICE_CERT_ISSUE_TTL_MS);
 
